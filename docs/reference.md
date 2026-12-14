@@ -620,7 +620,9 @@ Legion checks the login file exists without opening it. It refuses links along t
 
 #### Prepare the image and inspect the container
 
-At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build. Copilot uses the official Linux tarball, checked against the release `SHA256SUMS.txt`, and needs no Node.js. A Copilot image older than 1.0.125 is refused before the run is reserved. Copilot accounts are still refused in containers.
+At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over the default or approved base, then its fixed Dockerfile. The tool layer installs the detected host tool's Linux release, or latest if absent on the host. Codex uses the official bundle with command helpers. HTTP 404 falls back to the standalone CLI. Other archive or download errors stop the build.
+
+Copilot members run locally today. Container and SSH placements for Copilot are planned and remain disabled. See the [Copilot member design](../DESIGN.md#copilot-members).
 
 Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
 

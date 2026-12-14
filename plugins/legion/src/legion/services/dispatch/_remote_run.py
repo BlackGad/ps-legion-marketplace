@@ -104,8 +104,8 @@ class RemoteRun:
             raise CollectError(str(error)) from None
         _exchange.send_archive(home, call.command, archive, environment=call.environment, label=f"inputs to {self.location}", explain=workers.classify)
 
-    def start(self, account: str) -> None:
-        self._call("start", account)
+    def start(self, agent: Agent) -> None:
+        self._call("start", agent.id)
 
     def state(self, *, deadline: float | None = None) -> str:
         reply = self._call("state", deadline=deadline).rstrip(b"\r\n")

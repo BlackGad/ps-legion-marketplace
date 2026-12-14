@@ -268,7 +268,7 @@ During normal and late settlement, Legion checks bounded sealed stderr on nonzer
 
 #### Copilot members
 
-Copilot members run locally and reopen their exact session on resume. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. Parts marked **New** are not in the code yet. Vendor behaviour described as observed was seen with Copilot CLI 1.0.125 in two settings:
+Copilot members run locally today and reopen their exact session on resume. The container and SSH placements described below are planned and still disabled for Copilot. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. Parts marked **New** are not in the code yet. Vendor behaviour described as observed was seen with Copilot CLI 1.0.125 in two settings:
 
 - a Windows host with a signed-in GitHub CLI;
 - Debian Linux containers running as UID 1000 with the official `copilot-linux-x64` tarball, with only the account folder mounted and a fresh container for every run.

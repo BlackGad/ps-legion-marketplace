@@ -62,7 +62,7 @@ class Placement(Protocol):
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None: ...
     def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement: ...
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None: ...
-    def start(self, account: str) -> None: ...
+    def start(self, agent: Agent, /) -> None: ...
     def state(self, *, deadline: float | None = None) -> str: ...
     def stop(self) -> Literal["sealed", "unknown"]: ...
     def result(self, archive: IO[bytes]) -> None: ...
@@ -171,7 +171,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
     with _stop_event.registered(home, account=(agent.tool, account, "member")), _stop_event.watching(home, stop.set, wait_for_stop=True):
         try:
             reset = _probe_member(home, request, placement, agent)
-            current_account()
+            agent = current_account()
         except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, RunRefusalError, _local_run.FoundrySignInError) as error:
             return refused(error, changed)
         if reset:
@@ -180,7 +180,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
             return non_start("stopped", UPDATE_STOP)
         if error := _stage(home, request, launch, placement, stopped, current_account):
             return refused(error, f"{placement.location}: the member did not start", staged=True)
-        return _wait_exchange(home, id, pid, account, placement, stop, monotonic)
+        return _wait_exchange(home, id, pid, agent, placement, stop, monotonic)
 
 
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
@@ -221,7 +221,7 @@ def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_
     return (row["exit_code"] or int(row["state"] == "failed")) if row is not None else 1
 
 
-def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Placement, stop: Event, monotonic: Callable[[], float]) -> int:
+def _wait_exchange(home: Path, id: str, pid: int, agent: Agent, placement: Placement, stop: Event, monotonic: Callable[[], float]) -> int:
     def stop_requested() -> bool:
         return stop.is_set() or _stop_event.stop_raised(home, pid=pid)
 
@@ -231,7 +231,7 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
         print(f"Starting member on {placement.location}...", file=sys.stderr, flush=True)
         # An interrupted reply cannot tell us whether the worker started. Only state is safe to retry.
         try:
-            placement.start(account)
+            placement.start(agent)
         except (_contained_run.RuntimeGrantStartError, RunRefusalError) as error:
             state, reason = ("stopped", UPDATE_STOP) if stop_requested() else ("failed", str(error))
             code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)

@@ -70,16 +70,9 @@ class LocalRun:
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         self._send("stage", commit, source=archive)
 
-    def start(self, account: str) -> None:
-        if self.resume_session is not None:
-            try:
-                agent = selected_account(self.home, account)
-            except _settings_io.SettingsError:
-                agent = None
-            if agent is None or agent.tool != "copilot":
-                raise RunRefusalError(f"account {account} changed since dispatch; dispatch again")
-            self._require_resume_session(agent)
-        self._send("start", account)
+    def start(self, agent: Agent) -> None:
+        self._require_resume_session(agent)
+        self._send("start", agent.id)
 
     def state(self, *, deadline: float | None = None) -> str:
         return self._send("state").decode("ascii").removesuffix("\n")
