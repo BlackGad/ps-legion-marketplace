@@ -281,6 +281,7 @@ Run `legion help` for the full list.
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
 - A missing CLI stops with the `legion tool install` hint; an unknown id exits 1.
+- Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text
 legion run --account claude-a --
@@ -341,6 +342,8 @@ The launcher prints a size warning when the overseer's context pack exceeds 48 K
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
 
 #### Member dispatches
+
+Local Copilot members require Copilot CLI 1.0.125 or later. Legion checks the selected executable before reserving the run. If the stock CLI is missing, Legion shows how to install it. If Legion reports an unreadable version, check the installation. If it reports an older version, update the CLI before dispatching again.
 
 | Command | What it does |
 | --- | --- |
