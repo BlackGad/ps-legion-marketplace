@@ -619,7 +619,16 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 str(dispatch.private / "out" / "report.md.last.md"),
                 "-",
             ],
-            "copilot": ["--model", "fixture-model", "-p", f"Read and follow the task in {dispatch.private / 'brief.md'}.", "-s", "--allow-all-tools", "--deny-tool=shell(git push)"],
+            "copilot": [
+                "--model",
+                "fixture-model",
+                "-p",
+                f"Read and follow the task in {dispatch.private / 'brief.md'}. If a read is refused, stop and say so in your report.",
+                "-s",
+                "--allow-all-tools",
+                "--deny-tool=shell(git push)",
+                f"--add-dir={dispatch.private}",
+            ],
         }[tool]
     )
     printed = json.loads(Path(receipt["log"] + ".member-stdout").read_text(encoding="utf-8").splitlines()[0])

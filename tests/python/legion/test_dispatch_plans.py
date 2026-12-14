@@ -20,6 +20,7 @@ pytestmark = pytest.mark.integration
 
 SKILLS = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "skills"
 SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
+REFUSED_READ = " If a read is refused, stop and say so in your report."
 
 
 def run_plan(tool: str, request: object, raw: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -108,7 +109,7 @@ def test_codex_model_and_resume():
 
 
 def test_copilot_new_run_and_resume():
-    words = "Read and follow the task in /w/.legion/temp/brief.md."
+    words = "Read and follow the task in /w/.legion/temp/brief.md." + REFUSED_READ
     tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=/w/.legion/temp"]
     assert plan("copilot") == {
         "args": tail,
@@ -145,7 +146,7 @@ def test_awkward_values_stay_one_argument(tool):
     assert result["fallback"].startswith(f"{folder}/report file.md.")
     assert SENTINEL not in json.dumps(result)
     if tool == "copilot":
-        assert f"Read and follow the task in {folder}/brief file.md." in result["args"]
+        assert f"Read and follow the task in {folder}/brief file.md." + REFUSED_READ in result["args"]
         assert f"--add-dir={folder}" in result["args"]
     if tool == "codex":
         assert "s &1" in result["args"]
@@ -187,7 +188,7 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
     assert codex["args"][3] == str(root / "repo")
     assert codex["fallback"] == str(root / "out" / "report.md.last.md")
     copilot = plan("copilot", **paths)
-    assert f"Read and follow the task in {root / 'brief.md'}." in copilot["args"]
+    assert f"Read and follow the task in {root / 'brief.md'}." + REFUSED_READ in copilot["args"]
     assert f"--add-dir={root}" in copilot["args"]
     assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")
 
