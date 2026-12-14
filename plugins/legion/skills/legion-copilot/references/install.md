@@ -12,6 +12,10 @@ If winget is unavailable or fails, follow the [method choice](../../legion-overs
 
 Legion reads installed plugin state with `copilot plugin list --json` and matches the plugin by name and marketplace. [Copilot plugin listing reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#copilot-plugin-list-options)
 
+## Container image
+
+The packaged tool Dockerfile installs the official `copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz` release tarball, given the detected host version in `TOOL_VERSION` (latest when the host command is absent). It checks the tarball against the release's `SHA256SUMS.txt` before extracting, needs no Node.js, and checks the first `GitHub Copilot CLI <version>.` output line. An image older than 1.0.125 is refused before the run is reserved. Copilot accounts stay refused in containers for now.
+
 ## Platform methods and integrity
 
 On Windows, when Node is already available, the recipe uses `npm install -g @github/copilot` before any explicit method, including `winget`, `msi` or `zip`. This route delegates package integrity to npm. Without Node, native Windows methods do not require it: winget uses `GitHub.Copilot`, `msi` downloads `copilot-x64.msi`, and `zip` downloads `copilot-win32-x64.zip`.

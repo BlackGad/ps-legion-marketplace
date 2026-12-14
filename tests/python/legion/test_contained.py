@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -387,11 +388,38 @@ def test_packaged_base_digest_is_not_a_placeholder() -> None:
     assert "sha256:" + "0" * 64 not in (_contained.DEFINITION / "Dockerfile.base").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_tool_recipe_overrides_the_base_label_before_creating_intermediate_images(tool: str) -> None:
     recipe = _contained.tool_dockerfile(tool).read_text(encoding="utf-8")
     first_instruction = recipe.split("\nFROM base\n", 1)[1].splitlines()[0]
     assert first_instruction == "LABEL io.legion.container.kind=tool"
+
+
+def test_copilot_recipe_checks_the_tarball_against_the_release_checksums_without_node() -> None:
+    recipe = _contained.tool_dockerfile("copilot").read_text(encoding="utf-8")
+    assert "SHA256SUMS.txt" in recipe
+    assert "sha256sum -c" in recipe
+    assert not {"node", "npm"} & set(re.findall(r"[a-z]+", recipe.lower()))
+
+
+def test_copilot_image_carries_the_built_version(tmp_path: Path, containers: Containers) -> None:
+    image = _contained.preflight(home=tmp_path / "home", tool="copilot")
+    labels = json.loads(fake_image_path(containers, image.image).read_bytes())["Config"]["Labels"]
+    assert labels["io.legion.container.version"] == "1.2.3"
+    assert labels["io.legion.container.tool"] == "copilot"
+
+
+def test_copilot_image_older_than_the_supported_version_is_refused(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    probe = tmp_path / "version.py"
+    probe.write_text('print("GitHub Copilot CLI 1.0.124.")\n', encoding="utf-8")
+    _script(containers.bin, "copilot", probe, containers.state)
+    refusal = r"Copilot CLI 1\.0\.124 is older than 1\.0\.125; update it and dispatch again"
+    with pytest.raises(SecurityError, match=refusal):
+        _contained.preflight(home=home, tool="copilot")
+    # The image is now cached; the check does not depend on a fresh build.
+    with pytest.raises(SecurityError, match=refusal):
+        _contained.preflight(home=home, tool="copilot")
 
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:

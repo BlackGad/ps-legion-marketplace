@@ -263,7 +263,8 @@ elif args[:1] == ["run"] and args[-1:] == ["--version"]:
     assert candidate is not None
     mismatch = state / "version-mismatch"
     version = mismatch.read_text(encoding="utf-8") if mismatch.is_file() else candidate["Version"]
-    print(f"codex-cli {version}" if args[-2].endswith("/codex") else f"{version} (Claude Code)")
+    banners = {"codex": f"codex-cli {version}", "copilot": f"GitHub Copilot CLI {version}.", "claude": f"{version} (Claude Code)"}
+    print(banners[args[-2].rsplit("/", 1)[-1]])
 elif args[:1] == ["run"] and "--tty" in args:
     assert args.count("--mount") == 1
     assert "--pull=never" in args

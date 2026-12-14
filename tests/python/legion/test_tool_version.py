@@ -280,3 +280,20 @@ def test_local_copilot_version_requirement(tmp_path: Path, monkeypatch: pytest.M
     else:
         with pytest.raises(SecurityError, match=f"^{re.escape(refusal)}$"):
             _tool_version.require_local_copilot_version(program)
+
+
+@pytest.mark.parametrize(
+    ("version", "refusal"),
+    [
+        (None, "cannot read the Copilot CLI version on container; check the installation and dispatch again"),
+        ("not a version", "cannot read the Copilot CLI version on container; check the installation and dispatch again"),
+        ("1.0.124", "Copilot CLI 1.0.124 is older than 1.0.125; update it and dispatch again"),
+        ("1.0.125", None),
+    ],
+)
+def test_copilot_version_requirement_names_the_placement(version: str | None, refusal: str | None) -> None:
+    if refusal is None:
+        _tool_version.require_copilot_version(version, "container")
+    else:
+        with pytest.raises(SecurityError, match=f"^{re.escape(refusal)}$"):
+            _tool_version.require_copilot_version(version, "container")

@@ -23,7 +23,7 @@ from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
 from legion.services.runs._named_run import Launch, MemberCommand, NamedRun
 
-_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex"}
+_TOOLS = {"claude": "/usr/local/bin/claude", "codex": "/usr/local/bin/codex", "copilot": "/usr/local/bin/copilot"}
 _MEMBER_UID = 1000
 
 
