@@ -47,7 +47,7 @@ from legion.services.workers import _ssh
 IDENTITY = "5b1e" * 8
 OTHER = "9c2d" * 8
 MARKER = "synthetic-secret-value"
-PROTOCOL_LINE = "exchange protocol 4 expected, worker speaks 2; update Legion on the side that is older."
+PROTOCOL_LINE = "exchange protocol 5 expected, worker speaks 4; update Legion on the side that is older."
 ADMIN = "Legion does not run as an administrator on a worker; use a dedicated login."
 FREE_LOGIN = "When no Legion host or alias uses this login, delete ~/.legion/run/remote/identity on the worker."
 CLAUDE_MISSING = Reply(2, b"the claude program is not installed on this worker", None)
@@ -55,8 +55,8 @@ INCOMPLETE = "preparation stopped before it finished; the worker may still be fi
 LEGION_VERSION = plugin_version(PLUGIN_ROOT)
 
 
-def hello(identity: str | None, os: str = "linux", protocol: object = 4, version: str = LEGION_VERSION, claude: str = "2.1.38") -> Reply:
-    programs = {"claude": True, "codex": False, "git": True}
+def hello(identity: str | None, os: str = "linux", protocol: object = 5, version: str = LEGION_VERSION, claude: str = "2.1.38", *, copilot: bool = False) -> Reply:
+    programs = {"claude": True, "codex": False, "copilot": copilot, "git": True}
     reply = {"protocol": protocol, "os": os, "root": "/run/remote", "identity": identity, "version": version, "programs": programs, "versions": {"claude": claude}}
     return Reply(0, json.dumps(reply).encode(), None)
 
@@ -209,7 +209,11 @@ def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, m
         (hello(OTHER), True, _setup.DIFFERENT_MACHINE),
         (hello(OTHER), False, _setup.OTHER_HOST),
         (Reply(2, ADMIN.encode(), None), False, _setup.ADMIN),
-        (hello(IDENTITY, protocol=5), True, "worker {w} speaks exchange protocol 5; update Legion on this machine first, then run this again."),
+        (
+            Reply(2, b"exchange protocol 5 expected, worker speaks 6; update Legion on the side that is older.", None),
+            True,
+            "worker {w} speaks exchange protocol 6; update Legion on this machine first, then run this again.",
+        ),
     ],
 )
 def test_deploy_refuses_before_changing_the_record(home: Path, transport: Transport, hello_reply: Reply, recorded: bool, message: str) -> None:
@@ -249,6 +253,28 @@ def test_remove_with_a_shared_identity_gives_conditional_cleanup_advice(home: Pa
     save_settings(home, settings)
     assert _setup.remove(home, "build-box") == [f"removed: worker build-box (nothing was changed on the worker). {FREE_LOGIN}"]
     assert [entry.id for entry in stored(home).workers or []] == ["other-box"]
+
+
+def test_host_reads_copilot_in_worker_inventory(transport: Transport) -> None:
+    transport.reply(hello=hello(IDENTITY, copilot=True), versions=Reply(0, b'{"copilot":"1.0.125","unknown":"1.0.0"}', None))
+    inventory = _setup.deploy_hello("build-box", "linux", recorded=True)
+    assert inventory.programs == {"claude": True, "codex": False, "copilot": True, "git": True}
+    assert _setup.with_versions("build-box", "linux", inventory).versions == {"copilot": "1.0.125"}
+
+
+def test_host_refuses_a_protocol_four_worker(transport: Transport) -> None:
+    transport.reply(hello=Reply(2, PROTOCOL_LINE.encode(), None))
+    with pytest.raises(WorkerError, match="exchange protocol 5 expected, worker speaks 4"):
+        _setup.ask("build-box", "linux", "hello")
+    assert transport.calls == [("hello", "5")]
+
+
+def test_host_refuses_a_protocol_five_inventory_missing_copilot(transport: Transport) -> None:
+    response = json.loads(hello(IDENTITY).out)
+    del response["programs"]["copilot"]
+    transport.reply(hello=Reply(0, json.dumps(response).encode(), None))
+    with pytest.raises(WorkerError, match="the worker gave an answer this Legion does not understand"):
+        _setup.deploy_hello("build-box", "linux", recorded=True)
 
 
 def test_deploy_refuses_a_current_protocol_worker_missing_versions(home: Path, transport: Transport) -> None:
@@ -467,18 +493,18 @@ def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Pa
 @pytest.mark.parametrize(
     ("reply", "protocol", "message"),
     [
-        (Reply(0, b"legion-step uv installed\n", None), 4, INCOMPLETE),
+        (Reply(0, b"legion-step uv installed\n", None), 5, INCOMPLETE),
         (
             Reply(255, MARKER.encode(), "cannot connect"),
-            4,
+            5,
             (
                 "cannot connect over ssh; check Host build-box in your SSH config and that ssh build-box connects without a prompt. "
                 "The worker may still be finishing. Wait a few minutes, then run the same command again."
             ),
         ),
-        (Reply(0, b"legion-deploy done\n", None), 5, INCOMPLETE),
-        (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 4, INCOMPLETE),
-        (Reply(2, b"legion-step codex failed\n", None), 4, "preparing Codex failed; run this again, and check HTTPS access from there if it repeats."),
+        (Reply(0, b"legion-deploy done\n", None), 4, INCOMPLETE),
+        (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 5, INCOMPLETE),
+        (Reply(2, b"legion-step codex failed\n", None), 5, "preparing Codex failed; run this again, and check HTTPS access from there if it repeats."),
     ],
 )
 def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, reply: Reply, protocol: int, message: str) -> None:
@@ -512,7 +538,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     assert IDENTITY not in preview.output
     retried = deploy(home, "--yes")
     assert retried.exit_code == 0, retried.output
-    assert retried.stdout.splitlines()[-1] == f"worker build-box updated: Legion {older_version} → {LEGION_VERSION} (protocol 4)."
+    assert retried.stdout.splitlines()[-1] == f"worker build-box updated: Legion {older_version} → {LEGION_VERSION} (protocol 5)."
     assert "enrolled: worker" not in retried.stdout
     assert calls == [IDENTITY, IDENTITY]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
@@ -927,7 +953,7 @@ def test_setup_refuses_a_worker_that_is_now_another_machine(home: Path, transpor
     assert transport.verbs() == ["hello", "hello"]
 
 
-@pytest.mark.parametrize("protocol", [None, True, 4.0, "4"])
+@pytest.mark.parametrize("protocol", [None, True, 5.0, "5"])
 @pytest.mark.parametrize("recorded", [False, True])
 def test_setup_refuses_bad_hello_protocol(home: Path, transport: Transport, protocol: object, recorded: bool) -> None:
     if recorded:
@@ -1164,7 +1190,7 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 0, result.output
     assert result.stdout.count("New dispatches on this machine pause during worker preparation.") == 1
-    assert ("account-add", "4", IDENTITY, "claude-remote", "claude") in transport.calls
+    assert ("account-add", "5", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
 
