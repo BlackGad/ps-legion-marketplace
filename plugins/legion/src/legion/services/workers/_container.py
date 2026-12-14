@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from legion.core import _home, _settings_io
 from legion.core._run import _native_command, display_command, run_command
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._codex_config import ensure_file_store
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
@@ -194,7 +195,7 @@ def _login_folder(home: Path, agent: Agent) -> Path:
 
 
 def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> None:
-    variable = "CODEX_HOME" if agent.tool == "codex" else "CLAUDE_CONFIG_DIR"
+    variable = get_tool(agent.tool).config_env
     login = ["login", "--device-auth"] if agent.tool == "codex" else []
     command = _contained.docker_command(
         container.docker,

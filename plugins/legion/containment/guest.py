@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "plugin" / "src"))
 from legion.core._attachment_inbox import INBOX
 from legion.core._exchange_archive import INPUT_BRIEF
 from legion.core._home import owner_path_safe
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._runtime_grants import (
     RUNTIME_GRANT_LIMIT,
     START_GRANTS_REFUSED,
@@ -19,6 +20,7 @@ from legion.core._runtime_grants import (
     ContainerEnvironmentError,
     decode_runtime_grants,
 )
+from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
 from legion.services.runs._named_run import Launch, MemberCommand, NamedRun
@@ -32,7 +34,8 @@ def member(root: Path, tool: str, launch: Launch, *, grants: dict[str, str]) -> 
     temporary = root / "tmp"
     home.mkdir(mode=0o700)
     temporary.mkdir(mode=0o700)
-    account_variable = "CLAUDE_CONFIG_DIR" if tool == "claude" else "CODEX_HOME"
+    descriptor = PLUGIN_ROOT / "skills" / f"legion-{tool}" / "tool.json"
+    account_variable = ToolDescriptor.model_validate_json(descriptor.read_bytes()).config_env
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),

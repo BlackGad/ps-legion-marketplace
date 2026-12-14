@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,7 @@ from test_dispatch import (
 from test_dispatch import dispatch as dispatch_fixture
 from test_lifecycle import Lifecycle
 from test_lifecycle import lifecycle as lifecycle_fixture
+from test_limits import copilot_quota, copilot_replies
 
 from legion.cli import main
 from legion.core import _home, _stop_event
@@ -59,6 +61,7 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._container_base import BaseEngine
+from legion.services.dispatch._contained_run import ContainedRun
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch import container_environments
 from legion.services.installation import _uv_tool
@@ -841,6 +844,7 @@ def test_dispatch_reuses_signin_image_across_processes(dispatch: DispatchBench, 
         signin_dir.chdir(dispatch.repo.anchor)
         assert _container.container_signin(dispatch.home, first.id) == 0
     (signin,) = [call for call in containers.calls() if "--tty" in call]
+    assert "CODEX_HOME=/member/account" in signin
     image = next(word for word in signin if word.startswith("sha256:"))
     retired_source = dispatch.repo / "Dockerfile.legion"
     retired_source.write_text("unapproved", encoding="utf-8")
@@ -2287,7 +2291,7 @@ def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
             path = image / name
         elif name.startswith("legion/"):
             path = image / "plugin/src" / name
-        elif name.startswith("skills/") and name.endswith("/limits.py"):
+        elif name.startswith("skills/") and name.endswith(("/limits.py", "/tool.json")):
             path = image / "plugin" / name
         else:
             continue
@@ -2296,8 +2300,37 @@ def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return image / "guest.py"
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+def test_contained_copilot_probe_reads_login_and_quota(tmp_path: Path, containers: Containers) -> None:
+    home = tmp_path / "home"
+    checked = _contained.preflight(home=home, tool="copilot")
+    container = "a" * 64
+    agent = Agent.model_validate({"id": "copilot-g", "tool": "copilot", "configDir": str(tmp_path / "account")})
+    launch: dict[str, object] = {
+        "container_owner": GUEST_TOKEN,
+        "run_token": GUEST_TOKEN,
+        "docker": str(checked.docker),
+        "endpoint": checked.endpoint,
+        "engine": checked.engine,
+    }
+    assert reserve(home, "boxed", account=agent.id, tool=agent.tool, launch=launch)
+    assert _journal.claim(home, "boxed", os.getpid(), psutil.Process().create_time())
+    assert _journal.record_container(home, "boxed", container)
+    quota = copilot_quota("weekly", budgetMetadata={"entitlement": 40, "remainingPercentage": 75})
+    (containers.state / "probe.json").write_text(json.dumps(copilot_replies([quota])), encoding="utf-8")
+
+    reading = ContainedRun(home, "boxed").probe(agent, tmp_path, time.monotonic() + 10)
+
+    assert reading.identity == ["github.com", "sample-user"]
+    assert [(row.window, row.used) for row in reading.rows] == [("weekly", "25%"), ("paid", "unknown")]
+    (call,) = [call for call in containers.calls() if "probe" in call]
+    assert "COPILOT_HOME=/member/account" in call
+    assert "CODEX_HOME=/member/account" not in call
+    requests = (containers.state / "copilot.requests.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["method"] for line in requests] == ["auth.getStatus", "session.create", "session.quota.refresh", "session.delete"]
+
+
+@pytest.mark.parametrize(("tool", "seconds"), [("claude", 8), ("codex", 8), ("copilot", 8), ("copilot", -1)])
+def test_contained_guest_runs_its_packaged_reader(packaged_guest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, seconds: int) -> None:
     account = tmp_path / "account"
     account.mkdir()
     (account / ".credentials.json").write_text('{"claudeAiOauth":{"accessToken":"guest-fixture","expiresAt":1}}', encoding="utf-8")
@@ -2351,15 +2384,20 @@ os.execv = exec_probe
 os.getuid = lambda: 1000
 clock.monotonic = lambda: 10.0
 
-sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + 8), "/usr/local/bin/" + sys.argv[2]]
+sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + int(sys.argv[3])), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool, str(seconds)], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    if seconds < 0:
+        assert (result.returncode, result.stdout, result.stderr) == (124, b"", b"")
+        return
     assert result.returncode == 0, result.stderr
     reply = json.loads(result.stdout)
     if tool == "claude":
         assert reply == {"error": "account login expired"}
         assert (account / "renewal-attempted").is_file()
-    else:
+    elif tool == "codex":
         assert reply == ["/usr/local/bin/codex", "app-server", "--listen", "stdio://"]
+    else:
+        assert reply == ["/usr/local/bin/copilot", "--headless", "--no-auto-update", "--stdio"]
     assert result.stderr == b""
