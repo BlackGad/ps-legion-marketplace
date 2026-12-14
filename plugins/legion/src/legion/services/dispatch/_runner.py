@@ -40,6 +40,7 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.limits import check_account, limit_reached_line
 from legion.services.limits.limit_probes import Measurement
 from legion.services.repository import _lease
+from legion.services.runs._named_run import RunRefusalError
 from legion.services.workers._setup import enrolled_worker
 from legion.services.workers._ssh import WorkerError, require_system
 
@@ -94,7 +95,8 @@ def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool 
         selector = "container" if "engine" in launch else "local"
     if parse_worker(selector)[0] == "container":
         return _contained_run.ContainedRun(home, id)
-    return _local_run.LocalRun(home, token) if selector == "local" else None
+    resume_session = launch.get("session") if launch.get("resume") else None
+    return _local_run.LocalRun(home, token, resume_session=resume_session) if selector == "local" else None
 
 
 def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
@@ -170,7 +172,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         try:
             reset = _probe_member(home, request, placement, agent)
             current_account()
-        except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, _local_run.FoundrySignInError) as error:
+        except (DetachError, SecurityError, DispatchError, SettingsError, StopIteration, OSError, ValueError, RunRefusalError, _local_run.FoundrySignInError) as error:
             return refused(error, changed)
         if reset:
             return non_start("failed", limit_reached_line(account, reset))
@@ -230,7 +232,7 @@ def _wait_exchange(home: Path, id: str, pid: int, account: str, placement: Place
         # An interrupted reply cannot tell us whether the worker started. Only state is safe to retry.
         try:
             placement.start(account)
-        except _contained_run.RuntimeGrantStartError as error:
+        except (_contained_run.RuntimeGrantStartError, RunRefusalError) as error:
             state, reason = ("stopped", UPDATE_STOP) if stop_requested() else ("failed", str(error))
             code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
             _collect_exchange(home, id, pid, placement, stop_requested)
@@ -320,13 +322,16 @@ def _settle(
         state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
         cause = UPDATE_STOP if stopped else ("stop requested" if state == "stopped" else None)
         reason = ". ".join(part for part in (cause, details) if part) or None
+        session = outcome.session
+        if request["tool"] == "copilot" and (state != "done" or stop_requested()):
+            session = None
         return _journal.finish(
             home,
             id,
             runner_pid,
             state,
             exit_code=outcome.exit_code,
-            session_id=outcome.session,
+            session_id=session,
             reason=reason,
             checkout=checkout,
             settlement_cleanup=True,

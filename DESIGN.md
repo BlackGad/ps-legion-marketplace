@@ -190,7 +190,7 @@ The MCP `dispatch` tool takes one `request` object backed by the dispatch admiss
 
 The host exchange runner in `services/dispatch/_runner.py` selects a placement from the admitted launch. All placements use this path. `_local_run.py` supplies operations for a private run under `<home>/.legion/run/local/`. `_remote_run.py` supplies identity-bound SSH operations. `_contained_run.py` adds Docker's writer barrier. All placements derive the run folder name from the normalized host worktree path. A fresh checkout at the same path lets tools that key sessions by folder reopen them. The host runner owns the account recheck, one start attempt, silence deadline and stop decision. Wait formats the journal directly. Progress reads the placement only on request.
 
-Placement differences are limited to what the destination forces. Everything else runs once in the host runner. Normal collection keeps a valid session UUID when available. Late collection leaves the session unavailable for resume. Copilot's session is named by Legion rather than read from output (**new**, see [Copilot members](#copilot-members)).
+Placement differences are limited to what the destination forces. Everything else runs once in the host runner. Normal collection keeps a valid session UUID when available. Late collection leaves the session unavailable for resume. Legion assigns the session ID for local Copilot dispatches. See [Copilot members](#copilot-members).
 
 | Step | Local (host) | Container (Docker) | SSH worker | Why it differs |
 | --- | --- | --- | --- | --- |
@@ -268,7 +268,7 @@ During normal and late settlement, Legion checks bounded sealed stderr on nonzer
 
 #### Copilot members
 
-Copilot members run in local, container and SSH placement and reopen their session on resume. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. Parts marked **New** are not in the code yet. Vendor behaviour described as observed was seen with Copilot CLI 1.0.125 in two settings:
+Copilot members run locally and reopen their exact session on resume. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. Parts marked **New** are not in the code yet. Vendor behaviour described as observed was seen with Copilot CLI 1.0.125 in two settings:
 
 - a Windows host with a signed-in GitHub CLI;
 - Debian Linux containers running as UID 1000 with the official `copilot-linux-x64` tarball, with only the account folder mounted and a fresh container for every run.
@@ -355,24 +355,23 @@ Observed:
 - Exact reopen therefore holds across fresh containers, concurrent creation and concurrent resume, and against a colliding name while the session with that ID exists. When the ID is missing, a colliding name wins, so Legion checks the session folder before reopening.
 - An SSH worker was not probed; its recall is part of the SSH proof step.
 
-**New** rules for Copilot:
+##### Local Copilot session rules
 
 - **Create.** A fresh dispatch's plan generates a random UUID and passes `--session-id=<uuid>`.
-- **Reopen.** Before a resume starts the CLI, Legion checks that `<COPILOT_HOME>/session-state/<uuid>/` exists as a folder in the account folder, on the placement where the run happens: the host for local, the run's container for containers, the worker for SSH. When it does not, the run is refused before the CLI starts, with `Copilot session <uuid> is missing from account <id>; start a fresh dispatch`, so no other session is reopened and none is created. Only then does it pass `--resume=<full uuid>` with the recorded ID, never `--session-id`, which would start a new session. Legion never names Copilot sessions.
+- **Reopen.** Legion checks for `<COPILOT_HOME>/session-state/<uuid>/` in the local account folder before the quota probe and again before starting the member. If the folder is missing, Legion refuses the run with `Copilot session <uuid> is missing from account <id>; start a fresh dispatch`. With the folder present, it passes `--resume=<full uuid>`. **New:** container and SSH placement will check for the folder at the destination before starting the member.
 - **Seal.** The supervisor seals the admitted ID and ignores IDs in the streams. The observed exact selection makes the admitted ID the session the CLI used, so no reply parsing is needed.
-- **Record at settlement.** The host keeps the sealed ID only for a final successful result. That means the outcome succeeded (exit 0, not stopped, no quota hit, `services/dispatch/_exchange.py:430-432`), no stop arrived during collection (`services/dispatch/_exchange.py:515`), and, for a build, the import completed. Today `services/dispatch/_runner.py:318-330` saves the session in every case. For Copilot every other result records no session and cannot be resumed: a failure, a startup error, a quota hit with exit 0, or a stop before or after sealing. The owner starts a fresh dispatch whose brief carries what the member needs. Late collection clears the session as for every tool (`services/dispatch/_journal.py:475`).
+- **Record at settlement.** The host keeps the sealed ID when the member exits successfully without a quota hit or stop, collection sees no stop, and any build import completes. A failure, startup error, quota hit with exit 0, or stop before or after sealing requires a fresh dispatch. Late collection clears the session for every tool.
 - **Resume checks.** The existing guard requires the same account, worker binding, worktree and worker checkout path. It also keeps owned reviews out and checks the container placement (`services/dispatch/_admit.py:504-527,588-594`). The session folder check under Reopen runs after these, where the member runs.
 - **Concurrent runs.** Each fresh dispatch gets its own UUID, and exact reopen keeps the sessions apart. A resume needs the prior run's worktree, which an unsettled run keeps reserved.
 - **Where sessions live.** Session state lives in the account folder (`COPILOT_HOME`, `skills/legion-copilot/tool.json`), the same folder for every run of the account.
 
 Claude and Codex keep their current session rules.
 
-**Session field on the wire.** **New:** the plan output gains an optional typed `session` field holding a UUID string (`services/dispatch/_admit.py:146-150`). Copilot plans must return it, and other tools may not.
+**Session field on the wire.** The plan output has an optional `session` field holding a UUID string. Copilot plans must return it. Claude and Codex plans omit it.
 
-- Admission validates the field and stores it in the journal launch (`services/dispatch/_admit.py:575-585`).
-- The staged `launch.json` carries `session` only when the plan returned one (`services/dispatch/_exchange.py:97-101,183-184`). Other tools' files keep exactly their current keys, with no null `session`.
-- The named-run launch model accepts the optional key (`services/runs/_named_run.py:42-47`).
-- The host accepts the sealed ID only when it equals the admitted one (`services/dispatch/_exchange.py:444-459`). Otherwise it records no session.
+- Admission validates the field and stores it in the journal launch (`services/dispatch/_admit.py`). A resume plan must return the recorded ID.
+- The staged `launch.json` carries `session` only when the plan returned one (`services/dispatch/_exchange.py`). The named-run launch model accepts the optional key (`services/runs/_named_run.py`).
+- The host accepts the sealed ID only when it equals the admitted one (`services/dispatch/_exchange.py`).
 
 **Containers.** `skills/legion-copilot/Dockerfile` downloads the official versioned Linux tarball (`copilot-linux-x64.tar.gz` or `copilot-linux-arm64.tar.gz`). It checks the tarball against the release's `SHA256SUMS.txt` before extracting into `/usr/local/bin`, and it needs no Node layer. It follows the per-tool stage pattern on the shared base and uses the host version selection, labels and cache (`services/dispatch/_contained.py`, `services/dispatch/_tool_version.py`). It checks the installed version as the member (`containment/check.sh`), so the image's verified label carries the actual version for the admission check. The guest registers `/usr/local/bin/copilot` (`services/dispatch/_contained_engine.py`, `containment/guest.py`).
 

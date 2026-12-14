@@ -148,6 +148,7 @@ class _Plan(BaseModel, extra="forbid", strict=True):
     args: list[str]
     stdin: Literal["brief", "none"]
     fallback: str
+    session: str | None = None
 
 
 @dataclass(frozen=True)
@@ -252,9 +253,15 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
         detail = "".join(char if char.isprintable() else " " for char in lines[0][:200]) if lines else f"exit {result.returncode}"
         raise _RefusalError(f"{failure}: {detail}")
     try:
-        return _Plan.model_validate_json(result.stdout)
+        plan = _Plan.model_validate_json(result.stdout)
+        if agent.tool == "copilot":
+            if plan.session is None or not valid_session_id(plan.session) or (session is not None and plan.session != session):
+                raise ValueError
+        elif "session" in plan.model_fields_set:
+            raise ValueError
     except ValueError:
         raise _RefusalError(f"{failure}: invalid plan") from None
+    return plan
 
 
 def _git(worktree: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -584,6 +591,7 @@ def _reserve_and_spawn(
         "stdin": plan.stdin == "brief",
         "remote": "pending",
         "run_token": layout.directory.name,
+        **plan.model_dump(include={"session"}, exclude_none=True),
     }
     if container is not None:
         assert folder is not None
