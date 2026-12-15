@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree")
+INTERACTIVE_MODES = ("--resume", "-r", "--continue", "-c")
+NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "--print", "-p"}
 FOUNDRY_ERROR = "settings.json is not valid JSON; fix or remove it"
 
 

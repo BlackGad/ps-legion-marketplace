@@ -698,18 +698,22 @@ def test_foundry_descriptor_without_recipe_is_refused(packaged_fixture: Path, tm
     assert result.output.strip() == "tool 'fixture' does not support Foundry"
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 9: recognize the interactive alias declared by the skill")
+@pytest.mark.parametrize(("arguments", "eligible"), [(["studio"], True), (["unknown-mode"], False), (["studio", "--batch"], False)])
 @pytest.mark.usefixtures("client_environment")
-def test_modes(sample: Agent, tmp_path: Path) -> None:
+def test_modes(sample: Agent, tmp_path: Path, arguments: list[str], eligible: bool) -> None:
     class ReachedChildError(Exception):
         pass
 
+    launch_id = "a" * 32
+    receipt = tmp_path / ".legion/run" / f"{launch_id}.launch"
+
     def before_start(environment: dict[str, str]) -> None:
-        assert environment.get("LEGION_LAUNCH_ID")
+        assert environment.get("LEGION_LAUNCH_ID") == (launch_id if eligible else None)
+        assert receipt.is_file() == eligible
         raise ReachedChildError
 
-    with gap(KeyError, repr(FOURTH)), pytest.raises(ReachedChildError):
-        _launch.run_account_result(sample, ["studio"], tmp_path, before_start=before_start)
+    with pytest.raises(ReachedChildError):
+        _launch.run_account_result(sample, arguments, tmp_path, environment={"LEGION_LAUNCH_ID": "inherited"}, launch_id=launch_id, before_start=before_start)
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 10: read the skill's conversation field")

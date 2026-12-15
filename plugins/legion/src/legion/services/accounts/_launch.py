@@ -17,7 +17,6 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._home import full_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.core._line_stream import LineStream
 from legion.core._run import (
@@ -26,7 +25,7 @@ from legion.core._run import (
 )
 from legion.core._settings_models import Agent
 from legion.core._session_id import reported_session_id, valid_session_id
-from legion.core._skill_limits import OutputReader, load_output_stream
+from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry import provider_file
@@ -103,30 +102,17 @@ def _wait(child: "subprocess.Popen[bytes]") -> int:
 
 def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str], home: Path, *, overseer: bool, member: bool, launch_id: str) -> tuple[list[str], Path | None]:
     child_env.pop(LAUNCH_ID, None)
+    if member:
+        return arguments, None
+    plan = load_skill(tool, "plan.py", "INTERACTIVE_MODES", "NONINTERACTIVE_MODES")
     mode = arguments[0].partition("=")[0] if arguments else ""
-    interactive_modes = {
-        "claude": ("--resume", "-r", "--continue", "-c"),
-        "codex": ("resume", "--"),
-        "copilot": ("--resume", "--continue", "-i", "--interactive"),
-    }[tool]
-    noninteractive = {"--help", "-h", "--version", "-V"}
-    noninteractive.update(("app-server", "mcp-server", "exec", "review") if tool == "codex" else ("--print", "-p"))
     options = takewhile(lambda word: word != "--", arguments)
-    if member or not (overseer or not mode or mode in interactive_modes) or noninteractive.intersection(options):
+    if not (overseer or not mode or mode in plan.INTERACTIVE_MODES) or plan.NONINTERACTIVE_MODES.intersection(options):
         return arguments, None
     child_env[LAUNCH_ID] = launch_id or uuid4().hex
-    if tool == "codex":
-        # The app server may have been started by a different client.
-        child_env["LEGION_HOME"] = str(full_path(home))
-        # The shell policy does not apply to MCP. The per-launch config takes precedence over the plugin declaration.
-        overrides = {
-            **{f"shell_environment_policy.set.{name}": child_env[name] for name in (LAUNCH_ID, "LEGION_HOME")},
-            "mcp_servers.legion.command": "legion",
-            "mcp_servers.legion.args": ["mcp"],
-            **{f"mcp_servers.legion.env.{name}": child_env[name] for name in (LAUNCH_ID, "LEGION_HOME")},
-        }
-        settings = [word for key, value in overrides.items() for word in ("-c", f"{key}={json.dumps(value, ensure_ascii=False)}")]
-        arguments = [*settings, *arguments]
+    if templates := getattr(plan, "LAUNCH_OVERRIDES", ()):
+        values = {name: json.dumps(child_env[name], ensure_ascii=False) for name in (LAUNCH_ID, "LEGION_HOME")}
+        arguments = [*(template.format_map(values) for template in templates), *arguments]
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 

@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree", "run")
+INTERACTIVE_MODES = ("--resume", "--continue", "-i", "--interactive")
+NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "--print", "-p"}
 PROFILE = None
 
 
