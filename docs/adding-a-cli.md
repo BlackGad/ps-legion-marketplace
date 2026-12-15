@@ -1,75 +1,234 @@
 # Adding a CLI
 
-Keep CLI specifics in its skill and use the client’s native marketplace and plugin protocol. Run commands from the repository root. Set an absolute `UV_PROJECT_ENVIRONMENT` outside the plugin in **every shell** running uv against `plugins/legion`. A stray `plugins/legion/.venv` fails `test_no_pwsh.py`.
+This guide is the spec for adding a coding CLI to Legion. It uses a made-up client, Quill CLI (`quill`, ID `quill`), as the running example. Replace `quill` with your ID.
 
-```powershell
-$env:UV_PROJECT_ENVIRONMENT = Join-Path $PWD '.legion/temp/python/env'
+## What a CLI is to Legion
+
+To Legion, a CLI is one skill folder, `plugins/legion/skills/legion-<id>/`, with five parts:
+
+| Part | File | What it gives Legion |
+| --- | --- | --- |
+| Descriptor | `tool.json` | Static facts: executable, profile variable, sign-in, install recipe, native plugin commands, hook events. |
+| Launch plan | `plan.py` | The arguments for an unattended run or a resume, plus allowed launch modes and optional profile edits. |
+| Quota reader | `limits.py` | How to ask the client for its quota and turn the reply into rows. |
+| Hook template | `hooks/<name>.json` | The client's native startup and turn-end hooks, pointing at Legion. |
+| Instructions | `SKILL.md`, `references/` | Plain-words operations for the agent, with commands kept in the references. |
+
+Legion core does the rest without knowing the client: the catalog, account folders, install plans, the plugin lifecycle, dispatching runs in worktrees, recording conversations, quota admission and display, startup context, turn-end reminders and the repository rules file. Keep everything specific to the client in its skill folder and use the client's own marketplace and plugin protocol.
+
+The working example is the offline [Sample Studio fixture](../tests/fixtures/tools/legion-fixture): a complete skill folder for the made-up `sample-cli`. Copy it as your starting point:
+
+- [descriptor](../tests/fixtures/tools/legion-fixture/tool.json), [launch plan](../tests/fixtures/tools/legion-fixture/plan.py), [quota reader](../tests/fixtures/tools/legion-fixture/limits.py), [hook template](../tests/fixtures/tools/legion-fixture/hooks/sample-hooks.json) and recorded [client formats](../tests/fixtures/tools/legion-fixture/formats.json);
+- its tests in [test_adding_cli.py](../tests/python/legion/test_adding_cli.py), which prove each capability below.
+
+```mermaid
+flowchart LR
+    subgraph skill["skills/legion-quill/"]
+        T["tool.json<br/>descriptor"]
+        P["plan.py<br/>launch plan"]
+        L["limits.py<br/>quota reader"]
+        H["hooks/quill-hooks.json<br/>hook template"]
+        R["SKILL.md and references/<br/>instructions"]
+    end
+    G["tools/generate.py"] -->|validates| T
+    G -->|copies| H
+    G --> C["tools.json catalog<br/>plugins/legion/hooks/"]
+    A["Accounts, install<br/>and plugin setup"] -->|reads| C
+    A -->|imports modes and profile| P
+    D["Dispatch and resume"] -->|runs over stdin| P
+    Q["Limits"] -->|imports| L
+    CLI["Quill CLI"] -->|loads hooks from| C
+    CLI -->|startup| SS["session_start.py"]
+    CLI -->|turn end| TE["legion _turn-end"]
+    AG["Agent in Quill"] -->|reads| R
 ```
 
-```sh
-export UV_PROJECT_ENVIRONMENT="$PWD/.legion/temp/python/env"
+## How Legion uses the CLI
+
+### Account, plugin and sign-in
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant L as Legion
+    participant Q as Quill CLI
+    O->>L: legion account add quill
+    L->>L: Read the catalog entry (tool.json)
+    L->>Q: install.check, for example quill --version
+    Q-->>L: Banner matched by versionBanner
+    L->>L: Create the profile folder, apply PROFILE from plan.py
+    L->>Q: plugin.marketplaceAdd, then plugin.install (profile in configEnv)
+    L->>Q: plugin.marketplaceList and plugin.list
+    Q-->>L: JSON listings, legion row with its version
+    L->>L: Check the manifest under plugin.installedRoot
+    O->>Q: Sign in: quill + signinArgs (profile in configEnv)
+    L->>L: Ready when loginFiles.ready exists (or the quota reply shows sign-in)
 ```
 
-## 1. Collect examples from the client
+### Dispatch, turn end, collect and resume
 
-Record the client version, tested systems, arguments, exit codes and sanitized replies in `tests/fixtures/tools/legion-<id>/formats.json` with a short `README.md`.
+A coordinating session runs in the client (started with `overseerArgs`). It asks Legion to run work in a worktree, and Legion starts a second, unattended run of the same or another client.
 
-- Install and version commands, profile variable, sign-in arguments and file evidence, interactive and unattended arguments, fresh and resume IDs and arguments, and quota command and wire format.
-- Marketplace and plugin commands, both listing shapes, cache and manifest paths, and the exported plugin root variable.
-- Native startup and stop event names, the stop event’s payload key and value, `"stop_hook_active": false`, and the payload key for the conversation ID if present. Record the hook shell commands and output, rules filename and literal import prefix.
+```mermaid
+sequenceDiagram
+    participant C as Coordinating session (Quill)
+    participant L as Legion
+    participant P as plan.py
+    participant M as Unattended run (Quill)
+    C->>L: Dispatch request (MCP, conversation key in threadMeta)
+    L->>L: Check quota and admission
+    L->>P: stdin {brief, report, worktree, run, model, resume}
+    P-->>L: {args, stdin, fallback, session}
+    L->>M: quill + args in the worktree, profile in configEnv
+    M->>M: Startup hook runs session_start.py
+    M-->>L: Writes the report (or fallback), exits, session ID recorded
+    C->>L: Turn ends: hook pipes the stop event to legion _turn-end
+    L->>L: Match turnEnd key and value, conversation ID, stop_hook_active false
+    L-->>C: {} or a block naming runs to wait for or collect
+    C->>L: Collect the run
+    C->>L: Later: dispatch with resume
+    L->>P: stdin with resume set to the recorded session
+    P-->>L: args that reopen that session
+```
 
-Start with a failing `tests/python/legion/test_<id>.py`. Follow the [test style checks](../tests/python/test_style.py) and run them early. Use `pytest.MonkeyPatch.context()` for scoped patches because `monkeypatch.undo()` lifts the test fence. Use [the Sample Studio tests](../tests/python/legion/test_adding_cli.py) as patterns.
+### Quota check
 
-- Account, version and placement. Use `account_command` from `legion.services.accounts._account_command`. See `test_identity` and `test_eligibility`.
-- Launch and conversation. Use `run_account_result` from `legion.services.accounts._launch`. See `test_modes` for `before_start` and receipt checks. Cover fresh and resume arguments, brief and report paths, and matching, wrong or missing conversation evidence.
-- Limits. Use `check_account` from `legion.services.limits` and `probe` from `legion.services.limits.limit_probes`. See `test_limits` and `test_limit_probe_reports_why_it_could_not_run`.
-- Discovery. Import `_plugins` from `legion.services.lifecycle`. `_plugins.install` takes a `Source` and returns `((version, path), message)` or `(None, message)`. Follow `test_discovery` for `Source.resolve`, faking `_plugins.run_command` and testing install, skip, update and refusal. Fake install copies the plugin into the native cache, at `<installedRoot>/<version>` for a versioned cache.
-- Hook and catalog round trip. Register `generator` from `test_tools_index` as Sample Studio does and request the pytest fixture as an argument (`def test_round_trip(generator: ModuleType) -> None:`). See `packaged_fixture` for setting `generator.PLUGIN_ROOT` and invoking `generator.main` with `CliRunner`. Follow `test_fixture_generation_round_trip` for byte comparisons, `--check` failure and hook removal.
+```mermaid
+sequenceDiagram
+    participant L as Legion limits
+    participant R as limits.py
+    participant Q as Quill CLI
+    L->>R: Import CONFIG_ENV, ARGUMENTS, FRAMED
+    L->>Q: quill + ARGUMENTS over stdio, profile in CONFIG_ENV, identity prefixes cleared
+    L->>R: read_pipe(pipe)
+    R->>Q: send() requests, if it is a server
+    Q-->>R: receive() JSON replies
+    R-->>L: Measurement(rows, observed_at, blocks) or ProbeError
+    L->>L: Deadlines, cleanup, admission, bars from BAR_WINDOWS and BAR_SCOPES
+```
 
-`entry, account, plugin = shipped_tool("quill", tmp_path, monkeypatch)` from [launcher_fakes.py](../tests/python/legion/launcher_fakes.py) needs a generated catalog. It stages the plugin, bootstraps and `tools/`. Its PATH stand-in prints the profile and arguments and exits 3. For scripted replies use `write_shim(tmp_path / "bin", entry.command, Path(__file__).with_name("fake_cli.py"))` from [fake_cli.py](../tests/python/legion/fake_cli.py).
+## Before you start: record the client
 
-In `fake_cli.py`, model both list replies on `sample_listing` and `formats.json`. Read `FAKE_CLI_MARKETPLACE_CHECKOUT` for the marketplace path and the tool’s `configEnv` (such as `QUILL_HOME`) to find the installed manifest’s `version`. `shipped_tool` sets both. Use `monkeypatch.setenv` to set them yourself. For an update, point the source and checkout variable at `plugin.parents[1]`. Dispatch by executable name under `__main__` with `sys.argv[2:]`.
+Record the client version, tested systems, arguments, exit codes and sanitized replies in `tests/fixtures/tools/legion-<id>/formats.json` with a short `README.md`:
 
-## 2. Add the skill and its descriptor
+- install and version commands, profile variable, sign-in arguments and file evidence, interactive and unattended arguments, fresh and resume IDs and arguments, and the quota command and wire format;
+- marketplace and plugin commands, both listing shapes, cache and manifest paths, and the exported plugin root variable;
+- native startup and stop event names, the stop event's payload key and value, `"stop_hook_active": false`, and the payload key for the conversation ID if present; the hook shell commands and output, the rules filename and the literal import prefix.
 
-After the first test run, add `tool.json`, `SKILL.md`, the hook template, then the references. Run the generator in step 5. Finish the readers and manifests, then get the tests to pass.
+Start with a failing `tests/python/legion/test_<id>.py` and get it passing capability by capability.
 
-Match the ID in `plugins/legion/skills/legion-<id>/`, `tool.json` and the `name` in `SKILL.md`. Use lowercase letters, digits and hyphens, starting with a letter. Generation rejects duplicate and [helper recipe](../plugins/legion/helpers.json) IDs. Check `command` and `configEnv` for case-insensitive duplicates in the [catalog](../plugins/legion/tools.json).
+## Functionality
 
-Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the [fixture descriptor](../tests/fixtures/tools/legion-fixture/tool.json) as models.
+Each item names where to implement it and the Sample Studio test in [test_adding_cli.py](../tests/python/legion/test_adding_cli.py) to copy for `test_<id>.py`.
 
-| Required field | What to put there |
-| --- | --- |
-| `schemaVersion`, `id`, `command`, `configEnv` | Use version `1`, the short ID, a bare executable name and the client’s account-directory variable. The fixture uses `fixture`, `sample-cli` and `SAMPLE_HOME`. |
-| `signinArgs`, `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Give sign-in arguments such as `["connect"]`. An empty list starts the client directly. Use `{}` if there are no file indicators. The only allowed keys are `ready` for a sign-in file, for example `{"ready": "session.json"}`, and `link` for a file Legion checks for filesystem links before reopening a run, such as Copilot’s `config.json`. |
-| `foundry`, `overseerArgs` | Use `null` for no Foundry support. Give the arguments for opening an interactive coordinating session, such as `["studio"]`. Use `[]` if the default invocation already opens one. |
-| `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Give a check beginning with the executable basename, such as `["sample-cli", "--version"]`, and an install hint. Use `null` for Windows when there is no automatic recipe. |
-| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | List helper IDs, commands as argument arrays, and the install documentation. Empty command arrays can accompany manual instructions. |
-| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Give the client’s native marketplace arguments. The add commands use `{source}` and the pinned form also uses `{ref}`. |
-| `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list`, `plugin.marketplaceListing`, `plugin.listing` | Give the native plugin arguments and describe both JSON listings. The list command can use `{marketplace}`. |
-| `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | Use `json` and name the keys observed in both replies. Each installed plugin row needs a literal `version` string matching the manifest. |
-| `hooks`, `hooks.hint` | Explain any first-run hook approval. Use an empty hint if the client needs none. |
+- [ ] **Identity and naming.** One ID in the folder name, `tool.json` and the `name` in `SKILL.md`: lowercase letters, digits and hyphens, starting with a letter. Generation rejects duplicates and [helper recipe](../plugins/legion/helpers.json) IDs; check `command` and `configEnv` for case-insensitive duplicates in the [catalog](../plugins/legion/tools.json).
+  *Test:* `test_catalog`, `test_eligibility`.
+- [ ] **Install and version check.** `install.check` starts with the executable basename; `versionBanner` matches the banner; add `versionCheckArgs` or `minimumMemberVersion` if needed.
+  *Test:* `test_version_probe_uses_the_skills_defaults`, `test_eligibility`.
+- [ ] **Launch modes.** In `plan.py` export `INTERACTIVE_MODES` (allowed first arguments or aliases) and `NONINTERACTIVE_MODES` (exact tokens checked before `--`). A bare invocation qualifies; either may be empty (`()` or `set()`). If `run --print` alone is unattended, put `run` in the tuple and `--print` in the set.
+  *Test:* `test_modes`, using `run_account_result` from `legion.services.accounts._launch` with `before_start` and the launch receipt.
+- [ ] **Launch plan.** `plan.py` reads the stdin request (`brief`, `report`, `worktree`, `run`, `model`, `resume`; the last two may be `null`) and prints `args` without the executable, `stdin` (`"brief"` or `"none"`) and `fallback` (the report fallback path). It runs isolated: no sibling imports, no `PYTHONPATH`. See the [Codex plan](../plugins/legion/skills/legion-codex/plan.py) for brief input and the [Copilot plan](../plugins/legion/skills/legion-copilot/plan.py) for file input.
+  *Test:* `test_fixture_prepares_local_member`, plus the process test `test_dispatch_plans.py`.
+- [ ] **Conversation identity.** `hooks.threadEnv` names the shell variable holding the conversation ID, `hooks.threadMeta` the MCP request key (if the client sends one), and the third item of `hooks.turnEnd` the payload key.
+  *Test:* `test_conversation`, `test_lease_uses_the_skill_environment`, `test_dispatch_mcp_uses_only_the_skill_request_metadata`.
+- [ ] **Resume.** For resume, `plan.py` echoes the ID in `session` and passes it to the client. Supply a fresh `session` only for a client with caller-supplied UUIDs, and then set `memberResume.directory` and `memberResume.argumentPrefix`, as the Copilot plan does. A local interactive ID can be opaque. `overseerNameArgs` names a session. The fixture plan shows the optional session exports.
+  *Test:* `test_resume`, `test_member_resume_requires_a_settled_uuid_in_the_same_checkout`.
+- [ ] **Sign-in readiness.** `signinArgs` (empty starts the client directly), `loginFiles.ready` for a file that proves sign-in, `loginFiles.link` for a file checked for links before reopening a run, and `identityEnvironment` for identity names and folders. When the quota reply shows sign-in, use `loginFiles: {}` and raise `ProbeError("not signed in")`. Use `account_command` from `legion.services.accounts._account_command`.
+  *Test:* `test_identity`, `test_isolation`, `test_worker_signin_uses_only_the_selected_profile`.
+- [ ] **Profile settings.** Export `PROFILE = None` from `plan.py` when setup needs no edit; otherwise follow the [Claude plan](../plugins/legion/skills/legion-claude/plan.py) or the fixture plan. Add `accountSettings` or `allowRules` only if the profile reader uses them.
+  *Test:* `test_profile`, `test_refuses_unknown_profile_scope`.
+- [ ] **Plugin install and discovery.** Fill the `plugin` commands and both JSON listings; each installed row needs a literal `version` matching the manifest. Set `plugin.installedRoot` and `plugin.manifestPath`, or use `installed_manifests` in `plan.py` for a different layout.
+  *Test:* `test_discovery`, `test_stale_skills_use_descriptor_root_and_manifest`.
+- [ ] **Startup hook.** The template calls `session_start.py` offline under the root in `plugin.rootEnv`; see "Hook template" below. Put any first-run approval step in `hooks.hint`.
+  *Test:* `test_fixture_generation_round_trip`, `test_conversation`, plus the process test `test_hook_commands.py`.
+- [ ] **Turn-end hook.** The template pipes the stop event to `legion _turn-end` and ends the turn with `{}` if it fails. `hooks.turnEnd` holds the event key, required value and conversation key; the payload also carries `"stop_hook_active": false`.
+  *Test:* `test_conversation`, plus the process test `test_turn_end_hook.py`.
+- [ ] **Quota.** `limits.py`; see "Quota reader" below. Use `check_account` from `legion.services.limits` and `probe` from `legion.services.limits.limit_probes`.
+  *Test:* `test_limits`, `test_limit_probe_reports_why_it_could_not_run`, `test_limit_probe_uses_the_skills_defaults`.
+- [ ] **Client-specific failures.** Add `stderr_hit` (a limit hit on stderr) or `unavailable_model` to `limits.py`.
+  *Test:* `test_selected_skill_reads_terminal_failure`, `test_selected_skill_reads_model_failure_at_settlement`.
+- [ ] **Rules file.** `hooks.rulesFile` and `hooks.importPrefix` (literal, including the trailing space) let setup find the repository rules.
+  *Test:* `test_rules_choice_from_descriptors`, `test_rules_choice_reads_changed_filename_and_prefix`.
+- [ ] **Foundry (optional).** `foundry` with `foundry.deploymentPrefix` and `foundry.aliases`, plus a `FOUNDRY` export in `plan.py`.
+  *Test:* `test_provider`, `test_foundry_descriptor_without_recipe_is_refused`.
+- [ ] **Container and SSH placement (optional).** Start with local runs; see "Placement" below.
+  *Test:* `test_container_admission_reads_packaged_placement`, `test_settings_intersect_ssh_evidence_with_the_protocol_roster`.
+- [ ] **Instructions.** `SKILL.md` and its references; see "Instructions" below.
+  *Test:* [test_manifests.py](../tests/python/repository/test_manifests.py).
+- [ ] **Docs.** The client is named in `docs/reference.md`, `AI.md` and `DESIGN.md`; see "Docs to update" below.
+  *Test:* review.
 
-| Conditional field | When to use it |
-| --- | --- |
-| `versionBanner`, `versionCheckArgs`, `minimumMemberVersion` | Match the observed banner with a regular expression containing `{version}`. Add flags the client needs before `--version`, such as Copilot’s `--no-auto-update`. Set a minimum when older releases lack features the run needs. |
-| `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | A Windows recipe needs the first three. Choose the supported download form for each entry using the schema. Add the npm path when the client supports it. |
-| `identityEnvironment.prefixes`, `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Declare the names and directory the client uses for identity, plus names that need protection or clearing. The fixture declares `SAMPLE_LOGIN_`, `SAMPLE_LOGIN_DIR` and `sample-login`. |
-| `identityEnvironment.probeDefaults`, `identityEnvironment.guestDefaults`, `identityEnvironment.localPresenceOnly`, `identityEnvironment.requiresTerminal` | Give non-secret probe or guest defaults. Use `localPresenceOnly` with `loginFiles.ready` for file-presence checks. Set `requiresTerminal` if necessary. When the quota reply itself indicates sign-in, use `loginFiles: {}` and raise `ProbeError("not signed in")` when indicated. |
-| `accountSettings`, `allowRules`, `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Supply profile settings or permission rules only if the skill’s profile reader uses them. A Foundry recipe needs the deployment prefix and alias list and can prefer a token from a deployment name. |
-| `overseerNameArgs.arguments`, `overseerNameArgs.onResume`, `memberResume.directory`, `memberResume.argumentPrefix` | For session naming, use an argument template such as `["--name", "{name}"]` and specify if it applies on resume. For a client that takes a caller-supplied run ID, give both the session directory and exact argument prefix, as Copilot does. |
-| `plugin.defaultConfigDir`, `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv`, `plugin.listingEnv` | Give the default profile and listing environment if needed. `installedRoot` is the cache path relative to the profile, for example `plugins/cache/marketplace/legion`. Each copy, including a version subfolder such as `1.2.3`, must contain the manifest at `manifestPath` relative to that copy (`plugin.json` by default). Use `installed_manifests` in `plan.py` for a different layout. Declare the root variable used by the hook in `rootEnv`. |
-| `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Point to nested arrays where present, such as `workspace.extensions`. Name the source root where reported and the marketplace column if the plugin ID and marketplace come back separately. |
-| `hooks.rulesFile`, `hooks.importPrefix`, `hooks.threadEnv`, `hooks.threadMeta`, `hooks.turnEnd` | Give the rules filename and literal import prefix, including trailing space. `turnEnd` holds the event payload key, required value and, with `threadEnv`, the conversation key. The payload must also include `"stop_hook_active": false`. Set `threadMeta` to the MCP request key if available. |
-| `install.container`, `install.sshSystems` | Start with local runs. Enable containers only after real guest checks pass. List only SSH systems with evidence. Legion also checks the existing SSH protocol roster, which a descriptor cannot extend. |
+Not supported yet: sign-in verified only through a separate command such as `whoami --json`.
 
-Sign-in verification through a separate command such as `whoami --json` is not supported yet.
+## Descriptor fields
 
-For example, `"turnEnd": ["hook_event_name", "Stop", "session_id"]` with `"threadEnv": "QUILL_THREAD_ID"` matches `{"hook_event_name": "Stop", "session_id": "room-17", "stop_hook_active": false}` when `room-17` is the lease’s conversation ID. `threadEnv` names the shell variable used to record that ID.
+Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the fixture descriptor as models.
 
-## 3. Write the instructions and client readers
+| Field | Need | Meaning |
+| --- | --- | --- |
+| `schemaVersion`, `id`, `command`, `configEnv` | Required | Version `1`, the short ID, a bare executable name and the client's account-directory variable. The fixture uses `fixture`, `sample-cli` and `SAMPLE_HOME`. |
+| `signinArgs` | Required | Sign-in arguments such as `["connect"]`. An empty list starts the client directly. |
+| `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | Only two keys: `ready` names a sign-in file, for example `{"ready": "session.json"}`; `link` names a file Legion checks for filesystem links before reopening a run, such as Copilot's `config.json`. |
+| `foundry`, `overseerArgs` | Required | `foundry` is `null` without Foundry support. `overseerArgs` opens an interactive coordinating session, such as `["studio"]`; `[]` if the default invocation does. |
+| `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | A check beginning with the executable basename, such as `["sample-cli", "--version"]`, an install hint, and a recipe per system. `install.windows` is `null` without an automatic recipe. |
+| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | Helper IDs, commands as argument arrays, and the install documentation. Empty command arrays can accompany manual instructions. |
+| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | The client's native marketplace arguments. The add commands use `{source}`; the pinned form also uses `{ref}`. |
+| `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list`, `plugin.marketplaceListing`, `plugin.listing` | Required | Native plugin arguments and both JSON listings. The list command can use `{marketplace}`. |
+| `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | Required | `json` and the keys observed in both replies. |
+| `hooks`, `hooks.hint` | Required | The first-run hook approval step, or an empty hint if the client needs none. |
+| `versionBanner`, `versionCheckArgs`, `minimumMemberVersion` | When the banner or flags differ | A regular expression containing `{version}`; flags needed before `--version`, such as Copilot's `--no-auto-update`; a minimum when older releases lack features a run needs. |
+| `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | The first three are required for a recipe; choose the supported download form per entry from the schema. Add the npm path when the client supports it. |
+| `identityEnvironment.prefixes`, `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Client reads identity from the environment | Names and directory the client uses for identity, plus names that need protection or clearing. The fixture declares `SAMPLE_LOGIN_`, `SAMPLE_LOGIN_DIR` and `sample-login`. |
+| `identityEnvironment.probeDefaults`, `identityEnvironment.guestDefaults`, `identityEnvironment.localPresenceOnly`, `identityEnvironment.requiresTerminal` | Probe or guest needs | Non-secret probe or guest defaults. `localPresenceOnly` with `loginFiles.ready` makes a file-presence check. `requiresTerminal` if sign-in needs a terminal. |
+| `accountSettings`, `allowRules` | Profile reader uses them | Profile settings or permission rules. |
+| `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry support | Deployment prefix and alias list; optionally prefer a token from a deployment name. |
+| `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Session naming | An argument template such as `["--name", "{name}"]` and whether it applies on resume. |
+| `memberResume.directory`, `memberResume.argumentPrefix` | Caller-supplied run IDs | The session directory and exact argument prefix, as Copilot does. |
+| `plugin.defaultConfigDir`, `plugin.listingEnv` | Client needs them | The default profile and the environment for listings. |
+| `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv` | Versioned or nested cache | `installedRoot` is the cache path relative to the profile, for example `plugins/cache/marketplace/legion`. Each copy, including a version subfolder such as `1.2.3`, holds the manifest at `manifestPath` relative to that copy (`plugin.json` by default). `rootEnv` is the root variable the hook uses. |
+| `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested or split listings | Paths to nested arrays, such as `workspace.extensions`; the source root where reported; the marketplace column when plugin ID and marketplace come back separately. |
+| `hooks.rulesFile`, `hooks.importPrefix` | Client reads a rules file | The rules filename and literal import prefix, including the trailing space. |
+| `hooks.threadEnv`, `hooks.threadMeta`, `hooks.turnEnd` | Turn-end reminders | See the example below. |
+| `install.container`, `install.sshSystems` | Placement beyond local | Enable containers only after real guest checks pass. List only SSH systems with evidence. |
 
-The `SKILL.md` description must start with `Use when`, as checked by [test_manifests.py](../tests/python/repository/test_manifests.py). Keep commands, paths and flags in the linked references.
+Turn-end example: `"turnEnd": ["hook_event_name", "Stop", "session_id"]` with `"threadEnv": "QUILL_THREAD_ID"` matches `{"hook_event_name": "Stop", "session_id": "room-17", "stop_hook_active": false}` when `room-17` is the conversation ID Legion recorded for the session. `threadEnv` names the shell variable used to record that ID.
+
+## Implementation notes
+
+### Launch plan
+
+`plan.py` has two faces: the `__main__` entry point that answers the stdin request, and module exports Legion imports (`INTERACTIVE_MODES`, `NONINTERACTIVE_MODES`, `PROFILE`, and optional session, discovery and provider exports shown in the fixture plan). The functionality list above gives the contract for each.
+
+### Quota reader
+
+- Match `CONFIG_ENV` to the descriptor and list extra identity prefixes to clear in `PROBE_IDENTITY_PREFIXES`.
+- Set `LABEL`, `TITLE`, `ICON` and `BAR_WINDOWS` (short window, week, month; each a tuple of accepted names or `None`). `BAR_SCOPES` maps limit IDs to allowed windows, or `None` for all windows; `{}` for bars from unscoped rows only.
+- Set `ARGUMENTS` to the probe arguments. Inspect the raw wire output: an LSP-style `Content-Length` header and blank line mean `FRAMED = True`; one JSON object per line means `FRAMED = False`.
+- A one-shot command can call `pipe.receive()` directly. A request/response server uses `Stdio.send()` and `receive()`, or `rpc(pipe, id, method, params)` from `legion.services.limits.limit_probes._shared`, which adds the `jsonrpc` envelope for framed pipes. See the [Codex reader](../plugins/legion/skills/legion-codex/limits.py).
+- `read_pipe(pipe: Stdio)` returns `Measurement(rows, observed_at, blocks)`. Time is in Unix seconds. `blocks` maps `None` (account-wide) or a model ID to a reset `datetime`; `{}` without a known block. Pass verified `identity=` if available. Report unknown measurements as unknown; Legion owns deadlines, cleanup and admission.
+- Import `LimitRow`, `Measurement` and `ProbeError` from `legion.services.limits.limit_probes` and `Stdio` from its `_stdio` module. Keep Legion imports inside skill functions to avoid import cycles; for annotation-only types use `TYPE_CHECKING` and postponed annotations.
+- For a client whose quota comes from its own output, see the [Claude reader](../plugins/legion/skills/legion-claude/limits.py) for `probe_command` and the [Claude stream reader](../plugins/legion/skills/legion-claude/stream.py) for `OutputStream`.
+
+### Hook template
+
+Put the template in the skill's `hooks/` with a unique lowercase JSON filename that starts with a letter and uses letters, digits and hyphens. The generator copies it into [the plugin's hooks](../plugins/legion/hooks) and checks `plugin.rootEnv`. Use the event names and entry structure the client supports: Claude and Codex use `SessionStart` and `Stop`; Copilot uses `sessionStart` and `agentStop`.
+
+Run `session_start.py` offline with `--format text` for plain text or `--format context-json` for an `additionalContext` object. This POSIX example uses Claude-style entries:
+
+```json
+{"hooks": {
+  "SessionStart": [{"hooks": [{"type": "command", "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${QUILL_PLUGIN_ROOT}/hooks/session_start.py\" --format text"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "legion _turn-end || echo '{}'", "timeout": 5}]}]
+}}
+```
+
+On Windows use the shell and keys the client supports, for example `commandWindows` with `"$env:QUILL_PLUGIN_ROOT\hooks\session_start.py"` in PowerShell (double the backslashes in JSON). See the [shared hooks](../plugins/legion/skills/legion-claude/hooks/hooks.json) for the Windows stop command and [Copilot's template](../plugins/legion/skills/legion-copilot/hooks/copilot-hooks.json) for `powershell` and `bash` keys. Test the new tool's command, root and output in its own file; the full-string pin in [test_manifests.py](../tests/python/repository/test_manifests.py) covers the existing hook manifests.
+
+Ship the marketplace and plugin manifests the client expects.
+
+### Instructions
+
+The `SKILL.md` description starts with `Use when`, as [test_manifests.py](../tests/python/repository/test_manifests.py) checks. Keep commands, paths and flags in the references.
 
 ```markdown
 ---
@@ -85,65 +244,91 @@ description: Use when installing Quill CLI, signing in, checking quota, running 
 - Manage the plugin and hooks. See references/plugins.md.
 ```
 
-- `references/accounts.md` gives the profile path or variable, sign-in command and sign-in check.
-- `references/install.md` gives prerequisites and the approved install and version-check commands for each supported system. Name any manual steps.
-- `references/limits.md` gives the quota check command and explains the windows, resets and signed-out or unavailable results.
-- `references/run.md` gives interactive and unattended invocations, where the report goes, and the same-account and checkout rules for any resume command.
-- `references/plugins.md` gives native marketplace and plugin list, install, update and remove commands. If hooks need approval, document the steps and put the first action in `hooks.hint`. Otherwise use `"hooks": {"hint": ""}` and say no approval is needed.
+| Reference | Contents |
+| --- | --- |
+| `references/accounts.md` | Profile path or variable, sign-in command and sign-in check. |
+| `references/install.md` | Prerequisites, approved install and version-check commands per supported system, and any manual steps. |
+| `references/limits.md` | Quota check command; the windows, resets, and signed-out or unavailable results. |
+| `references/run.md` | Interactive and unattended invocations, where the report goes, and the same-account and checkout rules for resume. |
+| `references/plugins.md` | Native marketplace and plugin list, install, update and remove commands. Hook approval steps, with the first action in `hooks.hint`; otherwise `"hooks": {"hint": ""}` and a note that no approval is needed. |
 
-In `plan.py`, read the stdin JSON request with `brief`, `report`, `worktree`, `run`, `model` and `resume` (the last two may be `null`). Print `args` without the executable, `stdin` (`"brief"` or `"none"`) and `fallback` (the report fallback path). For resume, echo the UUID in `session` and pass it to the client. Only supply a fresh `session` for a client with caller-supplied UUIDs. A local interactive ID can be opaque. See the [Codex plan](../plugins/legion/skills/legion-codex/plan.py) for brief input or the [Copilot plan](../plugins/legion/skills/legion-copilot/plan.py) for file input and caller-supplied IDs. The plan entry point runs with Python isolation, without sibling imports or `PYTHONPATH`.
+### Placement
 
-Export `INTERACTIVE_MODES` (allowed first arguments or aliases) and `NONINTERACTIVE_MODES` (exact tokens checked before `--`). A bare invocation qualifies. Either collection may be empty (`()` or `set()`). If `run --print` alone is unattended, put `run` in the tuple and `--print` in the set. Export `PROFILE = None` when setup needs no edit. Use the [Claude plan](../plugins/legion/skills/legion-claude/plan.py) for profile edits and the [fixture plan](../tests/fixtures/tools/legion-fixture/plan.py) for optional session, discovery and provider exports.
+Start with local runs. For container or SSH support, follow the [placement rules](reference.md#member-placement). Container support needs a skill `Dockerfile`, for example [Claude's image](../plugins/legion/skills/legion-claude/Dockerfile), and checks of the shared guest, dedicated account, version and member UID. Legion also checks the existing SSH protocol roster, which a descriptor cannot extend.
 
-In `limits.py`, match `CONFIG_ENV` to the descriptor and declare extra identity prefixes to clear in `PROBE_IDENTITY_PREFIXES`. Set `LABEL`, `TITLE` and `ICON`, and `BAR_WINDOWS` (short window, week, month, each a tuple of accepted names or `None`). `BAR_SCOPES` maps limit IDs to allowed windows or `None` for all windows. Use `{}` for bars using only unscoped rows.
+### Test kit
 
-Set `ARGUMENTS` to the probe arguments. Inspect the raw wire output. An LSP-style `Content-Length` header and blank line mean `FRAMED = True`. One JSON object per line means `FRAMED = False`. A one-shot command can call `pipe.receive()` directly. For a request/response server use `Stdio.send()` and `receive()`, or `rpc(pipe, id, method, params)` from `legion.services.limits.limit_probes._shared`. That helper adds the `jsonrpc` envelope for framed pipes. See the [Codex reader](../plugins/legion/skills/legion-codex/limits.py) and [fixture reader](../tests/fixtures/tools/legion-fixture/limits.py). In tests, replace `_shared.open_stdio` with a context manager yielding a fake with `send`, `receive` and `framed`.
+- Follow the [test style checks](../tests/python/test_style.py) and run them early. Use `pytest.MonkeyPatch.context()` for scoped patches, because `monkeypatch.undo()` lifts the test fence.
+- `entry, account, plugin = shipped_tool("quill", tmp_path, monkeypatch)` from [launcher_fakes.py](../tests/python/legion/launcher_fakes.py) needs a generated catalog. It stages the plugin, bootstraps and `tools/`. Its PATH stand-in prints the profile and arguments and exits 3.
+- For scripted replies use `write_shim(tmp_path / "bin", entry.command, Path(__file__).with_name("fake_cli.py"))` from [fake_cli.py](../tests/python/legion/fake_cli.py). In `fake_cli.py`, model both list replies on `sample_listing` and `formats.json`. Read `FAKE_CLI_MARKETPLACE_CHECKOUT` for the marketplace path and the tool's `configEnv` (such as `QUILL_HOME`) to find the installed manifest's `version`. `shipped_tool` sets both; otherwise set them with `monkeypatch.setenv`. For an update, point the source and checkout variable at `plugin.parents[1]`. Dispatch by executable name under `__main__` with `sys.argv[2:]`.
+- Discovery: import `_plugins` from `legion.services.lifecycle`. `_plugins.install` takes a `Source` and returns `((version, path), message)` or `(None, message)`. Follow `test_discovery` for `Source.resolve`, faking `_plugins.run_command`, and testing install, skip, update and refusal. A fake install copies the plugin into the native cache, at `<installedRoot>/<version>` for a versioned cache.
+- Quota: replace `_shared.open_stdio` with a context manager yielding a fake with `send`, `receive` and `framed`.
+- Hook and catalog round trip: register `generator` from `test_tools_index` as Sample Studio does and request the fixture as an argument (`def test_round_trip(generator: ModuleType) -> None:`). See `packaged_fixture` for setting `generator.PLUGIN_ROOT` and invoking `generator.main` with `CliRunner`, and `test_fixture_generation_round_trip` for byte comparisons, `--check` failure and hook removal.
 
-In `read_pipe(pipe: Stdio)`, return `Measurement(rows, observed_at, blocks)`. Time is in Unix seconds. `blocks` maps `None` for an account-wide block or a model ID to a reset `datetime`. Use `{}` without a known block and pass verified `identity=` if available. Legion owns deadlines, cleanup and admission. Report unknown measurements as unknown.
+## Docs to update
 
-Keep Legion imports in skill functions to avoid import cycles. For types used only in annotations, use `TYPE_CHECKING` and postponed annotations. Import `LimitRow`, `Measurement` and `ProbeError` from `legion.services.limits.limit_probes` and `Stdio` from its `_stdio` module. See the [Claude reader](../plugins/legion/skills/legion-claude/limits.py) for `probe_command` and the [Claude stream reader](../plugins/legion/skills/legion-claude/stream.py) for `OutputStream`. Add `stderr_hit` or `unavailable_model` to handle client-specific failures.
+- `docs/reference.md`: in Modes, find `can take over later`; in Tools catalog, find `lists the supported coding CLIs`. Add the client to both sentences, the Skills table and the guides for install, accounts and plugins. Review Telegram and placement where they apply.
+- `AI.md`: in Capabilities, find `Register accounts for` and add the client to that bullet.
+- `DESIGN.md`: find `Legion turns several agent CLIs` and `Claude and Codex receive UTF-8 text`. Add the client to the opening sentence and describe its startup output. Update placement and skill references as needed. Update the README only if the quick start or what Legion offers changes.
+- Search `agentStop` in all three docs. Update the "Outstanding waits or results" sentence in `docs/reference.md`, the turn-end hook list in `AI.md` and the event and payload paragraphs in `DESIGN.md`.
 
-## 4. Wire up native discovery and placement
+## Build and verify
 
-Put the template in the skill’s `hooks/` with a unique lowercase JSON filename that starts with a letter and uses letters, digits and hyphens. The generator copies it into [the plugin’s hooks](../plugins/legion/hooks) and checks `plugin.rootEnv`. Use any event names and entry structure the client supports. Claude and Codex use `SessionStart` and `Stop`. Copilot uses `sessionStart` and `agentStop`.
+Run from the repository root, in order.
 
-Run `session_start.py` offline with `--format text` for plain text or `--format context-json` for an `additionalContext` object. Pass the stop event to `legion _turn-end` on stdin and let the turn end with `{}` if the command fails. This POSIX example uses Claude-style entries.
+1. Set an absolute `UV_PROJECT_ENVIRONMENT` outside the plugin in every shell that runs uv against `plugins/legion`:
 
-```json
-{"hooks": {
-  "SessionStart": [{"hooks": [{"type": "command", "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${QUILL_PLUGIN_ROOT}/hooks/session_start.py\" --format text"}]}],
-  "Stop": [{"hooks": [{"type": "command", "command": "legion _turn-end || echo '{}'", "timeout": 5}]}]
-}}
-```
+   ```powershell
+   $env:UV_PROJECT_ENVIRONMENT = Join-Path $PWD '.legion/temp/python/env'
+   ```
 
-On Windows use the shell and keys the client supports, for example `commandWindows` with `"$env:QUILL_PLUGIN_ROOT\hooks\session_start.py"` in PowerShell (double the backslashes in JSON). See the [shared hooks](../plugins/legion/skills/legion-claude/hooks/hooks.json) for the Windows stop command and [Copilot’s template](../plugins/legion/skills/legion-copilot/hooks/copilot-hooks.json) for `powershell` and `bash` keys. Test the new tool’s command, root and output in its own file. The full-string pin in [test_manifests.py](../tests/python/repository/test_manifests.py) covers the existing hook manifests.
+   ```sh
+   export UV_PROJECT_ENVIRONMENT="$PWD/.legion/temp/python/env"
+   ```
 
-Ship the marketplace and plugin manifests the client expects. For container or SSH support, follow the [placement rules](reference.md#member-placement). Container support needs a skill `Dockerfile`, for example [Claude’s image](../plugins/legion/skills/legion-claude/Dockerfile), and checks of the shared guest, dedicated account, version and member UID.
+2. Generate the catalog and hooks, then confirm they are current. Expect `tools.json` and the generated hook to change; schemas change only for new enumerated values in schema models.
 
-## 5. Generate, package and test
+   ```sh
+   uv run --project plugins/legion python tools/generate.py
+   uv run --project plugins/legion python tools/generate.py --check
+   ```
 
-Update these docs before the gate.
+3. Run the new tool's tests:
 
-- `docs/reference.md`. In Modes, find `can take over later`. In Tools catalog, find `lists the supported coding CLIs`. Add the client to both sentences, the Skills table and the guides for install, accounts and plugins. Review Telegram and placement where applicable.
-- `AI.md`. In Capabilities, find `Register accounts for` and add the client to that bullet.
-- `DESIGN.md`. Find `Legion turns several agent CLIs` and `Claude and Codex receive UTF-8 text`. Add the client to the opening sentence and describe its startup output. Update placement and skill references as needed. Update README if the quick start or what Legion offers changes.
-- Search `agentStop` in all three docs. Update the “Outstanding waits or results” sentence in `docs/reference.md`, the turn-end hook list in `AI.md` and the event and payload paragraphs in `DESIGN.md`.
+   ```sh
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest tests/python/legion/test_quill.py
+   ```
 
-Expect `tools.json` and the generated hook to change. Schemas change only for new enumerated values in schema models. Replace `quill` with your ID. Run all three named process test files whenever you add or change a hook template or `plan.py`. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh` for PowerShell 7 cases. Recheck failures at the starting revision in a clean checkout with its own uv environment.
+4. Run the gate:
 
-```sh
-uv run --project plugins/legion python tools/generate.py
-uv run --project plugins/legion python tools/generate.py --check
-uv run --project plugins/legion --frozen --extra mcp --group dev pytest tests/python/legion/test_quill.py
-uv run --no-project python tools/check.py
-uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration tests/python/legion/test_hook_commands.py tests/python/legion/test_turn_end_hook.py tests/python/legion/test_dispatch_plans.py
-```
+   ```sh
+   uv run --no-project python tools/check.py
+   ```
 
-`test_quill.py` proves the new tool. The rehearsal below is for [Sample Studio](../tests/fixtures/tools/legion-fixture) and should have zero `XFAIL` or `XPASS`. [`legion-fourth`](../tests/fixtures/tools/legion-fourth) is a descriptor fixture for generator argument tests. Keep both out of the shipped catalog and wheel.
+5. Run the three process test files whenever you add or change a hook template or `plan.py`. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh` for the PowerShell 7 cases.
 
-```sh
-uv run --project plugins/legion --frozen --extra mcp --group dev pytest -rxX tests/python/legion/test_adding_cli.py
-uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m wheel tests/python/test_wheel.py
-```
+   ```sh
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration tests/python/legion/test_hook_commands.py tests/python/legion/test_turn_end_hook.py tests/python/legion/test_dispatch_plans.py
+   ```
 
-For real clients, add [installed-client cases](../tests/integration/run.py) and [CI matrix](../.github/workflows/integration.yml) entries for each supported system. Exercise marketplace and plugin lifecycle, skill and hook discovery, root expansion and supported run paths.
+6. Run the Sample Studio rehearsal; expect zero `XFAIL` or `XPASS`:
+
+   ```sh
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest -rxX tests/python/legion/test_adding_cli.py
+   ```
+
+7. Check the wheel:
+
+   ```sh
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m wheel tests/python/test_wheel.py
+   ```
+
+8. For a real client, add [installed-client cases](../tests/integration/run.py) and [CI matrix](../.github/workflows/integration.yml) entries for each supported system. Exercise the marketplace and plugin lifecycle, skill and hook discovery, root expansion and the supported run paths.
+
+Known local failures:
+
+- A stray `plugins/legion/.venv` fails `test_no_pwsh.py`; the environment variable in step 1 prevents it.
+- Without `LEGION_TEST_PWSH`, the PowerShell 7 cases skip.
+- For any other failure, recheck it at the starting revision in a clean checkout with its own uv environment before blaming your change.
+
+`test_quill.py` proves the new tool; the rehearsal proves the shared code against Sample Studio. [`legion-fourth`](../tests/fixtures/tools/legion-fourth) is a descriptor fixture for generator argument tests. Keep both fixtures out of the shipped catalog and wheel.
