@@ -28,6 +28,7 @@ CheckFailure = Literal[
     "check offline",
     "check throttled",
     "account identity unavailable",
+    "sign-in verification failed",
     "account login expired",
     "no limit readout",
     "container check unavailable",

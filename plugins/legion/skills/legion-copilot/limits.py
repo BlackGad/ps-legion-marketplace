@@ -53,13 +53,10 @@ def check_login_stdio(
     *,
     stop_requested: Callable[[], bool] | None = None,
 ) -> tuple[str, str] | None:
-    from legion.services.limits.limit_probes._stdio import ProbeError, open_stdio  # noqa: PLC0415
+    from legion.services.limits.limit_probes._stdio import open_stdio  # noqa: PLC0415
 
     with open_stdio(words, environment, cwd, deadline, framed=FRAMED, stop_requested=stop_requested) as pipe:
-        identity = _read_login(pipe)
-        if identity is not None and not identity[0]:
-            raise ProbeError("account identity unavailable")
-        return identity
+        return _read_login(pipe)
 
 
 def read_pipe(pipe: Stdio) -> Measurement:

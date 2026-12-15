@@ -170,6 +170,14 @@
     "IdentityEnvironment": {
       "additionalProperties": false,
       "properties": {
+        "localPresenceOnly": {
+          "default": false,
+          "type": "boolean"
+        },
+        "requiresTerminal": {
+          "default": false,
+          "type": "boolean"
+        },
         "prefixes": {
           "items": {
             "pattern": "^[A-Z_][A-Z0-9_]*$",

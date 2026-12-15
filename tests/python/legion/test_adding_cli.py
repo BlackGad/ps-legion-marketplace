@@ -22,12 +22,13 @@ from legion.core._home import create_guardian, settings_path
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtime_grants
-from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import HookInput
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
+from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
 from legion.services.dispatch import _contained, _tool_version
 from legion.services.dispatch._contained_run import guest_probe_words
@@ -35,6 +36,7 @@ from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import recipe
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
+from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import LimitRow, Measurement, probe
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
@@ -495,8 +497,13 @@ def test_refuses_unknown_profile_scope(sample: Agent, packaged_fixture: Path, tm
         _container.prepare_container_profile(tmp_path, sample.model_copy(update={"worker": "container"}))
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 6: establish account identity before a quota call")
-def test_identity(sample: Agent, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("presence_only", "indicator", "accepted"), [(False, "ready", False), (True, "ready", True), (True, "link", False)])
+def test_identity(sample: Agent, packaged_fixture: Path, tmp_path: Path, presence_only: bool, indicator: str, accepted: bool) -> None:
+    sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID})
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.localPresenceOnly", presence_only)
+    test_tools_index.edit_json(descriptor, "loginFiles", {indicator: "connected"})
+    Path(sample.config_dir).joinpath("connected").touch()
     deadlines: list[float] = []
 
     def quota(deadline: float) -> Measurement:
@@ -504,9 +511,57 @@ def test_identity(sample: Agent, tmp_path: Path) -> None:
         return Measurement(rows=[LimitRow(window="session", used="25%")], observed_at=1.0, blocks={})
 
     result = check_account(tmp_path, sample, guest_probe=quota)
-    if deadlines:
-        raise CapabilityGapError("requested quota without verified sign-in")
-    assert result.state == "unknown"
+    assert (result.state, result.reason, len(deadlines)) == (("current", None, 1) if accepted else ("unknown", "sign-in verification failed", 0))
+
+
+@pytest.mark.parametrize("requires_terminal", [True, False])
+def test_container_signin_uses_terminal_policy(
+    sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], requires_terminal: bool
+) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "install.container", True)
+    test_tools_index.edit_json(descriptor, "identityEnvironment.requiresTerminal", requires_terminal)
+    sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID, "worker": "container", "config_dir": str(tmp_path / ".legion/agents" / PLACEMENT_ACCOUNT_ID)})
+    write_settings(tmp_path, sample)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys, "stdin", StringIO())
+    assert _container.container_signin(tmp_path, sample.id) == 1
+    assert ("your own terminal" if requires_terminal else "account folder is missing") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("login", ["match", "changed", "incomplete", "signed out", "timeout", "removed"])
+def test_identity_pin_gates_quota(sample: Agent, tmp_path: Path, login: str) -> None:
+    sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID, "worker": "container", "config_dir": str(tmp_path / ".legion/agents" / PLACEMENT_ACCOUNT_ID)})
+    write_settings(tmp_path, sample)
+    worker = resolve_worker(PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [sample], "channels": []}), sample.worker)
+    assert enroll_identity(tmp_path, sample, worker, ("issuer", "subject"))
+    if login == "removed":
+        assert remove(tmp_path, sample.id)[0].startswith("Config folder kept")
+        write_settings(tmp_path, sample)
+    requests: list[tuple[str, float]] = []
+
+    def identity(deadline: float) -> tuple[str, str] | None:
+        requests.append(("identity", deadline))
+        if login == "timeout":
+            raise subprocess.TimeoutExpired(EXECUTABLE, 0)
+        if login == "incomplete":
+            return ("", "subject")
+        return None if login == "signed out" else ("issuer", "alternate" if login == "changed" else "subject")
+
+    def quota(deadline: float) -> Measurement:
+        requests.append(("quota", deadline))
+        return Measurement(rows=[LimitRow(window="session", used="25%")], observed_at=1.0, blocks={})
+
+    result = check_account(tmp_path, sample, guest_probe=quota, guest_login=identity, worker=worker)
+    if login == "match":
+        assert result.state == "current"
+        assert [name for name, _ in requests] == ["identity", "quota"]
+        assert requests[1][1] >= requests[0][1]
+    else:
+        assert (result.state, result.reason) == ("unknown", "sign-in verification failed")
+        assert [name for name, _ in requests] == ["identity"]
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 7: implement the packaged quota reader")

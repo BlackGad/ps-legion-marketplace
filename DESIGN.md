@@ -311,11 +311,11 @@ No SSH worker was probed. Containers are proven; SSH workers are not.
 
 The change that lifts it records the proven system here.
 
-**Login check.** For Copilot in containers and on proven SSH systems, the runner requires the shared login check before reading quota or staging. It checks over the guest probe or the SSH `probe` verb. The limits service turns a throttled or failed quota probe into an unknown reading, and the run continues. Claude and Codex container accounts pass the login file check at admission.
+**Login check.** Container and SSH probes require a verified sign-in by default. The selected skill reports identity over the guest probe or the SSH `probe` verb. Dispatch refuses before quota or staging if verification fails. An explicit limits check returns an unknown reading and the sign-in reason. A quota failure after verification still returns unknown capacity and allows dispatch.
 
 - The shared check sends only `auth.getStatus` (`skills/legion-copilot/limits.py`) and creates no quota session. It uses the quota probe's environment filter.
-- `check_copilot_login` gives the check its own `PROBE_SECONDS` deadline independently of any saved quota retry deadline. The login reader owns its process and ends it on timeout, stop or cancellation.
-- `check_copilot_login` returns `pinned`, `no pin`, `signed out`, `other identity` or `failed`. `copilot_login_refusal` gives each result except `pinned` a fixed reason naming the account and `legion account signin <id>`.
+- `check_login` gives identity its own `PROBE_SECONDS` deadline. The login reader owns its process and ends it on timeout, stop or cancellation.
+- `check_login` returns `pinned`, `no pin`, `signed out`, `other identity` or `failed`. `login_refusal` gives each refusal a reason naming the account and `legion account signin <id>`.
 
 **Identity pin.** Enrollment and comparison are separate operations in `services/limits/_pool.py`. The pin holds only a fingerprint at `<home>/.legion/temp/limits/identity/<binding>`. It uses the same tool-scoped HMAC and private key as the quota pool. `enroll_identity` replaces the pin with the fingerprint of the supplied login and host and removes any pin on an explicit signed-out result. A malformed quota pool key raises an enrollment error. A comparison uses exact fingerprint equality.
 
@@ -323,13 +323,13 @@ The change that lifts it records the proven system here.
 - Each container and SSH run compares the login with the pin before quota and staging. A signed-in account with no pin is refused with `account <id> has no verified Copilot sign-in; run legion account signin <id>`. Signing in again restores the pin.
 - Account removal deletes the pin for a known binding before asking the worker to remove the account. A deletion failure stops removal. If the worker step fails and Legion keeps the account record, the login check reports `no pin` until the owner signs in again. If the worker enrollment is missing, the alias alone cannot identify the pin. Clearing the quota pool during sign-in preserves the pin.
 
-**Sign-in and the login file.** On a proven SSH system, `legion account signin <id>` runs `copilot login --device-code` with `COPILOT_HOME` set to the dedicated account folder. Keeping the login in that folder is part of the proof required to enable each system. Container sign-in uses the same device-code command in the default image. Legion clears the previous container pin before opening the interactive login and verifies the saved login in a fresh container.
+**Sign-in and the login file.** On a proven SSH system, `legion account signin <id>` runs `copilot login --device-code` with `COPILOT_HOME` set to the dedicated account folder. Keeping the login in that folder is part of the proof required to enable each system. Container sign-in uses the same device-code command in the default image. Legion clears the previous pin before opening the interactive login.
 
 - SSH sign-in uses the interactive `signin` verb. After the CLI succeeds, the host verifies the saved login and enrolls the pin over a fresh SSH connection.
 - The plain-text storage prompt is answered by the owner in that terminal, never by Legion (see Storage and consent).
 - A cancelled or failed login fails sign-in. A declined prompt that leaves the folder signed out also fails sign-in.
 
-**Login-file paths.** Each tool's `tool.json` declares `signinArgs` and `loginFiles`. Claude and Codex declare a `ready` file whose presence is checked without reading it. Copilot declares a `link` file, `config.json`, which can exist when the user is signed out. The container guest and SSH worker share the Copilot link and resume checks before launching the member.
+**Login-file paths.** Each tool's `tool.json` declares `signinArgs` and `loginFiles`. Claude and Codex set `identityEnvironment.localPresenceOnly` and declare a `ready` file. Their existing container check uses file metadata. Copilot declares a `link` file, `config.json`, which can exist when the user is signed out. Its `identityEnvironment.requiresTerminal` setting requires terminal input for worker sign-in. The container guest and SSH worker share the Copilot link and resume checks before launching the member.
 
 - Admission and sign-in still apply the lexical link check to `config.json`, the folder overlap checks and the single account mount.
 - Proof of login comes only from the login check before staging.
