@@ -481,6 +481,15 @@
           "pattern": "^(?![/\\\\]|[A-Za-z]:|~[/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$",
           "type": "string"
         },
+        "manifestPath": {
+          "default": "plugin.json",
+          "pattern": "^(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+          "type": "string"
+        },
+        "rootEnv": {
+          "pattern": "^[A-Z_][A-Z0-9_]*$",
+          "type": "string"
+        },
         "marketplaceAdd": {
           "items": {
             "type": "string"

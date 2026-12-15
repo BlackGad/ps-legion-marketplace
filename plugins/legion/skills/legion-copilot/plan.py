@@ -23,6 +23,37 @@ UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SESSION_ID = re.compile(rf'(?:session|thread)[ _-]?id\W{{1,4}}({UUID})(?=$|[\s",}}])', re.IGNORECASE)
 
 
+def marketplace_ref(folder: Path, marketplace: str) -> object:
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8-sig"))
+    return settings["extraKnownMarketplaces"][marketplace]["source"]["ref"]
+
+
+def installed_manifests(folder: Path, _cache: Path | None, plugin_id: str, manifest: Path) -> tuple[Path, list[Path]] | None:
+    from legion.core._home import is_reparse, owner_path_safe  # noqa: PLC0415 - The dispatch planner also runs without Legion.
+
+    name, _, marketplace = plugin_id.partition("@")
+    try:
+        settings = json.loads((folder / "settings.json").read_text(encoding="utf-8-sig"))
+        source = settings["extraKnownMarketplaces"][marketplace]["source"]
+        if source["source"] != "directory" or not isinstance(settings["enabledPlugins"][plugin_id], bool):
+            return None
+        root = Path(source["path"])
+        registry_path = root / ".claude-plugin/marketplace.json"
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not root.is_absolute() or is_reparse(root) or not owner_path_safe(registry_path, root):
+        raise ValueError("local marketplace root or registry contains a link or is invalid")
+    try:
+        registry = json.loads(registry_path.read_text(encoding="utf-8-sig"))
+        if registry["name"] == marketplace:
+            files = [root / row["source"] / manifest for row in registry["plugins"] if row["name"] == name and isinstance(row["source"], str)]
+            if files:
+                return root, files
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
 def reported_session_id(text: str) -> str | None:
     ids = SESSION_ID.findall(text)
     return ids[-1].lower() if ids else None

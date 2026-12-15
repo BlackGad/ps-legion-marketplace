@@ -18,6 +18,7 @@
   },
   "plugin": {
     "defaultConfigDir": "~/.claude",
+    "rootEnv": "CLAUDE_PLUGIN_ROOT",
     "installedRoot": "plugins/cache/ps-legion-marketplace/legion",
     "marketplaceAddRef": ["plugin", "marketplace", "add", "{source}#{ref}"],
     "marketplaceAdd": ["plugin", "marketplace", "add", "{source}"],
