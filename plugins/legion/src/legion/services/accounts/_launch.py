@@ -24,7 +24,7 @@ from legion.core._run import (
     is_member,
 )
 from legion.core._settings_models import Agent
-from legion.core._session_id import reported_session_id, valid_session_id
+from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
@@ -55,14 +55,14 @@ class LaunchResult:
 
 
 # Copies what the account's program prints to ours unchanged, and keeps the first session id it printed.
-def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str], stdout_reader: OutputReader | None) -> None:
+def _copy(stream: IO[bytes], sink: IO[bytes], session: list[str], stdout_reader: OutputReader | None, reported_session_id: Callable[[str], str | None] | None) -> None:
     if stdout_reader is not None:
         LineStream(stream, lambda line: stdout_reader.read((line,), sink)).copy(final=True)
         return
     for line in stream:
         sink.write(line)
         sink.flush()
-        if not session and (session_id := reported_session_id(line.decode("utf-8", errors="replace"))):
+        if reported_session_id and not session and (session_id := reported_session_id(line.decode("utf-8", errors="replace"))):
             session.append(session_id)
 
 
@@ -116,12 +116,12 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     return arguments, launch_path(home, child_env[LAUNCH_ID])
 
 
-def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReader | None, *, private: bool) -> tuple[int, str | None]:
+def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReader | None, reported_session_id: Callable[[str], str | None] | None, *, private: bool) -> tuple[int, str | None]:
     session: list[str] = []
     readers: list[threading.Thread] = []
     for stream, sink in ((child.stdout, sys.stdout), (child.stderr, sys.stderr)):
         if stream is not None:
-            reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session, stdout_reader if sink is sys.stdout else None), daemon=True)
+            reader = threading.Thread(target=_copy, args=(stream, sink.buffer, session, stdout_reader if sink is sys.stdout else None, reported_session_id), daemon=True)
             reader.start()
             readers.append(reader)
     code = _wait(child)
@@ -134,7 +134,9 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
             sys.stdout.buffer.write((result if result.endswith("\n") else result + "\n").encode("utf-8"))
             sys.stdout.buffer.flush()
         reported = stdout_reader.session_id
-        session_id = reported if reported and (not private or valid_session_id(reported)) else None
+        session_id = reported
+    if private and session_id and not valid_session_id(session_id):
+        session_id = None
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
     return code, session_id
@@ -182,6 +184,7 @@ def run_account_result(
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     reader = load_output_stream(agent.tool) if member else None
     stdout_reader = reader.for_arguments(arguments) if reader else None
+    reported_session_id = getattr(load_skill(agent.tool, "plan.py"), "reported_session_id", None)
     ready = threading.Event()
     identity: psutil.Process | None = None
     stop_lock = threading.Lock()
@@ -231,7 +234,7 @@ def run_account_result(
                     identity = psutil.Process(child.pid)
             finally:
                 ready.set()
-            code, session_id = _finish_session(child, stdout_reader, private=child_env.get("LEGION_PRIVATE_CHECKOUT") == "1")
+            code, session_id = _finish_session(child, stdout_reader, reported_session_id, private=child_env.get("LEGION_PRIVATE_CHECKOUT") == "1")
         return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:

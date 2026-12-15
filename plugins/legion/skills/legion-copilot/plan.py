@@ -5,19 +5,36 @@ The dispatch planner uses only the standard library. Legion calls the Foundry re
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import Provider
+    from legion.core._settings_models import Provider, ToolDescriptor
     from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree", "run")
 INTERACTIVE_MODES = ("--resume", "--continue", "-i", "--interactive")
 NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "--print", "-p"}
 PROFILE = None
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+SESSION_ID = re.compile(rf'(?:session|thread)[ _-]?id\W{{1,4}}({UUID})(?=$|[\s",}}])', re.IGNORECASE)
+
+
+def reported_session_id(text: str) -> str | None:
+    ids = SESSION_ID.findall(text)
+    return ids[-1].lower() if ids else None
+
+
+def overseer_session(saved: str, folder: Path, tool: "ToolDescriptor") -> tuple[str, list[str]]:
+    if tool.member_resume is not None and re.fullmatch(UUID, saved, re.IGNORECASE):
+        directory = folder / tool.member_resume.directory
+        session = directory / saved
+        if session.is_dir() and not any(path.is_symlink() or path.is_junction() for path in (directory, session)):
+            return saved, [tool.member_resume.argument_prefix + saved]
+    return "", []
 
 
 def foundry_providers(provider: "Provider", bearer: str) -> bytes:

@@ -2046,6 +2046,20 @@ def test_resume_reopens_the_session_in_a_fresh_checkout(dispatch: DispatchBench)
     assert first["cwd"] == second["cwd"]
 
 
+def test_resume_refuses_a_plan_without_the_recorded_session_argument(dispatch: DispatchBench) -> None:
+    dispatch.start("first")
+    assert dispatch.wait("first").returncode == 0
+    plan = dispatch.temp / "rival-plan.py"
+    plan.write_text(
+        'import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps(dict(args=["--resume", "rival"], stdin="brief", fallback=request["report"] + ".last", session=request["resume"])))\n',
+        encoding="utf-8",
+    )
+    result = dispatch.call("second", resume="first", server=dispatch.fake_server("planner", str(plan)))
+    assert result["isError"]
+    assert "claude plan failed: invalid plan" in result["content"][0]["text"]
+    assert _journal.get(dispatch.home, "second") is None
+
+
 def test_copilot_resume_requires_the_exact_session_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
     dispatch.start("first", tool="copilot")
     first_result = dispatch.wait("first")

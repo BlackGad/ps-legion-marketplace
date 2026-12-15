@@ -47,11 +47,15 @@ from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
 from legion.services.dispatch import (
+    DispatchError,
+    Request,
     _contained,
     _journal,
     _tool_version,
+    start,
     wait,
 )
+from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
 from legion.services.dispatch._runner import collect_result
@@ -792,8 +796,8 @@ def test_dispatch_mcp_uses_only_the_skill_request_metadata(sample: Agent, tmp_pa
     anyio.run(check)
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 11: reopen the exact opaque overseer session")
-def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("recorded", [True, False])
+def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool) -> None:
     home = tmp_path
     repo = tmp_path / "repo"
     project = repo / _repository.PROJECT_FILE
@@ -803,7 +807,7 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     create_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session if recorded else ""))
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
@@ -817,9 +821,54 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert _overseer.run(repo, home, no_channel=True) == 0
     (launch,) = captured
     assert launch.saved is not None
-    if launch.saved.session == "" and launch.arguments[:1] == ["studio"]:
-        raise CapabilityGapError("the overseer discards the fixture's saved session")
-    assert launch.arguments[:2] == ["reopen", session]
+    assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
+
+
+@pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
+def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agent, tmp_path: Path, reason: str) -> None:
+    repo = tmp_path / "repo"
+    project = repo / _repository.PROJECT_FILE
+    project.parent.mkdir(parents=True)
+    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    write_settings(tmp_path, sample)
+    prior_worktree = repo if reason == "wrong-checkout" else worktree
+    launch = {"worker": "local", "fingerprint": fingerprint(tmp_path, sample), "remote": "pending"}
+    assert _journal.reserve(
+        tmp_path,
+        "first",
+        repo=str(repo),
+        worktree=str(prior_worktree),
+        worktree_key=_overseer.repo_key(prior_worktree),
+        brief=str(worktree / "first.md"),
+        report=str(worktree / "first-report.md"),
+        stdout="",
+        log="",
+        fallback="",
+        temp=str(worktree),
+        task="First",
+        intent="Record one session.",
+        account=sample.id,
+        tool=sample.tool,
+        model=None,
+        mode="build",
+        caller="sample",
+        launch_id="",
+        expected_minutes=None,
+        launch=launch,
+    )
+    process = psutil.Process()
+    assert _journal.claim(tmp_path, "first", process.pid, process.create_time())
+    session = FORMATS["event"]["room"] if reason == "opaque" else "13131313-1313-1313-1313-131313131313"
+    collected = reason != "unsettled"
+    assert _journal.finish(tmp_path, "first", process.pid, "done", exit_code=0, session_id=session, settlement_cleanup=collected, result_collected=collected)
+    request = Request(
+        id="second", repo=repo, worktree=worktree, account=sample.id, mode="build", brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first"
+    )
+    with pytest.raises(DispatchError, match="cannot resume first"):
+        start(tmp_path, request)
+    assert _journal.get(tmp_path, "second") is None
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 12: read a nested marketplace listing through the skill")

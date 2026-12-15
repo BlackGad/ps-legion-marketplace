@@ -1,10 +1,11 @@
 """
-Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, stdin, fallback} plan.
+Reads the dispatch request on stdin and prints the plan, including the session on resume.
 
 The dispatch planner uses only the standard library. Legion calls the Foundry formatter separately.
 """
 
 import json
+import re
 import sys
 import tomllib
 from collections.abc import Callable, MutableMapping
@@ -18,6 +19,18 @@ if TYPE_CHECKING:
 TEXT_FIELDS = ("brief", "report", "worktree")
 INTERACTIVE_MODES = ("resume", "--")
 NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "app-server", "mcp-server", "exec", "review"}
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+SESSION_ID = re.compile(rf'(?:session|thread)[ _-]?id\W{{1,4}}({UUID})(?=$|[\s",}}])', re.IGNORECASE)
+
+
+def reported_session_id(text: str) -> str | None:
+    ids = SESSION_ID.findall(text)
+    return ids[-1].lower() if ids else None
+
+
+def overseer_session(saved: str, _folder: Path, _tool: "ToolDescriptor") -> tuple[str, list[str]]:
+    return (saved, ["resume", saved]) if re.fullmatch(UUID, saved, re.IGNORECASE) else ("", [])
+
 
 # A shared app server may have started under a different client. Shell settings do not reach MCP.
 LAUNCH_OVERRIDES = (
@@ -118,7 +131,7 @@ def plan(request: dict) -> dict:
         args = ["exec", "resume", *model, "--dangerously-bypass-approvals-and-sandbox", "-o", last, request["resume"], "-"]
     else:
         args = ["exec", *model, "--dangerously-bypass-approvals-and-sandbox", "-C", request["worktree"], "-o", last, "-"]
-    return {"args": args, "stdin": "brief", "fallback": last}
+    return {"args": args, "stdin": "brief", "fallback": last, **({"session": request["resume"]} if request["resume"] else {})}
 
 
 if __name__ == "__main__":

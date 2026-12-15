@@ -340,6 +340,8 @@ Bare launch connects the Guardian's current channels supported by the selected t
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
+A bare launch can reopen the exact conversation recorded for the repository, Guardian and account when the tool can verify it. Copilot needs the saved session folder. Member resume instead uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
