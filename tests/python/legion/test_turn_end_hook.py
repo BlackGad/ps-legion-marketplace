@@ -74,8 +74,13 @@ def run_command(key: str, home: Path, repo: Path, event: dict[str, object], envi
 
 def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     assert len(result.stdout.splitlines()) == 1, result.stdout
     return json.loads(result.stdout)
+
+
+def hook_answer(home: Path, repo: Path, event: dict[str, object]) -> dict[str, str]:
+    return json.loads(turn_end(json.dumps({"cwd": str(repo), **event}), home, os.environ))
 
 
 def make_repo(tmp_path: Path, lease: Lease | None = Lease("claude", "claude-a", LAUNCH), *, receipt_repo: Path | None = None, receipt: bool = True) -> tuple[Path, Path]:
@@ -229,14 +234,12 @@ def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path
     assert pairing_stop(home, repo) == {}
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("key", COMMANDS)
-def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str) -> None:
-    tool, event = TOOLS[key]
-    home, repo = make_repo(tmp_path, Lease(tool, f"{tool}-a", LAUNCH))
-    deliver_initial_pack(home)
+@pytest.mark.parametrize(("tool", "event"), [("claude", STOP), ("copilot", AGENT_STOP)])
+def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, event: dict[str, object]) -> None:
+    home, repo, _ = start_pack_session(tmp_path, monkeypatch, Lease(tool, f"{tool}-a", LAUNCH))
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
     open_runs(home, repo)
-    assert decision(run_command(key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
+    assert hook_answer(home, repo, event) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
 
 
 @pytest.mark.integration
@@ -248,22 +251,24 @@ def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -
     assert decision(run_command(key, home, repo, event)) == {}
 
 
-@pytest.mark.integration
-def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) -> None:
-    home, repo = make_repo(tmp_path)
-    deliver_initial_pack(home)
+def test_stop_allows_for_members_a_second_stop_and_other_events(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, _ = pack_session
+    # These events test the decision; the manifest tests cover the subprocess budget.
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
     open_runs(home, repo)
-    blocked = {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
-    assert decision(run_command("command", home, repo, STOP)) == blocked
-    assert decision(run_command("command", home, repo, STOP, {"LEGION_ROLE": "member"})) == {}
-    assert decision(run_command("command", home, repo, STOP, {"LEGION_TASK": "task.md"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "stop_hook_active": True})) == {}
-    assert decision(run_command("command", home, repo, {"hook_event_name": "Stop"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "stop_hook_active": "false"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "SubagentStop"})) == {}
-    assert decision(run_command("command", home, repo, {"stop_hook_active": False})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "agentStop"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "agent_id": "agent-1"})) == {}
+
+    assert hook_answer(home, repo, STOP) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
+    for name, value in (("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")):
+        with monkeypatch.context() as member:
+            member.setenv(name, value)
+            assert hook_answer(home, repo, STOP) == {}
+    assert hook_answer(home, repo, {**STOP, "stop_hook_active": True}) == {}
+    assert hook_answer(home, repo, {"hook_event_name": "Stop"}) == {}
+    assert hook_answer(home, repo, {**STOP, "stop_hook_active": "false"}) == {}
+    assert hook_answer(home, repo, {**STOP, "hook_event_name": "SubagentStop"}) == {}
+    assert hook_answer(home, repo, {"stop_hook_active": False}) == {}
+    assert hook_answer(home, repo, {**STOP, "hook_event_name": "agentStop"}) == {}
+    assert hook_answer(home, repo, {**STOP, "agent_id": "agent-1"}) == {}
 
 
 @pytest.mark.integration
@@ -302,13 +307,13 @@ def test_stop_allows_without_this_sessions_lease(tmp_path: Path) -> None:
     assert decision(run_command("command", home, repo, STOP)) == {}
 
 
-@pytest.mark.integration
-def test_stop_checks_the_codex_thread(tmp_path: Path) -> None:
-    home, repo = make_repo(tmp_path, Lease("codex", "codex-a", LAUNCH, "thread-1"))
+def test_stop_checks_the_codex_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo, _ = start_pack_session(tmp_path, monkeypatch, Lease("codex", "codex-a", LAUNCH, "thread-1"))
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
     open_runs(home, repo)
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-1"}))["decision"] == "block"
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-2"})) == {}
-    assert decision(run_command("command", home, repo, STOP)) == {}
+    assert hook_answer(home, repo, {**STOP, "session_id": "thread-1"})["decision"] == "block"
+    assert hook_answer(home, repo, {**STOP, "session_id": "thread-2"}) == {}
+    assert hook_answer(home, repo, STOP) == {}
 
 
 @pytest.mark.integration
@@ -356,11 +361,11 @@ def copilot_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pa
 
 
 def copilot_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **AGENT_STOP, **event}), home, os.environ))
+    return hook_answer(home, repo, {**AGENT_STOP, **event})
 
 
 def pack_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP, **event}), home, os.environ))
+    return hook_answer(home, repo, {**STOP, **event})
 
 
 def age_pack(folder: Path) -> None:
