@@ -37,6 +37,8 @@ def plugin(tmp_path: Path) -> Path:
         skill.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(descriptor, skill / descriptor.name)
         shutil.copyfile(descriptor.parent / "SKILL.md", skill / "SKILL.md")
+        if (descriptor.parent / "hooks").is_dir():
+            shutil.copytree(descriptor.parent / "hooks", skill / "hooks")
     shutil.copytree(PLUGIN / "schemas", root / "schemas")
     shutil.copyfile(PLUGIN / "helpers.json", root / "helpers.json")
     for name in ("install.sh", "install.ps1"):
@@ -86,7 +88,10 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     scripts = plugin.parents[1] / "tools" / "README.md"
     assert scripts.read_bytes() == (REPO / "tools" / "README.md").read_bytes()
     assert "| [flaky.py](flaky.py) |" in scripts.read_text(encoding="utf-8")
-    outputs = [index, scripts, *bootstraps]
+    hooks = [plugin / "hooks" / name for name in ("hooks.json", "copilot-hooks.json")]
+    for hook in hooks:
+        assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
+    outputs = [index, scripts, *bootstraps, *hooks]
     original = [path.stat().st_mtime_ns for path in outputs]
     skip = runner.invoke(generator.main)
     assert skip.exit_code == 0
@@ -94,6 +99,15 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     assert "updated: bootstrap copy" not in skip.output
     assert runner.invoke(generator.main, ["--check"]).exit_code == 0
     assert [path.stat().st_mtime_ns for path in outputs] == original
+
+    stale_hook = plugin / "hooks/removed-tool.json"
+    stale_hook.write_bytes(b"{}")
+    check = runner.invoke(generator.main, ["--check"])
+    assert check.exit_code == 1
+    assert "hook removed-tool.json is missing or out of date" in check.output
+    assert stale_hook.read_bytes() == b"{}"
+    assert runner.invoke(generator.main).exit_code == 0
+    assert not stale_hook.exists()
 
     scripts.unlink()
     check = runner.invoke(generator.main, ["--check"])
@@ -124,6 +138,28 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     assert index.read_bytes() == expected + b"\n"
     assert runner.invoke(generator.main).exit_code == 0
     assert index.read_bytes() == expected
+
+
+@pytest.mark.parametrize("name", ["hooks.json", "Invalid Name.json"])
+def test_invalid_hook_outputs_are_refused(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    hooks = plugin / "skills/legion-codex/hooks"
+    hooks.mkdir()
+    (hooks / name).write_text("{}", encoding="utf-8")
+    result = CliRunner().invoke(generator.main)
+    assert result.exit_code == 1
+    assert name in result.output
+    assert not (plugin / "hooks").exists()
+
+
+def test_generation_refuses_a_directory_at_a_hook_output(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    output = plugin / "hooks/hooks.json"
+    output.mkdir(parents=True)
+    result = CliRunner().invoke(generator.main)
+    assert result.exit_code == 1
+    assert "invalid path in hook outputs" in result.output
+    assert list(output.parent.iterdir()) == [output]
 
 
 @pytest.mark.parametrize(

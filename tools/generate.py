@@ -1,6 +1,7 @@
 # From the repository root: uv run --project plugins/legion python tools/generate.py
 
 import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -117,7 +118,7 @@ def render_tools_index(skills: Path) -> str:
 
 
 @click.command()
-@click.option("--check", is_flag=True, help="Check the tools indexes and bootstrap copies without writing files.")
+@click.option("--check", is_flag=True, help="Check the tools indexes, native hooks and bootstrap copies without writing files.")
 def main(check: bool) -> None:
     try:
         content = render_tools_index(PLUGIN_ROOT / "skills").encode("utf-8")
@@ -131,16 +132,28 @@ def main(check: bool) -> None:
         scripts_current = scripts.is_file() and scripts.read_bytes() == script_index
         if check and not scripts_current:
             raise click.ClickException("repository tools index is missing or out of date. Run tools/generate.py.")
-        for name in ("install.sh", "install.ps1"):
-            source = PLUGIN_ROOT.parents[1] / name
-            copy = PLUGIN_ROOT / "bootstrap" / name
-            script = source.read_text(encoding="utf-8")
-            if copy.is_file() and copy.read_text(encoding="utf-8") == script:
+        hooks = PLUGIN_ROOT / "hooks"
+        copies: dict[Path, bytes | None] = dict.fromkeys(sorted(hooks.glob("*.json")))
+        for template in sorted(path for descriptor in _descriptor_paths(PLUGIN_ROOT / "skills", "tool.json") for path in (descriptor.parent / "hooks").glob("*.json")):
+            output = hooks / template.name
+            if not re.fullmatch(r"[a-z][a-z0-9-]*\.json", template.name) or copies.get(output) is not None or not owner_path_safe(template, PLUGIN_ROOT):
+                raise ValueError(f"invalid or duplicate hook template: {template}")
+            copies[output] = template.read_bytes()
+        if any(not owner_path_safe(path, PLUGIN_ROOT) or (path.exists() and not path.is_file()) for path in copies):
+            raise ValueError("invalid path in hook outputs")
+        copies.update({PLUGIN_ROOT / "bootstrap" / name: (PLUGIN_ROOT.parents[1] / name).read_text(encoding="utf-8").encode() for name in ("install.sh", "install.ps1")})
+        for path, data in copies.items():
+            hook = path.parent == hooks
+            label = f"{'hook' if hook else 'bootstrap copy'} {path.name}"
+            if path.is_file() and (path.read_bytes() if hook else path.read_text(encoding="utf-8").encode()) == data:
                 continue
             if check:
-                raise click.ClickException(f"bootstrap copy {name} is missing or out of date. Run tools/generate.py.")
-            atomic_write_bytes(copy, script.encode("utf-8"), keep_mode=False, add_mode=0o644)
-            click.echo(f"updated: bootstrap copy {name}")
+                raise click.ClickException(f"{label} is missing or out of date. Run tools/generate.py.")
+            if data is None:
+                path.unlink()
+            else:
+                atomic_write_bytes(path, data, keep_mode=False, add_mode=0o644)
+            click.echo(f"{'removed' if data is None else 'updated'}: {label}")
         if not check:
             _schemas.main(PLUGIN_ROOT / "schemas")
             if not current:

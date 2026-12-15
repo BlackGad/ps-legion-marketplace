@@ -137,11 +137,8 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     generated = tree(plugin)
     baseline = tree(PLUGIN)
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
-    assert "tools.json" in changed
-    assert all(
-        name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/hooks.json", "hooks/copilot-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json"))
-        for name in changed
-    )
+    assert {"tools.json", "hooks/sample-hooks.json"} <= changed
+    assert all(name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/sample-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json")) for name in changed)
     assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == [*CLIENTS, FOURTH]
     runner = CliRunner()
     result = runner.invoke(generator.main)
@@ -150,9 +147,49 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     skill = (plugin / "skills/legion-fixture").resolve()
     assert skill.is_relative_to(packaged_fixture.resolve())
     shutil.rmtree(skill)
+    stale = runner.invoke(generator.main, ["--check"])
+    assert stale.exit_code == 1
+    assert (plugin / "hooks/sample-hooks.json").is_file()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
     assert tree(plugin) == baseline
+
+
+@pytest.mark.parametrize(
+    ("sample_text", "agents_text", "expected"),
+    [
+        ("!include AGENTS.md\n", "Owner rules", "AGENTS.md"),
+        ("Owner rules", "@STUDIO.md\n", "STUDIO.md"),
+        ("!include AGENTS.md\n", "@STUDIO.md\n", None),
+        ("See !include AGENTS.md for details.\n", "Owner rules", None),
+        ("```\n!include AGENTS.md\n```", "Owner rules", None),
+        ("@AGENTS.md\n", "Owner rules", None),
+    ],
+)
+@pytest.mark.usefixtures("sample")
+def test_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sample_text: str, agents_text: str, expected: str | None) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "STUDIO.md").write_text(sample_text, encoding="utf-8")
+    (repo / "AGENTS.md").write_text(agents_text, encoding="utf-8")
+    monkeypatch.setattr(_repository, "run_command", lambda *_args: pytest.fail("rules discovery must work offline"))
+    if expected:
+        assert _repository.rules_name(repo, None) == expected
+    else:
+        with pytest.raises(_repository.RepositoryError, match=r"choose --rules-file: AGENTS\.md, STUDIO\.md"):
+            _repository.rules_name(repo, None)
+        assert _repository.rules_name(repo, "STUDIO.md") == "STUDIO.md"
+
+
+@pytest.mark.usefixtures("sample")
+def test_startup_reads_changed_rules_format(packaged_fixture: Path, tmp_path: Path) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "hooks.rulesFile", "WORKBENCH.md")
+    test_tools_index.edit_json(descriptor, "hooks.importPrefix", "include: ")
+    (tmp_path / "WORKBENCH.md").write_text("include: AGENTS.md\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("Owner rules\n", encoding="utf-8")
+    (tmp_path / "STUDIO.md").write_text("Old rules\n", encoding="utf-8")
+    assert _repository.rules_name(tmp_path, None) == "AGENTS.md"
 
 
 @pytest.fixture
@@ -727,13 +764,26 @@ def test_modes(sample: Agent, tmp_path: Path, arguments: list[str], eligible: bo
         _launch.run_account_result(sample, arguments, tmp_path, environment={"LEGION_LAUNCH_ID": "inherited"}, launch_id=launch_id, before_start=before_start)
 
 
-def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packaged_fixture: Path) -> None:
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     (repo / ".legion/state").mkdir(parents=True)
     (repo / ".legion/state/handoff.md").touch()
     launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
     event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
+    hooks = json.loads((packaged_fixture / "plugins/legion/hooks/sample-hooks.json").read_bytes())
+    assert hooks["hooks"][event["hook_event_name"]][0]["command"] == [
+        "uv",
+        "run",
+        "--no-project",
+        "--no-python-downloads",
+        "--offline",
+        "--python",
+        ">=3.12",
+        "${SAMPLE_EXTENSION_ROOT}/hooks/session_start.py",
+        "--format",
+        "text",
+    ]
     write_lease(repo, tool=sample.tool, account=sample.id, launchId=launch, session=event["room"])
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch, "SAMPLE_ROOM": event["room"]}
     assert mode_text(repo, environment, event).startswith("legion: read ")
