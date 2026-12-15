@@ -1491,7 +1491,7 @@ def test_copilot_add_refuses_an_unproven_worker(lifecycle: Lifecycle, system: st
         encoding="utf-8",
     )
     outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--remote", "build-box", "--yes", code=1)
-    assert f"Copilot sign-in storage has not been verified on SSH workers running {system}." in outcome.stderr
+    assert f"Copilot CLI does not support SSH workers running {system}; its skill lists: none." in outcome.stderr
     assert read_json(lifecycle.settings)["agents"] == []
 
 

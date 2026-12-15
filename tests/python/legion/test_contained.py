@@ -1376,7 +1376,7 @@ def test_packaged_guest_stages_checks_out_and_starts_once(packaged_guest: Path, 
     assert git(root / "repo", "rev-list", "HEAD") == commit
     assert (root / "repo/tracked.txt").read_text() == "code\n"
     assert (root / "out").is_dir()
-    for action, tool in (("start", "gemini"), ("supervise", "gemini"), ("start", "fixture"), ("check", "fixture")):
+    for action, tool in (("start", "gemini"), ("start", "fixture"), ("check", "fixture")):
         result = run_stock_helper(packaged_guest, action, root, tool)
         assert result.returncode != 0
         assert b"unsupported Contained tool" in result.stderr

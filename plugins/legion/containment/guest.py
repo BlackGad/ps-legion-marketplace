@@ -38,8 +38,7 @@ def guest_tool(tool: str, *, executable: bool = False) -> ToolDescriptor:
     return descriptor
 
 
-def member(root: Path, descriptor: ToolDescriptor | None, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
-    assert descriptor is not None
+def member(root: Path, descriptor: ToolDescriptor, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
     require_member_reopen(Path(_ACCOUNT), "container-profile", descriptor, launch)
     home = root / "home"
     temporary = root / "tmp"
@@ -98,13 +97,11 @@ def main(base: Path = Path("/work/runs")) -> None:
     if action in {"stage-inputs", "probe"} and not owner_path_safe(root, within):
         raise RunRefusalError("run path contains a link")
 
-    descriptor = None
-    if action in {"start", "supervise"}:
-        (tool,) = args
-        descriptor = guest_tool(tool)
     supervisor_env = os.environ.copy()
     grants = {}
     if action == "start":
+        (tool,) = args
+        guest_tool(tool)
         payload = sys.stdin.buffer.read(RUNTIME_GRANT_LIMIT + 1)
         if payload:
             try:
@@ -119,7 +116,7 @@ def main(base: Path = Path("/work/runs")) -> None:
         base,
         within,
         lambda token, tool: ([sys.executable, "-I", "-B", __file__, "supervise", token, tool], supervisor_env),
-        lambda directory, _tool: nullcontext(partial(member, directory, descriptor, grants=grants)),
+        lambda directory, tool: nullcontext(partial(member, directory, guest_tool(tool), grants=grants)),
     )
     match (action, args):
         case ("stage-inputs", []):

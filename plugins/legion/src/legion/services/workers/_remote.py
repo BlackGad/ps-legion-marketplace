@@ -129,11 +129,10 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     if reason := placement_refusal(_accounts.get_tool(tool), "ssh", _OS[sys.platform]):
         raise RemoteRefusalError(reason)
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
-    agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
-    state = _worker_account_state(home, agent) if agent is not None else "absent"
-    if agent is None:
+    state, agent = worker_account(home, account)
+    if state == "absent":
         _accounts.add_subscription(home, account, tool)
-    elif state == "mismatch" or tool != agent.tool:
+    elif state == "mismatch" or agent is None or tool != agent.tool:
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     elif state == "incomplete":
         _accounts.finish_worker_subscription(home, agent)

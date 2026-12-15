@@ -11,6 +11,7 @@ from legion.core._run import (
 )
 from legion.services.accounts._launchers import command_prefix, stock_command
 from legion.core._settings_models import ToolDescriptor
+from legion.core._skill_limits import tool_label
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.dispatch._security import SecurityError
@@ -59,13 +60,9 @@ def _present_on_path(tool: str) -> bool:
 
 
 def reported_version(tool: ToolDescriptor, result: RunResult) -> str | None:
-    banner = tool.version_banner or ""
-    if result.exit_code or result.timed_out or len(result.output) > _LIMIT or "{version}" not in banner:
+    if (banner := tool.version_banner) is None or result.exit_code or result.timed_out or len(result.output) > _LIMIT:
         return None
-    try:
-        match = re.fullmatch(banner.replace("{version}", f"(?P<version>{_VERSION})", 1), result.output)
-    except re.error:
-        return None
+    match = re.fullmatch(banner.replace("{version}", f"(?P<version>{_VERSION})", 1), result.output)
     return match["version"] if match else None
 
 
@@ -73,8 +70,7 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
     descriptor = get_tool(tool)
     refusal = f"Could not read the installed {tool} version; check its local installation."
     try:
-        if program is None:
-            program = stock_command(descriptor)
+        program = stock_command(descriptor) if program is None else program
         if program is None:
             if _present_on_path(descriptor.command):
                 raise SecurityError(refusal)
@@ -110,13 +106,14 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
 
 
 def require_member_version(tool: ToolDescriptor, version: str | None, placement: str) -> None:
-    minimum = tool.minimum_member_version
-    if minimum is None:
+    if (minimum := tool.minimum_member_version) is None:
         return
-    name = f"{tool.id.capitalize()} CLI"
+    name = tool_label(tool.id, full=True)
     unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
+    if version is None:
+        raise SecurityError(unreadable)
     try:
-        comparison = compare_versions(version or "", minimum)
+        comparison = compare_versions(version, minimum)
     except ValueError:
         raise SecurityError(unreadable) from None
     if comparison < 0:

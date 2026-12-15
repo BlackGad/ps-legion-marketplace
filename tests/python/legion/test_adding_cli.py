@@ -255,8 +255,16 @@ def test_eligibility(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert _tool_version.host_tool_version(sample.tool) == "1.2.3"
 
 
-@pytest.mark.parametrize(("leaf", "value"), [("command", "../sample-cli"), ("install.check", [r"C:\sample-cli", "--version"])])
-def test_descriptor_refuses_paths_in_executable_names(sample: Agent, packaged_fixture: Path, leaf: str, value: object) -> None:
+@pytest.mark.parametrize(
+    ("leaf", "value"),
+    [
+        ("command", "../sample-cli"),
+        ("install.check", [r"C:\sample-cli", "--version"]),
+        ("versionBanner", "Sample Studio"),
+        ("versionBanner", "(?P<version>Sample Studio) {version}"),
+    ],
+)
+def test_descriptor_refuses_invalid_executables_and_banners(sample: Agent, packaged_fixture: Path, leaf: str, value: object) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, leaf, value)
     with pytest.raises(ValueError, match=leaf.replace(".", r"\.")):
@@ -275,16 +283,33 @@ def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fi
 
 
 def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    for placement, reason in (("container", "does not run in a container"), ("build-box", "runs on this machine only")):
+    for placement, reason in (("container", "does not run in a container"), ("build-box", "Sample Studio does not run on SSH workers")):
         assert _lifecycle.add_account(tmp_path, sample.tool, sample.id, placement, yes=False, source=None) == 1
         assert reason in capsys.readouterr().err
     assert not settings_path(tmp_path).exists()
 
 
-@pytest.mark.parametrize(("tool", "ssh_evidence", "reason"), [("fixture", ["linux"], "runs on this machine only"), ("claude", ["windows"], "has not been verified"), ("claude", ["linux"], "")])
+def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(sample: Agent, packaged_fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-claude/tool.json"
+    test_tools_index.edit_json(descriptor, "install.sshSystems", ["windows"])
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}], "channels": []}
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+    assert _lifecycle.add_account(tmp_path, "claude", sample.id, "build-box", yes=False, source=None) == 1
+    assert "Claude Code does not support SSH workers running linux; its skill lists: windows." in capsys.readouterr().err
+    assert json.loads(path.read_bytes()) == settings
+
+
+@pytest.mark.parametrize(
+    ("tool", "ssh_evidence", "reason"), [("fixture", ["linux"], "does not run on SSH workers"), ("claude", ["windows"], "does not support SSH workers running linux"), ("claude", ["linux"], "")]
+)
 def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent, packaged_fixture: Path, tool: str, ssh_evidence: list[str], reason: str) -> None:
     descriptor = packaged_fixture / f"plugins/legion/skills/legion-{tool}/tool.json"
     test_tools_index.edit_json(descriptor, "install.sshSystems", ssh_evidence)
+    if tool == FOURTH:
+        test_tools_index.edit_json(descriptor, "install.container", True)
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": sample.id, "tool": tool, "worker": "build-box"}],

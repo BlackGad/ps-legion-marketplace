@@ -50,6 +50,7 @@ from legion.core._settings_models import (
 )
 from legion.services import workers
 from legion.core._session_id import valid_session_id
+from legion.core._validate import placement_refusal
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
@@ -768,6 +769,9 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
         system = require_system(worker, system)
     except workers.WorkerError as error:
         raise _RefusalError(str(error)) from None
+    tool = get_tool(agent.tool)
+    if reason := placement_refusal(tool, "ssh", system):
+        raise _RefusalError(reason)
     deadline = time.monotonic() + REMOTE_ADMISSION_SECONDS
     hello = _remote_reply(worker, system, "hello", deadline=deadline)
     if hello.get("identity") != identity:
@@ -782,7 +786,6 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     path = PureWindowsPath(root) if os_name == "windows" else PurePosixPath(root)
     if not path.is_absolute() or ".." in path.parts:
         raise _RefusalError(f"worker {worker}: invalid hello reply. Dispatch again when it is fixed.")
-    tool = get_tool(agent.tool)
     if tool.minimum_member_version is not None:
         version = _remote_reply(worker, system, "versions", identity, deadline=deadline).get(tool.id)
         require_member_version(tool, version if isinstance(version, str) else None, f"worker {worker}")

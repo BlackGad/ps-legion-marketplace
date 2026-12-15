@@ -26,6 +26,7 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
+from legion.core._skill_limits import tool_label
 from legion.core._text import decode_text
 
 FRAME = "$: {}; run legion setup to update your settings"
@@ -76,14 +77,14 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None) -> str | None:
     if placement == "container" and not tool.install.container:
-        return f"tool '{tool.id}' does not run in a container"
+        return f"{tool_label(tool.id, full=True)} does not run in a container"
     if placement == "ssh":
         if tool.id not in EXCHANGE_TOOLS:
-            return f"tool '{tool.id}' runs on this machine only"
+            return f"{tool_label(tool.id, full=True)} does not run on SSH workers."
         systems = tool.install.ssh_systems
         if system not in systems and (system is not None or not systems):
             suffix = f" running {system}" if system is not None else ""
-            return f"{tool.id.capitalize()} sign-in storage has not been verified on SSH workers{suffix}."
+            return f"{tool_label(tool.id, full=True)} does not support SSH workers{suffix}; its skill lists: {', '.join(systems) or 'none'}."
     return None
 
 

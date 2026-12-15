@@ -300,7 +300,7 @@ Copilot sign-in for container accounts and proven SSH workers requires the owner
 
 No SSH worker was probed. Containers are proven; SSH workers are not.
 
-**Proof step for SSH workers.** On an SSH worker the CLI runs outside the container, so where it keeps the login is not observed on any system. Windows and macOS have a system vault (Credential Manager or Keychain), so the CLI may keep the login there instead of in the account folder. A Linux worker runs Copilot in the worker's short environment list (`services/workers/_remote.py:208-215`), which filters the environment only; whether a vault is reachable there depends on the worker. The Copilot skill declares no proven SSH systems, so `legion account add` and dispatch admission refuse Copilot on Linux, Windows and macOS SSH workers and explain that Copilot sign-in storage has not been verified. The refusal lifts for one system only after an owner-authorized check on that system shows, on fresh SSH connections:
+**Proof step for SSH workers.** On an SSH worker the CLI runs outside the container, so where it keeps the login is not observed on any system. Windows and macOS have a system vault (Credential Manager or Keychain), so the CLI may keep the login there instead of in the account folder. A Linux worker runs Copilot in the worker's short environment list (`services/workers/_remote.py:208-215`), which filters the environment only; whether a vault is reachable there depends on the worker. The Copilot skill declares no proven SSH systems, so `legion account add` and dispatch admission refuse Copilot on Linux, Windows and macOS SSH workers and report that its skill lists no supported SSH systems. The refusal lifts for one system only after an owner-authorized check on that system shows, on fresh SSH connections:
 
 - **Folder persistence.** After sign-in, the login is in the account folder, and a fresh connection using that folder is signed in.
 - **Isolation.** A fresh connection with an empty account folder stays signed out, so no vault or other login is used.
@@ -394,9 +394,9 @@ A host and a worker on different protocols refuse each other (`services/workers/
 2. Update the host.
 3. Redeploy the worker. The redeploy keeps the existing accounts.
 
-**Placement eligibility.** Account setup and admission use the packaged skill's `install.container` and `install.sshSystems`. Omitted values grant local placement only. SSH also requires the tool in the protocol 5 roster. Worker deploy can install every tool in that roster. Foundry and custom commands stay local-only.
+**Placement eligibility.** Account setup and admission use the packaged skill's `install.container` and `install.sshSystems`. Omitted values grant local placement only. SSH admission checks the recorded worker system against the skill before contacting the worker. SSH also requires the tool in the protocol 5 roster. Worker deploy can install every tool in that roster. Foundry and custom commands stay local-only.
 
-Legion validates executable basenames in packaged commands. It parses host and image version output using the tool's banner and version arguments, and applies the same minimum-version comparison wherever one is declared. The guest helper checks the member UID for image verification and before the selected executable runs.
+Legion validates executable basenames in packaged commands. A skill's `versionBanner` must capture `{version}`. Legion uses the banner and version arguments to parse host and image output and applies the same minimum-version comparison wherever one is declared. The guest helper checks the member UID for image verification and before the selected executable runs.
 
 ## Key decisions and trade-offs
 

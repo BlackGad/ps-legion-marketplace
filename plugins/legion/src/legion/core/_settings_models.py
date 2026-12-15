@@ -53,6 +53,13 @@ def _regex(pattern: str) -> str:
 Regex = Annotated[str, Field(json_schema_extra={"format": "regex"}), AfterValidator(_regex)]
 
 
+def _version_banner(banner: str) -> str:
+    probe = _regex(banner.replace("{version}", "(?P<version>0)", 1))
+    if "version" not in re.compile(probe).groupindex:
+        raise ValueError("the banner must capture {version}")
+    return banner
+
+
 _EXECUTABLE_PATTERN = r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$"
 Executable = Annotated[str, Field(pattern=_EXECUTABLE_PATTERN)]
 
@@ -583,7 +590,7 @@ class ToolDescriptor(ToolModel):
     overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
-    version_banner: Optional[Regex] = None
+    version_banner: Optional[Annotated[str, Field(pattern=r"\{version\}", json_schema_extra={"format": "regex"}), AfterValidator(_version_banner)]] = None
     version_check_args: list[str] = Field(default_factory=list)
     identity_environment: Optional[IdentityEnvironment] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None

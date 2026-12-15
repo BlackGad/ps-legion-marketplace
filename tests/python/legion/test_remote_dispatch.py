@@ -663,7 +663,7 @@ def test_copilot_admission_refuses_an_unproven_worker(bench: Bench) -> None:
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    with pytest.raises(DispatchError, match="Copilot sign-in storage has not been verified on SSH workers"):
+    with pytest.raises(DispatchError, match="Copilot CLI does not support SSH workers"):
         start(bench.home, request, codex_thread=SESSION)
     assert _journal.get(bench.home, ID) is None
     assert bench.verbs() == []
