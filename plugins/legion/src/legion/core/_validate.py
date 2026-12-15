@@ -75,6 +75,20 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     return tool
 
 
+def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
+    names: set[str] = set()
+    prefixes = ["ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "AZURE_OPENAI_"] if account_probe else []
+    for tool in load_descriptors(ToolDescriptor, "tool.json"):
+        names.add(tool.config_env)
+        if policy := tool.identity_environment:
+            names.update(policy.reserved, policy.clear_on_launch)
+            if grants:
+                names.update(policy.probe_defaults, policy.guest_defaults, (policy.config_variable,) if policy.config_variable else ())
+            if account_probe:
+                prefixes.extend(policy.prefixes)
+    return names, tuple(prefixes)
+
+
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None) -> str | None:
     if placement == "container" and not tool.install.container:
         return f"{tool_label(tool.id, full=True)} does not run in a container"

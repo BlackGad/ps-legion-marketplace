@@ -8,12 +8,12 @@ from legion.core._run import (
     CommandTimeoutError,
     RunResult,
     run_command,
+    tool_environment,
 )
-from legion.services.accounts._launchers import command_prefix, stock_command
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import tool_label
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._account_command import AccountCommand
+from legion.services.accounts._launchers import command_prefix, stock_command
 from legion.services.dispatch._security import SecurityError
 from legion.services.installation._update import compare_versions
 
@@ -84,14 +84,11 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
 
         executable, prefix = command_prefix(program)
         environment = {key: os.environ[key] for key in ("PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "WINDIR") if key in os.environ}
-        environment["DISABLE_AUTOUPDATER"] = "1"
-        environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-        with tempfile.TemporaryDirectory(prefix="legion-version-") as scratch:
-            environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"), scratch))
-            if descriptor.identity_environment is not None:
-                command = AccountCommand(executable, prefix, {descriptor.config_env: scratch}, identity_environment=descriptor.identity_environment)
-                environment = command.environment(environment, empty_config_dir=Path(scratch))
-            result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, Path(scratch), stdout_limit=_LIMIT)
+        with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
+            scratch = Path(folder)
+            environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
+            environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
+            result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
         if (version := reported_version(descriptor, result)) is None:
             raise SecurityError(refusal)
         if identity is not None:

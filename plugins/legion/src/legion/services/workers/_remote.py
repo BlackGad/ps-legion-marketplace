@@ -45,7 +45,7 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import host_tool_version
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
-from legion.services.limits.limit_probes import PROBE_SECONDS, probe_account_environment
+from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.limits.limit_probes._shared import probe_words
 from legion.services.runs._entry import (
     RunContext,
@@ -180,7 +180,7 @@ def _account(home: Path, verb: str, account: str) -> int:
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, identity_environment=tool.identity_environment)
+        account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
         if (filename := tool.login_files.get("link")) and _home.is_reparse(folder / filename):
             raise SecurityError("The login file is linked; move the link out of the account folder")
         if verb == "signin":
@@ -190,11 +190,11 @@ def _account(home: Path, verb: str, account: str) -> int:
                 ensure_file_store(folder)
             code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
-        return _probe_account(tool.id, tool.config_env, folder, account_command)
+        return _probe_account(tool.id, folder, account_command)
     return 0
 
 
-def _probe_account(tool: str, config_env: str, folder: Path, account_command: AccountCommand) -> int:
+def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> int:
     deadline = time.monotonic() + PROBE_SECONDS
     if tool == "codex":
         reader = load_limits(tool, "local_provider", "LOCAL_PROVIDER_REPLY")
@@ -207,7 +207,7 @@ def _probe_account(tool: str, config_env: str, folder: Path, account_command: Ac
     try:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
             cwd = Path(scratch)
-            environment = probe_account_environment(account_command, config_env, cwd)
+            environment = account_command.environment(probe=cwd)
             with _lifetime.own(command, cwd=cwd, env=environment, stdin=0, stdout=1) as owned:
                 return 0 if _lifetime.wait_bounded(owned, timeout=max(0, deadline - time.monotonic())) == 0 else 1
     except subprocess.TimeoutExpired:
@@ -240,7 +240,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     require_member_reopen(folder, agent.id, tool, launch)
-    account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, identity_environment=tool.identity_environment)
+    account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
     try:
         env = account_command.environment(_environment(home))
     except _launchers.LauncherError as error:

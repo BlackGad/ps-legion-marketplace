@@ -20,8 +20,8 @@ from filelock import Timeout
 from legion.core import _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
+from legion.core._run import GUEST_BIN, tool_environment
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
-from legion.core._run import GUEST_BIN, GUEST_CONFIG_ROOT
 from legion.core._settings_models import Agent, container_name, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
@@ -52,7 +52,6 @@ from legion.services.limits import check_copilot_login, copilot_login_refusal
 from legion.services.limits.limit_probes import (
     CLEANUP_SECONDS,
     Measurement,
-    probe_environment,
     probe_stdio,
 )
 from legion.services.runs._named_run import RESULT, RunRefusalError
@@ -64,13 +63,8 @@ UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
     tool = get_tool(agent.tool)
-    environment = probe_environment(PurePosixPath("/")) | {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "HOME": "/home/member",
-        tool.config_env: GUEST_ACCOUNT,
-    }
-    if (policy := tool.identity_environment) is not None:
-        environment[policy.config_variable] = str(GUEST_CONFIG_ROOT / policy.directory)
+    environment = tool_environment({"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/member"}, tool, probe=PurePosixPath("/"), guest=True)
+    environment[tool.config_env] = GUEST_ACCOUNT
     cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
     return [
         "/usr/bin/env",

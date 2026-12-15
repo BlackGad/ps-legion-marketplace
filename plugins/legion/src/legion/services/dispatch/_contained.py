@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO
 
 from filelock import FileLock, Timeout
@@ -29,7 +29,6 @@ from legion.services.dispatch._tool_version import (
     reported_version,
     require_member_version,
 )
-
 
 DEFINITION = PLUGIN_ROOT / "containment"
 # The Legion package itself; the image carries it beside the hooks that import it.
@@ -448,6 +447,7 @@ def _prepare(
     if version is None:
         options.append("--no-cache")
     tool_id = _build(engine, {"Dockerfile": installer}, options, install_failure)
+    environment = _run.tool_environment({"HOME": "/root", "PATH": "/usr/local/bin:/usr/bin:/bin"}, descriptor, probe=PurePosixPath("/root"))
     check = engine._run(
         "run",
         "--rm",
@@ -461,9 +461,7 @@ def _prepare(
         "/usr/bin/env",
         tool_id,
         "-i",
-        "HOME=/root",
-        "PATH=/usr/local/bin:/usr/bin:/bin",
-        "DISABLE_AUTOUPDATER=1",
+        *(f"{key}={value}" for key, value in environment.items()),
         f"{_run.GUEST_BIN}/{descriptor.command}",
         *descriptor.version_check_args,
         "--version",
@@ -478,7 +476,7 @@ def _prepare(
     tool_tag, created = _bind(engine, owner, tool_id, fixed_failure)
     try:
         policy = descriptor.identity_environment
-        config_dir = _run.GUEST_CONFIG_ROOT / policy.directory if policy is not None else _run.GUEST_CONFIG_ROOT
+        config_dir = _run.GUEST_CONFIG_ROOT / policy.directory if policy and policy.directory else _run.GUEST_CONFIG_ROOT
         options = ["--build-arg", f"BASE_IMAGE={tool_tag}", "--build-arg", f"LEGION_GUEST_CONFIG_DIR={config_dir}", *_label_options(labels)]
         image_id = _build(engine, fixed, options, fixed_failure)
     finally:

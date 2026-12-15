@@ -8,8 +8,6 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from test_hook_commands import posix_shells
-
 from legion.core import _validate
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import (
@@ -19,6 +17,7 @@ from legion.core._run import (
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import _tool_version
 from legion.services.dispatch._security import SecurityError
+from test_hook_commands import posix_shells
 
 
 def test_packaged_image_definitions() -> None:
@@ -237,7 +236,9 @@ def test_exact_native_version_is_cached_until_binary_changes(tmp_path: Path, mon
         assert args == (["--no-auto-update", "--version"] if tool == "copilot" else ["--version"])
         assert 0 < timeout <= 10
         assert 0 < stdout_limit <= 512
-        assert Path(env["CODEX_HOME"]) == Path(env["CLAUDE_CONFIG_DIR"]) == cwd
+        config_vars = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "copilot": "COPILOT_HOME"}
+        assert {key: env[key] for key in config_vars.values() if key in env} == {config_vars[tool]: str(cwd)}
+        assert Path(env["HOME"]) == cwd
         assert cwd != tmp_path / "real-login"
         if tool == "copilot":
             assert Path(env["COPILOT_HOME"]) == Path(env["GH_CONFIG_DIR"]) == cwd

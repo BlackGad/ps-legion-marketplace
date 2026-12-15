@@ -39,6 +39,7 @@ from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, is_member, launch_environment
+from legion.core._session_id import valid_session_id
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -48,24 +49,23 @@ from legion.core._settings_models import (
     container_name,
     resolve_worker,
 )
-from legion.services import workers
-from legion.core._session_id import valid_session_id
 from legion.core._validate import placement_refusal
+from legion.services import workers
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.dispatch import (
     _attachments,
     _brief_paths,
     _contained,
-    _target_git,
     _exchange,
     _journal,
     _security,
+    _target_git,
     container_environments,
 )
-from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import guest_layout, placement_directories
+from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
@@ -75,7 +75,6 @@ from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
-
 
 DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
@@ -203,7 +202,6 @@ def fingerprint(home: Path, agent: Agent, worker: ResolvedWorker | None = None) 
 def member_environment(brief: Path, inbox: Path | None = None) -> dict[str, str]:
     environment = launch_environment()
     environment.pop(LAUNCH_ID, None)
-    environment.pop("CODEX_THREAD_ID", None)
     environment.pop("LEGION_PRIVATE_CHECKOUT", None)
     environment.pop("LEGION_INBOX", None)
     environment.update(LEGION_ROLE="member", LEGION_TASK=str(brief))
