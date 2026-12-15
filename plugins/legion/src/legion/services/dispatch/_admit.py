@@ -254,9 +254,16 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
         raise _RefusalError(f"{failure}: {detail}")
     try:
         plan = _Plan.model_validate_json(result.stdout)
-        if get_tool(agent.tool).member_resume is not None:
-            if plan.session is None or not valid_session_id(plan.session) or (session is not None and plan.session != session):
+        resume = get_tool(agent.tool).member_resume
+        if session is not None:
+            argument = resume.argument_prefix + session if resume is not None else session
+            if plan.session != session or argument not in plan.args:
                 raise ValueError
+        if resume is not None:
+            if plan.session is None or not valid_session_id(plan.session):
+                raise ValueError
+        elif session is not None:
+            plan.session = None  # The plan confirmed the resume. The result still comes from the tool.
         elif "session" in plan.model_fields_set:
             raise ValueError
     except ValueError:
@@ -509,30 +516,27 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home), (repo, worktree, common, worktree_common, git_dir))
 
 
-def _check_resume(home: Path, request: Request, session: str | None, worker: ResolvedWorker, bound_account: list[str | None], remote: _RemoteRun | None = None) -> None:
-    if not request.resume:
-        return
+def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_account: list[str | None]) -> tuple[str | None, dict | None]:
+    if request.resume is None:
+        return None, None
     prior = _journal.get(home, request.resume)
-    previous = json.loads(prior["launch"]) if prior else {}
     if prior is not None:
+        previous = json.loads(prior["launch"])
         _require_recorded_worker(previous, request.resume)
-    if (
-        prior is None
-        or not session
-        or not valid_session_id(session)
-        or "review_git_dir" in previous
-        or prior["session_id"] != session
-        or prior["worktree_key"] != os.path.normcase(str(request.worktree))
-        or not matches_launch_account(previous, worker, bound_account)
-        or json.loads(prior["request"])["account"] != request.account
-    ):
-        raise _RefusalError(f"cannot resume {request.resume}; use a dispatch with a session on the same account, worker and worktree")
-    if remote is not None:
-        root = previous.get("root")
-        token = previous.get("run_token")
-        flavor = type(remote.layout.repo)
-        if not isinstance(root, str) or not isinstance(token, str) or run_layout(flavor(root), token).repo != remote.layout.repo:
-            raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
+        session = prior["session_id"]
+        original = json.loads(prior["request"])
+        if (
+            previous.get("remote_outcome") == "collected"
+            and session
+            and valid_session_id(session)
+            and "review_git_dir" not in previous
+            and _home.same_path(Path(original["repo"]), request.repo)
+            and _home.same_path(Path(original["worktree"]), request._checkout)
+            and matches_launch_account(previous, worker, bound_account)
+            and original["account"] == request.account
+        ):
+            return session, previous
+    raise _RefusalError(f"cannot resume {request.resume}; use a settled dispatch with a session on the same account, worker and worktree")
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
@@ -547,7 +551,7 @@ def _reserve_and_spawn(
     agent: Agent,
     worker: ResolvedWorker,
     plan: _Plan,
-    session: str | None,
+    previous: Mapping[str, object] | None,
     launch_id: str,
     caller: str,
     container: _contained.Container | None,
@@ -576,7 +580,6 @@ def _reserve_and_spawn(
             raise _RefusalError(_home.link_refusal(directory))
         if directory.exists():
             raise _RefusalError(f"{directory} is left from an earlier run; remove it before dispatching again")
-    _check_resume(home, request, session, worker, bound_account, remote)
     report, stdout, log, fallback, streams = _outputs(home, request, plan, layout, destination, root)
     captured = _target_git.capture(worktree, review_commit=commit, check_inputs=partial(_check_brief, request, root=root))
     commit = captured.commit
@@ -596,11 +599,8 @@ def _reserve_and_spawn(
     if container is not None:
         assert folder is not None
         directories = placement_directories(request.repo, folder)
-        if request.resume:
-            prior = _journal.get(home, request.resume)
-            previous = json.loads(prior["launch"]) if prior is not None else {}
-            if previous.get("engine") != container.engine or previous.get("endpoint") != container.endpoint or previous.get("placement_directories") != directories:
-                raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
+        if previous is not None and (previous.get("engine") != container.engine or previous.get("endpoint") != container.endpoint or previous.get("placement_directories") != directories):
+            raise _RefusalError(f"cannot resume {request.resume}; the Contained placement changed")
         launch.update(
             image=container.image,
             container_owner=uuid4().hex,
@@ -812,7 +812,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
         preflight_error: Exception | None = None
-        plan, agent, session = None, None, None
+        plan = agent = previous = None
         bound_account = worker = None
         container = None
         # A repeat checks the project and recorded account binding without contacting a worker.
@@ -826,18 +826,13 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
-                previous = None
-                if request.resume and (prior := _journal.get(home, request.resume)):
-                    previous = json.loads(prior["launch"])
-                    _require_recorded_worker(previous, request.resume)
-                    session = prior["session_id"]
                 selected = account_and_worker(home, request.account)
                 if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
                 agent, worker = selected
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
-                _check_resume(home, request, session, worker, bound_account)
+                session, previous = _resume_record(home, request, worker, bound_account)
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -848,8 +843,11 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                         assert worker.alias is not None
                         assert worker.identity is not None
                         remote = _preflight_remote(agent, worker.alias, worker.identity, worker.system, token)
-                        _check_resume(home, request, session, worker, bound_account, remote)
                         layout = remote.layout
+                        if previous is not None:
+                            root, prior_token = previous.get("root"), previous.get("run_token")
+                            if not isinstance(root, str) or not isinstance(prior_token, str) or run_layout(type(layout.repo)(root), prior_token).repo != layout.repo:
+                                raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
                     else:
                         tool = get_tool(agent.tool)
                         program = target(agent, tool, home, worker=worker)
@@ -901,7 +899,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                         agent,
                         worker,
                         plan,
-                        session,
+                        previous,
                         launch_id,
                         launch.guardian if launch else "",
                         container,
