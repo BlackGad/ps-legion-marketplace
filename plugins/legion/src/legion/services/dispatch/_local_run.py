@@ -50,7 +50,8 @@ class LocalRun:
         except RunRefusalError as error:
             raise CollectError(str(error)) from None
         except OSError as error:
-            raise CollectError(f"local run: {error.strerror or error}") from None
+            path = error.filename or local_run_base(self.home) / self.token
+            raise CollectError(f"local run: {path}: {error.strerror or error}") from None
         return reply.getvalue()
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:

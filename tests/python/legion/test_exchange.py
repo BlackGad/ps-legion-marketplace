@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from typing import IO
 
+import psutil
 import pytest
 from dispatch_fakes import reserve
 from lease_fakes import write_lease
@@ -31,6 +32,7 @@ from legion.services.dispatch import (
     _journal,
     collect,
 )
+from legion.services.dispatch._local_run import LocalRun
 from waiting import eventually
 
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
@@ -53,7 +55,8 @@ def sealed_result(**artifacts: bytes) -> bytes:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows read-only attribute")
-def test_collect_removes_a_local_run_with_a_read_only_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("outside", [False, True])
+def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool) -> None:
     id, token, session = "task-1", "a" * 32, "13131313-1313-1313-1313-131313131313"
     write_lease(tmp_path / "repo", launchId="b" * 32, session=session)
     monkeypatch.setenv(LAUNCH_ID, "b" * 32)
@@ -70,16 +73,54 @@ def test_collect_removes_a_local_run_with_a_read_only_directory(tmp_path: Path, 
     report.write_bytes(content)
     artifacts = {"report.md": {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}}
     (result / "result.json").write_text(json.dumps({**OUTCOME, "artifacts": artifacts}), encoding="utf-8")
+    original = (tmp_path if outside else run) / "object"
+    original.write_bytes(b"git object")
+    linked = run / "linked-object"
+    linked.hardlink_to(original)
     try:
+        original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
         assert collect(tmp_path, id, codex_thread=session) == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
+        if outside:
+            assert original.read_bytes() == b"git object"
+            assert original.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
     finally:
-        for path in (result, report):
+        for path in (result, report, original, linked):
             if path.exists():
                 path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows marker replacement can briefly deny reads")
+@pytest.mark.parametrize("blocked", [False, True])
+def test_local_state_reads_the_heartbeat_during_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool) -> None:
+    token = "a" * 32
+    run = _exchange.local_run_base(tmp_path) / token
+    run.mkdir(parents=True)
+    (run / "started").touch()
+    (run / "supervisor").write_text(json.dumps([os.getpid(), psutil.Process().create_time()]), encoding="ascii")
+    heartbeat = run / "heartbeat"
+    heartbeat.write_bytes(b"3\n")
+    original_open = Path.open
+    first_read = True
+
+    def open_marker(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
+        nonlocal first_read
+        if path == heartbeat and (first_read or blocked):
+            first_read = False
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_marker)
+    local = LocalRun(tmp_path, token)
+    if blocked:
+        with pytest.raises(_exchange.CollectError) as failure:
+            local.state()
+        assert str(heartbeat) in str(failure.value)
+    else:
+        assert local.state() == "running 3"
 
 
 def test_read_result_checks_artifact_hash_and_clears_its_private_folder(tmp_path: Path) -> None:
