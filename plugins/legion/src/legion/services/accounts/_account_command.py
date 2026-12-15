@@ -23,6 +23,17 @@ from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry._types import ProviderFile
 
 
+def _empty_directory(folder: Path, home: Path, *, mode: int = 0o777) -> None:
+    if not owner_path_safe(folder, home):
+        raise LauncherError(link_refusal(folder))
+    try:
+        folder.mkdir(mode=mode, parents=True, exist_ok=True)
+    except FileExistsError:
+        raise LauncherError(f"{folder} must be empty; move its files out by hand") from None
+    if next(folder.iterdir(), None) is not None:
+        raise LauncherError(f"{folder} must be empty; move its files out by hand")
+
+
 @dataclass(frozen=True)
 class AccountCommand:
     program: Path
@@ -42,19 +53,12 @@ class AccountCommand:
         tool = self.tool
         inherited = launch_environment() if base is None else base
         if probe is not None:
-            return tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe) | {tool.config_env: self.set_env[tool.config_env]}
+            return tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe, account_probe=True) | {tool.config_env: self.set_env[tool.config_env]}
         scratch = None
         if (policy := tool.identity_environment) is not None and policy.directory:
             assert self.home is not None
             scratch = self.home / ".legion" / "temp" / policy.directory
-            if not owner_path_safe(scratch, self.home):
-                raise LauncherError(link_refusal(scratch))
-            try:
-                scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
-            except FileExistsError:
-                raise LauncherError(f"{scratch} must be empty; move its files out by hand") from None
-            if next(scratch.iterdir(), None) is not None:
-                raise LauncherError(f"{scratch} must be empty; move its files out by hand")
+            _empty_directory(scratch, self.home, mode=0o700)
         return tool_environment(inherited, tool, clear=self.clear_env, empty_config=scratch) | self.set_env
 
 
@@ -73,16 +77,10 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
             continue
         selected = channels.get(descriptor.id) if channels else None
         folder = selected if selected is not None else channel_folder(state.folder, ".none", home)
-        path = folder if selected is None else folder / state.token_file
-        if not owner_path_safe(path, home):
-            raise LauncherError(link_refusal(path))
         if selected is None:
-            try:
-                folder.mkdir(parents=True, exist_ok=True)
-            except FileExistsError:
-                raise LauncherError(f"{folder} must be empty; move its files out by hand") from None
-            if next(folder.iterdir(), None) is not None:
-                raise LauncherError(f"{folder} must be empty; move its files out by hand")
+            _empty_directory(folder, home)
+        elif not owner_path_safe(path := folder / state.token_file, home):
+            raise LauncherError(link_refusal(path))
         environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))

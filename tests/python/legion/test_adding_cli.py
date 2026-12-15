@@ -26,7 +26,8 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import HookInput
 from legion.services.accounts import _launch
-from legion.services.accounts._account_command import account_command
+from legion.services.accounts._account_command import AccountCommand, account_command
+from legion.services.accounts._accounts import get_tool
 from legion.services.channels import _overseer
 from legion.services.dispatch import _contained, _tool_version
 from legion.services.dispatch._contained_run import guest_probe_words
@@ -435,6 +436,31 @@ def test_limit_probe_uses_the_skills_defaults(sample: Agent, packaged_fixture: P
     monkeypatch.setattr(subprocess, "Popen", capture)
     with pytest.raises(ReachedProbeError):
         probe(account.tool, account_command(account, tmp_path), tmp_path, time.monotonic() + 20)
+
+
+@pytest.mark.usefixtures("sample")
+def test_quota_probe_isolates_login_environment_across_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner_config = tmp_path / "owner-gh"
+    cwd = tmp_path / "probe"
+    cwd.mkdir()
+    monkeypatch.setenv("GH_CONFIG_DIR", str(owner_config))
+    ambient = ("Gh_ToKeN", "gItHuB_tOkEn", "CoPiLoT_AMBIENT", "cLaUdE_cOdE_uSe_BeDrOcK", "oPeNaI_AMBIENT", "sAmPlE_lOgIn_OlD")
+    for name in ambient:
+        monkeypatch.setenv(name, "fixture")
+    command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": str(tmp_path / "profile")}, get_tool("claude"))
+
+    def capture(_words: list[str], **options: object) -> None:
+        env = options["env"]
+        assert isinstance(env, dict)
+        keys = {name.upper() for name in env}
+        assert not keys.intersection(name.upper() for name in ambient)
+        assert env["GH_CONFIG_DIR"] == str(cwd)
+        assert env["GH_PROMPT_DISABLED"] == "1"
+        raise ReachedProbeError
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    with pytest.raises(ReachedProbeError):
+        probe("claude", command, cwd, time.monotonic() + 20)
 
 
 def test_guest_probe_uses_the_skills_guest_defaults(sample: Agent, packaged_fixture: Path) -> None:

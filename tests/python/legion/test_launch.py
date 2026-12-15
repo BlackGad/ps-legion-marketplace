@@ -178,9 +178,9 @@ def test_account_environment_uses_only_the_selected_login(tmp_path: Path, tool: 
     environment = command.environment(inherited)
     assert environment[config_env] == str(profile)
     assert environment["KEEP"] == "yes"
-    assert {"copilot_home", "gh_config_dir", "CoDeX_THREAD_ID", "claudecode"}.isdisjoint(environment)
+    assert {"copilot_home", "CoDeX_THREAD_ID", "claudecode"}.isdisjoint(environment)
     if tool == "copilot":
-        assert {"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_ACTIONS", "gitHUB_debug"}.isdisjoint(environment)
+        assert {"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_ACTIONS", "gitHUB_debug", "gh_config_dir"}.isdisjoint(environment)
         gh_config = Path(environment["GH_CONFIG_DIR"])
         assert gh_config.is_dir()
         assert not list(gh_config.iterdir())
@@ -189,6 +189,14 @@ def test_account_environment_uses_only_the_selected_login(tmp_path: Path, tool: 
         assert environment["GH_TOKEN"] == inherited["GH_TOKEN"]
         own_key = "AnThRoPiC_API_KEY" if tool == "claude" else "openai_api_key"
         assert own_key not in environment
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_host_launch_keeps_the_owners_github_cli_config(tmp_path: Path, tool: str) -> None:
+    program = fake_cli(tmp_path / "bin", tool)
+    command = account_command(agent("sample-account", tmp_path / "profile", tool, str(program)), tmp_path)
+    owner_config = str(tmp_path / "owner-gh")
+    assert command.environment({"GH_CONFIG_DIR": owner_config})["GH_CONFIG_DIR"] == owner_config
 
 
 def test_host_launch_keeps_the_owners_telemetry_setting(tmp_path: Path) -> None:
