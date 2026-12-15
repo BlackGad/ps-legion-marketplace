@@ -686,6 +686,24 @@ def test_run_account_result_keeps_the_claude_stream_session_and_report(tmp_path:
     assert captured.err == f"legion: session id {SESSION}\n"
 
 
+def test_run_account_result_caps_long_stream_lines_and_reads_the_next_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    message = json.dumps({"type": "result", "session_id": SESSION, "result": "report text"})
+    output = b"x" * (8 * 1024 * 1024 + 1) + b"\n" + message.encode()
+    child = Mock(pid=2**30, stdout=io.BytesIO(output), stderr=io.BytesIO())
+    child.wait.return_value = 0
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=child))
+
+    result = _launch.run_account_result("claude-a", ["--output-format", "stream-json"], tmp_path)
+
+    assert result == _launch.LaunchResult(0, SESSION, None)
+    captured = capfd.readouterr()
+    expected = "[line exceeds stream limit]\nreport text\n"
+    assert len(captured.out) == len(expected)
+    assert captured.out == expected
+
+
 def test_run_account_result_ignores_a_claude_session_id_on_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", getattr(sys, "_base_executable", sys.executable)))
     monkeypatch.setenv("LEGION_ROLE", "member")

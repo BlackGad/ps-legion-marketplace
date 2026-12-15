@@ -1,13 +1,16 @@
 import hashlib
 import http.client
+import io
 import json
 import os
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Any, NoReturn
 
 import fake_agy
@@ -30,7 +33,7 @@ from legion.services.limits.limit_probes import (
     probe,
     probe_stdio,
 )
-from legion.services.limits.limit_probes import _stdio
+from legion.services.limits.limit_probes import _shared, _stdio
 from waiting import eventually
 
 
@@ -46,6 +49,15 @@ def agy_usage(groups: object, status: str = "SUCCESS") -> str:
     return json.dumps({"status": status, "command": {"data": {"groups": groups}}, "response": "private diagnostic"})
 
 
+@contextmanager
+def usage_pipe(output: str) -> Iterator[_stdio.Stdio]:
+    replies: SimpleQueue[bytes | None] = SimpleQueue()
+    replies.put(output.encode())
+    replies.put(None)
+    with io.FileIO(os.devnull, "wb") as sink:
+        yield _stdio.Stdio(sink, replies, time.monotonic() + 5, False, None)
+
+
 def test_agy_probe_shares_deadline_and_skips_new_windows(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     buckets = [{"window": "daily"}, {"window": "5h", "remaining_fraction": 0, "reset_time": "2099-01-01T03:00:00+03:00"}]
     output = agy_usage([{"name": "Group", "buckets": buckets}])
@@ -59,23 +71,25 @@ def test_agy_probe_shares_deadline_and_skips_new_windows(agy: Agent, tmp_path: P
         now += 2
         return _run.RunResult(exit_code=0, output="1.5.30", error="", timed_out=False)
 
-    def usage(program: str, args: list[str], timeout: float, env: dict[str, str], cwd: Path, *, stdout_limit: int) -> _run.RunResult:
-        calls.append(args)
-        assert program == str(command.program)
+    @contextmanager
+    def usage(words: list[str], env: dict[str, str], cwd: Path, deadline: float, **_options: object) -> Iterator[_stdio.Stdio]:
+        assert json.loads(words[-1]) == _native_command(str(command.program), ["usage", "--json"])
+        calls.append(["usage", "--json"])
         assert cwd == tmp_path
-        assert 0 < timeout <= 3
-        assert 0 < stdout_limit <= _stdio.MAX_REPLY
+        assert 0 < deadline - now <= 3
+        assert int(words[-2]) == _stdio.MAX_REPLY
         assert "GOOGLE_PROJECT" not in env
         assert "GH_USER" not in env
         assert env["KEPT"] == "yes"
-        return _run.RunResult(exit_code=0, output=output, error="", timed_out=False)
+        with usage_pipe(output) as pipe:
+            yield pipe
 
     monkeypatch.setenv("GOOGLE_PROJECT", "fixture")
     monkeypatch.setenv("GH_USER", "fixture")
     monkeypatch.setenv("KEPT", "yes")
     monkeypatch.setattr(time, "monotonic", lambda: now)
     monkeypatch.setattr(_tool_version, "run_command", version)
-    monkeypatch.setattr(_run, "run_command", usage)
+    monkeypatch.setattr(_shared, "open_stdio", usage)
     result = probe("agy", command, tmp_path, 15)
     assert [(row.limit_id, row.window, row.left, row.reset_at) for row in result.rows] == [("Group", "5h", "0%", datetime(2099, 1, 1, tzinfo=UTC))]
     assert result.identity is None
@@ -96,45 +110,48 @@ def agy_buckets(*buckets: object) -> str:
 
 def test_agy_skips_empty_group(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = agy_usage([{"name": "B", "buckets": []}, AGY_GROUP])
-    result = _run.RunResult(exit_code=0, output=output, error="", timed_out=False)
-    monkeypatch.setattr(_run, "run_command", lambda *_args, **_kwargs: result)
+    monkeypatch.setattr(_shared, "open_stdio", lambda *_args, **_kwargs: usage_pipe(output))
     reading = probe("agy", account_command(agy, tmp_path), tmp_path, time.monotonic() + 5)
     assert [(row.limit_id, row.window, row.left) for row in reading.rows] == [("A", "weekly", "100%")]
 
 
 @pytest.mark.parametrize(
-    ("output", "failure"),
+    ("output", "reason"),
     [
-        (AGY_VALID, "old version"),
-        (AGY_VALID, "nonzero"),
-        (AGY_VALID, "timeout"),
-        ("private diagnostic", None),
-        (agy_usage([AGY_GROUP], "ERROR"), None),
-        ('{"status":"SUCCESS","groups":[]}', None),
-        (agy_usage([]), None),
-        (agy_usage([AGY_GROUP, None]), None),
-        (agy_usage([AGY_GROUP, AGY_GROUP]), None),
-        (agy_usage([AGY_GROUP | {"name": " "}]), None),
-        (agy_usage([AGY_GROUP | {"name": "A\nB"}]), None),
-        (agy_usage([AGY_GROUP, {"name": "B", "buckets": {}}]), None),
-        (agy_buckets(), None),
-        (agy_buckets(AGY_BUCKET, {}), None),
-        (agy_buckets(AGY_BUCKET, AGY_BUCKET), None),
-        (agy_buckets({"window": "daily"}), None),
-        *((agy_buckets(AGY_BUCKET | {"remaining_fraction": value}), None) for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))),
+        (AGY_VALID, "could not prepare the probe"),
+        (AGY_VALID, "check timed out"),
+        ("private diagnostic", "unreadable reply"),
+        (agy_usage([AGY_GROUP], "ERROR"), "check rejected by the tool"),
+        ('{"status":"SUCCESS","groups":[]}', "unreadable reply"),
+        (agy_usage([]), "no limit readout"),
+        (agy_usage([AGY_GROUP, None]), "unreadable reply"),
+        (agy_usage([AGY_GROUP, AGY_GROUP]), "unreadable reply"),
+        (agy_usage([AGY_GROUP | {"name": " "}]), "unreadable reply"),
+        (agy_usage([AGY_GROUP | {"name": "A\nB"}]), "unreadable reply"),
+        (agy_usage([AGY_GROUP, {"name": "B", "buckets": {}}]), "unreadable reply"),
+        (agy_buckets(), "no limit readout"),
+        (agy_buckets(AGY_BUCKET, {}), "unreadable reply"),
+        (agy_buckets(AGY_BUCKET, AGY_BUCKET), "unreadable reply"),
+        (agy_buckets({"window": "daily"}), "no limit readout"),
+        *((agy_buckets(AGY_BUCKET | {"remaining_fraction": value}), "unreadable reply") for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))),
     ],
 )
-def test_agy_invalid_usage_is_unknown(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str, failure: str | None) -> None:
-    if failure == "old version":
+def test_agy_invalid_usage_is_unknown(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str, reason: str) -> None:
+    if reason == "could not prepare the probe":
         monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_kwargs: _run.RunResult(exit_code=0, output="1.5.29", error="", timed_out=False))
-    result = _run.RunResult(exit_code=int(failure == "nonzero"), output=output, error="", timed_out=failure == "timeout")
-    monkeypatch.setattr(_run, "run_command", lambda *_args, **_kwargs: result)
+
+    def usage(*_args: object, **_options: object) -> object:
+        if reason == "check timed out":
+            raise subprocess.TimeoutExpired("usage", 5)
+        return usage_pipe(output)
+
+    monkeypatch.setattr(_shared, "open_stdio", usage)
     with pytest.raises(ProbeError) as error:
         probe("agy", account_command(agy, tmp_path), tmp_path, time.monotonic() + 5)
     report = check_account(tmp_path, agy)
     assert report.state == "unknown"
     assert report.reset_at is None
-    assert report.reason == error.value.reason == ("check timed out" if failure == "timeout" else "check failed")
+    assert report.reason == error.value.reason == reason
 
 
 def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand:
@@ -148,7 +165,7 @@ def claude_read(command: AccountCommand) -> Measurement:
     return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5, command.words(reader.RENEWAL_ARGUMENTS)))
 
 
-def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
+def test_claude_stdio_reports_an_unconfigured_account(tmp_path: Path) -> None:
     command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""}, get_tool("claude"))
     with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
         probe("claude", command, tmp_path, time.monotonic() + 5)
@@ -198,7 +215,7 @@ class LoginPipe:
         ({"result": {"isAuthenticated": False}}, None, None),
         ({"result": {"isAuthenticated": True, "authType": "gh-cli", "login": "sample-user"}}, None, "account identity unavailable"),
         ({"result": {}}, None, "account identity unavailable"),
-        ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check failed"),
+        ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check rejected by the tool"),
     ],
 )
 def test_copilot_login_interprets_auth_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object], identity: tuple[str, str] | None, error: str | None) -> None:
@@ -243,7 +260,7 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tupl
         with pytest.raises(KeyboardInterrupt):
             check(words, environment, tmp_path, deadline, stop_requested=stopped)
     else:
-        reason = "check timed out" if end == "timeout" else "check failed"
+        reason = "check timed out" if end == "timeout" else "check stopped"
         with pytest.raises(ProbeError, match=f"^{reason}$"):
             check(words, environment, tmp_path, deadline, stop_requested=stopped)
     [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
@@ -532,7 +549,7 @@ def test_claude_keeps_named_windows_with_different_scopes_and_unreadable_values(
         (Response(401, "private diagnostic"), "check unauthorized"),
         (Response(403, "private diagnostic"), "check access denied"),
         (Response(429, "private diagnostic", **{"Retry-After": "30"}), "check throttled"),
-        (Response(302, Location="https://example.invalid"), "check failed"),
+        (Response(302, Location="https://example.invalid"), "check rejected by the tool"),
         (OSError("private diagnostic"), "check offline"),
     ],
 )
@@ -561,6 +578,7 @@ def test_claude_checks_the_selected_credential_before_connecting(tmp_path: Path,
         pytest.fail("the probe should reject the credential locally")
 
     monkeypatch.setattr(http.client, "HTTPSConnection", unexpected_request)
+    monkeypatch.setattr(subprocess, "run", lambda words, **_kwargs: subprocess.CompletedProcess(words, 1))
     account = claude_account(tmp_path / "a", "fixture-a", **fields)
     with pytest.raises(ProbeError, match=f"^{reason}$"):
         claude_read(account)

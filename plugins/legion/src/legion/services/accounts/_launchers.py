@@ -16,7 +16,9 @@ from legion.core._settings_models import (
 
 
 class LauncherError(Exception):
-    pass
+    def __init__(self, message: str, *, program_missing: bool = False) -> None:
+        super().__init__(message)
+        self.program_missing = program_missing
 
 
 def nonlocal_refusal(agent: Agent, alias: str | None) -> str:
@@ -30,7 +32,7 @@ class StockProgramMissingError(LauncherError):
         hint = f"legion tool install --tool {tool.id}"
         minimum = tool.minimum_member_version if tool.plugin is None else None
         requirement = f". Version {minimum} or later is required" if minimum else ""
-        super().__init__(f"{tool.id} is not installed{requirement}; run {hint}")
+        super().__init__(f"{tool.id} is not installed{requirement}; run {hint}", program_missing=True)
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the folder entry has the file's own spelling.
@@ -71,7 +73,7 @@ def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWo
         command = registered_command(agent.command, home)
         if command is not None:
             return command
-        raise LauncherError(f"target needed: {agent.id}; ask the owner for the registered executable")
+        raise LauncherError(f"target needed: {agent.id}; ask the owner for the registered executable", program_missing=True)
     stock = stock_command(tool)
     if stock is None:
         raise StockProgramMissingError(tool)

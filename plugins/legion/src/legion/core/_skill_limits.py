@@ -1,10 +1,13 @@
 # Load limits and display data from the selected packaged tool skill.
 
+from collections.abc import Callable, Iterable, Sequence
 from functools import cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
+from typing import IO, Protocol, Self
 
+from legion.core._limit_hit import Hit
 from legion.core._plugin import (
     UPDATE_PLUGIN,
     PackagedToolsError,
@@ -39,6 +42,21 @@ def load_skill(tool: str, script: str, *names: str) -> ModuleType:
 
 def load_limits(tool: str, *names: str) -> ModuleType:
     return load_skill(tool, "limits.py", *names)
+
+
+class OutputReader(Protocol):
+    result: str | None
+    session_id: str | None
+
+    def __init__(self, on_hit: Callable[[Hit], None] | None = None) -> None: ...
+    @classmethod
+    def for_arguments(cls, arguments: Sequence[str]) -> Self | None: ...
+    def read(self, stream: Iterable[bytes], sink: IO[bytes] | None = None) -> None: ...
+
+
+def load_output_stream(tool: str) -> type[OutputReader] | None:
+    script = getattr(load_limits(tool), "OUTPUT_STREAM", None)
+    return load_skill(tool, script, "OutputStream").OutputStream if script is not None else None
 
 
 def tool_label(tool: str, *, full: bool = False) -> str:

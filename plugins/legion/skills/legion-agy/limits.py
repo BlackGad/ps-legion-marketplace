@@ -1,21 +1,23 @@
-import json
-import time
-from decimal import Decimal, DecimalException
-from pathlib import Path
+from __future__ import annotations
 
-from legion.core import _run
-from legion.core._settings_models import ToolDescriptor
-from legion.services.accounts._account_command import AccountCommand
-from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch._tool_version import require_local_member_version
-from legion.services.limits._models import LimitRow
-from legion.services.limits.limit_probes._shared import Measurement, identified, instant, number, object_fields
-from legion.services.limits.limit_probes._stdio import MAX_REPLY, ProbeError
+import json
+import subprocess
+import sys
+import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from legion.services.accounts._account_command import AccountCommand
+    from legion.services.limits._models import LimitRow
+    from legion.services.limits.limit_probes import Measurement
+    from legion.services.limits.limit_probes._stdio import Stdio
 
 
 LABEL, TITLE, ICON = "Antigravity", "Antigravity CLI", "🟢"
 BAR_WINDOWS = (("5h",), ("weekly",), None)
 BAR_SCOPES = {}
+ARGUMENTS = ("usage", "--json")
+FRAMED = False
 
 
 def bar_scope(rows: list[LimitRow]) -> str | None:
@@ -30,37 +32,40 @@ def bar_scope(rows: list[LimitRow]) -> str | None:
     return group
 
 
-def _remaining(deadline: float) -> float:
+def probe_command(command: AccountCommand, deadline: float) -> list[str]:
+    from legion.core import _run  # noqa: PLC0415
+    from legion.services.dispatch._security import SecurityError  # noqa: PLC0415
+    from legion.services.dispatch._tool_version import require_local_member_version  # noqa: PLC0415
+    from legion.services.limits.limit_probes._stdio import MAX_REPLY, ProbeError  # noqa: PLC0415
+
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ProbeError("check timed out")
-    return remaining
-
-
-def read_usage(tool: ToolDescriptor, command: AccountCommand, environment: dict[str, str], cwd: Path, deadline: float) -> Measurement:
     try:
-        with _run.bound_commands(_remaining(deadline)):
-            require_local_member_version(tool, command.program)
-        result = _run.run_command(str(command.program), [*command.prefix, "usage", "--json"], _remaining(deadline), environment, cwd, stdout_limit=MAX_REPLY)
-        if result.timed_out:
-            raise ProbeError("check timed out")
-        if result.exit_code:
-            raise ProbeError("check failed")
-        rows = _rows(json.loads(result.output, parse_float=Decimal))
-        _remaining(deadline)
-    except _run.CommandTimeoutError:
-        raise ProbeError("check timed out") from None
-    except (SecurityError, OSError, ValueError, DecimalException, RecursionError):
-        raise ProbeError("check failed") from None
-    return Measurement(rows, time.time(), {})
+        with _run.bound_commands(remaining):
+            require_local_member_version(command.tool, command.program)
+    except SecurityError:
+        if time.monotonic() >= deadline:
+            raise ProbeError("check timed out") from None
+        raise ProbeError("could not prepare the probe") from None
+    if time.monotonic() >= deadline:
+        raise ProbeError("check timed out")
+    usage = _run._native_command(str(command.program), [*command.prefix, *ARGUMENTS])
+    return [sys.executable, "-I", __file__, str(MAX_REPLY), json.dumps(usage)]
 
 
-def _rows(reply: object) -> list[LimitRow]:
-    root = object_fields(reply)
+def read_pipe(pipe: Stdio) -> Measurement:
+    from legion.services.limits._models import LimitRow  # noqa: PLC0415
+    from legion.services.limits.limit_probes._shared import Measurement, identified, instant, number, object_fields  # noqa: PLC0415
+    from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
+
+    root = pipe.receive()
+    if root.get("status") != "SUCCESS":
+        raise ProbeError("check rejected by the tool")
     command = object_fields(root.get("command"))
     groups = object_fields(command.get("data")).get("groups")
-    if root.get("status") != "SUCCESS" or not isinstance(groups, list):
-        raise ProbeError("check failed")
+    if not isinstance(groups, list):
+        raise ProbeError("unreadable reply")
 
     rows = []
     names = set()
@@ -69,22 +74,37 @@ def _rows(reply: object) -> list[LimitRow]:
         name = fields.get("name")
         buckets = fields.get("buckets")
         if not identified(name) or not name.isprintable() or name in names or not isinstance(buckets, list):
-            raise ProbeError("check failed")
+            raise ProbeError("unreadable reply")
         names.add(name)
         windows = set()
         for bucket in buckets:
             fields = object_fields(bucket)
             window = fields.get("window")
             if not identified(window) or window in windows:
-                raise ProbeError("check failed")
+                raise ProbeError("unreadable reply")
             if window not in ("5h", "weekly"):
                 continue
             windows.add(window)
             fraction = number(fields.get("remaining_fraction"))
             if fraction is None or not 0 <= fraction <= 1:
-                raise ProbeError("check failed")
+                raise ProbeError("unreadable reply")
             used = 100 - round(100 * fraction)
             rows.append(LimitRow(limit_id=name, window=window, used=f"{used}%", reset_at=instant(fields.get("reset_time"))))
-    if not rows:
-        raise ProbeError("check failed")
-    return rows
+    return Measurement(rows, time.time(), {})
+
+
+if __name__ == "__main__":
+    # Keep the CLI in the supervised process group. Publish one reply only after a successful exit.
+    limit = int(sys.argv[1])
+    with subprocess.Popen(json.loads(sys.argv[2]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as process:  # noqa: S603 - The account program and fixed usage arguments.
+        assert process.stdout is not None
+        output = process.stdout.read(limit + 1)
+        if len(output) > limit:
+            process.kill()
+            sys.exit(1)
+        if process.wait():
+            print('{"status":"ERROR"}')
+        else:
+            # Validate the entire document before joining lines, preserving decimal precision.
+            json.loads(output)
+            sys.stdout.buffer.write(b" ".join(output.splitlines()) + b"\n")

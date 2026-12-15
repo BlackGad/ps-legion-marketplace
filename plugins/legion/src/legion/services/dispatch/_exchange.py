@@ -46,6 +46,7 @@ from legion.core._pack import build_member_pack
 from legion.core._plugin import worker_only_tools
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
+from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
@@ -64,10 +65,6 @@ _PROGRESS_TEXT_LIMIT = 3 * PROGRESS_BYTES
 _DIAGNOSTIC_BYTES = 4096
 PROGRESS_WIRE_LIMIT = _PROGRESS_TEXT_LIMIT + len(b"skipped 18446744073709551615 bytes\n")
 _MEMBER_ERROR_BYTES = 64 * 1024
-_UNAVAILABLE_MODEL = {
-    "codex": re.compile(rb"^ERROR: .*The '[^'\r\n]+' model is not supported when using Codex with a ChatGPT account\."),
-    "copilot": re.compile(rb'^Execution failed: Model "[^"\r\n]+" is not available\b', re.MULTILINE),
-}
 
 
 def read_state(reply: bytes, location: str) -> str:
@@ -481,18 +478,14 @@ def _failure_reason(result: Result, *, tool: str, model: str | None, account: st
             reason = stream.readline(_DIAGNOSTIC_BYTES).decode("utf-8", errors="replace").strip()
         if reason and reason.isprintable():
             return reason
-    pattern = _UNAVAILABLE_MODEL.get(tool)
-    if has_stderr and pattern is not None:
+    if has_stderr and (unavailable_model := getattr(load_limits(tool), "unavailable_model", None)):
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
             tail = stream.read(_MEMBER_ERROR_BYTES)
         if size > _MEMBER_ERROR_BYTES:
             tail = tail.partition(b"\n")[2]
-        if tool == "codex":
-            # Codex can quote earlier diagnostics in its transcript.
-            tail = tail.rstrip().rsplit(b"\n", 1)[-1]
-        if pattern.search(tail):
+        if unavailable_model(tail):
             label = f"model {model}" if model and model.isprintable() else "the selected model"
             return f"{label} is not available for {account}; pick another model"
     if (result.folder / RESULT_REPORTS[0]).is_file():

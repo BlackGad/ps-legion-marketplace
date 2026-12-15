@@ -47,6 +47,8 @@ if __name__ == "__main__":
         if not (fixture := os.environ.get("FAKE_AGY_USAGE")):
             raise SystemExit(1)
         sys.stdout.buffer.write(Path(fixture).read_bytes())
+        if os.environ.get("FAKE_AGY_CASE") == "nonzero":
+            raise SystemExit(7)
     elif args == ["login", "--status"]:
         print("private status output", flush=True)
         print("private status error", file=sys.stderr, flush=True)
