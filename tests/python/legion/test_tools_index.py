@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from legion.core._plugin import packaged_skills
 from legion.core._settings_models import ToolsCatalog
 
 REPO = Path(__file__).resolve().parents[3]
@@ -152,6 +153,34 @@ def test_invalid_hook_outputs_are_refused(generator: ModuleType, plugin: Path, m
     assert not (plugin / "hooks").exists()
 
 
+@pytest.mark.parametrize(
+    ("reference", "root_env"),
+    [
+        ("${OTHER_ROOT}/hooks/session_start.py", "CLAUDE_PLUGIN_ROOT"),
+        (r"$env:OTHER_ROOT\hooks\session_start.py", "CLAUDE_PLUGIN_ROOT"),
+        ("$OTHER_ROOT/hooks/session_start.py", None),
+    ],
+)
+def test_generation_refuses_a_hook_root_that_differs_from_the_descriptor(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, reference: str, root_env: str | None) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    skill = plugin / "skills/legion-claude"
+    if root_env is None:
+        descriptor = skill / "tool.json"
+        data = json.loads(descriptor.read_bytes())
+        del data["plugin"]["rootEnv"]
+        descriptor.write_text(json.dumps(data), encoding="utf-8")
+    template = skill / "hooks/hooks.json"
+    edit_json(template, "hooks", {"SessionStart": [{"command": f'uv run "{reference}"'}]})
+
+    runner = CliRunner()
+    for args in ([], ["--check"]):
+        result = runner.invoke(generator.main, args)
+        assert result.exit_code == 1
+        assert f"hooks.json uses OTHER_ROOT as the plugin root. Make it match plugin.rootEnv in tool.json ({root_env or 'unset'})." in result.output
+    assert not (plugin / "hooks").exists()
+    assert not (plugin / "tools.json").exists()
+
+
 def test_generation_refuses_a_directory_at_a_hook_output(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     output = plugin / "hooks/hooks.json"
@@ -197,8 +226,8 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     shutil.copytree(channel, skills / channel.name)
     content = generator.render_tools_index(skills)
     catalog = ToolsCatalog.model_validate_json(content)
-    assert [tool.id for tool in catalog.tools] == ["aaa", "claude", "codex", "copilot"]
-    tool = catalog.tools[0]
+    assert [tool.id for tool in catalog.tools] == sorted([*packaged_skills(PLUGIN), "aaa"])
+    tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
     projected = tool.plugin.model_dump(by_alias=True)

@@ -1,4 +1,5 @@
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -89,7 +90,6 @@ rules_repo = test_repository.repo
 
 PLUGIN = REPO / "plugins/legion"
 FIXTURES = REPO / "tests/fixtures/tools"
-CLIENTS = ("claude", "codex", "copilot")
 TOKEN = "a" * 32
 FOURTH = "fixture"
 EXECUTABLE = "sample-cli"
@@ -142,7 +142,7 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
     assert {"tools.json", "hooks/sample-hooks.json"} <= changed
     assert all(name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/sample-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json")) for name in changed)
-    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == [*CLIENTS, FOURTH]
+    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
     runner = CliRunner()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
@@ -156,6 +156,48 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
     assert tree(plugin) == baseline
+
+
+def test_guide() -> None:
+    guide = REPO / "docs/adding-a-cli.md"
+    assert guide.is_file(), "Publish the Adding a CLI guide"
+    contents = guide.read_text(encoding="utf-8")
+    assert contents.startswith("# Adding a CLI\n")
+
+    links = re.findall(r"\]\(([^)]+)\)", contents)
+    assert links
+    for target in links:
+        relative, _, fragment = target.partition("#")
+        path = guide.parent / relative
+        assert path.exists(), f"Broken guide link: {target}"
+        if fragment:
+            headings = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
+            assert fragment in {heading.lower().replace(" ", "-") for heading in headings}, f"Broken guide anchor: {target}"
+    for name in ("DESIGN.md", "docs/reference.md", "AI.md"):
+        page = REPO / name
+        links = re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8"))
+        assert any((page.parent / target).resolve() == guide for target in links), f"Missing guide link in {name}"
+
+    schema = json.loads((PLUGIN / "schemas/tool.schema.json").read_bytes())
+    field_rows = re.findall(r"^\| ((?:`[\w.]+`(?:, )?)+) \|", contents, re.MULTILINE)
+    fields = {field for row in field_rows for field in re.findall(r"`([\w.]+)`", row)}
+    assert set(schema["required"]) <= fields
+
+    def has_field(node: dict, parts: list[str]) -> bool:
+        if not parts:
+            return True
+        if "$ref" in node:
+            return has_field(schema["$defs"][node["$ref"].split("/")[-1]], parts)
+        for keyword in ("anyOf", "oneOf"):
+            if keyword in node:
+                return any(has_field(branch, parts) for branch in node[keyword])
+        field, *rest = parts
+        if field in node.get("propertyNames", {}).get("enum", []):
+            return has_field(node["additionalProperties"], rest)
+        return field in node.get("properties", {}) and has_field(node["properties"][field], rest)
+
+    for field in sorted(fields):
+        assert has_field(schema, field.split(".")), f"Unknown descriptor field in the guide: {field}"
 
 
 @pytest.mark.parametrize(
@@ -238,24 +280,9 @@ def test_fixture_prepares_local_member(sample: Agent, tmp_path: Path, packaged_f
     assert plan["fallback"] == f"{layout.report}.txt"
 
 
-class CapabilityGapError(AssertionError):
-    # A specific observed behavior scheduled to change.
-    pass
-
-
 class ReachedProbeError(Exception):
     # Stop at the probe process boundary.
     pass
-
-
-@contextmanager
-def gap(error_type: type[Exception], *messages: str) -> Iterator[None]:
-    try:
-        yield
-    except error_type as error:
-        if str(error) not in messages:
-            raise
-        raise CapabilityGapError(str(error)) from error
 
 
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
@@ -268,7 +295,7 @@ def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
     lines = bars_lines([report])
     assert "🟩 sample   ████░ 70" in lines
-    assert lines[-1].endswith("🟩 Sample Studio")
+    assert "🟩 Sample Studio" in lines[-1].split(" · ")
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
@@ -928,6 +955,30 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     with pytest.raises(DispatchError, match="cannot resume first"):
         start(tmp_path, request)
     assert _journal.get(tmp_path, "second") is None
+
+
+@pytest.mark.parametrize(
+    ("args", "reply"),
+    [
+        (["plugin", "marketplace", "list"], {"catalogs": [{"name": "fixture-source"}]}),
+        (["plugin", "list"], {"addons": [{"name": "legion", "version": "2.3.4"}]}),
+    ],
+)
+def test_fake_cli_lists_from_the_tools_formats(args: list[str], reply: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    script = Path(__file__).with_name("fake_cli.py")
+    formats = tmp_path / "formats.json"
+    formats.write_text(
+        '{"listings": {"plugin marketplace list": {"catalogs": [{"name": "fixture-source"}]}, "plugin list": {"addons": [{"name": "legion", "version": "2.3.4"}]}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FAKE_CLI_LISTING_FORMATS", str(formats))
+    monkeypatch.setattr(sys, "argv", [str(script), "quill", *args])
+
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(script), run_name="__main__")
+
+    assert result.value.code == 0
+    assert json.loads(capsys.readouterr().out) == reply
 
 
 @pytest.mark.parametrize("fault", ["", "malformed", "unknown", "wrong", "ambiguous", "ambiguous-copy", "linked"])

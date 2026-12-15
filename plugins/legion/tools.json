@@ -184,6 +184,7 @@
       "configEnv": "COPILOT_HOME",
       "plugin": {
         "defaultConfigDir": "~/.copilot",
+        "rootEnv": "COPILOT_PLUGIN_ROOT",
         "installedRoot": "installed-plugins/ps-legion-marketplace/legion",
         "marketplaceAddRef": [
           "plugin",
