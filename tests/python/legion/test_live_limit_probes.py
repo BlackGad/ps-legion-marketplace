@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 
 import pytest
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
+
 from legion.core._process import process_started_at
 from legion.core._run import _native_command
 from legion.core._settings_models import Agent
@@ -23,10 +24,10 @@ from legion.services.limits.limit_probes import (
     Measurement,
     ProbeError,
     ThrottledError,
-    _stdio,
     probe,
     probe_stdio,
 )
+from legion.services.limits.limit_probes import _stdio
 from waiting import eventually
 
 
@@ -41,9 +42,9 @@ def claude_read(command: AccountCommand) -> Measurement:
     return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5, command.words(reader.RENEWAL_ARGUMENTS)))
 
 
-def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
+def test_claude_stdio_reports_an_unconfigured_account(tmp_path: Path) -> None:
     command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""}, get_tool("claude"))
-    with pytest.raises(ProbeError, match=r"^not signed in$"):
+    with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
         probe("claude", command, tmp_path, time.monotonic() + 5)
 
 

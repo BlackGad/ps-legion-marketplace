@@ -65,10 +65,6 @@ def local_provider(profile: Path) -> bool:
     return not (provider.get("http_headers") or provider.get("env_http_headers") or provider.get("query_params"))
 
 
-def local_provider_reply(profile: Path) -> dict[str, object] | None:
-    return {"id": 1, "result": {LOCAL_PROVIDER_REPLY: True}} if local_provider(profile) else None
-
-
 def probe_guest(program: str, seconds: float) -> None:
     os.execv("/usr/bin/timeout", ["timeout", "--signal=KILL", f"{seconds:.6f}s", program, *ARGUMENTS])  # noqa: S606 - The guest selects the stock tool.
 

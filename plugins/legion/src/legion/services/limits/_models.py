@@ -83,6 +83,10 @@ class LimitSnapshot(BaseModel):
     reset_at: ResetTime | None = None
     reason: CheckFailure | None = None
 
+    @property
+    def display_reason(self) -> str | None:
+        return self.rows[0].status if self.reason == "sign-in verification failed" and self.rows else self.reason
+
 
 def reset_label(reset_at: datetime) -> str:
     return reset_at.astimezone(UTC).isoformat(sep=" ")

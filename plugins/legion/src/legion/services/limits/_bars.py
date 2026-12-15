@@ -75,7 +75,7 @@ def bars_lines(reports: list["AccountLimits"]) -> list[str]:
         if mate_names:
             lines.extend(wrap(", ".join(mate_names), width=45, initial_indent="   ↳ shared by ", subsequent_indent="     ", break_on_hyphens=False, break_long_words=False))
         if report.state == "unknown":
-            reason = report.rows[0].status if report.reason == "sign-in verification failed" else report.reason
+            reason = report.display_reason
             if reason is None:
                 reason = "deployment headroom unknown" if any(row.status.startswith("pay per use") for row in report.rows) else "no limit readout"
             lines.append(f"   ↳ {reason}")

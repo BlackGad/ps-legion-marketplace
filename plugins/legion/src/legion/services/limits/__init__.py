@@ -34,10 +34,6 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits import _pool
-from legion.services.limits._backoff import (
-    retry_deadline,
-    save_retry_deadline,
-)
 from legion.services.limits._bars import bars_lines
 from legion.services.limits._binding import matches_account_binding
 from legion.services.limits._models import (
@@ -45,6 +41,10 @@ from legion.services.limits._models import (
     LimitRow,
     LimitSnapshot,
     limit_reached_line,
+)
+from legion.services.limits._backoff import (
+    retry_deadline,
+    save_retry_deadline,
 )
 from legion.services.limits.limit_probes import (
     PROBE_SECONDS,

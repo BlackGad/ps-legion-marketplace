@@ -199,10 +199,10 @@ def _account(home: Path, verb: str, account: str) -> int:
 
 def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> int:
     deadline = time.monotonic() + PROBE_SECONDS
-    local_reply = getattr(load_limits(tool), "local_provider_reply", None)
-    if local_reply is not None and (reply := local_reply(folder)) is not None:
+    reader = load_limits(tool)
+    if (local_provider := getattr(reader, "local_provider", None)) and local_provider(folder):
         sys.stdin.buffer.readline(4096)
-        print(json.dumps(reply), flush=True)
+        print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)
         return 0
     executable, *arguments = probe_words(tool, account_command, deadline)
     command = _native_command(executable, arguments)

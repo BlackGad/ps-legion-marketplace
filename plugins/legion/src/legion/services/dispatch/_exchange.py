@@ -47,7 +47,7 @@ from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
-from legion.services.dispatch import _attachments, _journal, _target_git
+from legion.services.dispatch import _attachments, _target_git, _journal
 from legion.services.dispatch._journal import DispatchError
 
 

@@ -15,14 +15,14 @@ from typing import IO
 
 import psutil
 import pytest
-import test_dispatch_failures
 import test_tools_index
 from click.testing import CliRunner
 from conftest import REPO
+from dispatch_fakes import reserve
 from fake_cli import sample_listing
 from legion.core import _lifetime, _plugin, _validate
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._home import create_guardian, settings_path
+from legion.core._home import create_guardian, run_folder, settings_path
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtime_grants
@@ -607,9 +607,7 @@ def test_limit_probe_strips_skill_prefixes_for_every_account(sample: Agent, tmp_
     assert account_command(sample, tmp_path).environment(inherited)["sAmPlE_pRoBe_value"] == "fixture"
 
 
-@pytest.mark.parametrize("eligible", [True, False])
-def test_selected_skill_reads_terminal_failure(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eligible: bool) -> None:
-    root = tmp_path / "run"
+def supervise_with_stderr(root: Path, home: Path, monkeypatch: pytest.MonkeyPatch, member: MemberCommand, stderr_bytes: bytes, *, code: int) -> None:
     (root / "repo").mkdir(parents=True)
     (root / "brief.md").touch()
     (root / "staged").write_text("1" * 40, encoding="ascii")
@@ -620,29 +618,47 @@ def test_selected_skill_reads_terminal_failure(sample: Agent, tmp_path: Path, mo
 
     class Finished:
         def poll(self) -> int:
-            return 0
+            return code
 
     @contextmanager
     def own(*_args: object, stderr: IO[bytes], **_kwargs: object) -> Iterator[Finished]:
-        stderr.write(b"meter closed until 2099-01-02\n")
+        stderr.write(stderr_bytes)
         yield Finished()
 
     monkeypatch.setattr(_lifetime, "own", own)
     monkeypatch.setattr(_lifetime, "end_and_confirm", lambda _process: True)
-    NamedRun(root, within=tmp_path).supervise(lambda _launch: MemberCommand(sample.tool, [EXECUTABLE], {}, eligible=eligible))
+    NamedRun(root, within=home).supervise(lambda _launch: member)
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_selected_skill_reads_terminal_failure(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eligible: bool) -> None:
+    root = tmp_path / "run"
+    member = MemberCommand(sample.tool, [EXECUTABLE], {}, eligible=eligible)
+    supervise_with_stderr(root, tmp_path, monkeypatch, member, b"meter closed until 2099-01-02\n", code=0)
     manifest = json.loads((root / "result/result.json").read_bytes())
     assert manifest["hit"] == (datetime(2099, 1, 2, tzinfo=UTC).isoformat() if eligible else None)
 
 
 def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    test_dispatch_failures._reserve(tmp_path, monkeypatch, sample.tool)
+    stderr = tmp_path / "wt/.legion/temp/member.stderr"
+    stderr.parent.mkdir(parents=True)
+    assert reserve(
+        tmp_path,
+        account=sample.id,
+        tool=sample.tool,
+        model="requested-model",
+        launch={"worker": "local", "run_token": TOKEN, "remote": "pending"},
+        streams={str(stderr): "stderr.tail"},
+    )
     process = psutil.Process()
     assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
-    test_dispatch_failures._seal(tmp_path, b"studio rejected model: private-diagnostic\n", 1, has_report=True)
+    member = MemberCommand(sample.tool, [EXECUTABLE], {})
+    root = run_folder(tmp_path) / "local" / TOKEN
+    supervise_with_stderr(root, tmp_path, monkeypatch, member, b"studio rejected model: private-diagnostic\n", code=1)
     collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == 1
-    assert test_dispatch_failures.MODEL_REASON in waited.lines[0]
+    assert f"model requested-model is not available for {sample.id}; pick another model" in waited.lines[0]
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 8: select the provider recipe from the packaged skill")

@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from functools import partial
 from pathlib import Path
@@ -21,13 +21,14 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
-from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._attachment_inbox import INBOX
+from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._limit_hit import Hit
+from legion.core._line_stream import LineStream
 from legion.core._plugin import PackagedToolsError
 from legion.core._session_id import reported_session_id, valid_session_id
 from legion.core._settings_models import ToolDescriptor
-from legion.core._skill_limits import load_limits
+from legion.core._skill_limits import load_limits, load_output_stream
 from legion.core._validate import load_tool_descriptor
 
 STAGED = "staged"
@@ -280,42 +281,6 @@ def _tail(path: Path, limit: int) -> tuple[int, bytes]:
         return skipped, source.read(size - skipped)
 
 
-@dataclass
-class _Stream:
-    source: IO[bytes]
-    consume: Callable[[bytes], None]
-    line: bytearray = field(default_factory=bytearray)
-    truncated: bool = False
-
-    def copy(self, progress: IO[bytes], *, final: bool = False) -> bool:
-        while data := self.source.read(exchange.PROGRESS_BYTES):
-            progress.write(data)
-            *lines, last = data.split(b"\n")
-            for part in lines:
-                self._append(part)
-                self._finish_line()
-            self._append(last)
-            # During the run, give the other stream and the lifetime poll a turn.
-            if not final:
-                return True
-        if final and (self.line or self.truncated):
-            self._finish_line()
-        return False
-
-    def _append(self, data: bytes) -> None:
-        if not self.truncated:
-            if len(self.line) + len(data) > _LIMIT:
-                self.line.clear()
-                self.truncated = True
-            else:
-                self.line.extend(data)
-
-    def _finish_line(self) -> None:
-        self.consume(bytes(self.line) if not self.truncated else b"[line exceeds stream limit]")
-        self.line.clear()
-        self.truncated = False
-
-
 def _bundle(repo: Path, admitted: str, destination: Path) -> None:
     if not _home.owner_path_safe(repo, repo.parent):
         raise ValueError("repository path contains a link")
@@ -368,7 +333,7 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
     partial.rename(root / RESULT)
 
 
-def _watch(root: Path, owned: _lifetime.OwnedProcess, out: _Stream, err: _Stream, progress: IO[bytes]) -> tuple[int | None, bool]:
+def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: LineStream, progress: IO[bytes]) -> tuple[int | None, bool]:
     next_beat = time.monotonic()
     counter = 0
     while (code := owned.poll()) is None and not (root / STOP).exists():
@@ -406,6 +371,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
         reader = load_limits(member.tool)
+        stream_reader = load_output_stream(member.tool)
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return
@@ -424,13 +390,12 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         if value.terminal:
             hit = value
 
-    stream_reader = getattr(reader, "OutputStream", None)
     stdout_reader = stream_reader(on_hit if member.eligible else None) if stream_reader else None
     stderr_hit = getattr(reader, "stderr_hit", None) if member.eligible else None
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
-        text = line.decode("utf-8", errors="replace")
+        text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
         if not uses_admitted_session:
             session = session or reported_session_id(text)
         if stdout_reader is not None and not stderr:
@@ -447,8 +412,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         (root / PROGRESS).open("xb", buffering=0) as progress,
         _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
-        out = _Stream(stdout, read_line)
-        err = _Stream(stderr, lambda line: read_line(line, stderr=True))
+        out = LineStream(stdout, read_line)
+        err = LineStream(stderr, lambda line: read_line(line, stderr=True))
         code, stopped = _watch(root, owned, out, err, progress)
         if not _lifetime.end_and_confirm(owned):
             (root / _UNKNOWN).write_text("writer shutdown could not be confirmed\n", encoding="utf-8")

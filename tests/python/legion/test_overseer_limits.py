@@ -10,6 +10,9 @@ import pytest
 from cli_runner import run
 from dispatch_fakes import reserve
 from lease_fakes import register_launch, write_lease
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
+
 from legion.core._home import settings_path
 from legion.core._run import RunResult
 from legion.mcp.server import build
@@ -18,8 +21,6 @@ from legion.services.accounts._launch import LaunchResult
 from legion.services.dispatch import _journal
 from legion.services.dispatch._admit import fingerprint
 from legion.services.limits.limit_probes import LimitRow, Measurement
-from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import TextContent
 
 
 @pytest.fixture

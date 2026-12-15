@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from container_fakes import Containers
 from legion.core._limit_hit import Hit
-from legion.core._skill_limits import load_limits
+from legion.core._skill_limits import load_limits, load_skill
 from legion.services.dispatch import collect as collect_run
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
@@ -148,7 +148,7 @@ def test_only_the_last_nonempty_codex_stderr_line_counts() -> None:
 )
 def test_claude_warnings_and_quoted_text_are_not_hits(event: dict[str, object]) -> None:
     hits: list[Hit] = []
-    load_limits("claude").OutputStream(hits.append).read([(json.dumps(event) + "\n").encode()])
+    load_skill("claude", "stream.py", "OutputStream").OutputStream(hits.append).read([(json.dumps(event) + "\n").encode()])
     assert hits == []
 
 
@@ -156,7 +156,7 @@ def test_claude_rejected_window_is_a_hit_that_does_not_end_the_work() -> None:
     reset = int(time.time()) + 3600
     event = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset, "rateLimitType": "five_hour"}}
     hits: list[Hit] = []
-    load_limits("claude").OutputStream(hits.append).read([(json.dumps(event) + "\n").encode()])
+    load_skill("claude", "stream.py", "OutputStream").OutputStream(hits.append).read([(json.dumps(event) + "\n").encode()])
     assert hits == [Hit(datetime.fromtimestamp(reset, UTC), terminal=False)]
 
 
@@ -164,5 +164,5 @@ def test_claude_error_result_with_a_quota_rejection_is_a_terminal_hit() -> None:
     reset = int(time.time()) + 3600
     result = {"type": "result", "is_error": True, "result": f"Claude AI usage limit reached|{reset}"}
     hits: list[Hit] = []
-    load_limits("claude").OutputStream(hits.append).read([(json.dumps(result) + "\n").encode()])
+    load_skill("claude", "stream.py", "OutputStream").OutputStream(hits.append).read([(json.dumps(result) + "\n").encode()])
     assert hits == [Hit(datetime.fromtimestamp(reset, UTC))]

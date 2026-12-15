@@ -21,6 +21,7 @@ from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
+
 from legion.core._home import (
     create_guardian,
     home_path,
@@ -30,9 +31,17 @@ from legion.core._home import (
 from legion.core._process import process_started_at
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
+from legion.services.channels import _overseer
 from legion.services import limits as limit_service
 from legion.services.accounts._account_command import account_command
-from legion.services.channels import _overseer
+from legion.services.limits.limit_probes import (
+    LimitsError,
+    LimitRow,
+    Measurement,
+    ProbeError,
+    ThrottledError,
+    probe,
+)
 from legion.services.limits import (
     AccountLimits,
     LoginStatus,
@@ -40,21 +49,13 @@ from legion.services.limits import (
     bars_lines,
     check_account,
     check_login,
-    limits,
     login_refusal,
+    limits,
     report_lines,
 )
+from legion.services.limits._pool import enroll_identity
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
-from legion.services.limits._pool import enroll_identity
-from legion.services.limits.limit_probes import (
-    LimitRow,
-    LimitsError,
-    Measurement,
-    ProbeError,
-    ThrottledError,
-    probe,
-)
 from waiting import eventually
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"

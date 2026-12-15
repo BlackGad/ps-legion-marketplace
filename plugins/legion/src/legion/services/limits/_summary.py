@@ -80,7 +80,6 @@ def limit_summary(home: Path, agent: Agent, worker: ResolvedWorker, *, guest_pro
     if reading.reset_at is not None and reading.reset_at > now:
         windows.append(f"out until {reset_label(reading.reset_at)}")
     if not windows:
-        reason = reading.rows[0].status if reading.reason == "sign-in verification failed" else reading.reason
-        reason = reason or ("pay per use" if agent.provider else "no limit readout")
+        reason = reading.display_reason or ("pay per use" if agent.provider else "no limit readout")
         windows.append(f"unknown ({reason})")
     return f"{agent.id}: {' | '.join(windows)}"

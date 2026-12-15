@@ -13,12 +13,13 @@ from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
 from lease_fakes import register_launch, write_lease
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
+
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
-from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import TextContent
 
 pytest_plugins = ["status_parity"]
 
