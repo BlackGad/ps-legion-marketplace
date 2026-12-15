@@ -933,11 +933,12 @@ def test_explicit_claude_runs_only_the_selected_client_and_only_on_expiry(bench:
 
 
 @pytest.mark.integration
-def test_copilot_answers_after_more_than_five_seconds_of_shared_budget(bench: Bench) -> None:
-    write_settings(bench.home, ACCOUNTS)
+def test_copilot_answers_after_more_than_five_seconds_of_shared_budget(bench: Bench, copilot_pin_account: tuple[Agent, ResolvedWorker]) -> None:
+    agent, worker = copilot_pin_account
+    identity = ("github.com", "sample-user")
+    assert enroll_identity(bench.home, agent, worker, identity)
     quota = copilot_quota("weekly", budgetMetadata={"entitlement": 100, "remainingPercentage": 42})
     bench.metadata("copilot", copilot_replies([quota]))
-    agent = Agent.model_validate(ACCOUNTS[2])
     monotonic = time.monotonic
 
     def cold_probe(deadline: float) -> Measurement:
@@ -945,7 +946,7 @@ def test_copilot_answers_after_more_than_five_seconds_of_shared_budget(bench: Be
         bench.monkeypatch.setattr(time, "monotonic", lambda: monotonic() + 6)
         return probe(agent.tool, account_command(agent, bench.home), bench.home, deadline)
 
-    reading = check_account(bench.home, agent, guest_probe=cold_probe)
+    reading = check_account(bench.home, agent, guest_probe=cold_probe, guest_login=lambda _: identity, worker=worker)
     assert (reading.state, reading.rows[0].left) == ("current", "42%")
 
 

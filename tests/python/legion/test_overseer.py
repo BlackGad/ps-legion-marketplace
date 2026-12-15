@@ -1726,8 +1726,6 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path
     markers = {
         "NO_COLOR": "1",
         "TERM": "dumb",
-        "CLAUDECODE": "1",
-        "CLAUDE_CODE_FIXTURE": "x",
         "LEGION_ROLE": "member",
         "LEGION_TASK": "task.md",
         "VIRTUAL_ENV": sys.prefix,
@@ -1735,6 +1733,7 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path
     }
     for name, value in markers.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CLAUDE_CODE_FIXTURE", "x")
     scripts = sysconfig.get_path("scripts")
     git = shutil.which("git")
     assert git is not None
@@ -1747,6 +1746,7 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path
     assert _overseer.start_launch(repo, launch, in_place=True) == 7
     [(_account, _arguments, child_home, child_cwd, environment, channels)] = accounts
     assert not any(name in environment for name in markers)
+    assert environment["CLAUDE_CODE_FIXTURE"] == "x"
     assert environment["PATH"] == owner_bin
     assert channels == {}
     assert (child_home, child_cwd) == (home, repo)
