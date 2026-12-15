@@ -48,6 +48,7 @@ CLIENTS = ("claude", "codex", "copilot")
 TOKEN = "a" * 32
 FOURTH = "fixture"
 EXECUTABLE = "sample-cli"
+PLACEMENT_ACCOUNT_ID = "legion-fixture-placement-account"
 FORMATS = json.loads((FIXTURES / "legion-fixture/formats.json").read_bytes())
 
 
@@ -282,14 +283,16 @@ def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fi
         _contained.preflight(tmp_path / "missing", home=tmp_path, tool=sample.tool)
 
 
+@pytest.mark.usefixtures("client_environment")
 def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for placement, reason in (("container", "does not run in a container"), ("build-box", "Sample Studio does not run on SSH workers")):
-        assert _lifecycle.add_account(tmp_path, sample.tool, sample.id, placement, yes=False, source=None) == 1
+        assert _lifecycle.add_account(tmp_path, sample.tool, PLACEMENT_ACCOUNT_ID, placement, yes=False, source=None) == 1
         assert reason in capsys.readouterr().err
     assert not settings_path(tmp_path).exists()
 
 
-def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(sample: Agent, packaged_fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.usefixtures("client_environment", "sample")
+def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packaged_fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-claude/tool.json"
     test_tools_index.edit_json(descriptor, "install.sshSystems", ["windows"])
     path = settings_path(tmp_path)
@@ -297,7 +300,7 @@ def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(sampl
     settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}], "channels": []}
     path.write_text(json.dumps(settings), encoding="utf-8")
 
-    assert _lifecycle.add_account(tmp_path, "claude", sample.id, "build-box", yes=False, source=None) == 1
+    assert _lifecycle.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
     assert "Claude Code does not support SSH workers running linux; its skill lists: windows." in capsys.readouterr().err
     assert json.loads(path.read_bytes()) == settings
 
