@@ -669,9 +669,11 @@ def _reserve_and_spawn(
 
 def _require_lease(repo: Path, conversation: _lease.Conversation, action: str) -> None:
     lease = _lease.state(repo, conversation=conversation)
-    if lease.lease is not None and lease.missing_conversation:
-        raise _RefusalError(f"the {lease.lease.tool.title()} thread of this call is unknown; retry from the session's CLI or an MCP client that supplies conversation metadata")
     if lease.state != "yours":
+        tool = lease.lease.tool if lease.lease else ""
+        field, thread = _lease.conversation_evidence(tool, conversation) if tool else ("", "")
+        if field and not thread:
+            raise _RefusalError(f"the {tool.title()} thread of this call is unknown; retry from the session's CLI or an MCP client that supplies conversation metadata")
         raise _RefusalError(f"{action} requires the overseer lease for the repository")
 
 
@@ -793,7 +795,7 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     return _RemoteRun(run_layout(path, token), identity, root, system)
 
 
-def start(home: Path, request: Request, *, conversation: _lease.Conversation, copy_progress: Callable[[str], None] | None = None) -> Receipt:
+def start(home: Path, request: Request, *, conversation: _lease.Conversation = None, copy_progress: Callable[[str], None] | None = None) -> Receipt:
     request, receipt = _admit(home, request, conversation=conversation, copy_progress=copy_progress)
     found = attention(home, request.repo)
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}

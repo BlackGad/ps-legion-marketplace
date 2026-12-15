@@ -25,8 +25,6 @@ from pydantic import Field, TypeAdapter
 from legion.cli import _resolve_home
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
-from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
-from legion.core._lease_record import conversation_id, hook_rules
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.services.dispatch import (
@@ -39,6 +37,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
+from legion.services.repository import _lease
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
 from legion.services.status._takeover import TakeoverBrief, takeover_brief as read_takeover_brief
@@ -161,9 +160,7 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         repo_args = ["--repo", repo] if repo is not None else []
         override_args = ["--override"] if override else []
         arguments = ["remember", "--scope", scope, "--json", *repo_args, *override_args, "--", text]
-        launch = read_guardian_launch(legion_home(_resolve_home(home)), os.environ.get(LAUNCH_ID, ""))
-        thread_env, thread_meta, _ = hook_rules(launch.lease.tool) if launch else ("", "", [])
-        overrides = {thread_env: conversation_id(_request_meta(ctx), thread_meta)} if thread_env else {}
+        overrides = _lease.request_environment(legion_home(_resolve_home(home)), _request_meta(ctx))
         report = await _run_cli(arguments, home, overrides=overrides)
         return MemoryReceipt.model_validate_json(report)
 

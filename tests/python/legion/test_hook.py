@@ -151,7 +151,7 @@ def test_context_build_failure_keeps_guidance(repo: Path, tmp_path: Path, monkey
     text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch})
     assert text.startswith(ORCHESTRATED + f" An overseer lease names `{tool}/owner`.")
     assert "You are Guardian fixture-guardian" in text
-    assert ("update Legion and restart the session" in text) is catalog_stale
+    assert ("update Legion and restart the session" if catalog_stale else "unsupported' is missing from Legion's packaged index. Please run legion update") in text
     assert not (home / ".legion/run" / f"{launch}.context").exists()
 
 

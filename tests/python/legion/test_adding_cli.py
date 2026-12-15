@@ -263,7 +263,7 @@ def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixt
     index.write_text(json.dumps(data), encoding="utf-8")
     assert sample.tool not in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
     descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
-    with pytest.raises(ValueError, match="update Legion and restart"):
+    with pytest.raises(ValueError, match=r"fixture.*run legion update"):
         load_limits(sample.tool)
 
 

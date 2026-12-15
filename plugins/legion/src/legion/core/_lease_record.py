@@ -6,12 +6,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
-from legion.core._plugin import packaged_skills, skill_file
+from legion.core._plugin import tool_file
 
 
 def hook_rules(tool: str) -> tuple[str, str, list[str]]:
-    folder = packaged_skills().get(tool)
-    hooks = json.loads(skill_file(folder, "tool.json").read_bytes())["hooks"] if folder else {}
+    hooks = json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
     return hooks.get("threadEnv") or "", hooks.get("threadMeta") or "", hooks.get("turnEnd") or []
 
 

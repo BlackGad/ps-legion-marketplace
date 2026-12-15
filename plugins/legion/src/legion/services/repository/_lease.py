@@ -28,11 +28,12 @@ from legion.core._lease_record import (
     lease_path,
     read_lease,
 )
+from legion.core._plugin import PackagedToolsError
 from legion.core._run import is_member
 from legion.services.installation._update import stale_skills
 
 State = Literal["free", "yours", "other", "unreadable"]
-Conversation = Mapping[str, object] | str | None  # MCP metadata, an explicit conversation ID, or the local shell.
+Conversation = Mapping[str, object] | None  # MCP metadata or the local shell.
 
 
 class LeaseError(Exception):
@@ -43,11 +44,25 @@ class LeaseError(Exception):
 class LeaseState:
     state: State
     lease: Lease | None = None
-    missing_conversation: bool = False
 
 
 def requesting_launch_id() -> str:
     return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
+
+
+def conversation_evidence(tool: str, conversation: Conversation, *, allow_missing: bool = False) -> tuple[str, str]:
+    try:
+        thread_env, thread_meta, _ = hook_rules(tool)
+    except PackagedToolsError as error:
+        raise LeaseError(str(error)) from None
+    thread = conversation_id(conversation or {}, thread_meta)
+    return thread_env, conversation_id(os.environ, thread_env) if conversation is None or (allow_missing and not thread) else thread
+
+
+def request_environment(home: Path, metadata: Mapping[str, object]) -> dict[str, str]:
+    launch = read_guardian_launch(home, requesting_launch_id())
+    field, thread = conversation_evidence(launch.lease.tool, metadata) if launch else ("", "")
+    return {field: thread} if field else {}
 
 
 def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool = False) -> LeaseState:
@@ -57,13 +72,9 @@ def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool 
         return LeaseState("unreadable")
     if lease is None:
         return LeaseState("free")
-    thread_env, thread_meta, _ = hook_rules(lease.tool)
-    thread = conversation if isinstance(conversation, str) else conversation_id(conversation or {}, thread_meta)
-    if conversation is None or (allow_missing and not isinstance(conversation, str) and not thread):
-        thread = conversation_id(os.environ, thread_env)
-    missing = bool(thread_env and not thread)
-    yours = lease.launch_id == requesting_launch_id() and (lease.matches_conversation(thread_env, thread) or (allow_missing and missing))
-    return LeaseState("yours" if yours else "other", lease, missing and not allow_missing)
+    thread_env, thread = conversation_evidence(lease.tool, conversation, allow_missing=allow_missing)
+    yours = lease.launch_id == requesting_launch_id() and (lease.matches_conversation(thread_env, thread) or (allow_missing and not thread))
+    return LeaseState("yours" if yours else "other", lease)
 
 
 @contextmanager
@@ -96,8 +107,7 @@ def take(repo: Path, home: Path) -> str:
             raise LeaseError("open this repository with legion")
         if not same_path(launch.repo, resolve_directory(repo)):
             raise LeaseError(f"this session was started for {launch.repo}")
-        field, _, _ = hook_rules(launch.lease.tool)
-        thread = conversation_id(os.environ, field)
+        field, thread = conversation_evidence(launch.lease.tool, None)
         if field and not thread:
             raise LeaseError(f"Start or resume this {launch.lease.tool.title()} conversation through Legion to take the lease.")
         data = replace(launch.lease, session=thread or None).to_json().encode("utf-8")
