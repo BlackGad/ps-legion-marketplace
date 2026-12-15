@@ -295,7 +295,7 @@ def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
     lines = bars_lines([report])
     assert "🟩 sample   ████░ 70" in lines
-    assert lines[-1].endswith("🟩 Sample Studio")
+    assert "🟩 Sample Studio" in lines[-1].split(" · ")
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
