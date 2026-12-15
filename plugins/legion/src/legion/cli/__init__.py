@@ -359,6 +359,7 @@ def status(context: click.Context, as_json: bool) -> None:
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from pydantic import TypeAdapter
 
+    from legion.core._plugin import PackagedToolsError
     from legion.services.dispatch._remote_run import probe_worker_account
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
@@ -378,13 +379,14 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
                 return
 
         reports = limits_report(context.obj, accounts, progress=None if as_json else _limit_check_progress, remote_probe=probe_worker_account)
-    except LimitsError as error:
+        lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
+    except (LimitsError, PackagedToolsError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
     if as_json:
         click.echo(TypeAdapter(list[AccountLimits]).dump_json(reports).decode("utf-8"))
         return
-    for line in report_lines(reports) if details else bars_lines(reports):
+    for line in lines:
         click.echo(line)
 
 

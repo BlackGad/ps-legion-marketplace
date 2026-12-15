@@ -226,7 +226,7 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
-    tool_name = _setup.TOOL_NAMES[tool.id]
+    tool_name = _setup.tool_name(tool.id)
     changes.notices.append(f"Add {tool_name} account {name} on SSH worker {alias} ({system}).")
     binding.extend(target.binding())
     binding.extend([identity or "", existing.model_dump_json() if existing else "", before])

@@ -53,6 +53,7 @@ from legion.core._settings_models import (
     parse_worker,
     resolve_worker,
 )
+from legion.core._skill_limits import tool_label
 from legion.core._validate import read_text
 from legion.services.accounts import _accounts, _launchers
 from legion.services.installation import (
@@ -205,8 +206,7 @@ def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: Perso
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
-    tool = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}.get(entry.id, entry.id)
-    return _plugins.UpdateTarget(tool, name, click.echo)
+    return _plugins.UpdateTarget(tool_label(entry.id), name, click.echo)
 
 
 def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception) -> None:

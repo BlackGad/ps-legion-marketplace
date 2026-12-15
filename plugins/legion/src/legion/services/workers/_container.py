@@ -264,7 +264,7 @@ def _enroll_copilot(home: Path, agent: Agent, folder: Path, container: _containe
     deadline = time.monotonic() + PROBE_SECONDS
     words = [*prefix, *guest_probe_words(agent, uuid4().hex, deadline)]
     try:
-        identity = load_limits("copilot").check_login_stdio(words, _contained.docker_environment(container.endpoint), home, deadline)
+        identity = load_limits("copilot", "check_login_stdio").check_login_stdio(words, _contained.docker_environment(container.endpoint), home, deadline)
     except (ProbeError, OSError, subprocess.TimeoutExpired):
         raise SecurityError(copilot_login_refusal(agent.id, "failed")) from None
     worker = resolve_worker(_settings_io.load(home), agent.worker)

@@ -60,7 +60,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 ### Session-start hook
 
-Every session waits for the hook, so it uses only the standard library and runs offline through uv with an existing Python. At session start, resume, clear or compaction, the hook gives the lease holder one line pointing to its rebuilt context pack. The Guardian launch receipt must name the repository and match the lease. Codex also requires the event's session ID to match the lease's thread. Claude and Codex receive UTF-8 text, and Copilot receives the line in `additionalContext`.
+Every session waits for the hook, so it uses only the standard library and runs offline through uv with an existing Python. At session start, resume, clear or compaction, the hook gives the lease holder one line pointing to its rebuilt context pack. Both packs select the tool skill from the `tools.json` bundled with the running copy. The same catalog bounds status discovery and the plan and limits scripts Legion loads. If the hook's catalog and skills disagree, it asks for an update and restart. The Guardian launch receipt must name the repository and match the lease. Codex also requires the event's session ID to match the lease's thread. Claude and Codex receive UTF-8 text, and Copilot receives the line in `additionalContext`.
 
 The pointer leaves activation on the owner's request. Members, sessions without a matching lease and sessions whose pack cannot be built or saved get the mode guidance. This carries member instructions or the orchestrated repository's lease, Guardian, pairing and knowledge notices as applicable. If uv or Python is missing the hook prints an installer hint and the session still starts.
 

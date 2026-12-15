@@ -19,6 +19,7 @@ from legion.core._home import (
     resolve_directory,
     settings_path,
 )
+from legion.core._plugin import PackagedToolsError
 from legion.core._settings_io import SettingsError, load_or_empty, missing_settings_message
 from legion.core._settings_models import (
     Agent,
@@ -219,16 +220,15 @@ def check_account(
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    if worker is None:
-        try:
-            worker = resolve_worker(load_or_empty(home, references=False), agent.worker)
-        except UnknownWorkerError:
-            return _unknown("worker unreachable")
+    try:
+        worker = worker or resolve_worker(load_or_empty(home, references=False), agent.worker)
+    except UnknownWorkerError:
+        return _unknown("worker unreachable")
     destination = worker.kind
     if destination != "ssh" and agent.tool == "codex":
         with suppress(OSError, RuntimeError):
             profile = resolve_directory(home_path(agent.config_dir, home))
-            if load_limits("codex").local_provider(profile):
+            if load_limits(agent.tool, "local_provider").local_provider(profile):
                 return _local_provider_snapshot(time.time())
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
@@ -251,6 +251,8 @@ def check_account(
         return _unknown(error.reason)
     except subprocess.TimeoutExpired:
         return _unknown("check timed out")
+    except PackagedToolsError:
+        raise
     except (KeyError, LauncherError, OSError, ValueError):
         return _unknown("check failed")
     if worker_identity is not None and not _still_bound(home, agent, worker_identity):

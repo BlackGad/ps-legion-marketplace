@@ -16,10 +16,12 @@ import test_tools_index
 from fake_cli import sample_listing
 
 from conftest import REPO
+from legion.core import _plugin, _validate
 from legion.core._home import create_guardian, settings_path
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._skill_limits import load_limits
 from legion.hook._hook import HookInput
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
@@ -27,10 +29,11 @@ from legion.services.channels import _overseer
 from legion.services.dispatch import _tool_version
 from legion.services.foundry import recipe
 from legion.services.lifecycle import _catalog, _plugins
-from legion.services.limits import check_account
+from legion.services.limits import AccountLimits, bars_lines, check_account
 from legion.services.limits.limit_probes import LimitRow, Measurement, probe
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
+from legion.services.status import status
 from legion.services.workers import _container
 
 generator = test_tools_index.generator
@@ -110,6 +113,8 @@ def sample(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     skills = packaged_fixture / "plugins/legion/skills"
     installed = PLUGIN / "skills"
     assert (skills / "legion-fixture/tool.json").is_file()
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", skills.parent)
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", skills.parent)
 
     def fixture_path(path: Path) -> Path:
         return skills / path.relative_to(installed) if path.is_relative_to(installed) else path
@@ -161,13 +166,58 @@ def gap(error_type: type[Exception], *messages: str) -> Iterator[None]:
         raise CapabilityGapError(str(error)) from error
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 2: use the packaged catalog for both context packs")
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
     sources = read_pack_sources(tmp_path, tmp_path, mode="Private")
     for render in (lambda: build_member_pack(sample.tool), lambda: build_pack(sources, tool=sample.tool).text):
-        with gap(ValueError, "Context pack requires a valid tool", "Context pack requires a valid tool and channel kind"):
-            pack = render()
-        assert "`legion-fixture`" in pack
+        assert "`legion-fixture`" in render()
+
+
+def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
+    report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
+    lines = bars_lines([report])
+    assert "🟩 sample   ████░ 70" in lines
+    assert lines[-1].endswith("🟩 Sample Studio")
+
+
+@pytest.mark.usefixtures("client_environment")
+def test_catalog_selects_a_packaged_reader(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = packaged_fixture / "plugins/legion/skills/legion-fixture/limits.py"
+    with script.open("a", encoding="utf-8") as source:
+        source.write("\n\ndef read_pipe(pipe):\n    raise AssertionError('probe should only plan its command')\n")
+
+    def capture(words: list[str], **_options: object) -> None:
+        assert words == [str(tmp_path / "bin" / EXECUTABLE), "meter", "--json"]
+        raise ReachedProbeError
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    with pytest.raises(ReachedProbeError):
+        probe(sample.tool, account_command(sample, tmp_path), tmp_path, time.monotonic() + 20.0)
+
+
+@pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
+def test_catalog_refuses_inconsistent_plugin_copy(sample: Agent, packaged_fixture: Path, bad_id: str) -> None:
+    index = packaged_fixture / "plugins/legion/tools.json"
+    data = json.loads(index.read_bytes())
+    data["tools"].append({"id": bad_id})
+    index.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="update Legion and restart"):
+        build_member_pack(sample.tool)
+
+
+@pytest.mark.usefixtures("client_environment")
+def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
+    plugin = packaged_fixture / "plugins/legion"
+    descriptor = plugin / "skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/.sample")
+    assert sample.tool in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
+    index = plugin / "tools.json"
+    data = json.loads(index.read_bytes())
+    data["tools"] = [entry for entry in data["tools"] if entry["id"] != sample.tool]
+    index.write_text(json.dumps(data), encoding="utf-8")
+    assert sample.tool not in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
+    descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
+    with pytest.raises(ValueError, match="update Legion and restart"):
+        load_limits(sample.tool)
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 3: probe the descriptor executable")
@@ -224,7 +274,7 @@ def test_identity(sample: Agent, tmp_path: Path) -> None:
     assert result.state == "unknown"
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 7: load the packaged quota reader")
+@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 7: implement the packaged quota reader")
 @pytest.mark.usefixtures("client_environment")
 def test_limits(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     command = account_command(sample, tmp_path)
@@ -235,7 +285,7 @@ def test_limits(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         raise ReachedProbeError
 
     monkeypatch.setattr(subprocess, "Popen", capture)
-    with gap(ValueError, "unknown limits tool"), pytest.raises(ReachedProbeError):
+    with gap(_plugin.PackagedToolsError, _plugin.UPDATE_PLUGIN), pytest.raises(ReachedProbeError):
         probe(sample.tool, command, tmp_path, time.monotonic() + 20.0)
     assert reached == [command.words(["meter", "--json"])]
 

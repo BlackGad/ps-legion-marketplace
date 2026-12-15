@@ -437,16 +437,17 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
             except _security.SecurityError:
                 engine = None
     image_status = "unavailable" if engine is None else "not built"
+    labels = _contained.tool_labels()
     lines = [
         f"Source: {path}",
-        *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in _contained.TOOLS.items()),
+        *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in labels.items()),
         f"Fixed Dockerfile: {definition / 'Dockerfile'}",
         f"Current source hash: {source_hash or 'unavailable'}",
         f"Recorded source hash: {record.source_hash if record else 'none'}",
         f"Recorded base ID: {record.base_image_id if record else 'none'}",
         f"Local base ID: {base_id or image_status}",
     ]
-    for tool, label in _contained.TOOLS.items():
+    for tool, label in labels.items():
         result = image_status
         if engine is not None and source_hash is not None and (name == "default" or state == "locked"):
             try:

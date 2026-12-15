@@ -22,7 +22,7 @@ from legion.core import (
     _settings_io,
 )
 from legion.core._attachment_inbox import INBOX
-from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._plugin import DEFAULT_SOURCE, UPDATE_PLUGIN, PackagedToolsError
 from legion.core._run import (
     CommandTimeoutError,
     _native_command,
@@ -200,10 +200,13 @@ def _account(home: Path, verb: str, account: str) -> int:
 def _probe_account(tool: str, config_env: str, folder: Path, account_command: AccountCommand) -> int:
     deadline = time.monotonic() + PROBE_SECONDS
     if tool == "codex":
-        reader = load_limits(tool)
+        reader = load_limits(tool, "local_provider")
         if reader.local_provider(folder):
+            reply_key = getattr(reader, "LOCAL_PROVIDER_REPLY", None)
+            if not isinstance(reply_key, str):
+                raise PackagedToolsError(UPDATE_PLUGIN)
             sys.stdin.buffer.readline(4096)
-            print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)
+            print(json.dumps({"id": 1, "result": {reply_key: True}}), flush=True)
             return 0
     executable, *arguments = probe_words(tool, account_command, deadline)
     command = _native_command(executable, arguments)

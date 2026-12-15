@@ -71,7 +71,7 @@ def probe(deadline: str, program: str) -> None:
     tool = next((tool for tool, command in _TOOLS.items() if program == command), None)
     if tool is None:
         raise RunRefusalError("unsupported Contained tool")
-    load_limits(tool).probe_guest(program, seconds)
+    load_limits(tool, "probe_guest").probe_guest(program, seconds)
 
 
 def main(base: Path = Path("/work/runs")) -> None:

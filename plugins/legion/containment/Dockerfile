@@ -26,6 +26,7 @@ RUN export UV_PYTHON_INSTALL_DIR=/opt/legion/python; \
 COPY skills /opt/legion/plugin/skills
 COPY hooks /opt/legion/plugin/hooks
 COPY plugin.json /opt/legion/plugin/plugin.json
+COPY tools.json /opt/legion/plugin/tools.json
 COPY legion /opt/legion/plugin/src/legion
 COPY guest.py check.sh /opt/legion/
 

@@ -140,13 +140,12 @@ def test_context_write_failure_keeps_session_start_guidance(repo: Path, tmp_path
     assert mode_text(repo, env).startswith(f"legion: read {context / 'pack.md'}")
 
 
-def test_context_build_failure_keeps_session_start_guidance(repo: Path, tmp_path: Path) -> None:
+def test_context_build_failure_requests_an_update_and_restart(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     launch = register_launch(home, tool="unsupported", repo=repo)
     write_lease(repo, tool="unsupported", account="owner", launchId=launch)
     text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch})
-    assert text.startswith(ORCHESTRATED + " An overseer lease names `unsupported/owner`.")
-    assert "You are Guardian fixture-guardian" in text
+    assert "update Legion and restart the session" in text
     assert not (home / ".legion/run" / f"{launch}.context").exists()
 
 

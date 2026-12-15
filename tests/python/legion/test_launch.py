@@ -213,6 +213,7 @@ def test_environment_drops_legions_own_virtual_environment_and_keeps_the_callers
 def test_fixture_descriptor_with_unrelated_variable_names_is_stripped_even_when_not_selected(stock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     skills = tmp_path / "plugin/skills"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
+    shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", skills.parent / "tools.json")
     fixture = Path(__file__).resolve().parents[2] / "fixtures/channels/legion-fixture-renamed"
     shutil.copytree(fixture, skills / fixture.name)
     descriptor = skills / fixture.name / "channel.json"

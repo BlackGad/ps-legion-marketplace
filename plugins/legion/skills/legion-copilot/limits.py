@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 CONFIG_ENV = "COPILOT_HOME"
+LABEL, TITLE, ICON = "Copilot", "Copilot CLI", "⚫"
+BAR_WINDOWS = (("session",), ("weekly",), ("included",))
+BAR_SCOPES = {"account": None}
 ARGUMENTS = ("--headless", "--no-auto-update", "--stdio")
 FRAMED = True
 COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}

@@ -291,6 +291,8 @@ def test_local_copilot_version_uses_the_skill_banner_and_floor(tmp_path: Path, m
     descriptor = tmp_path / relative
     descriptor.parent.mkdir(parents=True)
     descriptor.write_text(json.dumps(data), encoding="utf-8")
+    (descriptor.parent / "SKILL.md").touch()
+    (tmp_path / "tools.json").write_text('{"schemaVersion":1,"tools":[{"id":"copilot"}]}', encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
     program = tmp_path / "copilot"
     program.touch()

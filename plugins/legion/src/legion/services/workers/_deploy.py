@@ -25,9 +25,8 @@ from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
 from legion.services.workers import WorkerError, _setup, _ssh
-from legion.services.workers._setup import TOOL_NAMES
 
-_PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin", **TOOL_NAMES}
+_PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin"}
 _STEP = re.compile(
     rb"legion-step (guard|admin|identity|runs|policy|curl|copilot-prerequisites|uv|python|legion|git|plugin|claude|codex|copilot) "
     rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
@@ -89,11 +88,11 @@ class Target:
         current = {"legion": after.version, **after.versions}
         versions_match = all(current.get(key) is not None and versions.get(key) == current.get(key) for key in targets)
         if versions_match and before.protocol == after.protocol and not prepared.installed_components and not prepared.refreshed:
-            labels = [f"{_PART_NAMES[key]} {current.get(key) or 'version unavailable'}" for key in targets]
+            labels = [f"{_part_name(key)} {current.get(key) or 'version unavailable'}" for key in targets]
             return f"skip: worker {self.alias} (already current: {', '.join(labels)})"
         prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
         legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
-        tools = [f"{TOOL_NAMES[key]} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
+        tools = [f"{_setup.tool_name(key)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
         refreshed = f" Refreshed with the official installer: {', '.join(prepared.refreshed)}." if prepared.refreshed else ""
         return f"worker {self.alias} updated: {', '.join([legion, *tools])}.{refreshed}"
 
@@ -116,7 +115,7 @@ class Target:
         if self.probe.system == "windows":
             lines.append("Check Git and install MinGit in the user's home if needed.")
         for tool in self.tools:
-            name = TOOL_NAMES[tool]
+            name = _setup.tool_name(tool)
             if before.programs.get(tool):
                 lines.append(f"Refresh {name} with its official installer and check the resulting version.")
             elif tool in before.programs:
@@ -279,12 +278,13 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
         reason = refusals.get(part) if status == "refused" else missing.get(part) if status == "missing" else None
         if reason is not None:
             raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
-        if status == "failed" and part in _PART_NAMES:
-            raise WorkerError(f"worker {alias}: preparing {_PART_NAMES[part]} failed; run this again, and check HTTPS access from there if it repeats.")
+        name = _part_name(part)
+        if status == "failed" and name is not None:
+            raise WorkerError(f"worker {alias}: preparing {name} failed; run this again, and check HTTPS access from there if it repeats.")
         if status == "refreshed":
-            if part not in _PART_NAMES:
+            if name is None:
                 raise WorkerError(_INCOMPLETE.format(w=alias))
-            refreshed.append(_PART_NAMES[part])
+            refreshed.append(name)
         installed |= part in ("uv", "git", "plugin") and status in ("installed", "updated")
     if reply.policy_blocked and target.probe.system == "windows":
         raise (WorkerError if ready else GuardRefusalError)(_POLICY.format(w=alias))
@@ -293,12 +293,16 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
     return installed, tuple(refreshed)
 
 
+def _part_name(part: str) -> str | None:
+    return _setup.tool_name(part) if part in REMOTE_TOOLS else _PART_NAMES.get(part)
+
+
 def _say_step(target: Target, line: bytes, say: Say) -> None:
     match = _STEP.fullmatch(line)
     if match is None:
         return
     part, status = match[1].decode(), match[2].decode()
-    name = _PART_NAMES.get(part)
+    name = _part_name(part)
     if name is None or (part == "legion" and match[3] is None):
         return
     alias = target.alias

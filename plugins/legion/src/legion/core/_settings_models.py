@@ -25,6 +25,8 @@ from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
+from legion.core._plugin import NAME_PATTERN
+
 DEFAULT_REREAD_HOURS = 2
 
 
@@ -72,7 +74,6 @@ def _schema_version_const(schema: JsonSchemaValue) -> None:
 
 
 # Account, tool and channel ids; an id names files under the legion home, so it cannot hold a path.
-NAME_PATTERN = r"[a-z][a-z0-9-]*"
 Name = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 Text = Annotated[str, Field(min_length=1)]
 # A Literal[1] would accept true; JSON Schema's const 1 does not.
@@ -623,6 +624,12 @@ class ToolsCatalog(ToolModel):
     schema_version: SchemaVersion
     tools: list[CatalogTool]
     wiki: Optional[PluginPin] = None
+
+    @field_validator("tools")
+    @classmethod
+    def unique_tool_ids(cls, tools: list[CatalogTool]) -> list[CatalogTool]:
+        _unique([tool.id for tool in tools])
+        return tools
 
 
 class HelpersCatalog(RootModel[dict[Name, InstallRecipe]]):
