@@ -403,9 +403,14 @@ def _empty_output(root: Path) -> Path:
 def _collect_worker_report(root: Path, tool: str, code: int | None) -> str | None:
     missing = f"{tool} returned no report"
     try:
-        if not _regular(root, root / exchange.RESULT_STDERR):
+        errors = root / exchange.RESULT_STDERR
+        if not _regular(root, errors):
             return missing
-        stderr = _read(root, exchange.RESULT_STDERR, 4096)
+        with errors.open("rb") as source:
+            while stderr := source.read(4096):
+                stderr = stderr.lstrip()
+                if stderr:
+                    break
         if not stderr and code != 0:
             return missing
         stdout = b"" if stderr else _read(root, exchange.RESULT_STDOUT, _LIMIT + 1)

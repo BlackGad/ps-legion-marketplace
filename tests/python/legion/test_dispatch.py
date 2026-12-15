@@ -436,6 +436,12 @@ def collect_agy(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) 
     return receipt, result
 
 
+def test_agy_collect_accepts_blank_stderr(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    receipt, result = collect_agy(agy, monkeypatch, "blank-stderr")
+    assert result.returncode == 0
+    assert Path(receipt.report).read_bytes() == b"Review complete"
+
+
 @pytest.mark.parametrize("case", ["A", "D", "E"])
 def test_agy_collect_probes_a_d_e(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
     (agy.worktree / "colour.txt").write_bytes(b"PERIWINKLE")

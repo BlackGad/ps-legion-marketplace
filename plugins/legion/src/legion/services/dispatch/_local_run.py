@@ -67,7 +67,7 @@ class LocalRun:
                 status = subprocess.run(
                     _native_command(words[0], words[1:]),
                     cwd=folder,
-                    env=command.environment(),
+                    env=command.environment(probe=Path(folder)),
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,

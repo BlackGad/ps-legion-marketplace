@@ -24,7 +24,10 @@ def review() -> None:
         response = "## Findings\nBoth writes and commands were blocked by deny rules."
     elif case == "unsafe":
         Path("report.md").write_bytes(b"untrusted report")
+    elif case == "blank-stderr":
+        sys.stderr.buffer.write(b" \t\r\n")
     elif case == "warning":
+        sys.stderr.buffer.write(b"\n" * 4096)
         print("update\tavailable\x1b" + "!" * 500 + "\nsecond line", file=sys.stderr)
     output = Path.home() / "fake-output"
     if output.is_file():
@@ -47,6 +50,7 @@ if __name__ == "__main__":
     elif args == ["login", "--status"]:
         print("private status output", flush=True)
         print("private status error", file=sys.stderr, flush=True)
+        assert Path(os.environ["GH_CONFIG_DIR"]).samefile(Path.cwd())
         assert not any(name.upper().startswith(("GEMINI_", "GOOGLE_", "AGY_")) for name in os.environ)
         assert not Path(os.environ["FAKE_AGY_RUN"]).exists()
         status = os.environ.get("FAKE_AGY_STATUS", "0")

@@ -68,7 +68,7 @@ def _rows(reply: object) -> list[LimitRow]:
         fields = object_fields(group)
         name = fields.get("name")
         buckets = fields.get("buckets")
-        if not identified(name) or not name.isprintable() or name in names or not isinstance(buckets, list) or not buckets:
+        if not identified(name) or not name.isprintable() or name in names or not isinstance(buckets, list):
             raise ProbeError("check failed")
         names.add(name)
         windows = set()

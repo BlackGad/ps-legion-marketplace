@@ -94,6 +94,14 @@ def agy_buckets(*buckets: object) -> str:
     return agy_usage([{"name": "A", "buckets": buckets}])
 
 
+def test_agy_skips_empty_group(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = agy_usage([{"name": "B", "buckets": []}, AGY_GROUP])
+    result = _run.RunResult(exit_code=0, output=output, error="", timed_out=False)
+    monkeypatch.setattr(_run, "run_command", lambda *_args, **_kwargs: result)
+    reading = probe("agy", account_command(agy, tmp_path), tmp_path, time.monotonic() + 5)
+    assert [(row.limit_id, row.window, row.left) for row in reading.rows] == [("A", "weekly", "100%")]
+
+
 @pytest.mark.parametrize(
     ("output", "failure"),
     [
@@ -109,7 +117,7 @@ def agy_buckets(*buckets: object) -> str:
         (agy_usage([AGY_GROUP | {"name": " "}]), None),
         (agy_usage([AGY_GROUP | {"name": "A\nB"}]), None),
         (agy_usage([AGY_GROUP, {"name": "B", "buckets": {}}]), None),
-        (agy_usage([AGY_GROUP, {"name": "B", "buckets": []}]), None),
+        (agy_buckets(), None),
         (agy_buckets(AGY_BUCKET, {}), None),
         (agy_buckets(AGY_BUCKET, AGY_BUCKET), None),
         (agy_buckets({"window": "daily"}), None),

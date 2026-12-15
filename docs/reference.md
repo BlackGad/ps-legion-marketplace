@@ -275,7 +275,7 @@ Run `legion help` for the full list.
 | `legion account signin <id>` | Sign in interactively where the account was set up. |
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
-| `legion account rename <id> <new-id>` | Rename an account and keep its folder. |
+| `legion account rename <id> <new-id>` | Rename an eligible account and keep its folder. For worker-only or remote accounts, remove the account and add it again with the new ID. |
 | `legion account remove <id> [--forget]` | Remove an account and keep its folder. Removal clears remembered quota pool membership and any saved Copilot identity pin when the binding is known. `--forget` drops the record of an account on a worker that cannot be reached. |
 
 #### Run an account's tool directly
@@ -399,7 +399,7 @@ Use `legion limits --id codex-a --details` for the full table, including window 
 - **Claude** reads subscription five-hour, seven-day and scoped windows directly from Anthropic over HTTPS without a proxy. Empty windows are omitted, each scope appears once, and all-empty yields unknown capacity with `no limit readout`. [Claude Code limits and access-token renewal](../plugins/legion/skills/legion-claude/references/limits.md).
 - **Codex** reads app-server buckets for subscriptions. A self-hosted provider with a base URL and no configured credential sources shows `local · no limit` in both text views.
 - **Copilot** reports the plan, Session and Weekly budgets confirmed by refresh. Estimated resets remain unknown.
-- **🟢 Antigravity** shows one [model group](../plugins/legion/skills/legion-agy/references/limits.md) in the bars. Use `--details` to see every group.
+- **🟢 Antigravity** shows one [model group](../plugins/legion/skills/legion-agy/references/limits.md) in the bars. Use `--details` to see every group with readings.
 
 All four tools report `check timed out` on deadline.
 
