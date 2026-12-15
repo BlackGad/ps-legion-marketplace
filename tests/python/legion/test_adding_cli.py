@@ -20,6 +20,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
+from legion.cli import main
 from legion.core import (
     _lifetime,
     _plugin,
@@ -672,7 +673,7 @@ def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_pat
 def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preferred: str) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "foundry.aliases", ["studio", "workbench"])
-    test_tools_index.edit_json(descriptor, "foundry.preferredAlias", preferred)
+    test_tools_index.edit_json(descriptor, "foundry.preferredToken", preferred)
     deployments = [_discovery.DiscoveredDeployment(name=f"sample-{alias}-1", model=f"sample/{alias}") for alias in ("studio", "workbench")]
     monkeypatch.setattr(_discovery, "discover", lambda *_args: _discovery.FoundryDiscovery(source="management", error="", deployments=deployments))
     endpoint = "https://example-resource.cognitiveservices.azure.com"
@@ -683,6 +684,18 @@ def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.Mo
     assert agent.provider.default == f"sample-{preferred}-1"
     command = account_command(agent, tmp_path, token_check=lambda: AzAccessToken.model_validate({"accessToken": "fixture"}))
     assert command.environment({})["SAMPLE_DEPLOYMENT"] == f"sample-{preferred}-1"
+
+
+@pytest.mark.usefixtures("sample")
+def test_foundry_descriptor_without_recipe_is_refused(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"
+    plan.write_text("", encoding="utf-8")
+    monkeypatch.setattr(_discovery, "discover", lambda *_args: pytest.fail("Azure discovery ran"))
+    result = CliRunner().invoke(
+        main, ["--home", str(tmp_path), "account", "add", FOURTH, "fixture-provider-account", "--provider", "foundry", "--endpoint", "https://example-resource.cognitiveservices.azure.com", "--list"]
+    )
+    assert result.exit_code == 1
+    assert result.output.strip() == "tool 'fixture' does not support Foundry"
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 9: recognize the interactive alias declared by the skill")

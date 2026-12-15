@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,10 +14,14 @@ import pytest
 from foundry_fakes import ACCESS_CALL, ENDPOINT, Bench
 from launcher_fakes import WINDOWS, agent
 
-from legion.core._home import settings_path
+from legion.core import _lifetime, _settings_io
+from legion.core._home import run_folder, settings_path
 from legion.services.accounts import _launch
+from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
+from legion.services.dispatch import _local_run
 from legion.services.foundry._az import AzAccessToken
+from legion.services.runs._entry import supervise
 from waiting import eventually
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
@@ -177,6 +182,57 @@ def test_foundry_launch_environment(bench: Bench, monkeypatch: pytest.MonkeyPatc
     token = AzAccessToken.model_validate({"accessToken": "fixture"})
     inherited = {"ANTHROPIC_DEFAULT_SONNET_MODEL": "fixture", "CLAUDE_CODE_USE_VERTEX": "1"}
     assert _launch.run_account_result(f"{tool}-dev", ["--version"], bench.home, environment=inherited, token_check=lambda: token).code == 0
+
+
+@pytest.mark.parametrize("failed_start", [False, True])
+def test_local_dispatch_removes_provider_file(bench: Bench, monkeypatch: pytest.MonkeyPatch, failed_start: bool) -> None:
+    run_token = "a" * 32
+    root = run_folder(bench.home) / "local" / run_token
+    (root / "repo").mkdir(parents=True)
+    (root / "brief.md").touch()
+    (root / "launch.json").write_text(json.dumps({"args": [], "stdin": False, "mode": "review", "author": ["Fixture", "fixture@example.invalid"]}), encoding="utf-8")
+    provider_paths: list[Path] = []
+
+    @contextlib.contextmanager
+    def own(_command: object, *, env: dict[str, str], **_kwargs: object) -> Iterator[SimpleNamespace]:
+        path = Path(env["COPILOT_PROVIDERS_CONFIG"])
+        assert path.is_file()
+        provider_paths.append(path)
+        if failed_start:
+            raise OSError("fixture failed to start")
+        yield SimpleNamespace(poll=lambda: 0)
+
+    monkeypatch.setattr(_lifetime, "own", own)
+    monkeypatch.setattr(_lifetime, "end_and_confirm", lambda _owned: True)
+    token = AzAccessToken.model_validate({"accessToken": "fixture", "expires_on": 4102444800})
+    monkeypatch.setattr(_local_run, "check_token", lambda **_kwargs: token)
+    supervise(_local_run._context(bench.home), run_token, "copilot-dev")
+    [path] = provider_paths
+    assert not path.exists()
+    if failed_start:
+        assert (root / "unknown").is_file()
+    else:
+        assert json.loads((root / "result/result.json").read_bytes())["exit"] == 0
+
+
+def test_provider_sweep_tolerates_another_launch_removing_the_file(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = bench.home / ".legion" / "temp"
+    folder.mkdir(parents=True)
+    expired = folder / "copilot-providers-100-00000000-0000-0000-0000-000000000001.json"
+    expired.touch()
+    original_glob = Path.glob
+
+    def glob(path: Path, pattern: str) -> Iterator[Path]:
+        for match in original_glob(path, pattern):
+            if match == expired:
+                match.unlink()
+            yield match
+
+    monkeypatch.setattr(Path, "glob", glob)
+    account = next(agent for agent in _settings_io.load(bench.home).agents if agent.tool == "copilot")
+    token = AzAccessToken.model_validate({"accessToken": "fixture", "expires_on": 4102444800})
+    assert account_command(account, bench.home, token_check=lambda: token).provider_file is not None
+    assert not expired.exists()
 
 
 @pytest.mark.integration

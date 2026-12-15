@@ -4,31 +4,47 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 from legion.core._generated import write_generated
 from legion.core._home import home_path
+from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError
 from legion.core._settings_models import Agent, Provider, ToolDescriptor
 from legion.core._skill_limits import load_skill
 from legion.core._text import decode_text, encode_text
-from legion.services.foundry._az import AzAccessToken
+from legion.services.foundry import _az
 
-type Configuration = tuple[str, str, Callable[[Provider, str | None], str]]
-type Environment = Callable[[Provider, list[str]], tuple[dict[str, str], list[str]]]
-type Temporary = tuple[str, str, str, Callable[[Provider, str], bytes]]
 type ProviderFile = tuple[Path, bytes]
 
 
-def recipe(tool: str) -> tuple[Configuration | None, Environment | None, Temporary | None]:
-    return load_skill(tool, "plan.py", "FOUNDRY").FOUNDRY
+class FoundryRecipe(TypedDict, total=False):
+    config_file: str
+    config_error: str
+    render_config: Callable[[Provider, str | None, Callable[[], Path], str], str]
+
+    environment: Callable[[Provider, list[str]], tuple[dict[str, str], list[str]]]
+
+    temporary_prefix: str
+    temporary_suffix: str
+    temporary_env: str
+    render_temporary: Callable[[Provider, str], bytes]
 
 
-def configure(agent: Agent, home: Path, configuration: Configuration | None) -> bool:
-    if configuration is None:
+def recipe(tool: str) -> FoundryRecipe:
+    foundry: FoundryRecipe | None = getattr(load_skill(tool, "plan.py"), "FOUNDRY", None)
+    if foundry is None:
+        raise ValueError(f"tool '{tool}' does not support Foundry")
+    return foundry
+
+
+def configure(agent: Agent, home: Path, foundry: FoundryRecipe) -> bool:
+    if (render := foundry.get("render_config")) is None:
         return False
+    if "config_file" not in foundry or "config_error" not in foundry:
+        raise PackagedToolsError(UPDATE_PLUGIN)
     assert agent.provider is not None
-    name, invalid, render = configuration
-    path = home_path(agent.config_dir, home) / name
+    path = home_path(agent.config_dir, home) / foundry["config_file"]
     try:
         original = path.read_bytes()
     except FileNotFoundError:
@@ -36,21 +52,24 @@ def configure(agent: Agent, home: Path, configuration: Configuration | None) -> 
     try:
         text, format = decode_text(original)
     except UnicodeError:
-        raise ValueError(invalid) from None
-    content = encode_text(render(agent.provider, text if original else None), format, normalize_newlines=True)
+        raise ValueError(foundry["config_error"]) from None
+    content = encode_text(render(agent.provider, text if original else None, _az.az, _az.RESOURCE), format, normalize_newlines=True)
     return content != original and write_generated(path, content, executable=False)
 
 
-def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable[[], AzAccessToken]) -> tuple[dict[str, str], list[str], ProviderFile | None, str | None]:
+def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable[[], _az.AzAccessToken]) -> tuple[dict[str, str], list[str], ProviderFile | None, str | None]:
     assert agent.provider is not None
     assert tool.foundry is not None
-    _, environment, temporary = recipe(tool.id)
+    foundry = recipe(tool.id)
     token = token_check()
+    environment = foundry.get("environment")
     variables, clear = environment(agent.provider, tool.foundry.aliases) if environment else ({}, [])
     variables = {tool.config_env: str(home_path(agent.config_dir, home)), **variables}
-    if temporary is None:
+    if (render := foundry.get("render_temporary")) is None:
         return variables, clear, None, None
-    prefix, suffix, variable, render = temporary
+    if "temporary_prefix" not in foundry or "temporary_suffix" not in foundry or "temporary_env" not in foundry:
+        raise PackagedToolsError(UPDATE_PLUGIN)
+    prefix, suffix = foundry["temporary_prefix"], foundry["temporary_suffix"]
     folder = home / ".legion" / "temp"
     pattern = re.compile(rf"{re.escape(prefix)}-([0-9]+)-[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}{re.escape(suffix)}")
     now = time.time()
@@ -61,7 +80,7 @@ def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable
                 path.unlink(missing_ok=True)
     expiry = token.expiry()
     path = folder / f"{prefix}-{int(expiry.timestamp())}-{uuid4()}{suffix}"
-    variables[variable] = str(path)
+    variables[foundry["temporary_env"]] = str(path)
     notice = f"token valid until {expiry.strftime('%H:%M')}; after that restart with: legion run --account {agent.id} -- --resume"
     return variables, clear, (path, render(agent.provider, token.access_token)), notice
 

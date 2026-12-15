@@ -148,7 +148,7 @@
           "type": "array",
           "uniqueItems": true
         },
-        "preferredAlias": {
+        "preferredToken": {
           "minLength": 1,
           "type": "string"
         }

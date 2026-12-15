@@ -68,7 +68,7 @@ def test_config_write_preserves_symlink_and_updates_target(tmp_path: Path, monke
         monkeypatch.setattr(Path, "resolve", resolve)
     monkeypatch.setattr(_az, "az", lambda: Path("fixture-az"))
     agent = codex_agent(folder) if tool == "codex" else claude_agent(folder)
-    assert configure(agent, tmp_path, recipe(tool)[0])
+    assert configure(agent, tmp_path, recipe(tool))
     if linked:
         assert link.is_symlink()
     assert target.read_bytes() != original
@@ -143,7 +143,7 @@ def test_codex_toml_preserves_unmanaged_text(tmp_path: Path, content: bytes, mon
     config.write_bytes(content)
     monkeypatch.setattr(_az, "az", lambda: Path("fixture-az"))
     agent = codex_agent(folder)
-    assert configure(agent, home, recipe(agent.tool)[0])
+    assert configure(agent, home, recipe(agent.tool))
     result = config.read_bytes()
     if b"prompt" in content:
         assert b"[model_providers.legion-foundry]" in result
@@ -152,7 +152,7 @@ def test_codex_toml_preserves_unmanaged_text(tmp_path: Path, content: bytes, mon
         assert b"model =" in result
     assert result.startswith(b"\xef\xbb\xbf") == content.startswith(b"\xef\xbb\xbf")
     assert (b"\r\n" in result) == (b"\r\n" in content)
-    assert not configure(agent, home, recipe(agent.tool)[0])
+    assert not configure(agent, home, recipe(agent.tool))
     assert config.read_bytes() == result
 
 
@@ -164,7 +164,7 @@ def test_invalid_toml_refused(tmp_path: Path) -> None:
     (folder / "config.toml").write_text("broken = [", encoding="utf-8")
     agent = codex_agent(folder)
     with pytest.raises(ValueError, match=r"config\.toml is not valid TOML"):
-        configure(agent, home, recipe(agent.tool)[0])
+        configure(agent, home, recipe(agent.tool))
 
 
 @pytest.mark.parametrize(
@@ -186,7 +186,7 @@ def test_invalid_toml_refused(tmp_path: Path) -> None:
 def test_foundry_account_config_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_agent: Callable[[Path], Agent], filename: str, expected: bytes) -> None:
     monkeypatch.setattr(_az, "az", lambda: Path("fixture-az"))
     agent = make_agent(tmp_path)
-    assert configure(agent, tmp_path, recipe(agent.tool)[0])
+    assert configure(agent, tmp_path, recipe(agent.tool))
     assert (tmp_path / filename).read_bytes() == expected
 
 
@@ -400,7 +400,7 @@ def test_codex_config_that_already_says_the_same_is_left_alone_in_any_quote_styl
     folder.mkdir(parents=True)
     monkeypatch.setattr(_az, "az", lambda: Path("fixture-az"))
     agent = codex_agent(folder)
-    assert configure(agent, home, recipe(agent.tool)[0])
+    assert configure(agent, home, recipe(agent.tool))
     config = folder / "config.toml"
     text = config.read_text(encoding="utf-8")
     text = text.replace('model = "gpt-4"', "model = 'gpt-4'")
@@ -408,7 +408,7 @@ def test_codex_config_that_already_says_the_same_is_left_alone_in_any_quote_styl
     end = text.index("]", start) + 1
     text = text[:start] + 'args = [\n  "account",\n  "get-access-token",\n  "--resource",\n  "https://cognitiveservices.azure.com",\n  "--query",\n  "accessToken",\n  "-o",\n  "tsv",\n]' + text[end:]
     config.write_bytes(text.encode("utf-8"))
-    assert not configure(agent, home, recipe(agent.tool)[0])
+    assert not configure(agent, home, recipe(agent.tool))
     assert config.read_bytes() == text.encode("utf-8")
 
 
@@ -420,11 +420,11 @@ def test_claude_settings_with_a_byte_order_mark_keep_it_and_are_not_rewritten_wh
     agent = claude_agent(folder)
     path = folder / "settings.json"
     path.write_bytes(b"\xef\xbb\xbf" + b'{"theme": "dark"}' + newline.encode())
-    assert configure(agent, home, recipe(agent.tool)[0])
+    assert configure(agent, home, recipe(agent.tool))
     written = path.read_bytes()
     assert written.startswith(b"\xef\xbb\xbf")
     assert (b"\r\n" in written) == (newline == "\r\n")
-    assert not configure(agent, home, recipe(agent.tool)[0])
+    assert not configure(agent, home, recipe(agent.tool))
     assert path.read_bytes() == written
 
 
@@ -434,5 +434,5 @@ def test_claude_settings_that_are_not_json_are_refused_and_left_as_they_are(tmp_
     (folder / "settings.json").write_text("[1]", encoding="utf-8")
     agent = claude_agent(folder)
     with pytest.raises(ValueError, match=r"settings\.json is not valid JSON; fix or remove it"):
-        configure(agent, tmp_path, recipe(agent.tool)[0])
+        configure(agent, tmp_path, recipe(agent.tool))
     assert (folder / "settings.json").read_text(encoding="utf-8") == "[1]"

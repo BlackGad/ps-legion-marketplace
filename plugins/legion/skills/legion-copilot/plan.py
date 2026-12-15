@@ -12,6 +12,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from legion.core._settings_models import Provider
+    from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree", "run")
 PROFILE = None
@@ -25,7 +26,12 @@ def foundry_providers(provider: "Provider", bearer: str) -> bytes:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-FOUNDRY = (None, None, ("copilot-providers", ".json", "COPILOT_PROVIDERS_CONFIG", foundry_providers))
+FOUNDRY: "FoundryRecipe" = {
+    "temporary_prefix": "copilot-providers",
+    "temporary_suffix": ".json",
+    "temporary_env": "COPILOT_PROVIDERS_CONFIG",
+    "render_temporary": foundry_providers,
+}
 
 
 def read_request() -> dict:

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from legion.core._settings_models import Provider
+    from legion.services.foundry import FoundryRecipe
 
 
 def describe_profile(_file: Path, contents: str | None, _tool: object) -> tuple[bytes | None, list[str], list[str]]:
@@ -22,7 +23,7 @@ def foundry_environment(provider: "Provider", _aliases: list[str]) -> tuple[dict
     return {"SAMPLE_DEPLOYMENT": provider.default}, []
 
 
-FOUNDRY = (None, foundry_environment, None)
+FOUNDRY: "FoundryRecipe" = {"environment": foundry_environment}
 
 
 def resume_arguments(session: str) -> list[str]:

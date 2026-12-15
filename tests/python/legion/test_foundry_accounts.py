@@ -289,7 +289,7 @@ def test_codex_config_replaces_only_the_foundry_keys_and_keeps_the_rest(tmp_path
     agent = Agent.model_validate(
         {"id": "codex-a", "tool": "codex", "configDir": str(folder), "provider": {"kind": "foundry", "endpoint": ENDPOINT, "default": "gpt-x", "deployments": [{"name": "gpt-x"}]}}
     )
-    assert configure(agent, tmp_path, recipe(agent.tool)[0])
+    assert configure(agent, tmp_path, recipe(agent.tool))
     content = (folder / "config.toml").read_text(encoding="utf-8")
     assert not any(old in content for old in ("old-model", "old-provider", "old-endpoint", "old-command", '"old"'))
     assert preserved in content
@@ -300,4 +300,4 @@ def test_codex_config_replaces_only_the_foundry_keys_and_keeps_the_rest(tmp_path
     assert "refresh_interval_ms = 1800000" in content
     assert 'command = "fixture-az"' in content
     assert '"--resource", "https://cognitiveservices.azure.com", "--query", "accessToken", "-o", "tsv"' in content
-    assert not configure(agent, tmp_path, recipe(agent.tool)[0])
+    assert not configure(agent, tmp_path, recipe(agent.tool))

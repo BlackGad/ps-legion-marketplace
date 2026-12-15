@@ -7,12 +7,13 @@ The dispatch planner uses only the standard library. Legion calls the Foundry fo
 import json
 import sys
 import tomllib
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from legion.core._settings_models import Provider, ToolDescriptor
+    from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree")
 PROFILE_ERROR = "Use a readable, writable Codex config.toml with valid UTF-8 TOML"
@@ -26,12 +27,10 @@ def set_value(table: MutableMapping[str, Any], key: str, value: Any) -> None:
         table[key] = value
 
 
-def foundry_settings(provider: "Provider", text: str | None) -> str:
+def foundry_settings(provider: "Provider", text: str | None, az_command: Callable[[], Path], resource: str) -> str:
     # The standalone dispatch planner runs without Legion or its dependencies.
     import tomlkit  # noqa: PLC0415
     from tomlkit.exceptions import TOMLKitError  # noqa: PLC0415
-
-    from legion.services.foundry._az import RESOURCE, az  # noqa: PLC0415
 
     try:
         doc = tomlkit.parse(text or "")
@@ -50,13 +49,13 @@ def foundry_settings(provider: "Provider", text: str | None) -> str:
     if "auth" not in settings:
         settings["auth"] = tomlkit.table()
     auth = settings["auth"]
-    set_value(auth, "command", str(az()))
-    set_value(auth, "args", ["account", "get-access-token", "--resource", RESOURCE, "--query", "accessToken", "-o", "tsv"])
+    set_value(auth, "command", str(az_command()))
+    set_value(auth, "args", ["account", "get-access-token", "--resource", resource, "--query", "accessToken", "-o", "tsv"])
     set_value(auth, "refresh_interval_ms", 1800000)
     return tomlkit.dumps(doc)
 
 
-FOUNDRY = (("config.toml", FOUNDRY_ERROR, foundry_settings), None, None)
+FOUNDRY: "FoundryRecipe" = {"config_file": "config.toml", "config_error": FOUNDRY_ERROR, "render_config": foundry_settings}
 
 
 def describe_profile(file: Path, contents: str | None, _tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:

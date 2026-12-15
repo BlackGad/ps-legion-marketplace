@@ -96,7 +96,7 @@ def standard(deployments: list[DiscoveredDeployment], descriptor: ToolDescriptor
     # This is the Foundry alias rule from the tool descriptors; no library ranks its tokens and numeric versions.
     foundry = descriptor.foundry
     aliases = [alias for alias in foundry.aliases if alias != "fable"] if foundry else []
-    preferred = foundry.preferred_alias if foundry else None
+    preferred = foundry.preferred_token if foundry else None
     available = []
     for item in deployments:
         tokens = re.split(r"[-_.\s]+", f"{item.name} {item.model}".lower())
