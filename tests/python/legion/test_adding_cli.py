@@ -90,7 +90,6 @@ rules_repo = test_repository.repo
 
 PLUGIN = REPO / "plugins/legion"
 FIXTURES = REPO / "tests/fixtures/tools"
-CLIENTS = ("claude", "codex", "copilot")
 TOKEN = "a" * 32
 FOURTH = "fixture"
 EXECUTABLE = "sample-cli"
@@ -143,7 +142,7 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
     assert {"tools.json", "hooks/sample-hooks.json"} <= changed
     assert all(name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/sample-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json")) for name in changed)
-    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == [*CLIENTS, FOURTH]
+    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
     runner = CliRunner()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
@@ -193,6 +192,8 @@ def test_guide() -> None:
             if keyword in node:
                 return any(has_field(branch, parts) for branch in node[keyword])
         field, *rest = parts
+        if field in node.get("propertyNames", {}).get("enum", []):
+            return has_field(node["additionalProperties"], rest)
         return field in node.get("properties", {}) and has_field(node["properties"][field], rest)
 
     for field in sorted(fields):

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from legion.core._plugin import packaged_skills
 from legion.core._settings_models import ToolsCatalog
 
 REPO = Path(__file__).resolve().parents[3]
@@ -197,8 +198,8 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     shutil.copytree(channel, skills / channel.name)
     content = generator.render_tools_index(skills)
     catalog = ToolsCatalog.model_validate_json(content)
-    assert [tool.id for tool in catalog.tools] == ["aaa", "claude", "codex", "copilot"]
-    tool = catalog.tools[0]
+    assert [tool.id for tool in catalog.tools] == sorted([*packaged_skills(PLUGIN), "aaa"])
+    tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
     projected = tool.plugin.model_dump(by_alias=True)
