@@ -7,16 +7,12 @@ import fnmatch
 import hashlib
 import os
 import platform
-import queue
 import re
 import shutil
 import signal
 import subprocess
 import sys
-import threading
 import zipfile
-from collections.abc import Callable
-from typing import IO
 from pathlib import Path
 
 import pytest
@@ -67,7 +63,8 @@ class Scratch:
         self.harness = root / "harness.ps1"
         self.uv_name = "uv.cmd" if ON_WINDOWS else "uv"
         self.bin = root / "bin"
-        self.bin.mkdir(parents=True)
+        self.tmp.mkdir(parents=True)
+        self.bin.mkdir()
         (root / "fake-uv-source").mkdir()
         self.fake_uv_source = root / "fake-uv-source" / self.uv_name
         self.write_fake_uv(self.fake_uv_source)
@@ -140,6 +137,10 @@ class Scratch:
         env = windows_powershell_environment() if runtime.lower().endswith("powershell.exe") else dict(os.environ)
         if uv_on_path:
             env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
+        # The bootstrap uses the system temp folder. Set it before PowerShell starts.
+        env.update(TMP=str(self.tmp), TEMP=str(self.tmp), TMPDIR=str(self.tmp))
+        env.pop("UV_INSTALL_DIR", None)
+        env.pop("XDG_BIN_HOME", None)
         return env
 
     def run(self, runtime: str, mode: str, *, uv_on_path: bool = True) -> "Result":
@@ -377,67 +378,6 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
     process.kill()
 
 
-class Console:
-    # A running bootstrap whose output is read as it arrives, so a prompt without a newline can be seen.
-
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        self.process = process
-        self.chunks: queue.Queue[bytes] = queue.Queue()
-        self.pending = b""
-        self.errors = b""
-        self.stdout_closed = False
-        assert process.stdout is not None
-        assert process.stderr is not None
-        threading.Thread(target=self.pump, args=(process.stdout,), daemon=True).start()
-        self.errors_done = threading.Thread(target=self.collect_errors, args=(process.stderr,), daemon=True)
-        self.errors_done.start()
-
-    def pump(self, stream: IO[bytes]) -> None:
-        # Unbuffered, so a read returns what has arrived, such as a prompt without a newline.
-        while chunk := stream.read(4096):
-            self.chunks.put(chunk)
-        self.chunks.put(b"")
-
-    def collect_errors(self, stream: IO[bytes]) -> None:
-        while chunk := stream.read(4096):
-            self.errors += chunk
-
-    def wait_for_output(self, ready: Callable[[], bool], condition: str) -> None:
-        def output_ready() -> bool:
-            while not self.chunks.empty():
-                chunk = self.chunks.get_nowait()
-                if not chunk:
-                    self.stdout_closed = True
-                    break
-                self.pending += chunk
-            return ready() or self.stdout_closed
-
-        try:
-            eventually(output_ready, condition, timeout=WAIT)
-        except WaitTimeoutError as error:
-            error.add_note(self.diagnostics())
-            raise
-        assert ready(), f"Bootstrap closed stdout before {condition}. {self.diagnostics()}"
-
-    def diagnostics(self) -> str:
-        return f"Bootstrap exit status: {self.process.poll()}, pending stdout: {self.pending!r}, stderr: {self.errors!r}"
-
-    def read_line(self) -> str:
-        self.wait_for_output(lambda: b"\n" in self.pending, "a bootstrap progress line")
-        line, self.pending = self.pending.split(b"\n", 1)
-        return line.decode("utf-8").rstrip("\r")
-
-    def read_text(self, length: int) -> str:
-        self.wait_for_output(lambda: len(self.pending.decode("utf-8", errors="ignore")) >= length, "the uv prompt")
-        text = self.pending.decode("utf-8")
-        self.pending = text[length:].encode("utf-8")
-        return text[:length]
-
-    def read_rest(self) -> list[str]:
-        self.wait_for_output(lambda: self.stdout_closed, "bootstrap stdout to close")
-        return self.pending.decode("utf-8").splitlines()
-
-
 @pytest.mark.integration
 def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monkeypatch: pytest.MonkeyPatch) -> None:
     if Path(runtime).name.lower() == "powershell.exe":
@@ -450,24 +390,31 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monke
     unicode_file = scratch.root / "utf8.txt"
     unicode_file.write_text(unicode_text + "\n", encoding="utf-8", newline="\n")
     env = {**scratch.environment(runtime), "FAKE_UV_UTF8": str(unicode_file)}
-    process = subprocess.Popen(
-        scratch.command(runtime, "uv-call"), cwd=scratch.root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS
-    )
-    console = Console(process)
+    stdout, stderr = scratch.root / "stdout.txt", scratch.root / "stderr.txt"
+    with stdout.open("wb") as output, stderr.open("wb") as errors:
+        process = subprocess.Popen(scratch.command(runtime, "uv-call"), cwd=scratch.root, env=env, stdin=subprocess.PIPE, stdout=output, stderr=errors, start_new_session=not ON_WINDOWS)
     try:
-        for expected in ("skip: uv (already done)", "Preparing legion (first run can take a minute)..."):
-            assert console.read_line() == expected, f"Bootstrap progress before the prompt in {runtime}"
-        code_page = console.read_line()
+        prompt = b"fake uv prompt [y/N] "
+
+        def prompt_output() -> bytes:
+            actual = stdout.read_bytes()
+            assert process.poll() is None, f"Bootstrap exited before input: {actual!r}\n{stderr.read_bytes()!r}"
+            return actual if prompt in actual else b""
+
+        try:
+            progress = eventually(prompt_output, "the live uv prompt", timeout=WAIT)
+        except WaitTimeoutError as error:
+            stage = scratch.root / "live-stage.txt"
+            error.add_note(f"Last harness stage: {stage.read_text(encoding='ascii') if stage.is_file() else 'none'}\nstdout: {stdout.read_bytes()!r}\nstderr: {stderr.read_bytes()!r}")
+            raise
+        before_answer = progress.splitlines()
+        assert before_answer[:2] == [b"skip: uv (already done)", b"Preparing legion (first run can take a minute)..."]
         if ON_WINDOWS:
-            assert code_page == "uvCodePage=65001", "uv writes to a UTF-8 console"
-        prompt = "fake uv prompt [y/N] "
-        assert console.read_text(len(prompt)) == prompt, "uv passes through a prompt without a newline"
-        assert process.stdin is not None
-        process.stdin.write(b"y\n")
-        process.stdin.close()
-        eventually(lambda: process.poll() is not None, "bootstrap to exit after answering uv", timeout=WAIT)
-        lines = console.read_rest()
-        eventually(lambda: not console.errors_done.is_alive(), "bootstrap stderr to close", timeout=WAIT)
+            assert before_answer[2] == b"uvCodePage=65001", "uv writes to a UTF-8 console"
+        assert before_answer[3:] == [prompt]
+        assert progress.endswith(prompt), "uv passes through a prompt without a newline"
+        process.communicate(b"y\n", timeout=WAIT)
+        lines = stdout.read_bytes()[len(progress) :].decode("utf-8").splitlines()
         assert "answer=y" in lines, "uv gets the answer"
         assert unicode_text in lines, "UTF-8 progress reaches the caller intact"
         assert "bootstrap=1" in lines, "The installer gets the bootstrap context"
@@ -480,14 +427,13 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monke
         assert "exit=3" in lines, "The hand-over preserves the exit code"
         assert "lastExit=3" in lines, "The exit code reaches the PowerShell caller"
         assert "resultCount=0" in lines, "uv output bypasses the output pipeline"
-        assert console.errors.decode("utf-8").strip() == "fake uv diagnostic", "uv stderr reaches the owner"
+        assert stderr.read_text(encoding="utf-8").strip() == "fake uv diagnostic", "uv stderr reaches the owner"
     finally:
         if process.poll() is None:
             kill_tree(process)
         process.wait()
-        for stream in (process.stdin, process.stdout, process.stderr):
-            if stream:
-                stream.close()
+        if process.stdin is not None:
+            process.stdin.close()
 
 
 @pytest.mark.integration

@@ -7,18 +7,18 @@ HARNESS = r"""
 # Runs the root bootstrap with fakes in the PowerShell that runs this file (5.1 or 7): no network, no real uv.
 param([string]$Installer, [string]$Mode, [string]$Scratch, [string]$Archive)
 $ErrorActionPreference = 'Stop'
+if ($Mode -eq 'uv-call') {
+    $liveStage = [IO.Path]::Combine($Scratch, 'live-stage.txt')
+    [IO.File]::WriteAllText($liveStage, 'harness entered')
+}
 . $Installer -NoRun
 $script:installHomeRoot = $Scratch
 $script:downloads = [Collections.Generic.List[string]]::new()
-$uvLog = Join-Path $Scratch 'uv-log.txt'
-Remove-Item -LiteralPath $uvLog -ErrorAction SilentlyContinue
+$uvLog = [IO.Path]::Combine($Scratch, 'uv-log.txt')
+[IO.File]::Delete($uvLog)
 $env:FAKE_UV_LOG = $uvLog
 $env:FAKE_UV_EXIT = '0'
-# The bootstrap's temporary folders go to the system temp folder; keep that inside the scratch folder.
-$systemTemp = Join-Path $Scratch 'tmp'
-New-Item -ItemType Directory -Path $systemTemp -Force | Out-Null
-foreach ($name in @('TMP', 'TEMP', 'TMPDIR')) { Set-Item -Path "Env:$name" -Value $systemTemp }
-foreach ($name in @('UV_INSTALL_DIR', 'XDG_BIN_HOME')) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+$systemTemp = $env:TEMP
 $onWindows = $env:OS -eq 'Windows_NT'
 $uvName = 'uv'
 if ($onWindows) { $uvName = 'uv.cmd' }
@@ -205,7 +205,10 @@ switch ($Mode) {
         $parameters.Remove('Yes')
         $parameters.Update = [switch]$true
         Push-Location -LiteralPath (Join-Path $Scratch 'checkout')
-        try { $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Get-Location).Path) }
+        try {
+            [IO.File]::WriteAllText($liveStage, 'calling bootstrap')
+            $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Get-Location).Path)
+        }
         finally { Pop-Location }
         Write-Output "resultCount=$($result.Count)"
         Write-Output "bootstrapAfter=$env:LEGION_BOOTSTRAP_POWERSHELL"
