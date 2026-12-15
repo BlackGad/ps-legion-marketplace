@@ -519,7 +519,7 @@ def test_bootstrap_obtains_uv_first(pwsh_path: Path, scratch: Scratch) -> None:
         assert result.exit_code != 0, f"{mode} fails: {result.text}"
         assert "digest" in result.text or "does not run" in result.text, f"{mode} says why: {result.text}"
         assert not (scratch.root / ".local/bin/uv.exe").exists(), f"{mode} publishes nothing"
-        assert list(scratch.tmp.iterdir()) == [], f"{mode} deletes the download"
+        assert list(scratch.tmp.glob("legion-install-*")) == [], f"{mode} deletes the download"
         assert not result.like("uv:run"), f"{mode} never reaches legion"
 
     result = scratch.run(runtime, "find-folder", uv_on_path=False)

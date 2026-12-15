@@ -101,7 +101,8 @@ function Show-Result {
     Write-Output "uvUsed=$($script:uvUsed)"
     Write-Output "pathHead=$($script:pathHead)"
     if (Test-Path -LiteralPath $uvLog) { Get-Content -LiteralPath $uvLog | ForEach-Object { Write-Output "uv:$_" } }
-    $left = @(Get-ChildItem -LiteralPath $systemTemp -Force -ErrorAction SilentlyContinue)
+    # The child temp folder can also contain files created by PowerShell itself.
+    $left = @(Get-ChildItem -LiteralPath $systemTemp -Filter 'legion-install-*' -Force -ErrorAction SilentlyContinue)
     Write-Output "tempLeft=$($left.Count)"
 }
 
