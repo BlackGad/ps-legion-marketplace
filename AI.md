@@ -32,6 +32,8 @@ The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-
 
 In tool descriptors, `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 
+For the skill, descriptor and verification steps, see [Adding a CLI](docs/adding-a-cli.md).
+
 ## CLI
 
 Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion help` for command discovery. The first table lists commands with JSON output.

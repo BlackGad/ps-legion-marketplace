@@ -8,6 +8,8 @@ Legion turns several agent CLIs (Claude Code, Codex CLI, Copilot CLI) and severa
 
 The shape follows one principle: **workflows live in skills; a small Python app holds only what must be deterministic.** How to plan, dispatch, review and talk to the owner is written as Markdown that every agent CLI can read and that can change without a release of code. Installing, starting processes, holding the lease, editing strategy state and reporting status are done in Python, because they must behave the same way every time.
 
+Each CLI skill describes its capabilities and reads its client’s formats. Legion applies the same decisions wherever those capabilities match.
+
 ## How a request flows
 
 ```mermaid
@@ -426,4 +428,4 @@ Legion validates executable basenames in packaged commands. A skill's `versionBa
 - Ordinary pull requests run the unit gate and a short aggregate job that reports a successful `integration` check. For the bot's release pull request, PR-triggered jobs use alternate check names and the release workflow publishes the required `gate` and `integration` statuses on the resolved head SHA. Both integration matrices must pass for that status to succeed.
 - Generated files: `tools.json`, the [repository tools index](tools/README.md) and the shipped schemas come from [tools/generate.py](tools/generate.py). Freshness tests fail when they are out of date.
 - Releases: the [release workflow](.github/workflows/release.yml) keeps one release pull request with versions and changelog, publishes the tag and advances `stable`. A commit pushed to the release pull request by hand needs a `workflow_dispatch` run to post its `gate` and `integration` statuses.
-- New CLI: add `skills/legion-<tool>/tool.json` (see the [tool schema](plugins/legion/schemas/tool.schema.json)) with install, limits and run references, regenerate and cover it in integration. New channel kind: add `channel.json` and test with the [fixture channel](tests/fixtures/channels/legion-fixture-channel/channel.json). New method or lesson: follow the [baseline sources](docs/knowledge-sources/legion-baseline/README.md). New strategy action: agree its input and effect first, then change MCP validation and the strategy service together.
+- For a new client, follow [Adding a CLI](docs/adding-a-cli.md). New channel kind: add `channel.json` and test with the [fixture channel](tests/fixtures/channels/legion-fixture-channel/channel.json). New method or lesson: follow the [baseline sources](docs/knowledge-sources/legion-baseline/README.md). New strategy action: agree its input and effect first, then change MCP validation and the strategy service together.

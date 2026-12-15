@@ -1,4 +1,5 @@
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -158,6 +159,46 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     assert tree(plugin) == baseline
 
 
+def test_guide() -> None:
+    guide = REPO / "docs/adding-a-cli.md"
+    assert guide.is_file(), "Publish the Adding a CLI guide"
+    contents = guide.read_text(encoding="utf-8")
+    assert contents.startswith("# Adding a CLI\n")
+
+    links = re.findall(r"\]\(([^)]+)\)", contents)
+    assert links
+    for target in links:
+        relative, _, fragment = target.partition("#")
+        path = guide.parent / relative
+        assert path.exists(), f"Broken guide link: {target}"
+        if fragment:
+            headings = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
+            assert fragment in {heading.lower().replace(" ", "-") for heading in headings}, f"Broken guide anchor: {target}"
+    for name in ("DESIGN.md", "docs/reference.md", "AI.md"):
+        page = REPO / name
+        links = re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8"))
+        assert any((page.parent / target).resolve() == guide for target in links), f"Missing guide link in {name}"
+
+    schema = json.loads((PLUGIN / "schemas/tool.schema.json").read_bytes())
+    field_rows = re.findall(r"^\| ((?:`[\w.]+`(?:, )?)+) \|", contents, re.MULTILINE)
+    fields = {field for row in field_rows for field in re.findall(r"`([\w.]+)`", row)}
+    assert set(schema["required"]) <= fields
+
+    def has_field(node: dict, parts: list[str]) -> bool:
+        if not parts:
+            return True
+        if "$ref" in node:
+            return has_field(schema["$defs"][node["$ref"].split("/")[-1]], parts)
+        for keyword in ("anyOf", "oneOf"):
+            if keyword in node:
+                return any(has_field(branch, parts) for branch in node[keyword])
+        field, *rest = parts
+        return field in node.get("properties", {}) and has_field(node["properties"][field], rest)
+
+    for field in sorted(fields):
+        assert has_field(schema, field.split(".")), f"Unknown descriptor field in the guide: {field}"
+
+
 @pytest.mark.parametrize(
     ("sample_text", "agents_text", "expected"),
     [
@@ -238,24 +279,9 @@ def test_fixture_prepares_local_member(sample: Agent, tmp_path: Path, packaged_f
     assert plan["fallback"] == f"{layout.report}.txt"
 
 
-class CapabilityGapError(AssertionError):
-    # A specific observed behavior scheduled to change.
-    pass
-
-
 class ReachedProbeError(Exception):
     # Stop at the probe process boundary.
     pass
-
-
-@contextmanager
-def gap(error_type: type[Exception], *messages: str) -> Iterator[None]:
-    try:
-        yield
-    except error_type as error:
-        if str(error) not in messages:
-            raise
-        raise CapabilityGapError(str(error)) from error
 
 
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
