@@ -204,6 +204,15 @@ def test_member_pack_is_fixed_text_for_the_tool(tool: str) -> None:
     assert text == build_member_pack(tool)
 
 
+def test_agy_member_pack_is_fixed() -> None:
+    text = build_member_pack("agy")
+    assert text == build_member_pack("agy")
+    assert "member never starts agents or messages the owner" in text
+    for rule in ("read-only", "repository rules", "checkout", "inbox", "commands", "edit", "Markdown", "blocked"):
+        assert rule in text
+    assert all(word not in text for word in ("Load now", "legion-", "Write the report", "## Skills"))
+
+
 def test_agy_cannot_lead(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="cannot lead"):
         build_pack(read_pack_sources(tmp_path, tmp_path, mode="Private"), tool="agy")

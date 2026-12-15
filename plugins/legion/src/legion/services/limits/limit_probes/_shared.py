@@ -188,6 +188,11 @@ def paid_row(
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     environment = command.environment(probe=cwd)
+    if command.tool.plugin is None:
+        reader = load_limits(tool)
+        if not hasattr(reader, "read_usage"):
+            raise ProbeError("no limit readout")
+        return reader.read_usage(command.tool, command, environment, cwd, deadline)
     return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline)
 
 

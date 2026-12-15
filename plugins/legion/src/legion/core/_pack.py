@@ -174,6 +174,13 @@ def _require_packaged_tool(tool: str) -> None:
 # The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.
 def build_member_pack(tool: str) -> str:
     _require_packaged_tool(tool)
+    if tool in worker_only_tools():
+        return (
+            f"{_FIXED_HEADER}\n\n"
+            "Perform a read-only review of the private checkout in repo/ beside this brief. Follow the repository rules. "
+            "Read supplied attachments from inbox/ beside this brief, if present. "
+            "Do not delegate, run commands or edit files. Return only a Markdown report. Name any blocked reads.\n"
+        )
     sections = [
         f"{_FIXED_HEADER} If still unclear, ask the overseer.",
         _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"),

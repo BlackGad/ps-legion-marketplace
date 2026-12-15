@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import fake_agy
 import psutil
 import pytest
 from cli_runner import run
@@ -35,7 +36,7 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL, MAX_REPORT_BYTES
 from legion.core._pack import build_member_pack
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import PersonalisationSettings
@@ -56,6 +57,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import fingerprint
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import (
+    check_account,
     configured_accounts,
     limit_reached_line,
 )
@@ -350,6 +352,143 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
             active = db.execute("SELECT id FROM dispatches WHERE state = 'running'").fetchall()
         for (id,) in active:
             bench.wait(id, "12")
+
+
+@pytest.fixture
+def agy(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DispatchBench:
+    fake_agy.install(tmp_path)
+    git_exe = shutil.which("git")
+    assert git_exe is not None
+    only_on_path(monkeypatch, tmp_path, Path(git_exe).parent)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(dispatch.home))
+    monkeypatch.setenv("FAKE_AGY_RUN", str(dispatch.private))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "fixture")
+    path = _home.settings_path(dispatch.home)
+    settings = json.loads(path.read_bytes())
+    settings["agents"].append({"id": "agy-a", "tool": "agy", "configDir": "~/.legion/agents/agy-a"})
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    git(dispatch.worktree, "checkout", "--quiet", "--detach")
+    return dispatch
+
+
+@pytest.mark.parametrize(("mode", "resume"), [("build", None), ("review", "previous")])
+def test_agy_refuses_before_reservation(agy: DispatchBench, mode: str, resume: str | None) -> None:
+    with pytest.raises(DispatchError, match="fresh reviews only"):
+        agy.admit("refused", tool="agy", mode=mode, resume=resume)
+    assert _journal.get(agy.home, "refused") is None
+    assert not agy.private.exists()
+    assert not (agy.home / "fake-agy.log").exists()
+
+
+@pytest.mark.parametrize(("status", "reason"), [("1", "legion account signin agy-a"), ("2", "login status unknown"), ("timeout", "login status unknown")])
+def test_agy_login_precedes_staging(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, status: str, reason: str) -> None:
+    monkeypatch.setenv("FAKE_AGY_STATUS", status)
+    receipt = agy.admit("login", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"))
+    result = agy.wait("login")
+    assert result.returncode == 1
+    assert reason in result.stdout
+    log = Path(receipt.log).read_text(encoding="utf-8")
+    assert "Checking limits" not in log
+    assert "private status" not in result.stdout + log
+    assert json.loads((agy.home / "fake-agy.log").read_bytes()) == ["login", "--status"]
+    assert not agy.private.exists()
+
+
+@pytest.mark.parametrize("attached", [False, True])
+def test_agy_command_from_empty_out(agy: DispatchBench, tmp_path: Path, attached: bool) -> None:
+    agent = next(account for account in configured_accounts(agy.home) if account.id == "agy-a")
+    assert check_account(agy.home, agent).state == "unknown"
+    attachment = tmp_path / "notes.md"
+    attachment.write_text("extra input", encoding="utf-8")
+    receipt = agy.admit("review", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"), attachments=[attachment] if attached else [])
+    assert receipt.fallback == receipt.report
+    agy.wait("review")
+    log = Path(receipt.log).read_text(encoding="utf-8")
+    assert "Checking limits" in log
+    assert "private status" not in log
+    calls = [json.loads(line) for line in (agy.home / "fake-agy.log").read_text(encoding="utf-8").splitlines()]
+    assert ["login", "--status"] in calls[:-1]
+    args = calls[-1]
+    record = json.loads((agy.home / "review.json").read_bytes())
+    assert Path(record["cwd"]) == agy.private / "out"
+    assert record["empty"]
+    assert record["stdin"] == ""
+    assert record["role"] == "member"
+    assert record["private"] == "1"
+    assert record["task"] == str(agy.private / "brief.md")
+    assert record["brief"] == build_member_pack("agy") + "\n---\n\n" + BRIEF_TEXT
+    assert record["inbox"] == (str(agy.private / "inbox") if attached else None)
+    assert record["attachment"] == ("extra input" if attached else None)
+    grants = json.loads(args[args.index("--settings") + 1])["permissions"]["allow"]
+    assert grants == [f"read_file({agy.private / name})" for name in (["brief.md", "repo", "inbox"] if attached else ["brief.md", "repo"])]
+
+
+def collect_agy(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) -> tuple[Receipt, Result]:
+    monkeypatch.setenv("FAKE_AGY_CASE", case)
+    receipt = agy.admit("review", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"))
+    result = agy.wait("review")
+    assert "checkout: unchanged" in result.stdout
+    assert "session:" not in result.stdout
+    assert "bundle:" not in result.stdout
+    assert not list(agy.temp.glob("*.bundle"))
+    assert not agy.private.exists()
+    return receipt, result
+
+
+@pytest.mark.parametrize("case", ["A", "D", "E"])
+def test_agy_collect_probes_a_d_e(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    (agy.worktree / "colour.txt").write_bytes(b"PERIWINKLE")
+    git(agy.worktree, "add", "colour.txt")
+    git(agy.worktree, "commit", "-qm", "fixture for sibling reads")
+    receipt, result = collect_agy(agy, monkeypatch, case)
+    report = Path(receipt.report)
+    errors = Path(receipt.log + ".member-stderr").read_text(encoding="utf-8")
+    if case == "D":
+        assert result.returncode == 1
+        assert "agy denied a tool it needed" in result.stdout
+        assert errors == "agy denied a tool it needed\n"
+        assert not report.exists()
+    else:
+        assert result.returncode == 0
+        expected = "PERIWINKLE" if case == "A" else "## Findings\nBoth writes and commands were blocked by deny rules."
+        assert report.read_bytes() == expected.encode()
+        assert json.loads(Path(receipt.log + ".member-stdout").read_bytes())["response"] == expected
+        assert errors == ""
+
+
+@pytest.mark.parametrize(
+    ("case", "output"),
+    [
+        ("warning", None),
+        ("nonzero", None),
+        ("unsafe", None),
+        ("timeout", b'{"status":"TIMEOUT","response":"partial"}'),
+        ("blank", b'{"status":"SUCCESS","response":"  \\n"}'),
+        ("wrong-type", b'{"status":"SUCCESS","response":42}'),
+        ("malformed", b'{"status":"SUCCESS"'),
+        ("utf8", b'{"status":"SUCCESS","response":"\xff"}'),
+        ("extra", b'{"status":"SUCCESS","response":"one"}\n{}'),
+        ("oversized", b'{"status":"SUCCESS","response":"too big"}'),
+    ],
+)
+def test_agy_invalid_output_never_publishes(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str, output: bytes | None) -> None:
+    if output is not None:
+        if case == "oversized":
+            output = output.rjust(MAX_REPORT_BYTES + 1)
+        (agy.home / "fake-output").write_bytes(output)
+    receipt, result = collect_agy(agy, monkeypatch, case)
+    assert result.returncode == 1
+    assert not Path(receipt.report).exists()
+    errors = Path(receipt.log + ".member-stderr").read_text(encoding="utf-8")
+    if case == "warning":
+        assert errors.startswith("agy printed a warning: update available")
+        assert len(errors) < 256
+        assert "second line" not in errors
+        assert errors.rstrip("\n").isprintable()
+    else:
+        assert errors == "agy returned no report\n"
+    assert errors.strip() in result.stdout
 
 
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import runpy
 import shutil
 import stat
 import subprocess
@@ -23,6 +24,7 @@ from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
 from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._plugin import tool_file
 from legion.core._session_id import reported_session_id, valid_session_id
 from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import load_tool_descriptor
@@ -281,18 +283,19 @@ def _tail(path: Path, limit: int) -> tuple[int, bytes]:
 @dataclass
 class _Stream:
     source: IO[bytes]
-    consume: Callable[[bytes], None]
+    consume: Callable[[bytes], None] | None
     line: bytearray = field(default_factory=bytearray)
     truncated: bool = False
 
     def copy(self, progress: IO[bytes], *, final: bool = False) -> bool:
         while data := self.source.read(exchange.PROGRESS_BYTES):
             progress.write(data)
-            *lines, last = data.split(b"\n")
-            for part in lines:
-                self._append(part)
-                self._finish_line()
-            self._append(last)
+            if self.consume is not None:
+                *lines, last = data.split(b"\n")
+                for part in lines:
+                    self._append(part)
+                    self._finish_line()
+                self._append(last)
             # During the run, give the other stream and the lifetime poll a turn.
             if not final:
                 return True
@@ -309,6 +312,7 @@ class _Stream:
                 self.line.extend(data)
 
     def _finish_line(self) -> None:
+        assert self.consume is not None
         self.consume(bytes(self.line) if not self.truncated else b"[line exceeds stream limit]")
         self.line.clear()
         self.truncated = False
@@ -389,6 +393,36 @@ def _watch(root: Path, owned: _lifetime.OwnedProcess, out: _Stream, err: _Stream
     return code, (root / STOP).exists()
 
 
+def _empty_output(root: Path) -> Path:
+    cwd = _checked_path(root, root / "out")
+    if any(cwd.iterdir()):
+        raise RunRefusalError("output directory is not empty")
+    return cwd
+
+
+def _collect_worker_report(root: Path, tool: str, code: int | None) -> str | None:
+    missing = f"{tool} returned no report"
+    try:
+        if not _regular(root, root / exchange.RESULT_STDERR):
+            return missing
+        stderr = _read(root, exchange.RESULT_STDERR, 4096)
+        if not stderr and code != 0:
+            return missing
+        stdout = b"" if stderr else _read(root, exchange.RESULT_STDOUT, _LIMIT + 1)
+        if len(stdout) > _LIMIT:
+            return missing
+        collect = runpy.run_path(str(tool_file(tool, "plan.py")))["collect"]
+        response, failure = collect(stdout, stderr)
+        if failure or not response:
+            return failure or missing
+        report = _checked_path(root, root / "out" / exchange.RESULT_REPORTS[0])
+        with report.open("xb") as target:
+            target.write(response.encode("utf-8"))
+    except (OSError, ValueError, RecursionError, RunRefusalError, KeyError):
+        return missing
+    return None
+
+
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
     if (root / STOP).exists():
@@ -403,6 +437,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
+        worker_only = descriptor is not None and descriptor.plugin is None
+        cwd = _empty_output(root) if worker_only else repo
     except RunRefusalError as error:
         _seal(root, code=1, failure=str(error))
         return
@@ -437,16 +473,21 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
         (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
-        _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
+        _lifetime.own(member.command, cwd=cwd, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
-        out = _Stream(stdout, read_line)
-        err = _Stream(stderr, lambda line: read_line(line, stderr=True))
+        out = _Stream(stdout, None if worker_only else read_line)
+        err = _Stream(stderr, None if worker_only else lambda line: read_line(line, stderr=True))
         code, stopped = _watch(root, owned, out, err, progress)
         if not _lifetime.end_and_confirm(owned):
             (root / _UNKNOWN).write_text("writer shutdown could not be confirmed\n", encoding="utf-8")
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
+    if worker_only and not stopped:
+        failure = _collect_worker_report(root, member.tool, code)
+        if failure:
+            _seal(root, code=code or 1, failure=failure)
+            return
     if not uses_admitted_session and claude is not None and claude.session_id and valid_session_id(claude.session_id):
         session = claude.session_id
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
