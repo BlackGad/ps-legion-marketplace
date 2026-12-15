@@ -103,6 +103,8 @@ def test_every_schema_problem_is_one_framed_line_with_its_location() -> None:
 def test_a_broken_descriptor_is_one_framed_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     skill = tmp_path / "skills" / "legion-broken"
     skill.mkdir(parents=True)
+    (tmp_path / "tools.json").write_text('{"schemaVersion":1,"tools":[{"id":"broken"}]}', encoding="utf-8")
+    (skill / "SKILL.md").touch()
     (skill / "tool.json").write_text('{"schemaVersion": 1}', encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
     (issue,) = _validate.validate("personalisation", OWNER)

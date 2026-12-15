@@ -37,7 +37,7 @@ from legion.core import (
 )
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, is_member, launch_environment
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -224,9 +224,10 @@ def _normalize(request: Request) -> Request:
 
 
 def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout) -> _Plan:
-    script = PLUGIN_ROOT / "skills" / f"legion-{agent.tool}" / "plan.py"
-    if not script.is_file():
-        raise _RefusalError(f"{agent.tool} plan is missing")
+    try:
+        script = tool_file(agent.tool, "plan.py")
+    except PackagedToolsError as error:
+        raise _RefusalError(str(error)) from None
     environment = {}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]

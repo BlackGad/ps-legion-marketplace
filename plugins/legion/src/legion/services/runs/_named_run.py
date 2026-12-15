@@ -187,9 +187,9 @@ class NamedRun:
         if _state(root).startswith("running "):
             raise RunRefusalError("the member is still running; stop it first")
         inbox = root / INBOX
-        if inbox.is_dir() and not _home.is_reparse(inbox):
+        if not _home.is_reparse(inbox) and inbox.is_dir():
             inbox.chmod(0o700)
-        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root))
+        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True))
         return True
 
     def seal_failure(self, reason: str) -> None:
@@ -257,7 +257,13 @@ def _state(root: Path) -> str:
         if type(pid) is int and pid > 0 and type(started) in (float, int):
             process = psutil.Process(pid)
             if process.create_time() == started and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
-                counter = _read(root, HEARTBEAT, 32).strip()
+                try:
+                    counter = _read(root, HEARTBEAT, 32).strip()
+                except PermissionError:
+                    if sys.platform == "win32":
+                        # Windows can deny a read during replacement. Keep the run live without renewing its deadline.
+                        return "running 0"
+                    raise
                 return f"running {int(counter) if counter.isdigit() else 0}"
     except (ValueError, TypeError, psutil.Error):
         pass
