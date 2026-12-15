@@ -4,7 +4,7 @@ Use the `status` and `limits` tools on the plugin's `legion` MCP server for stru
 
 At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
 
-Status shows `accounts` and `outlanders` separately. Outlanders are the default plugin folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
+Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
 Use `dispatches` in JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
 
@@ -29,7 +29,7 @@ Use the quota lines from takeover and dispatch close to route work. They share a
 
 Read every local account's line in the takeover brief and the finished run's account line on close. The lines mark `low` below 30% left and `expiring unused` above 50% left when the window resets within 24 hours. Use a detailed live check if an owner request needs more detail.
 
-For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the account, model group when present, window, percentage left and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, group if present, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account, group and window until a new reset is known. Drop records for windows that have reset.
+For each current window under 30% left, or under the owner's threshold in notes if one is set, warn in the console and on every connected channel. Name the account, window, percentage left and reset time (local time, or say it is unknown). Record each warning in the handoff after sending it, keyed by account, window and reset time, so it is sent once per window across tasks and takeovers. If the reset time is unknown, warn once for that account and window until a new reset is known. For Antigravity, include the model group in each warning and its handoff key. Drop records for windows that have reset.
 
 If no current usage is available, say so in the takeover report.
 

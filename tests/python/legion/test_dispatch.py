@@ -501,8 +501,8 @@ def send_dispatch(connection: Connection, arguments: dict[str, Any], request: in
 @pytest.mark.parametrize(
     ("banner", "reason"),
     [
-        ("unexpected output", "cannot read the Copilot CLI version on local. Version 1.0.125 or later is required."),
-        ("GitHub Copilot CLI 1.0.124.", "Copilot CLI 1.0.124 is older than 1.0.125; update it and try again"),
+        ("unexpected output", "cannot read the Copilot CLI version on local; check the installation and dispatch again"),
+        ("GitHub Copilot CLI 1.0.124.", "Copilot CLI 1.0.124 is older than 1.0.125; update it and dispatch again"),
     ],
 )
 def test_local_copilot_refuses_before_reservation(dispatch: DispatchBench, tmp_path: Path, banner: str, reason: str) -> None:

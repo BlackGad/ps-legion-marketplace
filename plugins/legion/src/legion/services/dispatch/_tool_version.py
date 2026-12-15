@@ -108,7 +108,9 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
     if (minimum := tool.minimum_member_version) is None:
         return
     name = tool_label(tool.id, full=True)
-    unreadable = f"cannot read the {name} version on {placement}. Version {minimum} or later is required."
+    unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
+    if tool.plugin is None:
+        unreadable = f"cannot read the {name} version on {placement}. Version {minimum} or later is required."
     if version is None:
         raise SecurityError(unreadable)
     try:
@@ -116,7 +118,8 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
     except ValueError:
         raise SecurityError(unreadable) from None
     if comparison < 0:
-        raise SecurityError(f"{name} {version} is older than {minimum}; update it and try again")
+        retry = "try again" if tool.plugin is None else "dispatch again"
+        raise SecurityError(f"{name} {version} is older than {minimum}; update it and {retry}")
 
 
 def require_local_member_version(tool: ToolDescriptor, program: Path | None = None) -> None:

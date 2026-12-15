@@ -28,7 +28,7 @@ class StockProgramMissingError(LauncherError):
     def __init__(self, tool: ToolDescriptor) -> None:
         self.tool = tool.id
         hint = f"legion tool install --tool {tool.id}"
-        minimum = tool.minimum_member_version
+        minimum = tool.minimum_member_version if tool.plugin is None else None
         requirement = f". Version {minimum} or later is required" if minimum else ""
         super().__init__(f"{tool.id} is not installed{requirement}; run {hint}")
 
