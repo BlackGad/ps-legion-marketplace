@@ -26,7 +26,7 @@ from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
 from legion.core._limit_hit import Hit
 from legion.core._line_stream import LineStream
 from legion.core._plugin import PackagedToolsError
-from legion.core._session_id import reported_session_id, valid_session_id
+from legion.core._session_id import valid_session_id
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import load_limits, load_output_stream, load_skill
 from legion.core._validate import load_tool_descriptor
@@ -328,6 +328,8 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
         if artifact.is_file():
             with artifact.open("rb") as source:
                 artifacts[name] = {"size": artifact.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
+    if session and not valid_session_id(session):
+        session = None
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
     (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
     partial.rename(root / RESULT)
@@ -408,6 +410,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         cwd = _empty_output(root) if worker_only else repo
         reader = load_limits(member.tool)
         stream_reader = load_output_stream(member.tool)
+        reported_session_id = getattr(load_skill(member.tool, "plan.py"), "reported_session_id", None)
     except (RunRefusalError, PackagedToolsError) as error:
         _seal(root, code=1, failure=str(error))
         return
@@ -431,7 +434,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         if worker_only:
             return
         text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
-        if not uses_admitted_session:
+        if reported_session_id and not uses_admitted_session:
             session = session or reported_session_id(text)
         if stdout_reader is not None and not stderr:
             stdout_reader.read((line,))

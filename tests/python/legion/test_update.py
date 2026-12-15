@@ -24,6 +24,10 @@ CHECKING = "Checking the stable release...\n"
 AVAILABLE = "Run legion update to install the available release.\nLegion 0.3.0 is installed. Stable release 0.4.0 is available.\n"
 
 
+def test_worker_only_tool_has_no_stale_plugin() -> None:
+    assert _update.stale_skills("agy", {}) is None
+
+
 @pytest.fixture
 def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "fork" / "plugins" / "legion"
