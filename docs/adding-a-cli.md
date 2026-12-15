@@ -126,7 +126,7 @@ Each item names where to implement it and the Sample Studio test in [test_adding
 - [ ] **Install and version check.** `install.check` starts with the executable basename; `versionBanner` matches the banner; add `versionCheckArgs` or `minimumMemberVersion` if needed.
   *Test:* `test_version_probe_uses_the_skills_defaults`, `test_eligibility`.
 - [ ] **Launch modes.** In `plan.py` export `INTERACTIVE_MODES` (allowed first arguments or aliases) and `NONINTERACTIVE_MODES` (exact tokens checked before `--`). A bare invocation qualifies; either may be empty (`()` or `set()`). If `run --print` alone is unattended, put `run` in the tuple and `--print` in the set.
-  *Test:* `test_modes`, using `run_account_result` from `legion.services.accounts._launch` with `before_start` and the launch receipt.
+  *Test:* `test_modes`, using the `shipped_tool` account with `run_account_result` from `legion.services.accounts._launch`, `before_start` and the launch receipt.
 - [ ] **Launch plan.** `plan.py` reads the stdin request (`brief`, `report`, `worktree`, `run`, `model`, `resume`; the last two may be `null`) and prints `args` without the executable, `stdin` (`"brief"` or `"none"`) and `fallback` (the report fallback path). It runs isolated: no sibling imports, no `PYTHONPATH`. See the [Codex plan](../plugins/legion/skills/legion-codex/plan.py) for brief input and the [Copilot plan](../plugins/legion/skills/legion-copilot/plan.py) for file input.
   *Test:* `test_fixture_prepares_local_member`, plus the process test `test_dispatch_plans.py`.
 - [ ] **Conversation identity.** `hooks.threadEnv` names the shell variable holding the conversation ID, `hooks.threadMeta` the MCP request key (if the client sends one), and the third item of `hooks.turnEnd` the payload key.
@@ -222,9 +222,12 @@ Run `session_start.py` offline with `--format text` for plain text or `--format 
 }}
 ```
 
-On Windows use the shell and keys the client supports, for example `commandWindows` with `"$env:QUILL_PLUGIN_ROOT\hooks\session_start.py"` in PowerShell (double the backslashes in JSON). See the [shared hooks](../plugins/legion/skills/legion-claude/hooks/hooks.json) for the Windows stop command and [Copilot's template](../plugins/legion/skills/legion-copilot/hooks/copilot-hooks.json) for `powershell` and `bash` keys. Test the new tool's command, root and output in its own file; the full-string pin in [test_manifests.py](../tests/python/repository/test_manifests.py) covers the existing hook manifests.
+On Windows use the shell and keys the client supports, for example `commandWindows` with `"$env:QUILL_PLUGIN_ROOT\hooks\session_start.py"` in PowerShell (double the backslashes in JSON). See the [shared hooks](../plugins/legion/skills/legion-claude/hooks/hooks.json) for the Windows stop command and [Copilot's template](../plugins/legion/skills/legion-copilot/hooks/copilot-hooks.json) for `powershell` and `bash` keys. Use the process cases in step 5 to test the new tool's command, root and output. [test_manifests.py](../tests/python/repository/test_manifests.py) pins the existing hook command strings.
 
-Ship the marketplace and plugin manifests the client expects.
+| Manifest | Existing paths and what to do for a new client |
+| --- | --- |
+| Marketplace | `.claude-plugin/marketplace.json` (Claude and Copilot), `.agents/plugins/marketplace.json` (Codex). Reuse the existing registration of `./plugins/legion` when the client accepts it. Add a repository-root marketplace manifest only if the client requires a different path or format. |
+| Plugin | `plugins/legion/.claude-plugin/plugin.json`, `plugins/legion/.codex-plugin/plugin.json`, `plugins/legion/plugin.json` (Copilot). Add a native manifest under `plugins/legion/` only if the client requires one. Use its expected path, point it at `skills/` and the generated hook where required, and set `plugin.manifestPath` to the manifest's path inside the installed plugin. |
 
 ### Instructions
 
@@ -259,18 +262,23 @@ Start with local runs. For container or SSH support, follow the [placement rules
 ### Test kit
 
 - Follow the [test style checks](../tests/python/test_style.py) and run them early. Use `pytest.MonkeyPatch.context()` for scoped patches, because `monkeypatch.undo()` lifts the test fence.
-- `entry, account, plugin = shipped_tool("quill", tmp_path, monkeypatch)` from [launcher_fakes.py](../tests/python/legion/launcher_fakes.py) needs a generated catalog. It stages the plugin, bootstraps and `tools/`. Its PATH stand-in prints the profile and arguments and exits 3.
-- For scripted replies use `write_shim(tmp_path / "bin", entry.command, Path(__file__).with_name("fake_cli.py"))` from [fake_cli.py](../tests/python/legion/fake_cli.py). In `fake_cli.py`, model both list replies on `sample_listing` and `formats.json`. Read `FAKE_CLI_MARKETPLACE_CHECKOUT` for the marketplace path and the tool's `configEnv` (such as `QUILL_HOME`) to find the installed manifest's `version`. `shipped_tool` sets both; otherwise set them with `monkeypatch.setenv`. For an update, point the source and checkout variable at `plugin.parents[1]`. Dispatch by executable name under `__main__` with `sys.argv[2:]`.
-- Discovery: import `_plugins` from `legion.services.lifecycle`. `_plugins.install` takes a `Source` and returns `((version, path), message)` or `(None, message)`. Follow `test_discovery` for `Source.resolve`, faking `_plugins.run_command`, and testing install, skip, update and refusal. A fake install copies the plugin into the native cache, at `<installedRoot>/<version>` for a versioned cache.
-- Quota: replace `_shared.open_stdio` with a context manager yielding a fake with `send`, `receive` and `framed`.
-- Hook and catalog round trip: register `generator` from `test_tools_index` as Sample Studio does and request the fixture as an argument (`def test_round_trip(generator: ModuleType) -> None:`). See `packaged_fixture` for setting `generator.PLUGIN_ROOT` and invoking `generator.main` with `CliRunner`, and `test_fixture_generation_round_trip` for byte comparisons, `--check` failure and hook removal.
+- For recorded CLI replies, use `write_shim(tmp_path / "bin", entry.command, Path(__file__).with_name("fake_cli.py"))` from [fake_cli.py](../tests/python/legion/fake_cli.py) and set `FAKE_CLI_LISTING_FORMATS` to your tool's `formats.json`. Under `listings`, key each JSON reply by its space-joined arguments without the executable, such as `"plugin list --json"`.
+
+| Test | Fixture or recipe |
+| --- | --- |
+| Account, modes, plan and limits | `entry, account, plugin = shipped_tool("quill", tmp_path, monkeypatch)` from [launcher_fakes.py](../tests/python/legion/launcher_fakes.py) reads the generated catalog and stages the plugin, bootstraps and `tools/`. Its PATH stand-in prints the profile and arguments and exits 3. For quota replies, replace `_shared.open_stdio` with a context manager yielding a fake with `send`, `receive` and `framed`. |
+| Plugin discovery | Copy `test_discovery`'s `_plugins.Source.resolve` and fake `_plugins.run_command` recipe using the shipped tool's account and staged plugin. Use `plugin.parents[1]` as the source checkout, including for updates. Fake install copies the plugin into the native cache, at `<installedRoot>/<version>` for a versioned cache. Match the installed manifest version in the listing. Assert install, skip, update and refusal through `_plugins.install`. |
+| Hook and catalog round trip | Register `generator` from `test_tools_index` and request it as a fixture argument. Follow `test_fixture_generation_round_trip` for `generator.PLUGIN_ROOT`, `CliRunner`, byte comparisons, `--check` failure and hook removal. |
+| Sample Studio rehearsal | Use `packaged_fixture` and `sample` for the Sample Studio fixture. Use `shipped_tool` for clients in the shipped catalog. |
 
 ## Docs to update
 
-- `docs/reference.md`: in Modes, find `can take over later`; in Tools catalog, find `lists the supported coding CLIs`. Add the client to both sentences, the Skills table and the guides for install, accounts and plugins. Review Telegram and placement where they apply.
-- `AI.md`: in Capabilities, find `Register accounts for` and add the client to that bullet.
-- `DESIGN.md`: find `Legion turns several agent CLIs` and `Claude and Codex receive UTF-8 text`. Add the client to the opening sentence and describe its startup output. Update placement and skill references as needed. Update the README only if the quick start or what Legion offers changes.
-- Search `agentStop` in all three docs. Update the "Outstanding waits or results" sentence in `docs/reference.md`, the turn-end hook list in `AI.md` and the event and payload paragraphs in `DESIGN.md`.
+| File | Where to add the client |
+| --- | --- |
+| [docs/reference.md](reference.md) | Add install, account and plugin links under [Prerequisites and CLI guides](reference.md#prerequisites-and-cli-guides), and a row in the [Skills](reference.md#skills) table. Update the sentences with `can take over later`, `lists the supported coding CLIs` and `Outstanding waits or results`. Review Telegram and placement where they apply. |
+| [AI.md](../AI.md) | Add the client to the `Register accounts for` bullet in Capabilities and add its event to the turn-end hook list alongside `agentStop`. |
+| [DESIGN.md](../DESIGN.md) | Add the client to `Legion turns several agent CLIs`. In `Claude and Codex receive UTF-8 text`, state how the client receives startup output. Add the native event to “Claude Code and Codex `Stop` and Copilot `agentStop` run the hidden `legion _turn-end` command”. In the paragraph starting `The event must match the tool holding the lease`, use a sentence like “Quill's `turnDone` payload matches `event: turnDone` and supplies the conversation ID in `thread`.” Review placement and skill references where they apply. |
+| [README.md](../README.md) | Update if the quick start or what Legion offers changes. |
 
 ## Build and verify
 
@@ -293,10 +301,10 @@ Run from the repository root, in order.
    uv run --project plugins/legion python tools/generate.py --check
    ```
 
-3. Run the new tool's tests:
+3. Run the new tool's tests with `--no-cov` for a short result:
 
    ```sh
-   uv run --project plugins/legion --frozen --extra mcp --group dev pytest tests/python/legion/test_quill.py
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov tests/python/legion/test_quill.py
    ```
 
 4. Run the gate:
@@ -305,10 +313,16 @@ Run from the repository root, in order.
    uv run --no-project python tools/check.py
    ```
 
-5. Run the three process test files whenever you add or change a hook template or `plan.py`. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh` for the PowerShell 7 cases.
+5. Add the client's process cases and run all three files. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh` for the PowerShell 7 cases (`$env:LEGION_TEST_PWSH = (Get-Command pwsh).Source` in PowerShell).
+
+   | Process test | What to add |
+   | --- | --- |
+   | `test_hook_commands.py` | Load the client's generated startup command for each supported shell in `manifest_commands`. Add those cases to the POSIX or Windows parametrization with the client's root variable, startup output format and event payload. |
+   | `test_turn_end_hook.py` | Add each generated stop command to `COMMANDS` and its tool ID and native payload to `TOOLS`. Select the shell in `run_command` and check the manifest's timeout in `test_manifests_stop_a_stalled_turn_end_command`. |
+   | `test_dispatch_plans.py` | Shared cases use the packaged catalog. Add a client-specific test for the exact fresh and resume arguments, stdin mode and fallback path. |
 
    ```sh
-   uv run --project plugins/legion --frozen --extra mcp --group dev pytest -m integration tests/python/legion/test_hook_commands.py tests/python/legion/test_turn_end_hook.py tests/python/legion/test_dispatch_plans.py
+   uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov -m integration tests/python/legion/test_hook_commands.py tests/python/legion/test_turn_end_hook.py tests/python/legion/test_dispatch_plans.py
    ```
 
 6. Run the Sample Studio rehearsal; expect zero `XFAIL` or `XPASS`:

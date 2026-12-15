@@ -957,6 +957,30 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     assert _journal.get(tmp_path, "second") is None
 
 
+@pytest.mark.parametrize(
+    ("args", "reply"),
+    [
+        (["plugin", "marketplace", "list"], {"catalogs": [{"name": "fixture-source"}]}),
+        (["plugin", "list"], {"addons": [{"name": "legion", "version": "2.3.4"}]}),
+    ],
+)
+def test_fake_cli_lists_from_the_tools_formats(args: list[str], reply: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    script = Path(__file__).with_name("fake_cli.py")
+    formats = tmp_path / "formats.json"
+    formats.write_text(
+        '{"listings": {"plugin marketplace list": {"catalogs": [{"name": "fixture-source"}]}, "plugin list": {"addons": [{"name": "legion", "version": "2.3.4"}]}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FAKE_CLI_LISTING_FORMATS", str(formats))
+    monkeypatch.setattr(sys, "argv", [str(script), "quill", *args])
+
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(script), run_name="__main__")
+
+    assert result.value.code == 0
+    assert json.loads(capsys.readouterr().out) == reply
+
+
 @pytest.mark.parametrize("fault", ["", "malformed", "unknown", "wrong", "ambiguous", "ambiguous-copy", "linked"])
 def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
     entry = _catalog.catalog_tool(_catalog.load_catalog(packaged_fixture, "release"), sample.tool)
