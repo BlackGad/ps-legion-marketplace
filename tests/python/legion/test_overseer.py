@@ -1499,6 +1499,28 @@ def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, mon
     assert calls[1] == (["resume", THREAD, "continue as the overseer"] if holds_lease else calls[0])
 
 
+@pytest.mark.parametrize("exit_with", ["holder", "foreign-lease", "newer-launch"])
+def test_exit_saves_only_its_current_lease_and_history(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, exit_with: str) -> None:
+    launch_id = "a" * 32
+    saved = _overseer.LastLaunch(account="codex-a", guardian="fixture", launch_id=launch_id)
+    launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[], saved=saved, launch_id=launch_id)
+
+    def account(*_args: object, before_start: Callable[[dict[str, str]], None], **_options: object) -> int:
+        before_start({"LEGION_LAUNCH_ID": launch_id})
+        lease = _lease.lease_path(repo)
+        lease.parent.mkdir(parents=True, exist_ok=True)
+        lease.write_text(Lease("codex", "other" if exit_with == "foreign-lease" else saved.account, launch_id, THREAD).to_json(), encoding="utf-8")
+        if exit_with == "newer-launch":
+            _overseer.save_last(repo, home, saved.model_copy(update={"launch_id": "b" * 32}))
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", account)
+    assert _overseer.start_launch(repo, launch, in_place=True) == 0
+    result = saved_launch(repo, home)
+    assert result.launch_id == ("b" * 32 if exit_with == "newer-launch" else launch_id)
+    assert result.session == (THREAD if exit_with == "holder" else "")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("code", [0, 3, 5])
 def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:

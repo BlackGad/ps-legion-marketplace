@@ -81,7 +81,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
-        assert collect(tmp_path, id, codex_thread=session) == f"collected: dispatch {id}"
+        assert collect(tmp_path, id, conversation=session) == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
         if outside:

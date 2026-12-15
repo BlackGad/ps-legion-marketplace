@@ -451,6 +451,9 @@ class Plugin(ToolModel):
 
 class Hooks(ToolModel):
     hint: str
+    thread_env: EnvironmentName | None = None
+    thread_meta: Text | None = None
+    turn_end: Annotated[list[Text], Field(min_length=2, max_length=3, description="Event field, matching value, and optional conversation field.")] | None = None
 
 
 class Platform(ToolModel):

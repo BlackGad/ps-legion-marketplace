@@ -129,7 +129,7 @@ class Bench:
         assert self.row()["state"] == state
 
     def collect(self, *, abandon: bool = False) -> str:
-        return collect(self.home, ID, abandon=abandon, codex_thread=SESSION)
+        return collect(self.home, ID, abandon=abandon, conversation=SESSION)
 
 
 @pytest.fixture
@@ -365,7 +365,7 @@ def test_collect_checks_the_codex_lease_before_any_ssh(bench: Bench) -> None:
     bench.claim("lost")
     for abandon in (False, True):
         with pytest.raises(_journal.DispatchError, match="collect requires the overseer lease for the repository"):
-            collect(bench.home, ID, abandon=abandon, codex_thread="other-thread")
+            collect(bench.home, ID, abandon=abandon, conversation="other-thread")
     assert bench.workers.calls() == []
 
 

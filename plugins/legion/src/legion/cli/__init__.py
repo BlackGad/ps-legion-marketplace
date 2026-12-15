@@ -1022,7 +1022,7 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
     from legion.services.repository._lease import LeaseError
 
     try:
-        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon, codex_thread=os.environ.get("CODEX_THREAD_ID"))
+        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon)
     except (DispatchError, LeaseError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(error.exit_code if isinstance(error, CollectError) else 1)
@@ -1037,7 +1037,7 @@ def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:
     from legion.services.repository._lease import LeaseError
 
     try:
-        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, codex_thread=os.environ.get("CODEX_THREAD_ID"), progress=_limit_check_progress)
+        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, progress=_limit_check_progress)
     except (DispatchError, LeaseError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(result)

@@ -559,20 +559,6 @@ def _create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None
         click.echo(step.format(token_path=token, command=pairing_command))
 
 
-def _save_codex_thread(repo: Path, home: Path, launch: Launch) -> None:
-    saved = load_last(repo, home)
-    if saved is None or saved.launch_id != launch.launch_id:
-        return
-    lease = _lease.state(repo).lease
-    thread = ""
-    if lease is not None and lease.launch_id == launch.launch_id:
-        thread = lease.session or ""
-    if not CONVERSATION_ID.fullmatch(thread):
-        thread = ""
-    if saved.session != thread:
-        save_last(repo, home, saved.model_copy(update={"session": thread}), only_if_current=True)
-
-
 def _launch_command(repo: Path, serialized: str) -> list[str]:
     payload = base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("ascii")
     return [sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload]
@@ -666,10 +652,13 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 channels=folders,
                 before_start=prepare_session,
             )
-        if agent.tool == "codex":
-            _save_codex_thread(repo, home, launch)
-        elif code and launch.saved is not None and not _stop_event.stop_raised(home):
-            save_last(repo, home, launch.saved.model_copy(update={"session": ""}), only_if_current=True)
+        if (saved := launch.saved) is not None:
+            records_conversation = bool(get_tool(agent.tool).hooks.thread_env)
+            lease = _lease.state(repo).lease if records_conversation else None
+            thread = (lease.session or "") if lease and lease.matches_launch(context.lease) else ""
+            session = thread if CONVERSATION_ID.fullmatch(thread) else ""
+            if saved.session != session and (records_conversation or (code and not _stop_event.stop_raised(home))):
+                save_last(repo, home, saved.model_copy(update={"session": session}), only_if_current=True)
         return code
 
 
