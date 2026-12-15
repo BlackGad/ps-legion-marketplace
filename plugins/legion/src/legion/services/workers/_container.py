@@ -28,7 +28,7 @@ from legion.core._settings_models import (
 )
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._codex_config import ensure_file_store
+from legion.services.accounts._profile import account_profile
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
@@ -188,8 +188,8 @@ def container_profile_folder(home: Path, agent: Agent) -> Path:
 def prepare_container_profile(home: Path, agent: Agent) -> Path:
     folder = container_profile_folder(home, agent)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if agent.tool == "codex":
-        ensure_file_store(folder)
+    if profile := account_profile(home, folder, get_tool(agent.tool), worker=True):
+        profile.changes("apply")
     return folder
 
 
@@ -206,9 +206,10 @@ def _login_folder(home: Path, agent: Agent) -> Path:
     if not folder.is_dir():
         name = container_name(agent.worker) or "default"
         raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
-    _security.require_unlinked_login_config(folder, get_tool(agent.tool))
-    if agent.tool == "codex":
-        ensure_file_store(folder)
+    tool = get_tool(agent.tool)
+    _security.require_unlinked_login_config(folder, tool)
+    if profile := account_profile(home, folder, tool, worker=True):
+        profile.changes("apply")
     return folder
 
 

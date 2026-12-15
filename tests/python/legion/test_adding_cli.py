@@ -470,17 +470,29 @@ def test_guest_probe_uses_the_skills_guest_defaults(sample: Agent, packaged_fixt
     assert words.count("SAMPLE_GUEST=isolated") == 1
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 5: prepare the profile from its skill format")
 def test_profile(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    account = sample.model_copy(update={"worker": "container"})
+    folder = tmp_path / ".legion/agents/legion-fixture-profile-account"
+    account = sample.model_copy(update={"id": folder.name, "config_dir": str(folder), "worker": "container"})
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     monkeypatch.chdir(repo)
-    folder = _container.prepare_container_profile(tmp_path, account)
+    assert _container.prepare_container_profile(tmp_path, account) == folder
     ini = folder / "profile.ini"
-    if not ini.exists():
-        raise CapabilityGapError("the profile directory is created without the sample INI")
-    assert ini.read_text(encoding="utf-8") == "[workspace]\nlogin_store=file\n"
+    expected = b"[workspace]\nlogin_store=file\n"
+    assert ini.read_bytes() == expected
+    written = ini.stat().st_mtime_ns
+    _container.prepare_container_profile(tmp_path, account)
+    assert (ini.read_bytes(), ini.stat().st_mtime_ns) == (expected, written)
+
+
+def test_refuses_unknown_profile_scope(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"
+    script.write_text(script.read_text(encoding="utf-8").replace('PROFILE = ("worker"', 'PROFILE = ("workre"'), encoding="utf-8")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    with pytest.raises(_plugin.PackagedToolsError, match="out of date"):
+        _container.prepare_container_profile(tmp_path, sample.model_copy(update={"worker": "container"}))
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 6: establish account identity before a quota call")

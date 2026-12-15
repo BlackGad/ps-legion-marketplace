@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 TEXT_FIELDS = ("brief", "report", "worktree", "run")
+PROFILE = None
 
 
 def read_request() -> dict:
@@ -45,4 +46,5 @@ def plan(request: dict) -> dict:
     return {"args": args, "stdin": "none", "fallback": request["report"] + ".stdout.md", "session": session}
 
 
-print(json.dumps(plan(read_request())))
+if __name__ == "__main__":
+    print(json.dumps(plan(read_request())))
