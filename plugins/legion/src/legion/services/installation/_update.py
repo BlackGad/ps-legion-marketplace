@@ -13,7 +13,6 @@ from typing import Optional
 
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import legion_home, update_cache_path
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor
@@ -97,8 +96,7 @@ def _manifest_version(text: str) -> str:
 
 def stale_skills(tool: str, environment: Mapping[str, str]) -> tuple[str, str] | None:
     descriptor = load_tool_descriptor(tool)
-    variable = descriptor.plugin.root_env if descriptor else None
-    if descriptor is None or variable is None or not (value := environment.get(variable)):
+    if descriptor is None or not (variable := descriptor.plugin.root_env) or not (value := environment.get(variable)):
         return None
     try:
         root = Path(value)
@@ -142,7 +140,7 @@ def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = 
     deadline = time.monotonic() + CHECK_SECONDS
     try:
         installed = _manifest_version((plugin_root / "plugin.json").read_text(encoding="utf-8-sig"))
-        path = update_cache_path(legion_home(home))
+        path = _home.update_cache_path(_home.legion_home(home))
         cached = None
         if not force:
             try:

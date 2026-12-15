@@ -1,6 +1,6 @@
 # Copilot CLI installation hint
 
-Legion checks Copilot's marketplace and plugin listings. For a directory registration, it checks the manifest named by the marketplace. For a Git marketplace, it reads the registered ref from `settings.json` when the listing omits it.
+Legion checks Copilot's marketplace and plugin listings. For a directory registration, it checks that the marketplace points to the Legion plugin in the expected checkout location. For a Git marketplace, it reads the registered ref from `settings.json` when the listing omits it.
 
 Local member dispatch requires Copilot CLI 1.0.125 or later. If Legion cannot read the version, check the selected account's executable. If the version is too old, update the CLI with the owner's approval, then dispatch again.
 

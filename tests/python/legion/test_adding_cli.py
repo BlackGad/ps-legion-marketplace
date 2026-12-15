@@ -932,7 +932,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
         if fault == "ambiguous-copy":
             shutil.copytree(shipped, installed.with_name("duplicate"))
         with pytest.raises(_plugins.PluginError, match={"malformed": "invalid JSON", "ambiguous": "ambiguous", "ambiguous-copy": "ambiguous"}.get(fault, "origin|link")):
-            _plugins.registered_copy(entry, profile)
+            _plugins.registered_copy(entry, profile, source=_plugins.Source("BlackGad/ps-legion-marketplace", "release"))
         return
 
     lines: list[str] = []

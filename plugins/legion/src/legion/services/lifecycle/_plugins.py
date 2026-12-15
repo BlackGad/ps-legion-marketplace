@@ -12,7 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._apply import Say
-from legion.core._home import is_reparse, resolve_directory, same_path
+from legion.core._home import (
+    is_reparse,
+    owner_path_safe,
+    resolve_directory,
+    same_path,
+)
 from legion.core._plugin import DEFAULT_SOURCE, packaged_skills
 from legion.core._run import (
     CommandTimeoutError,
@@ -23,10 +28,11 @@ from legion.core._run import (
 from legion.core._settings_models import (
     CatalogTool,
     Plugin,
+    PluginManifest,
     PluginPin,
 )
 from legion.core._skill_limits import load_skill
-from legion.core._validate import load_tool_descriptor
+from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import command_prefix
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle._targets import (
@@ -67,7 +73,11 @@ class Source:
     def resolve(cls, location: str | Path, ref: str, explicit: bool) -> "Source":
         folder = Path(location)
         checkout = resolve_directory(folder) if folder.is_dir() else None
-        return cls(location, ref, explicit, checkout, _targets.plugin_digest(checkout / "plugins/legion") if checkout else None)
+        return cls(location, ref, explicit, checkout, _targets.plugin_digest(checkout / _targets.LEGION_PATH) if checkout else None)
+
+    @property
+    def repairs_origin(self) -> bool:
+        return self.checkout is not None or self.explicit or self.ref == "main"
 
     def matches_origin(self, origin: Path | tuple[str, object] | None) -> bool:
         if self.checkout:
@@ -107,23 +117,21 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
 def _listing(entry: CatalogTool, folder: Path, kind: str, arguments: list[str], collection: str | None, target: UpdateTarget | None) -> list[dict[str, object]]:
     if not folder.is_dir():
         return []
-    action = f"checking {target.tool} {kind}s for {target.name}" if target else ""
-    if target:
+    if target is None:
+        output = _execute(entry, arguments, folder, listing=True)
+    else:
+        action = f"checking {target.tool} {kind}s for {target.name}"
         target.say(f"Checking {target.tool} {kind}s for {target.name}...")
-    try:
-        output = _execute(entry, arguments, folder, listing=True, quiet=target is not None)
-    except (CommandTimeoutError, PluginError, OSError) as error:
-        if target is None:
-            raise
-        if isinstance(error, CommandTimeoutError):
+        try:
+            output = _execute(entry, arguments, folder, listing=True, quiet=True)
+        except CommandTimeoutError:
             raise CommandTimeoutError(f"Update failed while {action} (timed out).") from None
-        reason = error.strerror if isinstance(error, OSError) else str(error)
-        raise PluginError(f"{action}: {reason or 'could not start the tool'}") from None
+        except (PluginError, OSError) as error:
+            reason = error.strerror if isinstance(error, OSError) else str(error)
+            raise PluginError(f"{action}: {reason or 'could not start the tool'}") from None
     try:
-        items: object = json.loads(output) if output else []
-        for key in collection.split(".") if collection and output else []:
-            if not isinstance(items, dict):
-                raise TypeError("expected an object")
+        items = json.loads(output or "[]")
+        for key in collection.split(".") if collection and output else ():
             items = items[key]
         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
             raise TypeError("expected an array of objects")
@@ -165,8 +173,9 @@ def command_line(entry: CatalogTool, arguments: list[str], folder: Path) -> str:
     return f"{entry.config_env}={display_command([str(folder)])} {display_command([str(program), *prefix, *arguments])}"
 
 
-def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bool, say: Callable[[str], None]) -> None:
-    say(command_line(entry, arguments, folder))
+def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bool, say: Say, *, quiet: bool = False) -> None:
+    if not quiet:
+        say(command_line(entry, arguments, folder))
     if dry_run:
         return
     tail: deque[str] = deque(maxlen=5)
@@ -176,7 +185,15 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         say(line)
 
     try:
-        _execute(entry, arguments, folder, progress=progress)
+        _execute(entry, arguments, folder, progress=None if quiet else progress, quiet=quiet)
+    except CommandTimeoutError:
+        if not quiet:
+            raise
+        raise CommandTimeoutError("the tool timed out. Run legion update again") from None
+    except OSError as error:
+        if not quiet:
+            raise
+        raise PluginError(error.strerror or "could not start the tool") from None
     except PluginError as error:
         detail = "\n".join(tail).strip()
         if detail:
@@ -184,7 +201,7 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         raise
 
 
-def registered_copy(entry: CatalogTool, folder: Path, *, source: Source = Source(DEFAULT_SOURCE, "release"), target: UpdateTarget | None = None) -> Copy | None:
+def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> Copy | None:
     _, enabled, version = _plugin_state(entry, folder, LEGION_PLUGIN, target)
     if not enabled:
         return None
@@ -193,6 +210,8 @@ def registered_copy(entry: CatalogTool, folder: Path, *, source: Source = Source
         return None
     origin = _marketplace_origin(entry, folder, item, LEGION_MARKETPLACE)
     if not source.matches_origin(origin):
+        if source.repairs_origin:
+            return None
         raise PluginError(f"{entry.id} marketplace origin could not be verified")
     return _targets.plugin_copy(folder, entry, version=version, origin=origin)
 
@@ -218,33 +237,22 @@ def installation_steps(
     item = _marketplace_item(entry, folder, marketplace, target)
     listed, enabled, version = _plugin_state(entry, folder, plugin_id, target)
     registered = bool(item)
-    steps: list[list[str]] = []
     origin = _marketplace_origin(entry, folder, item, marketplace) if registered else None
-    before = _targets.plugin_copy(folder, entry, version=version, origin=origin) if listed and not pin else None
-    matching = source.matches_origin(origin)
-    ready = matching and before is not None
-    local = origin if isinstance(origin, Path) else None
-    if pin:
-        ready = origin == (pin.source, pin.tag)
-        if not ready:
-            steps.extend(_removal_steps(plugin, listed, registered))
-            registered = False
-    elif registered and (origin is None or (not checkout and not source.explicit and source.ref != "main" and not matching)):
+    matching = origin == (pin.source, pin.tag) if pin else source.matches_origin(origin)
+    if registered and not matching and not (pin or source.repairs_origin):
         raise PluginError(f"{entry.id} marketplace origin could not be verified")
-    elif checkout:
+    before = _targets.plugin_copy(folder, entry, version=version, origin=origin) if listed and not pin and (not registered or origin is not None) else None
+    ready = matching and (pin is not None or before is not None)
+    if checkout and not pin:
         if ready and before and _targets.plugin_digest(before[1]) == source.digest:
             return Installation(before, [] if enabled else [plugin.install])
-        steps.extend(_removal_steps(plugin, listed, registered))
+        matching = False
+    steps = _removal_steps(plugin, listed, registered) if not matching and (registered or checkout or pin) else []
+    if steps:
         ready = registered = False
-    elif registered and not matching:
-        steps.extend(_removal_steps(plugin, listed, registered))
-        ready = registered = False
-
-    if ready and enabled and updating:
-        if local and before and _targets.plugin_digest(local / "plugins/legion") == _targets.plugin_digest(before[1]):
-            return Installation(before, [])
-        return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
     if ready and enabled:
+        if updating and not (isinstance(origin, Path) and before and _targets.plugin_digest(origin / _targets.LEGION_PATH) == _targets.plugin_digest(before[1])):
+            return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
         return Installation(before, [])
     if not registered:
         steps.append(add)
@@ -268,12 +276,10 @@ def install(
 ) -> tuple[Copy | None, str]:
     prepared = prepared or installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
     before = prepared.existing_copy
-    if not prepared.commands:
-        label = pin.plugin_id if pin else f"legion {before[0]}" if before else None
-        if label:
-            if target is None:
-                say(f"skip: {label} in {folder} (already done)")
-            return before, "already done"
+    if not prepared.commands and (label := pin.plugin_id if pin else f"legion {before[0]}" if before else None):
+        if target is None:
+            say(f"skip: {label} in {folder} (already done)")
+        return before, "already done"
 
     before_digest = None
     if not dry_run:
@@ -281,10 +287,7 @@ def install(
         if updating and before:
             before_digest = _targets.plugin_digest(before[1])
     for arguments in prepared.commands:
-        if target is None:
-            run_step(entry, arguments, folder, dry_run, say)
-        else:
-            _update_step(entry, arguments, folder, dry_run)
+        run_step(entry, arguments, folder, dry_run, say, quiet=target is not None)
     if dry_run:
         return before, "previewed"
     if pin:
@@ -304,17 +307,6 @@ def install(
     if entry.hooks.hint:
         say(entry.hooks.hint)
     return after, f"installed legion {version}"
-
-
-def _update_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bool) -> None:
-    if dry_run:
-        return
-    try:
-        _execute(entry, arguments, folder, quiet=True)
-    except CommandTimeoutError:
-        raise CommandTimeoutError("the tool timed out. Run legion update again") from None
-    except OSError as error:
-        raise PluginError(error.strerror or "could not start the tool") from None
 
 
 def _update_result(entry: CatalogTool, before: Copy, after: Copy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
@@ -344,21 +336,27 @@ def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
 def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object], marketplace: str) -> Path | tuple[str, object] | None:
     field = entry.plugin.marketplace_listing.root_field
     root = item.get(field or "root")
-    if field:
-        if not isinstance(root, str) or not Path(root).is_absolute() or not Path(root).is_dir():
-            return None
-        if is_reparse(Path(root)):
-            raise PluginError(f"{entry.id} marketplace root contains a link")
     nested = item.get("marketplaceSource") or item.get("source")
     details = nested if isinstance(nested, dict) else item
     source = details.get("repo") or details.get("url") or details.get("source")
     value = details.get("path") or source or root
-    if isinstance(value, str):
-        path = Path(value.removeprefix("Local: ").removeprefix("Directory: "))
-        if path.is_absolute() and path.is_dir():
-            if is_reparse(path):
-                raise PluginError(f"{entry.id} marketplace root contains a link")
-            return resolve_directory(path)
+    local = Path(value.removeprefix("Local: ").removeprefix("Directory: ")) if isinstance(value, str) else Path()
+    required_root = Path(root) if isinstance(root, str) else Path()
+    if field and not required_root.is_absolute():
+        return None
+    for candidate in {local, required_root if field else local}:
+        if not candidate.is_absolute():
+            continue
+        if not candidate.is_dir():
+            return None
+        if is_reparse(candidate):
+            raise PluginError(f"{entry.id} marketplace root contains a link")
+    if local.is_absolute():
+        manifest = local / _targets.LEGION_PATH / entry.plugin.manifest_path
+        with suppress(OSError, ValueError):
+            if owner_path_safe(manifest, local) and PluginManifest.model_validate_json(read_text(manifest)).name == "legion":
+                return resolve_directory(local)
+        return None
     if not isinstance(source, str):
         return None
     source, _, source_ref = source.partition("#")
