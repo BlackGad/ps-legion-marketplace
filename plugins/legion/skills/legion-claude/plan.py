@@ -4,7 +4,6 @@ Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, std
 Standard library only. It never starts the tool and never sees credentials.
 """
 
-import codecs
 import json
 import sys
 from pathlib import Path
@@ -16,15 +15,11 @@ if TYPE_CHECKING:
 TEXT_FIELDS = ("brief", "report", "worktree")
 
 
-def describe_profile(file: Path, contents: bytes | None, tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:
+def describe_profile(file: Path, contents: str | None, tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:
     rules, defaults = tool.allow_rules or [], tool.account_settings or {}
     actions, notices = [], []
     try:
-        if contents is None:
-            data = {}
-        else:
-            wide_bom = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE, codecs.BOM_UTF32_BE)
-            data = json.loads(contents if contents.startswith(wide_bom) else contents.decode("utf-8-sig"))
+        data = json.loads(contents) if contents is not None else {}
         if not isinstance(data, dict):
             raise TypeError("not a JSON object")
         if rules:
@@ -43,8 +38,6 @@ def describe_profile(file: Path, contents: bytes | None, tool: "ToolDescriptor")
                 actions.append(f"Allow {', '.join(rules)} in {file}")
             else:
                 notices.append(f"permission rules in {file.parent}")
-    except UnicodeError:
-        raise ValueError(f"cannot read {file}: invalid text encoding") from None
     except (TypeError, ValueError) as error:
         raise ValueError(f"cannot read {file}: {error}") from None
     changed = []
@@ -63,7 +56,7 @@ def describe_profile(file: Path, contents: bytes | None, tool: "ToolDescriptor")
     return ((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode() if actions else None), actions, notices
 
 
-PROFILE = ("local", "settings.json", "Claude settings.json", "", describe_profile)
+PROFILE = ("local", "settings.json", None, "Use a readable, writable Claude settings.json with valid JSON", describe_profile)
 
 
 def read_request() -> dict:

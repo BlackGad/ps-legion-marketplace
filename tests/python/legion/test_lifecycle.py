@@ -18,7 +18,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import redirect_stderr, redirect_stdout, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
 from unittest.mock import Mock
@@ -1500,7 +1500,7 @@ def test_copilot_add_prepares_a_dedicated_container_profile(lifecycle: Lifecycle
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
     monkeypatch.setattr(_container, "check_profile_access", lambda _folder: None)
-    account = "legion-fixture-profile-account"
+    account = "fixture-copilot-profile"
     args = ("account", "add", "copilot", account, "--container", "default", "--yes")
     outcome = lifecycle.invoke(*args)
     [agent] = read_json(lifecycle.settings)["agents"]
@@ -1699,14 +1699,14 @@ def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: dict[str, str] | None) -> None:
     lifecycle.enable("claude")
-    account = "legion-fixture-profile-account"
+    account = "fixture-claude-merge"
     lifecycle.invoke("account", "add", "claude", account, "--source", str(lifecycle.source), "--yes")
     folder = lifecycle.home / ".legion/agents" / account
     settings_file = folder / "settings.json"
     expected = {"commit": "", "pr": ""}
     if existing is not None:
         permissions = {"allow": "Read", "deny": ["Write"], "ask": ["Edit"]}
-        original = json.dumps({"permissions": permissions, "attribution": existing, "other": True}).encode()
+        original = json.dumps({"permissions": permissions, "attribution": existing, "other": True}).encode("utf-16")
         settings_file.write_bytes(original)
         expected.update(existing)
         preview = lifecycle.invoke("setup", answer="n\n")
@@ -1729,7 +1729,7 @@ def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: 
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_setup_refuses_shared_account_settings(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
-    account = "legion-fixture-profile-account"
+    account = "fixture-claude-hardlink"
     lifecycle.invoke("account", "add", "claude", account, "--source", str(lifecycle.source), "--yes")
     shared = lifecycle.home / "shared.json"
     original = b'{"permissions":{"allow":["Read"]}}'
@@ -1739,9 +1739,41 @@ def test_setup_refuses_shared_account_settings(lifecycle: Lifecycle) -> None:
     settings_file.hardlink_to(shared)
 
     result = lifecycle.invoke("setup", "--yes", code=1)
-    assert "regular, unshared file" in result.output
+    assert f"{settings_file} is linked. Replace the link with a regular file." in result.output
     assert settings_file.samefile(shared)
     assert shared.read_bytes() == original
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("inside_home", [True, False], ids=["inside-home", "outside-home"])
+def test_setup_checks_linked_ancestors_within_home(lifecycle: Lifecycle, inside_home: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    account = "fixture-claude-ancestor"
+    if not inside_home:
+        alias = lifecycle.home.parent / "alias"
+        physical = lifecycle.home.parent / "physical"
+        physical.mkdir()
+        home = lifecycle.home.rename(physical / lifecycle.home.name)
+        make_link(alias, physical)
+        lifecycle = replace(lifecycle, home=alias / home.name)
+    folder = lifecycle.home / ".legion/agents" / account
+    # Put the lexical path in the saved account so it reaches the profile check.
+    folder.mkdir(parents=True)
+    lifecycle.settings.parent.mkdir(parents=True)
+    settings = {"schemaVersion": 1, "channels": [], "agents": [{"id": account, "tool": "claude", "configDir": str(folder)}]}
+    lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    if inside_home:
+        moved = folder.parent.rename(lifecycle.home / "profiles")
+        make_link(folder.parent, moved)
+    result = CliRunner().invoke(main, ["--home", str(lifecycle.home), "setup", "--yes"])
+    if result.exit_code != int(inside_home):
+        pytest.fail(result.output)
+    if inside_home:
+        assert f"{folder / 'settings.json'} has a linked parent folder" in result.output
+        assert not (folder / "settings.json").exists()
+    else:
+        assert read_json(folder / "settings.json")["attribution"] == {"commit": "", "pr": ""}
 
 
 @pytest.mark.integration

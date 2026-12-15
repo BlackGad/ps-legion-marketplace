@@ -14,22 +14,22 @@ if TYPE_CHECKING:
     from legion.core._settings_models import ToolDescriptor
 
 TEXT_FIELDS = ("brief", "report", "worktree")
-FILE_STORAGE = "set Codex to save its login there"
+PROFILE_ERROR = "Use a readable, writable Codex config.toml with valid UTF-8 TOML"
 
 
-def describe_profile(file: Path, contents: bytes | None, _tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:
+def describe_profile(file: Path, contents: str | None, _tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:
     if not contents:
-        return b'cli_auth_credentials_store = "file"\n', [FILE_STORAGE], []
+        return b'cli_auth_credentials_store = "file"\n', ["set Codex to save its login there"], []
     try:
-        settings = tomllib.loads(contents.decode("utf-8"))
+        settings = tomllib.loads(contents)
     except ValueError:
-        raise ValueError("Use a readable, writable Codex config.toml with valid UTF-8 TOML") from None
+        raise ValueError(PROFILE_ERROR) from None
     if settings.get("cli_auth_credentials_store") != "file":
         raise ValueError(f'Set cli_auth_credentials_store = "file" at the top level of {file}')
     return None, [], []
 
 
-PROFILE = ("worker", "config.toml", "Codex config.toml", FILE_STORAGE, describe_profile)
+PROFILE = ("worker", "config.toml", "utf-8", PROFILE_ERROR, describe_profile)
 
 
 def read_request() -> dict:

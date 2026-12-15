@@ -76,6 +76,23 @@ def test_signin_leaves_nonempty_config_for_owner(tmp_path: Path, capsys: pytest.
     assert config.read_bytes() == contents
 
 
+def test_unreadable_codex_config_names_required_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = account(tmp_path)
+    config = Path(agent.config_dir) / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.touch()
+    read_bytes = Path.read_bytes
+
+    def read(path: Path) -> bytes:
+        if path == config:
+            raise PermissionError
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(SecurityError, match=r"Use a readable, writable Codex config\.toml with valid UTF-8 TOML"):
+        _container.prepare_container_profile(tmp_path, agent)
+
+
 def test_signin_with_a_missing_named_profile_keeps_the_environment_in_the_retry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     agent = account(tmp_path).model_copy(update={"worker": "container:analysis"})
     bind(tmp_path, agent)
@@ -329,7 +346,7 @@ def test_refuses_links_before_preparing_or_mounting(tmp_path: Path, monkeypatch:
             raise
         _winapi.CreateJunction(str(source), str(folder / target))
     if target == "config.toml":
-        with pytest.raises(SecurityError, match=r"linked Codex config\.toml"):
+        with pytest.raises(SecurityError, match=r"config\.toml is linked\. Replace the link with a regular file\."):
             _container.prepare_container_profile(tmp_path, agent)
 
     def no_docker(_name: str) -> Path:

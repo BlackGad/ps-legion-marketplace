@@ -485,6 +485,16 @@ def test_profile(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert (ini.read_bytes(), ini.stat().st_mtime_ns) == (expected, written)
 
 
+def test_refuses_unknown_profile_scope(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"
+    script.write_text(script.read_text(encoding="utf-8").replace('PROFILE = ("worker"', 'PROFILE = ("workre"'), encoding="utf-8")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    with pytest.raises(_plugin.PackagedToolsError, match="out of date"):
+        _container.prepare_container_profile(tmp_path, sample.model_copy(update={"worker": "container"}))
+
+
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 6: establish account identity before a quota call")
 def test_identity(sample: Agent, tmp_path: Path) -> None:
     deadlines: list[float] = []

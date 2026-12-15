@@ -138,7 +138,7 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     elif state == "incomplete":
         _accounts.finish_worker_subscription(home, agent)
     folder = home / ".legion" / "agents" / account
-    profile = account_profile(folder, descriptor, worker=True)
+    profile = account_profile(home, folder, descriptor, worker=True)
     configured = profile is not None and bool(profile.changes("apply")[0])
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
     with bound_commands(180):
@@ -147,8 +147,8 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     return 0
 
 
-def _account_ready(folder: Path, tool: str) -> bool:
-    if profile := account_profile(folder, _accounts.get_tool(tool), worker=True):
+def _account_ready(home: Path, folder: Path, tool: str) -> bool:
+    if profile := account_profile(home, folder, _accounts.get_tool(tool), worker=True):
         try:
             if profile.changes("check")[0]:
                 return False
@@ -167,7 +167,7 @@ def _account(home: Path, verb: str, account: str) -> int:
                 state = "mismatch"
         elif state in ("ok", "incomplete") and agent is not None:
             _launchers.target(agent, _accounts.get_tool(agent.tool), home)
-            if state == "ok" and not _account_ready(wanted, agent.tool):
+            if state == "ok" and not _account_ready(home, wanted, agent.tool):
                 state = "incomplete"
         print(json.dumps({"state": "absent" if state == "incomplete" else state, "tool": agent.tool if agent else None}))
         return 0
@@ -187,10 +187,9 @@ def _account(home: Path, verb: str, account: str) -> int:
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
-        profile = account_profile(folder, tool, worker=True) if verb == "signin" else None
-        require_unlinked_login_config(folder, tool, ready=profile is not None)
+        require_unlinked_login_config(folder, tool, include_ready=verb == "signin")
         if verb == "signin":
-            if profile is not None:
+            if profile := account_profile(home, folder, tool, worker=True):
                 profile.changes("apply")
             code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1

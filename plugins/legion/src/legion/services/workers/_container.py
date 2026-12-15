@@ -188,7 +188,7 @@ def container_profile_folder(home: Path, agent: Agent) -> Path:
 def prepare_container_profile(home: Path, agent: Agent) -> Path:
     folder = container_profile_folder(home, agent)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if profile := account_profile(folder, get_tool(agent.tool), worker=True):
+    if profile := account_profile(home, folder, get_tool(agent.tool), worker=True):
         profile.changes("apply")
     return folder
 
@@ -208,7 +208,7 @@ def _login_folder(home: Path, agent: Agent) -> Path:
         raise SecurityError(f"The account folder is missing; run legion account add {agent.tool} {agent.id} --container {name}")
     tool = get_tool(agent.tool)
     _security.require_unlinked_login_config(folder, tool)
-    if profile := account_profile(folder, tool, worker=True):
+    if profile := account_profile(home, folder, tool, worker=True):
         profile.changes("apply")
     return folder
 

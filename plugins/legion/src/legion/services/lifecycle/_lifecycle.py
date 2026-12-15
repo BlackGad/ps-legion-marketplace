@@ -102,10 +102,9 @@ ERRORS = (
     _uv_tool.UvToolError,
     _knowledge_hub.KnowledgeError,
     FootprintError,
-    PackagedToolsError,
-    SecurityError,
     OSError,
 )
+SETUP_ERRORS = (*ERRORS, PackagedToolsError, SecurityError)
 
 
 @contextmanager
@@ -468,7 +467,7 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
 
 
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
-    errors = (*ERRORS, WorkerError, DispatchError, ValueError)
+    errors = (*SETUP_ERRORS, WorkerError, DispatchError, ValueError)
     options = f" --source {_generated.owner_shell_literal(source)}" if source is not None else ""
 
     def operand(value: str) -> str:
@@ -637,13 +636,11 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         if prerequisites:
             changes.steps.append(Step("Verify container prerequisites and apply the listed steps.", "container prerequisites", home, partial(_provision_container, prerequisites)))
             changes.notices.extend(prerequisite.hint for prerequisite in prerequisites)
-        profile = account_profile(folder, tool, worker=True)
+        profile = account_profile(home, folder, tool, worker=True)
         if existing is None or not folder.is_dir() or (profile is not None and not profile.path.is_file()):
-            action = f"Create dedicated account folder {folder}"
-            if profile is not None:
-                action += f" and {profile.description}"
-            if existing is None:
-                action = f"Record {account} {location}. {action}"
+            prefix = f"Record {account} {location}. " if existing is None else ""
+            edits, _ = profile.changes("preview") if profile is not None else ([], [])
+            action = " and ".join([f"{prefix}Create dedicated account folder {folder}", *edits])
 
             def check_container() -> None:
                 if not prerequisites:
@@ -789,7 +786,7 @@ def _profile_steps(
     if prepare is not None:
         steps.append(prepare)
     tool = _accounts.get_tool(agent.tool)
-    profile = account_profile(folder, tool)
+    profile = account_profile(home, folder, tool)
     actions = [f"Install legion for {entry.id} in {folder}"] if needs_plugin else []
     if profile is not None:
         pending, _ = profile.changes("preview")
@@ -997,7 +994,7 @@ def first_run(home: Path, *, setup_completed: bool = False) -> None:
                 changes.notices.clear()
                 changes.name = "finish"
                 changes.source_label = None
-                result = apply(changes, yes=True, errors=ERRORS) if changes.steps else None
+                result = apply(changes, yes=True, errors=SETUP_ERRORS) if changes.steps else None
                 if pending:
                     if not changes.steps:
                         click.echo("Finish plan:")
@@ -1011,7 +1008,7 @@ def first_run(home: Path, *, setup_completed: bool = False) -> None:
             _generated.write_generated(stamp, version + "\n", executable=False)
     except _settings_io.OldChannelRowsError:
         return
-    except ERRORS as error:
+    except SETUP_ERRORS as error:
         if setup_completed:
             raise
         click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
