@@ -38,7 +38,12 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT, PackagedToolsError, worker_only_tools
+from legion.core._plugin import (
+    DEFAULT_SOURCE,
+    PLUGIN_ROOT,
+    PackagedToolsError,
+    worker_only_tools,
+)
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
