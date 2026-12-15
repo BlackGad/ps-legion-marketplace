@@ -32,7 +32,7 @@
     "list": ["plugin", "list", "--json"],
     "listing": {"format": "json", "idField": "id", "enabledField": "enabled"}
   },
-  "hooks": {"hint": ""},
+  "hooks": {"hint": "", "turnEnd": ["hook_event_name", "Stop"]},
   "install": {
     "container": true,
     "sshSystems": ["windows", "linux", "macos"],

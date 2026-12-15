@@ -515,6 +515,10 @@ A session you start yourself is never a legion member.
 2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
 3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 
+Use the CLI from the lease-holding conversation if an MCP takeover brief, memory save or dispatch close is refused because the request omitted its conversation ID. Starting a dispatch requires that identity on the MCP request. Strategy writes can use the identity of the server's shell when the request omits it.
+
+If the lease names a tool absent from the packaged index, run `legion update` and restart the session before checking lease ownership again.
+
 Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. Recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
 - **Context.** Repository mode, launch and routing, project file, scripts index and handoff. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).

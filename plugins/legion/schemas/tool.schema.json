@@ -164,6 +164,24 @@
       "properties": {
         "hint": {
           "type": "string"
+        },
+        "threadEnv": {
+          "pattern": "^[A-Z_][A-Z0-9_]*$",
+          "type": "string"
+        },
+        "threadMeta": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnEnd": {
+          "description": "Event field, matching value, and optional conversation field.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 2,
+          "type": "array"
         }
       },
       "required": [

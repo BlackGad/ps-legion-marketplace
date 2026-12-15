@@ -79,7 +79,11 @@
         }
       },
       "hooks": {
-        "hint": ""
+        "hint": "",
+        "turnEnd": [
+          "hook_event_name",
+          "Stop"
+        ]
       },
       "installHint": "irm https://claude.ai/install.ps1 | iex"
     },
@@ -157,7 +161,14 @@
         }
       },
       "hooks": {
-        "hint": "Codex: approve the legion hooks once with /hooks in a Codex session."
+        "hint": "Codex: approve the legion hooks once with /hooks in a Codex session.",
+        "threadEnv": "CODEX_THREAD_ID",
+        "threadMeta": "threadId",
+        "turnEnd": [
+          "hook_event_name",
+          "Stop",
+          "session_id"
+        ]
       },
       "installHint": "irm https://chatgpt.com/codex/install.ps1 | iex"
     },
@@ -231,7 +242,11 @@
         }
       },
       "hooks": {
-        "hint": ""
+        "hint": "",
+        "turnEnd": [
+          "stopReason",
+          "end_turn"
+        ]
       },
       "installHint": "npm install -g @github/copilot"
     }

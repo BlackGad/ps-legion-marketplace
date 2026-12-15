@@ -31,7 +31,7 @@
     "list": ["plugin", "list", "--json"],
     "listing": {"format": "json", "idField": "name", "marketplaceField": "marketplace", "enabledField": "enabled"}
   },
-  "hooks": {"hint": ""},
+  "hooks": {"hint": "", "turnEnd": ["stopReason", "end_turn"]},
   "install": {
     "container": true,
     "check": ["copilot", "--version"], "hint": "npm install -g @github/copilot",

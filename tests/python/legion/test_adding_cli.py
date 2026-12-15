@@ -13,6 +13,7 @@ from subprocess import CompletedProcess
 from types import ModuleType
 from typing import IO
 
+import anyio
 import psutil
 import pytest
 import test_tools_index
@@ -20,6 +21,8 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
+from lease_fakes import register_launch, write_lease
+from mcp.shared.memory import create_connected_server_and_client_session
 from legion.cli import main
 from legion.core import (
     _lifetime,
@@ -29,12 +32,15 @@ from legion.core import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._home import create_guardian, run_folder, settings_path
+from legion.core._lease_record import read_lease
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
-from legion.hook._hook import HookInput
+from legion.hook._hook import ORCHESTRATED, mode_text
+from legion.hook._turn_end import turn_end
+from legion.mcp.server import build
 from legion.services.accounts import _accounts, _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
@@ -257,7 +263,7 @@ def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixt
     index.write_text(json.dumps(data), encoding="utf-8")
     assert sample.tool not in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
     descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
-    with pytest.raises(ValueError, match="update Legion and restart"):
+    with pytest.raises(ValueError, match=r"fixture.*run legion update"):
         load_limits(sample.tool)
 
 
@@ -716,12 +722,74 @@ def test_modes(sample: Agent, tmp_path: Path, arguments: list[str], eligible: bo
         _launch.run_account_result(sample, arguments, tmp_path, environment={"LEGION_LAUNCH_ID": "inherited"}, launch_id=launch_id, before_start=before_start)
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 10: read the skill's conversation field")
-def test_conversation() -> None:
-    event = HookInput.from_json(json.dumps(FORMATS["event"]))
-    if event.session is None:
-        raise CapabilityGapError("the startup reader only sees session_id")
-    assert event.session == FORMATS["event"]["room"]
+def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".legion/state").mkdir(parents=True)
+    (repo / ".legion/state/handoff.md").touch()
+    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
+    event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
+    write_lease(repo, tool=sample.tool, account=sample.id, launchId=launch, session=event["room"])
+    environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch, "SAMPLE_ROOM": event["room"]}
+    assert mode_text(repo, environment, event).startswith("legion: read ")
+    assert mode_text(repo, environment, {"session_id": event["room"]}).startswith(ORCHESTRATED)
+
+    monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
+    notes = settings_path(tmp_path).with_name("notes.md")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("# Changed notes\n", encoding="utf-8")
+    for invalid in ({"room": "different"}, {"room": None}, {"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
+        assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment))["decision"] == "block"
+
+
+def test_lease_uses_the_skill_environment(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, sample.tool, sample.id))
+    monkeypatch.setenv("CODEX_THREAD_ID", "unrelated")
+    take = ["lease", "take", "--repo", str(tmp_path)]
+    assert CliRunner().invoke(main, take).exit_code == 1
+    monkeypatch.setenv("SAMPLE_ROOM", "room:blue/17")
+    assert CliRunner().invoke(main, take).exit_code == 0
+    lease = read_lease(tmp_path)
+    assert lease is not None
+    assert lease.session == "room:blue/17"
+
+
+def test_dispatch_mcp_uses_only_the_skill_request_metadata(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    project = repo / _repository.PROJECT_FILE
+    project.parent.mkdir(parents=True)
+    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    write_settings(tmp_path, sample)
+    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
+    write_lease(repo, tool=sample.tool, account=sample.id, launchId=launch, session="room:blue/17")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    monkeypatch.setenv("SAMPLE_ROOM", "room:blue/17")
+    assert reserve(tmp_path, "existing", repo=repo)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            dispatch = {
+                "id": "new",
+                "repo": str(repo),
+                "worktree": str(repo),
+                "account": sample.id,
+                "mode": "build",
+                "brief": str(repo / "brief.md"),
+                "report": str(repo / "report.md"),
+                "intent": "Check the requesting conversation.",
+            }
+            for meta, expected in ((None, "thread of this call is unknown"), ({"threadId": "room:blue/17"}, "thread of this call is unknown"), ({"roomKey": "other"}, "requires the overseer lease")):
+                result = await session.call_tool("dispatch", {"request": dispatch}, meta=meta)
+                assert result.isError
+                assert expected in str(result.content)
+            result = await session.call_tool("dispatch_close", {"id": "existing"}, meta={"roomKey": "room:blue/17"})
+            assert result.isError
+            assert "dispatch existing is still starting" in str(result.content)
+
+    anyio.run(check)
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 11: reopen the exact opaque overseer session")
