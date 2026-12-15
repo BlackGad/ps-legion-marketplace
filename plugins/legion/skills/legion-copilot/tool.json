@@ -10,6 +10,7 @@
   "versionBanner": "GitHub Copilot CLI {version}\\.(?:\\r?\\nRun 'copilot update' to check for updates\\.)?(?:\\r?\\n)?",
   "versionCheckArgs": ["--no-auto-update"],
   "identityEnvironment": {
+    "requiresTerminal": true,
     "prefixes": ["COPILOT_", "GH_", "GITHUB_"],
     "configVariable": "GH_CONFIG_DIR",
     "directory": "gh-none",

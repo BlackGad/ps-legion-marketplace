@@ -1,7 +1,6 @@
 # Standard placement: the named run on this host, in a private folder under the Legion home.
 
 import sys
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -21,7 +20,6 @@ from legion.services.dispatch._admit import member_environment, selected_account
 from legion.services.dispatch._exchange import CollectError, local_run_base
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.foundry.copilot import write_provider
-from legion.services.limits.limit_probes import Measurement, probe
 from legion.services.runs._entry import (
     RunContext,
     RunRefusalError,
@@ -62,10 +60,6 @@ class LocalRun:
             return
         account_home = _home.resolve_directory(_home.home_path(agent.config_dir, self.home))
         require_session(account_home, agent.id, get_tool(agent.tool), self.resume_session)
-
-    def probe(self, agent: Agent, cwd: Path, deadline: float) -> Measurement:
-        with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-            return probe(agent.tool, account_command(agent, self.home), Path(folder), deadline)
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         self._send("stage", commit, source=archive)
