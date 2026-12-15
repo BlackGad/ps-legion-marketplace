@@ -27,16 +27,10 @@ function Set-NoUvPath {
     if ($onWindows) { $env:PATH = Join-Path $env:SystemRoot 'System32' } else { $env:PATH = Join-Path $Scratch 'empty' }
 }
 
-# A fake uv release: a ZIP and its checksum sidecar.
+# Scratch prepares the fake release ZIP and digest before starting PowerShell.
 $uvAsset = 'uv-x86_64-pc-windows-msvc.zip'
 if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $uvAsset = 'uv-aarch64-pc-windows-msvc.zip' }
 $uvZip = Join-Path $Scratch 'uv-release.zip'
-function New-UvRelease {
-    $folder = Join-Path $Scratch 'uv-release'
-    New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    Set-Content -LiteralPath (Join-Path $folder 'uv.exe') -Value 'uv placeholder'
-    Compress-Archive -Path (Join-Path $folder 'uv.exe') -DestinationPath $uvZip -Force
-}
 
 $realDownload = ${function:Invoke-InstallDownload}
 function Invoke-InstallDownload {
@@ -46,8 +40,7 @@ function Invoke-InstallDownload {
         if ($script:Mode -eq 'no-release' -or $env:FAKE_WORKER_FAULT -eq 'archive') { throw 'HTTP 404' }
         Copy-Item -LiteralPath $script:Archive -Destination $OutFile
     } elseif ($Url -like 'https://github.com/astral-sh/uv/releases/latest/download/*.sha256') {
-        New-UvRelease
-        $hash = (Get-FileHash -LiteralPath $uvZip -Algorithm SHA256).Hash
+        $hash = [IO.File]::ReadAllText((Join-Path $Scratch 'uv-release.sha256'))
         if ($script:Mode -eq 'uv-bad-digest' -or $env:FAKE_WORKER_FAULT -eq 'uv') { $hash = '0' * 64 }
         if ($script:Mode -eq 'uv-no-digest') { $hash = '' }
         Set-Content -LiteralPath $OutFile -Value "$hash  $script:uvAsset"

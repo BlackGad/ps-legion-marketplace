@@ -15,18 +15,21 @@ import subprocess
 import sys
 import threading
 import zipfile
+from collections.abc import Callable
 from typing import IO
 from pathlib import Path
 
 import pytest
 from bootstrap_harness import HARNESS
 from conftest import REPO, Fence
+from waiting import WaitTimeoutError, eventually
 
 BOOTSTRAP = REPO / "install.ps1"
 SHELL_BOOTSTRAP = REPO / "install.sh"
 ON_WINDOWS = sys.platform == "win32"
 REPO_URL = "https://github.com/BlackGad/ps-legion-marketplace/archive/refs/heads"
 UV_URL = "https://github.com/astral-sh/uv/releases/latest/download"
+UV_RELEASE_PAYLOAD = b"uv release fixture\n"
 TIMEOUT = 120
 WAIT = 10
 
@@ -74,6 +77,10 @@ class Scratch:
             (root / project / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
         with zipfile.ZipFile(self.zip, "w") as archive:
             archive.write(root / "archive/ps-legion-marketplace-stable/plugins/legion/pyproject.toml", "ps-legion-marketplace-stable/plugins/legion/pyproject.toml")
+        uv_release = root / "uv-release.zip"
+        with zipfile.ZipFile(uv_release, "w") as archive:
+            archive.writestr("uv.exe", UV_RELEASE_PAYLOAD)
+        (root / "uv-release.sha256").write_text(hashlib.sha256(uv_release.read_bytes()).hexdigest(), encoding="ascii")
         self.harness.write_text(HARNESS, encoding="utf-8")
 
     @staticmethod
@@ -129,12 +136,20 @@ class Scratch:
     def command(self, runtime: str, mode: str) -> list[str]:
         return [runtime, "-NoProfile", "-File", str(self.harness), "-Installer", str(BOOTSTRAP), "-Mode", mode, "-Scratch", str(self.root), "-Archive", str(self.zip)]
 
-    def run(self, runtime: str, mode: str, *, uv_on_path: bool = True) -> "Result":
+    def environment(self, runtime: str, *, uv_on_path: bool = True) -> dict[str, str]:
         env = windows_powershell_environment() if runtime.lower().endswith("powershell.exe") else dict(os.environ)
         if uv_on_path:
             env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
+        return env
+
+    def run(self, runtime: str, mode: str, *, uv_on_path: bool = True) -> "Result":
+        env = self.environment(runtime, uv_on_path=uv_on_path)
         # Closed standard input: the bootstrap must never wait on it.
-        done = subprocess.run(self.command(runtime, mode), cwd=self.root, env=env, input="", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False)
+        try:
+            done = subprocess.run(self.command(runtime, mode), cwd=self.root, env=env, input="", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False)
+        except subprocess.TimeoutExpired as error:
+            error.add_note(f"Bootstrap stdout: {error.stdout!r}\nBootstrap stderr: {error.stderr!r}")
+            raise
         return Result(done.returncode, (done.stdout + done.stderr).splitlines())
 
 
@@ -199,7 +214,9 @@ def test_windows_worker_identity_and_handoff(runtime: str, scratch: Scratch, int
     assert result.exit_code == 0, result.text
     assert result.lines[:5] == ["legion-step guard ready", "legion-step uv installed", "legion-step python ready", "legion-step legion installed", "legion-deploy done"]
     assert identity.read_bytes() == f"{WORKER_ID}\n".encode("ascii")
-    assert Path(result.value("uvUsed")) == scratch.root / ".local/bin/uv.exe"
+    installed_uv = scratch.root / ".local/bin/uv.exe"
+    assert Path(result.value("uvUsed")) == installed_uv
+    assert installed_uv.read_bytes() == UV_RELEASE_PAYLOAD
     assert result.value("downloads").endswith(f"{REPO_URL}/main.zip")
     assert uv_words(result)[5:14] == ["legion", "--home", str(scratch.root), "_worker-apply", "claude", "codex", "copilot", "--ref", "main"]
 
@@ -368,6 +385,7 @@ class Console:
         self.chunks: queue.Queue[bytes] = queue.Queue()
         self.pending = b""
         self.errors = b""
+        self.stdout_closed = False
         assert process.stdout is not None
         assert process.stderr is not None
         threading.Thread(target=self.pump, args=(process.stdout,), daemon=True).start()
@@ -381,42 +399,60 @@ class Console:
         self.chunks.put(b"")
 
     def collect_errors(self, stream: IO[bytes]) -> None:
-        self.errors = stream.read()
+        while chunk := stream.read(4096):
+            self.errors += chunk
 
-    def fill(self) -> bool:
+    def wait_for_output(self, ready: Callable[[], bool], condition: str) -> None:
+        def output_ready() -> bool:
+            while not self.chunks.empty():
+                chunk = self.chunks.get_nowait()
+                if not chunk:
+                    self.stdout_closed = True
+                    break
+                self.pending += chunk
+            return ready() or self.stdout_closed
+
         try:
-            chunk = self.chunks.get(timeout=WAIT)
-        except queue.Empty:
-            return False
-        self.pending += chunk
-        return bool(chunk)
+            eventually(output_ready, condition, timeout=WAIT)
+        except WaitTimeoutError as error:
+            error.add_note(self.diagnostics())
+            raise
+        assert ready(), f"Bootstrap closed stdout before {condition}. {self.diagnostics()}"
+
+    def diagnostics(self) -> str:
+        return f"Bootstrap exit status: {self.process.poll()}, pending stdout: {self.pending!r}, stderr: {self.errors!r}"
 
     def read_line(self) -> str:
-        while b"\n" not in self.pending:
-            assert self.fill(), f"No line arrived; got {self.pending!r}"
+        self.wait_for_output(lambda: b"\n" in self.pending, "a bootstrap progress line")
         line, self.pending = self.pending.split(b"\n", 1)
         return line.decode("utf-8").rstrip("\r")
 
     def read_text(self, length: int) -> str:
-        while len(self.pending.decode("utf-8", errors="ignore")) < length:
-            assert self.fill(), f"The text did not arrive; got {self.pending!r}"
+        self.wait_for_output(lambda: len(self.pending.decode("utf-8", errors="ignore")) >= length, "the uv prompt")
         text = self.pending.decode("utf-8")
         self.pending = text[length:].encode("utf-8")
         return text[:length]
 
     def read_rest(self) -> list[str]:
-        while self.fill():
-            pass
+        self.wait_for_output(lambda: self.stdout_closed, "bootstrap stdout to close")
         return self.pending.decode("utf-8").splitlines()
 
 
 @pytest.mark.integration
-def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> None:
+def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monkeypatch: pytest.MonkeyPatch) -> None:
+    if Path(runtime).name.lower() == "powershell.exe":
+        # A caller's module can shadow a cmdlet before the bootstrap emits any progress.
+        module = scratch.root / "modules/Microsoft.PowerShell.Management"
+        module.mkdir(parents=True)
+        (module / "Microsoft.PowerShell.Management.psm1").write_text("function Join-Path { throw 'Unexpected inherited module' }\nExport-ModuleMember -Function Join-Path\n", encoding="ascii")
+        monkeypatch.setenv("PSModulePath", str(module.parent), prepend=os.pathsep)
     unicode_text = "Updating… ✔ →"
     unicode_file = scratch.root / "utf8.txt"
     unicode_file.write_text(unicode_text + "\n", encoding="utf-8", newline="\n")
-    env = {**os.environ, "PATH": str(scratch.bin) + os.pathsep + os.environ["PATH"], "FAKE_UV_UTF8": str(unicode_file)}
-    process = subprocess.Popen(scratch.command(runtime, "uv-call"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS)
+    env = {**scratch.environment(runtime), "FAKE_UV_UTF8": str(unicode_file)}
+    process = subprocess.Popen(
+        scratch.command(runtime, "uv-call"), cwd=scratch.root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS
+    )
     console = Console(process)
     try:
         for expected in ("skip: uv (already done)", "Preparing legion (first run can take a minute)..."):
@@ -429,9 +465,9 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
         assert process.stdin is not None
         process.stdin.write(b"y\n")
         process.stdin.close()
-        process.wait(timeout=WAIT)
+        eventually(lambda: process.poll() is not None, "bootstrap to exit after answering uv", timeout=WAIT)
         lines = console.read_rest()
-        console.errors_done.join(timeout=WAIT)
+        eventually(lambda: not console.errors_done.is_alive(), "bootstrap stderr to close", timeout=WAIT)
         assert "answer=y" in lines, "uv gets the answer"
         assert unicode_text in lines, "UTF-8 progress reaches the caller intact"
         assert "bootstrap=1" in lines, "The installer gets the bootstrap context"
