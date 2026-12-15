@@ -2,14 +2,20 @@
   "schemaVersion": 1,
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
   "signinArgs": ["login", "--device-code"], "loginFiles": {"link": "config.json"},
-  "foundry": {"deploymentPrefix": "claude", "aliases": []},
+  "foundry": {"deploymentPrefix": "claude", "aliases": [], "preferredToken": "sol"},
   "overseerArgs": ["-i"],
   "overseerNameArgs": {"arguments": ["--name={name}"]},
   "memberResume": {"directory": "session-state", "argumentPrefix": "--resume="},
   "minimumMemberVersion": "1.0.125",
   "versionBanner": "GitHub Copilot CLI {version}\\.(?:\\r?\\nRun 'copilot update' to check for updates\\.)?(?:\\r?\\n)?",
   "versionCheckArgs": ["--no-auto-update"],
-  "identityEnvironment": {"prefixes": ["COPILOT_", "GH_", "GITHUB_"], "configVariable": "GH_CONFIG_DIR", "directory": "gh-none"},
+  "identityEnvironment": {
+    "requiresTerminal": true,
+    "prefixes": ["COPILOT_", "GH_", "GITHUB_"],
+    "configVariable": "GH_CONFIG_DIR",
+    "directory": "gh-none",
+    "probeDefaults": {"GH_PROMPT_DISABLED": "1"}
+  },
   "plugin": {
     "defaultConfigDir": "~/.copilot",
     "installedRoot": "installed-plugins/ps-legion-marketplace/legion",
@@ -27,6 +33,7 @@
   },
   "hooks": {"hint": ""},
   "install": {
+    "container": true,
     "check": ["copilot", "--version"], "hint": "npm install -g @github/copilot",
     "windows": {
       "wingetId": "GitHub.Copilot", "portableCommand": "copilot.exe",

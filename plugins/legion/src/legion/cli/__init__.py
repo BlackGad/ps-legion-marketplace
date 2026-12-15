@@ -246,6 +246,7 @@ def _run_lifecycle(
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
+    errors = _lifecycle.SETUP_ERRORS if intent == "setup" else _lifecycle.ERRORS
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
@@ -263,10 +264,10 @@ def _run_lifecycle(
                 dry_run=dry_run,
                 knowledge=knowledge,
             )
-            code = apply(changes, yes=yes, errors=_lifecycle.ERRORS).exit_code
+            code = apply(changes, yes=yes, errors=errors).exit_code
             if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
                 _lifecycle.first_run(home, setup_completed=True)
-    except _lifecycle.ERRORS as error:
+    except errors as error:
         message = " ".join(str(error).split())
         if intent == "update" and not message.startswith("Update failed"):
             message = f"Update failed. {message}"

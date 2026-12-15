@@ -10,17 +10,18 @@ from uuid import uuid4
 
 from legion.core import _settings_io
 from legion.core._apply import Say
+from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import display_command
 from legion.core._settings_models import (
-    REMOTE_TOOLS,
     PersonalisationSettings,
     Worker,
     WorkerSystem,
-    copilot_ssh_refusal,
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
+from legion.core._validate import placement_refusal
+from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _tool_install, _uv_tool
@@ -183,8 +184,8 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
 def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
     # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
     differing: set[str] = set()
-    for tool in REMOTE_TOOLS:
-        if copilot_ssh_refusal(tool, system):
+    for tool in EXCHANGE_TOOLS:
+        if placement_refusal(get_tool(tool), "ssh", system):
             continue
         listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
         if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
@@ -208,7 +209,9 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
     _ssh._checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
-    if account_tool and (reason := copilot_ssh_refusal(account_tool, record.os if record else None)):
+    tool = get_tool(account_tool) if account_tool else None
+    system = record.os if record else None
+    if tool is not None and (reason := placement_refusal(tool, "ssh", system)):
         raise WorkerError(reason)
     if record is not None and any(worker.id != alias and worker.identity == record.identity for worker in settings.workers or ()):
         raise WorkerError(_setup.OTHER_HOST.format(w=alias))
@@ -218,7 +221,7 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
     probe = _ssh.probe(alias)
     if record is not None and record.os is not None and record.os != probe.system:
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
-    if account_tool and (reason := copilot_ssh_refusal(account_tool, probe.system)):
+    if tool is not None and system is None and (reason := placement_refusal(tool, "ssh", probe.system)):
         raise WorkerError(reason)
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
@@ -295,7 +298,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
 
 
 def _part_name(part: str) -> str | None:
-    return tool_label(part, full=True) if part in REMOTE_TOOLS else _PART_NAMES.get(part)
+    return tool_label(part, full=True) if part in EXCHANGE_TOOLS else _PART_NAMES.get(part)
 
 
 def _say_step(target: Target, line: bytes, say: Say) -> None:

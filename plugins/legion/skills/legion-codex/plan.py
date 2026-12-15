@@ -1,13 +1,76 @@
 """
 Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, stdin, fallback} plan.
 
-Standard library only. It never starts the tool and never sees credentials.
+The dispatch planner uses only the standard library. Legion calls the Foundry formatter separately.
 """
 
 import json
 import sys
+import tomllib
+from collections.abc import Callable, MutableMapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from legion.core._settings_models import Provider, ToolDescriptor
+    from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree")
+PROFILE_ERROR = "Use a readable, writable Codex config.toml with valid UTF-8 TOML"
+FOUNDRY_ERROR = "config.toml is not valid TOML; fix it before configuring Foundry"
+
+
+# Assigning replaces the item and its quote style, so a value that already matches is left as the owner wrote it.
+# tomlkit's nested tables hold mixed owner-defined values and preserve their formatting.
+def set_value(table: MutableMapping[str, Any], key: str, value: Any) -> None:
+    if key not in table or table[key] != value:
+        table[key] = value
+
+
+def foundry_settings(provider: "Provider", text: str | None, az_command: Callable[[], Path], resource: str) -> str:
+    # The standalone dispatch planner runs without Legion or its dependencies.
+    import tomlkit  # noqa: PLC0415
+    from tomlkit.exceptions import TOMLKitError  # noqa: PLC0415
+
+    try:
+        doc = tomlkit.parse(text or "")
+    except TOMLKitError:
+        raise ValueError(FOUNDRY_ERROR) from None
+    set_value(doc, "model", provider.default)
+    set_value(doc, "model_provider", "legion-foundry")
+    if "model_providers" not in doc:
+        doc["model_providers"] = tomlkit.table()
+    providers = doc["model_providers"]
+    if "legion-foundry" not in providers:
+        providers["legion-foundry"] = tomlkit.table()
+    settings = providers["legion-foundry"]
+    set_value(settings, "base_url", provider.endpoint + "/openai/v1")
+    set_value(settings, "wire_api", "responses")
+    if "auth" not in settings:
+        settings["auth"] = tomlkit.table()
+    auth = settings["auth"]
+    set_value(auth, "command", str(az_command()))
+    set_value(auth, "args", ["account", "get-access-token", "--resource", resource, "--query", "accessToken", "-o", "tsv"])
+    set_value(auth, "refresh_interval_ms", 1800000)
+    return tomlkit.dumps(doc)
+
+
+FOUNDRY: "FoundryRecipe" = {"config_file": "config.toml", "config_error": FOUNDRY_ERROR, "render_config": foundry_settings}
+
+
+def describe_profile(file: Path, contents: str | None, _tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:
+    if not contents:
+        return b'cli_auth_credentials_store = "file"\n', ["set Codex to save its login there"], []
+    try:
+        settings = tomllib.loads(contents)
+    except ValueError:
+        raise ValueError(PROFILE_ERROR) from None
+    if settings.get("cli_auth_credentials_store") != "file":
+        raise ValueError(f'Set cli_auth_credentials_store = "file" at the top level of {file}')
+    return None, [], []
+
+
+PROFILE = ("worker", "config.toml", "utf-8", PROFILE_ERROR, describe_profile)
 
 
 def read_request() -> dict:
@@ -39,4 +102,5 @@ def plan(request: dict) -> dict:
     return {"args": args, "stdin": "brief", "fallback": last}
 
 
-print(json.dumps(plan(read_request())))
+if __name__ == "__main__":
+    print(json.dumps(plan(read_request())))

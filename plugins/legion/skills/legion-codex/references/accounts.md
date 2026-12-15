@@ -1,8 +1,8 @@
 # Codex CLI accounts
 
-Create an account with `legion account add codex` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `codex` with `CODEX_HOME` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add codex` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `codex` with `CODEX_HOME` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. The owner runs the command to log in and handles credential files. Container sign-in reports the presence of the expected login file.
 
-If container sign-in asks for a file-store setting, have the owner set `cli_auth_credentials_store = "file"` above the first table header in the named `config.toml` and repeat the printed sign-in command.
+Container and SSH setup use file storage for the dedicated profile. Legion initializes a missing or empty `config.toml` and preserves an existing file with the required setting. If sign-in asks for the file-store setting, have the owner set `cli_auth_credentials_store = "file"` above the first table header in the named file and repeat the printed sign-in command.
 
 ## Foundry agent
 
@@ -14,7 +14,7 @@ Use these commands for a Foundry provider configuration request. Ask the model q
 legion account add codex <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment gpt-x --default gpt-x
 ```
 
-Add writes the provider entry and the account's `config.toml`. It sets `model`, `model_provider = "legion-foundry"`, `/openai/v1` as the endpoint path, and `wire_api = "responses"`. The auth command uses the full `az` path and the cognitive-services token resource, with `refresh_interval_ms = 1800000`. Other config keys remain. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.
+Add writes the provider entry and uses the Codex skill's recipe to update the account's `config.toml`. It sets `model`, `model_provider = "legion-foundry"`, `/openai/v1` as the endpoint path, and `wire_api = "responses"`. The auth command uses the full `az` path and the cognitive-services token resource, with `refresh_interval_ms = 1800000`. Other config keys remain. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.
 
 For a requested provider configuration change, reuse the supplied settings and apply the complete replacement with:
 

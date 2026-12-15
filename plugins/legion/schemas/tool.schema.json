@@ -147,6 +147,10 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "preferredToken": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -170,6 +174,14 @@
     "IdentityEnvironment": {
       "additionalProperties": false,
       "properties": {
+        "localPresenceOnly": {
+          "default": false,
+          "type": "boolean"
+        },
+        "requiresTerminal": {
+          "default": false,
+          "type": "boolean"
+        },
         "prefixes": {
           "items": {
             "pattern": "^[A-Z_][A-Z0-9_]*$",
@@ -184,13 +196,38 @@
         "directory": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
           "type": "string"
+        },
+        "reserved": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clearOnLaunch": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "probeDefaults": {
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "guestDefaults": {
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
         }
       },
-      "required": [
-        "prefixes",
-        "configVariable",
-        "directory"
-      ],
       "type": "object"
     },
     "Install": {
@@ -202,7 +239,7 @@
           },
           "items": [
             {
-              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
               "type": "string"
             }
           ],
@@ -227,6 +264,22 @@
         },
         "hint": {
           "type": "string"
+        },
+        "container": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sshSystems": {
+          "items": {
+            "enum": [
+              "windows",
+              "linux",
+              "macos"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "required": [
@@ -326,7 +379,7 @@
           },
           "items": [
             {
-              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
               "type": "string"
             }
           ],
@@ -379,7 +432,7 @@
             },
             "items": [
               {
-                "minLength": 1,
+                "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
                 "type": "string"
               }
             ],
@@ -582,7 +635,7 @@
       "type": "string"
     },
     "command": {
-      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"
     },
     "configEnv": {
@@ -635,7 +688,8 @@
       "type": "string"
     },
     "versionBanner": {
-      "minLength": 1,
+      "format": "regex",
+      "pattern": "\\{version\\}",
       "type": "string"
     },
     "versionCheckArgs": {

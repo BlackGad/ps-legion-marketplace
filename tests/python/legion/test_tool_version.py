@@ -8,8 +8,6 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from test_hook_commands import posix_shells
-
 from legion.core import _validate
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import (
@@ -19,6 +17,7 @@ from legion.core._run import (
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import _tool_version
 from legion.services.dispatch._security import SecurityError
+from test_hook_commands import posix_shells
 
 
 def test_packaged_image_definitions() -> None:
@@ -185,6 +184,30 @@ def test_posix_base_check_accepts_seven_prerequisites_and_reports_missing_names(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("tool", "banner", "accepted"),
+    [
+        ("claude", "1.2.3 (Claude Code)\n", True),
+        ("codex", "codex-cli 1.2.3\n", True),
+        ("copilot", "GitHub Copilot CLI 1.2.3.\n", True),
+        ("copilot", "GitHub Copilot CLI 1.2.3.\nRun 'copilot update' to check for updates.\n", True),
+        ("copilot", "GitHub Copilot CLI 1.2.3.\nunexpected hint\n", False),
+        ("codex", "codex-cli 1.2\n", False),
+    ],
+)
+def test_shell_image_version_check_matches_the_packaged_banner(tmp_path: Path, tool: str, banner: str, accepted: bool) -> None:
+    check = (PLUGIN_ROOT / "containment/check.sh").read_text(encoding="utf-8")
+    # Run the real banner check with fixture image paths and a canned CLI response.
+    check = check.replace("    verify_member\n", "").replace("/opt/legion-tool/", "./").replace('timeout 10 "/usr/local/bin/$tool" --version', 'printf "%s" "$TEST_BANNER"')
+    (tmp_path / "name").write_text(f"{tool}\n", encoding="ascii", newline="\n")
+    (tmp_path / "version").write_text("1.2.3\n", encoding="ascii", newline="\n")
+    shell = posix_shells()["sh"]
+    checked = subprocess.run([str(shell), "-ec", check, "check.sh", "verify-tool"], cwd=tmp_path, env=os.environ | {"TEST_BANNER": banner}, timeout=10, check=False)
+    parsed = _tool_version.reported_version(get_tool(tool), RunResult(exit_code=0, output=banner, error="", timed_out=False))
+    assert (checked.returncode, parsed) == ((0, "1.2.3") if accepted else (1, None))
+
+
+@pytest.mark.integration
 def test_bounded_probe_stops_excess_output() -> None:
     script = "import sys; print('x' * 513, flush=True); sys.stderr.write('private')"
     result = run_command(sys.executable, ["-c", script], 5, stdout_limit=512)
@@ -213,7 +236,9 @@ def test_exact_native_version_is_cached_until_binary_changes(tmp_path: Path, mon
         assert args == (["--no-auto-update", "--version"] if tool == "copilot" else ["--version"])
         assert 0 < timeout <= 10
         assert 0 < stdout_limit <= 512
-        assert Path(env["CODEX_HOME"]) == Path(env["CLAUDE_CONFIG_DIR"]) == cwd
+        config_vars = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "copilot": "COPILOT_HOME"}
+        assert {key: env[key] for key in config_vars.values() if key in env} == {config_vars[tool]: str(cwd)}
+        assert Path(env["HOME"]) == cwd
         assert cwd != tmp_path / "real-login"
         if tool == "copilot":
             assert Path(env["COPILOT_HOME"]) == Path(env["GH_CONFIG_DIR"]) == cwd

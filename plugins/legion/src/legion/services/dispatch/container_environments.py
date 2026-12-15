@@ -26,7 +26,6 @@ from pydantic.alias_generators import to_camel
 
 from legion.core import _home, _runtime_grants, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._plugin import packaged_skills
 from legion.core._run import is_member
 from legion.core._runtime_grants import (
     ENV_IDENTIFIER,
@@ -35,8 +34,9 @@ from legion.core._runtime_grants import (
     canonical_grants,
     unique_object,
 )
-from legion.core._settings_models import CONTAINER_TOOLS, INVALID_CONTAINER_NAME, valid_container_name
+from legion.core._settings_models import INVALID_CONTAINER_NAME, ToolDescriptor, valid_container_name
 from legion.core._skill_limits import load_limits
+from legion.core._validate import load_descriptors
 from legion.services.dispatch import _contained, _security
 from legion.services.dispatch._container_base import BaseEngine, host_environment
 
@@ -439,7 +439,7 @@ def environment_info(home: Path, folder: Path, name: str) -> list[str]:
             except _security.SecurityError:
                 engine = None
     image_status = "unavailable" if engine is None else "not built"
-    labels = {tool: load_limits(tool, "LABEL").LABEL for tool in packaged_skills() if tool in CONTAINER_TOOLS}
+    labels = {tool.id: load_limits(tool.id, "LABEL").LABEL for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.install.container}
     lines = [
         f"Source: {path}",
         *(f"{label} Dockerfile: {_contained.tool_dockerfile(tool)}" for tool, label in labels.items()),

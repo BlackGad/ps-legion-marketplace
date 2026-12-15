@@ -335,7 +335,7 @@ def test_remote_account_must_name_a_known_worker_and_a_supported_tool() -> None:
 def test_copilot_worker_settings_refuse_an_unproven_system(system: str) -> None:
     remote = {"id": "copilot-a", "tool": "copilot", "worker": "build-box"}
     assert worker_issues([remote], workers=[WORKER_SETTINGS["workers"][0] | {"os": system}]) == [
-        f"agents: account 'copilot-a': Copilot sign-in storage has not been verified on SSH workers running {system}."
+        f"agents: account 'copilot-a': Copilot CLI does not support SSH workers running {system}; its skill lists: none."
     ]
 
 

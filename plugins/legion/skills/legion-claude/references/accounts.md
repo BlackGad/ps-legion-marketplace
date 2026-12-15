@@ -1,6 +1,6 @@
 # Claude Code accounts
 
-Create an account with `legion account add claude` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Local setup adds the member launch permission and sets attribution defaults while preserving values the owner has set. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add claude` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Local setup adds the member launch permission and fills missing attribution defaults in `settings.json`, preserving other permissions and existing attribution. Repeating setup leaves the file untouched once those entries are in place. If setup reports a linked `settings.json`, have the owner replace the link with a regular file and repeat setup. The owner runs the command to log in and handles credential files. Container sign-in reports the presence of the expected login file.
 
 ## Foundry agent
 
@@ -12,7 +12,7 @@ Use these commands for a Foundry provider configuration request. Ask the model q
 legion account add claude <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x --alias claude-opus-x=opus --alias claude-sonnet-x=sonnet
 ```
 
-Aliases are optional: `opus`, `sonnet`, `haiku`, or `fable`, each used once. The default must be a selected deployment name. Add writes the provider entry, and `modelPicker` in the account's `settings.json`. Other settings remain. Invalid JSON stops with `settings.json is not valid JSON; fix or remove it`. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.
+Aliases are optional (`opus`, `sonnet`, `haiku` or `fable`), each used once. The default must be a selected deployment name. Add writes the provider entry and uses the Claude skill's recipe to update `modelPicker` in the account's `settings.json`. Other settings remain. Invalid JSON stops with `settings.json is not valid JSON; fix or remove it`. Repeating the same id, tool, provider, and endpoint prints `skip: account <id> (already done)`.
 
 For a requested provider configuration change, reuse the supplied settings and apply the complete replacement with:
 
