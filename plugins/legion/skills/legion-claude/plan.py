@@ -23,6 +23,17 @@ FOUNDRY_ERROR = "settings.json is not valid JSON; fix or remove it"
 SESSION_ID = re.compile(r'(?:session|thread)[ _-]?id\W{1,4}([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?=$|[\s",}])', re.IGNORECASE)
 
 
+def installed_manifests(folder: Path, cache: Path | None, plugin_id: str, manifest: Path) -> tuple[Path, list[Path]] | None:
+    if cache is None:
+        return None
+    try:
+        records = json.loads((folder / "plugins/installed_plugins.json").read_text(encoding="utf-8-sig"))["plugins"][plugin_id]
+        files = [Path(row["installPath"]) / manifest for row in records if row.get("scope", "user") == "user"]
+        return (cache, files) if files else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def reported_session_id(text: str) -> str | None:
     ids = SESSION_ID.findall(text)
     return ids[-1].lower() if ids else None

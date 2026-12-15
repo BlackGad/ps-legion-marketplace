@@ -14,6 +14,7 @@
       "configEnv": "CLAUDE_CONFIG_DIR",
       "plugin": {
         "defaultConfigDir": "~/.claude",
+        "rootEnv": "CLAUDE_PLUGIN_ROOT",
         "installedRoot": "plugins/cache/ps-legion-marketplace/legion",
         "marketplaceAddRef": [
           "plugin",
@@ -93,6 +94,7 @@
       "configEnv": "CODEX_HOME",
       "plugin": {
         "defaultConfigDir": "~/.codex",
+        "rootEnv": "PLUGIN_ROOT",
         "installedRoot": "plugins/cache/ps-legion-marketplace/legion",
         "marketplaceAddRef": [
           "plugin",

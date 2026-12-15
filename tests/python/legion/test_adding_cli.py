@@ -62,6 +62,7 @@ from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
+from legion.services.installation import _update
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
 from legion.services.limits._pool import enroll_identity
@@ -871,22 +872,88 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     assert _journal.get(tmp_path, "second") is None
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 12: read a nested marketplace listing through the skill")
-def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("fault", ["", "malformed", "unknown", "wrong", "ambiguous", "ambiguous-copy", "linked"])
+def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
     entry = _catalog.catalog_tool(_catalog.load_catalog(packaged_fixture, "release"), sample.tool)
-    installed_folder = Path(sample.config_dir) / "extensions/legion"
-    installed_folder.mkdir(parents=True)
-    (installed_folder / "plugin.json").write_text('{"name":"legion","version":"1.2.3"}', encoding="utf-8")
+    profile = Path(sample.config_dir)
+    installed = profile / "extensions/versioned/legion"
+    source = _plugins.Source.resolve(packaged_fixture, "release", True)
+    shipped = packaged_fixture / "plugins/legion"
+    (shipped / "metadata").mkdir()
+    (shipped / "metadata/extension.json").write_text('{"name":"legion","version":"1.2.3"}', encoding="utf-8")
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(packaged_fixture))
+    registered = bool(fault)
 
     def listing(program: str, args: list[str], **_options: object) -> RunResult:
+        nonlocal registered
         assert Path(program).name == EXECUTABLE
         output = StringIO()
-        with redirect_stdout(output):
-            code = sample_listing(args)
-        return RunResult(exit_code=code, output=output.getvalue(), error="", timed_out=False)
+        if args == ["source", "add", packaged_fixture.as_posix()]:
+            registered = True
+        elif args == ["extension", "get", "legion"]:
+            shutil.copytree(shipped, installed)
+        elif args == ["extension", "drop", "legion"]:
+            shutil.rmtree(installed)
+        elif args == ["source", "drop", "ps-legion-marketplace"]:
+            registered = False
+        elif registered and (args[0] == "source" or fault == "linked" or installed.is_dir()):
+            with redirect_stdout(output):
+                assert sample_listing(args) == 0
+            data = json.loads(output.getvalue())
+            if args[0] == "source":
+                (row,) = data["workspace"]["marketplaces"]
+                invalid = {
+                    "malformed": {},
+                    "unknown": [{"name": row["name"]}],
+                    "wrong": [{**row, "source": "sample/other"}],
+                    "ambiguous": [row, row],
+                }
+                data["workspace"]["marketplaces"] = invalid.get(fault, [row])
+            elif not fault:
+                data["workspace"]["extensions"][0]["version"] = json.loads((installed / "metadata/extension.json").read_bytes())["version"]
+            return RunResult(exit_code=0, output=json.dumps(data), error="", timed_out=False)
+        else:
+            key = "marketplaces" if args[0] == "source" else "extensions"
+            output.write(json.dumps({"workspace": {key: []}}))
+        return RunResult(exit_code=0, output=output.getvalue(), error="", timed_out=False)
 
     monkeypatch.setattr(_plugins, "run_command", listing)
-    with gap(_plugins.PluginError, "fixture plugin listing returned invalid JSON"):
-        installed = _plugins.registered_copy(entry, Path(sample.config_dir))
-    assert installed == ("1.2.3", installed_folder)
+    if fault:
+        if fault == "linked":
+            physical = profile / "outside"
+            shutil.copytree(shipped, physical / "versioned/legion")
+            installed = profile / "extensions"
+            if sys.platform == "win32":
+                _winapi.CreateJunction(str(physical), str(installed))
+            else:
+                installed.symlink_to(physical, target_is_directory=True)
+        else:
+            shutil.copytree(shipped, installed)
+        if fault == "ambiguous-copy":
+            shutil.copytree(shipped, installed.with_name("duplicate"))
+        with pytest.raises(_plugins.PluginError, match={"malformed": "invalid JSON", "ambiguous": "ambiguous", "ambiguous-copy": "ambiguous"}.get(fault, "origin|link")):
+            _plugins.registered_copy(entry, profile, source=_plugins.Source("BlackGad/ps-legion-marketplace", "release"))
+        return
+
+    lines: list[str] = []
+    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "installed legion 1.2.3")
+    before = tree(installed)
+    lines.clear()
+    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "already done")
+    (line,) = lines
+    assert line.startswith("skip: legion 1.2.3")
+    assert tree(installed) == before
+
+    for manifest in (shipped / "metadata/extension.json", shipped / "plugin.json"):
+        manifest.write_text('{"name":"legion","version":"1.2.4"}', encoding="utf-8")
+    updated = _plugins.Source.resolve(packaged_fixture, "release", True)
+    assert _plugins.install(entry, profile, updated, False, lines.append, updating=True) == (("1.2.4", installed), "1.2.3 -> 1.2.4")
+
+
+def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_update, "PLUGIN_ROOT", packaged_fixture / "plugins/legion")
+    root = tmp_path / "loaded"
+    (root / "metadata").mkdir(parents=True)
+    (root / "metadata/extension.json").write_text('{"name":"legion","version":"0.0.1"}', encoding="utf-8")
+    assert _update.stale_skills(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)}) == ("0.0.1", json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"])
+    assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None

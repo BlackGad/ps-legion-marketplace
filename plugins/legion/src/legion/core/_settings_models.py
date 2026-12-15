@@ -435,6 +435,8 @@ class JsonListing(ToolModel):
 class Plugin(ToolModel):
     default_config_dir: Optional[Annotated[str, Field(pattern=rf"^{NO_PARENT}~/[^:]+$")]] = None
     installed_root: Optional[Annotated[str, Field(pattern=rf"^(?![/\\]|[A-Za-z]:|~[/\\]){NO_PARENT}.+$")]] = None
+    manifest_path: Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")] = "plugin.json"
+    root_env: EnvironmentName | None = None
     marketplace_add: list[str]
     marketplace_add_ref: list[str]
     marketplace_remove: list[str]

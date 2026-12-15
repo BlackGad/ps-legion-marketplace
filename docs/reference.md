@@ -35,7 +35,7 @@ Install targets the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) fo
 - **Missing command** — install and update report the registered target as failed. Uninstall skips its folder.
 - **Install and uninstall results** — skipped targets show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show commands and end with `Nothing changed (dry run).`
 
-For Codex, Legion lists installed plugins only from the marketplace it is checking. Copilot supplies a JSON list of installed plugins, which Legion matches by name and marketplace.
+Each CLI skill supplies the listing and installed manifest formats. Legion checks the marketplace source and the installed copies before reusing them. The default release source refuses an unverified marketplace. With a selected checkout, explicit repository or main ref, Legion can replace an unverified registration after approval. A malformed listing, a linked root or ambiguous copies can stop the affected target.
 
 ### Running sessions and the stop event
 

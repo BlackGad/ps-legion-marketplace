@@ -23,6 +23,31 @@ UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SESSION_ID = re.compile(rf'(?:session|thread)[ _-]?id\W{{1,4}}({UUID})(?=$|[\s",}}])', re.IGNORECASE)
 
 
+def _marketplace_settings(folder: Path, marketplace: str) -> tuple[dict, dict]:
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8-sig"))
+    return settings, settings["extraKnownMarketplaces"][marketplace]["source"]
+
+
+def marketplace_ref(folder: Path, marketplace: str) -> object:
+    return _marketplace_settings(folder, marketplace)[1]["ref"]
+
+
+def installed_manifests(folder: Path, _cache: Path | None, plugin_id: str, manifest: Path) -> tuple[Path, list[Path]] | None:
+    name, _, marketplace = plugin_id.partition("@")
+    try:
+        settings, source = _marketplace_settings(folder, marketplace)
+        if source["source"] != "directory" or not isinstance(settings["enabledPlugins"][plugin_id], bool):
+            return None
+        root = Path(source["path"])
+        registry = json.loads((root / ".claude-plugin/marketplace.json").read_text(encoding="utf-8-sig"))
+        files = [root / row["source"] / manifest for row in registry["plugins"] if row["name"] == name and isinstance(row["source"], str)]
+        if registry["name"] == marketplace and files:
+            return root, files
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 def reported_session_id(text: str) -> str | None:
     ids = SESSION_ID.findall(text)
     return ids[-1].lower() if ids else None
