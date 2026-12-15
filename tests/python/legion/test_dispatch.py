@@ -79,14 +79,14 @@ def invoke(command: list[str], timeout: int = 20) -> subprocess.CompletedProcess
 
 
 def unlink_when_released(path: Path) -> None:
-    # Windows keeps the brief locked for a moment after the finished runner's tool exits.
+    # Windows can hold an open file until the runner finishes exiting after settlement.
     def removed() -> bool:
         with suppress(PermissionError):
             path.unlink()
             return True
         return False
 
-    eventually(removed, f"brief {path.name} to unlock for deletion")
+    eventually(removed, f"{path.name} to unlock for deletion")
 
 
 @dataclass(frozen=True)

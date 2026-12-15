@@ -16,7 +16,12 @@ from click.testing import CliRunner
 from container_fakes import Containers
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
-from test_dispatch import SESSION, DispatchBench, git
+from test_dispatch import (
+    SESSION,
+    DispatchBench,
+    git,
+    unlink_when_released,
+)
 from test_dispatch import dispatch as dispatch_fixture
 from test_remote_dispatch import ACCOUNT, Bench
 from test_remote_dispatch import bench as ssh_bench_fixture
@@ -147,7 +152,7 @@ class Placement:
         assert limits.strip()
         # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
         for output in self.temp.glob(f"{ID}.md*"):
-            output.unlink()
+            unlink_when_released(output)
         self.admit(mode, id=NEXT)
         waited = self.wait(NEXT)
         assert waited.code in (0, 1), waited.text
