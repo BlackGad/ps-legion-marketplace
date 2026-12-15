@@ -244,6 +244,7 @@ def test_worker_only_skill_round_trip(generator: ModuleType, plugin: Path, monke
     runner = CliRunner()
     index = plugin / "tools.json"
     schema = plugin / "schemas/personalisation.schema.json"
+    schema.unlink()  # Regenerate the baseline independently of checkout line endings.
     assert runner.invoke(generator.main).exit_code == 0
     original = index.read_bytes(), schema.read_bytes()
     skill = plugin / "skills/legion-reviewer"
