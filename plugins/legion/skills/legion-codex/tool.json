@@ -22,6 +22,8 @@
   },
   "hooks": {"hint": "Codex: approve the legion hooks once with /hooks in a Codex session."},
   "install": {
+    "container": true,
+    "sshSystems": ["windows", "linux", "macos"],
     "check": ["codex", "--version"], "hint": "irm https://chatgpt.com/codex/install.ps1 | iex",
     "windows": {
       "wingetId": "OpenAI.Codex", "portableCommand": "codex.exe",

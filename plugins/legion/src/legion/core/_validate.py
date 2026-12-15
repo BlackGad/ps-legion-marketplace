@@ -7,6 +7,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._home import guardian_profile, scan_guardians, settings_path
 from legion.core._plugin import (
     PLUGIN_ROOT,
@@ -16,13 +17,13 @@ from legion.core._plugin import (
     skill_file,
 )
 from legion.core._settings_models import (
-    REMOTE_TOOLS,
     ChannelDescriptor,
     PersonalisationSettings,
+    Placement,
     ProjectSettings,
     ToolDescriptor,
     UnknownWorkerError,
-    copilot_ssh_refusal,
+    WorkerSystem,
     resolve_worker,
 )
 from legion.core._text import decode_text
@@ -73,9 +74,22 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     return tool
 
 
+def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None) -> str | None:
+    if placement == "container" and not tool.install.container:
+        return f"tool '{tool.id}' does not run in a container"
+    if placement == "ssh":
+        if tool.id not in EXCHANGE_TOOLS:
+            return f"tool '{tool.id}' runs on this machine only"
+        systems = tool.install.ssh_systems
+        if system not in systems and (system is not None or not systems):
+            suffix = f" running {system}" if system is not None else ""
+            return f"{tool.id.capitalize()} sign-in storage has not been verified on SSH workers{suffix}."
+    return None
+
+
 def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescriptor], channel_kinds: list[ChannelDescriptor]) -> list[str]:
     issues: list[str] = []
-    tool_ids = [tool.id for tool in tools]
+    descriptors = {tool.id: tool for tool in tools}
     ids: list[str] = []
     worker_ids: list[str] = []
     for worker in settings.workers or []:
@@ -85,16 +99,15 @@ def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescrip
     for agent in settings.agents:
         if agent.id in ids:
             issues.append(f"agents: duplicate id '{agent.id}'")
-        if agent.tool not in tool_ids:
+        tool = descriptors.get(agent.tool)
+        if tool is None:
             issues.append(f"agents: unknown tool '{agent.tool}'")
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError as error:
             issues.append(f"agents: account '{agent.id}' names {error}")
         else:
-            if worker.kind == "ssh" and agent.tool not in REMOTE_TOOLS:
-                issues.append(f"agents: account '{agent.id}' cannot run on a worker; tool '{agent.tool}' runs on this machine only")
-            elif worker.kind == "ssh" and (reason := copilot_ssh_refusal(agent.tool, worker.system)):
+            if tool is not None and (reason := placement_refusal(tool, worker.kind, worker.system)):
                 issues.append(f"agents: account '{agent.id}': {reason}")
         ids.append(agent.id)
     channel_ids: list[str] = []

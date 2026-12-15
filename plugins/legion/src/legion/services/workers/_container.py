@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _home, _settings_io
 from legion.core._run import (
+    GUEST_BIN,
     GUEST_CONFIG_ROOT,
+    GUEST_UID,
     _native_command,
     display_command,
     run_command,
@@ -25,7 +27,7 @@ from legion.services.accounts._codex_config import ensure_file_store
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
-from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT, GUEST_TOOLS
+from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.container_environments import ContainerEnvironmentError
@@ -37,7 +39,6 @@ from legion.services.workers._setup import signin_command
 from legion.core._settings_models import container_name
 
 _INSTALL_SECONDS = 600
-_MEMBER_UID = 1000  # Fixed by containment/check.sh.
 _LINUX_FOLDER = "Use a Linux login with UID 1000 and a dedicated account folder owned and writable by that login"
 _ENGINE_PROFILE = '{{if eq .OperatingSystem "Docker Desktop"}}desktop{{else}}native{{range .SecurityOptions}}{{println}}{{.}}{{end}}{{end}}'
 
@@ -163,10 +164,10 @@ def _check_linux_access(folder: Path, docker: Path, endpoint: str) -> None:
     try:
         info = folder.stat()
     except FileNotFoundError:
-        if getattr(os, "geteuid", lambda: None)() == _MEMBER_UID:
+        if getattr(os, "geteuid", lambda: None)() == GUEST_UID:
             return
     else:
-        if info.st_uid == _MEMBER_UID and info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
+        if info.st_uid == GUEST_UID and info.st_mode & stat.S_IRWXU == stat.S_IRWXU:
             return
     raise SecurityError(_LINUX_FOLDER)
 
@@ -247,7 +248,7 @@ def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> 
         "DISABLE_TELEMETRY=1",
         *identity_config,
         f"{tool.config_env}={GUEST_ACCOUNT}",
-        GUEST_TOOLS[agent.tool],
+        f"{GUEST_BIN}/{tool.command}",
         *tool.signin_args,
     ]
     print(f"Opening {agent.tool} sign-in in the Legion member container...", flush=True)

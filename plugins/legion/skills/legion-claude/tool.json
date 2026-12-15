@@ -26,6 +26,8 @@
   },
   "hooks": {"hint": ""},
   "install": {
+    "container": true,
+    "sshSystems": ["windows", "linux", "macos"],
     "check": ["claude", "--version"], "hint": "irm https://claude.ai/install.ps1 | iex",
     "windows": {
       "wingetId": "Anthropic.ClaudeCode", "portableCommand": "claude.exe",

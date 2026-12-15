@@ -21,7 +21,7 @@ from legion.core import _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
-from legion.core._run import GUEST_CONFIG_ROOT
+from legion.core._run import GUEST_BIN, GUEST_CONFIG_ROOT
 from legion.core._settings_models import Agent, container_name, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
@@ -35,7 +35,6 @@ from legion.services.dispatch._contained import GUEST_USER
 from legion.services.dispatch._contained_engine import (
     CONTAINER_ID,
     GUEST_ACCOUNT,
-    GUEST_TOOLS,
     UP_RESULT,
     UP_SECONDS,
     AccountMount,
@@ -84,7 +83,7 @@ def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
         "probe",
         token,
         str(cutoff),
-        GUEST_TOOLS[agent.tool],
+        f"{GUEST_BIN}/{tool.command}",
     ]
 
 
@@ -135,7 +134,8 @@ class ContainedRun:
         verify(owner, container, launch["image"], mount)
         if not _journal.record_container(self.home, self.dispatch_id, container):
             raise SecurityError("the runner no longer holds the Contained dispatch")
-        _check_tool(owner, container, agent.tool)
+        if _contained.run(self._helper(owner, container, "check", agent.tool), env=owner.environment()).exit_code:
+            raise SecurityError(f"the Contained image cannot run {agent.tool} as its non-root member")
 
     def _destination(self) -> tuple[RecordedLaunch, Owner, str]:
         launch, owner, container = self._record()
@@ -380,11 +380,3 @@ def _start(home: Path, id: str, root: Path) -> str:
             if "error" in reply:
                 raise SecurityError(reply["error"])
             return reply["id"]
-
-
-def _check_tool(owner: Owner, container_id: str, tool: str) -> None:
-    # Verify the UID and selected executable before running the member tool.
-    check = 'test "$(id -u)" = 1000 && test -x "$1"'
-    command = owner.docker_command("exec", "--user", GUEST_USER, container_id, "/bin/sh", "-c", check, "sh", GUEST_TOOLS[tool])
-    if _contained.run(command, env=owner.environment()).exit_code:
-        raise SecurityError(f"the Contained image cannot run {tool} as its non-root member")

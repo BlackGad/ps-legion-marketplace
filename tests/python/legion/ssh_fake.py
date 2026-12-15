@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,6 +16,8 @@ from typing import Any, Literal
 import pytest
 from fake_cli import write_shim
 from fake_log import append_json_line
+
+from legion.core import _validate
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -89,6 +92,18 @@ else:
 """
 REJECTED = 2
 FAILURE_LOG = "failure.txt"
+
+
+def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _validate.PLUGIN_ROOT
+    plugin = home / "proven-plugin"
+    shutil.copytree(source / "skills", plugin / "skills")
+    shutil.copyfile(source / "tools.json", plugin / "tools.json")
+    descriptor = plugin / "skills/legion-copilot/tool.json"
+    data = json.loads(descriptor.read_bytes())
+    data["install"]["sshSystems"] = [SYSTEM]
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
 
 
 def write_copilot_shim(folder: Path) -> None:

@@ -76,14 +76,15 @@ def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, m
     only_on_path(monkeypatch, worker_home)
     hello = remote(worker_home, "hello")
     assert hello.exit_code == 0, hello.output
-    assert json.loads(hello.stdout) == {
+    expected = {
         "protocol": EXCHANGE_PROTOCOL,
-        "identity": None,
         "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform],
         "root": str(worker_home / ".legion/run/remote"),
+        "identity": None,
         "version": json.loads((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
         "programs": {"claude": False, "codex": False, "copilot": False, "git": False},
     }
+    assert hello.stdout == json.dumps(expected) + "\n"
     assert not (worker_home / ".legion").exists()
     identity = seed_worker_identity(worker_home)
     identity_file = worker_home / ".legion/run/remote/identity"
@@ -91,7 +92,7 @@ def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, m
     for _ in range(2):
         hello = remote(worker_home, "hello")
         assert hello.exit_code == 0, hello.output
-        assert json.loads(hello.stdout)["identity"] == identity
+        assert hello.stdout == json.dumps(expected | {"identity": identity}) + "\n"
     assert identity_file.read_bytes() == f"{identity}\n".encode("ascii")
     assert identity_file.stat().st_mtime_ns == before.st_mtime_ns
     assert "_remote" not in CliRunner().invoke(main, ["--help"]).output

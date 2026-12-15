@@ -202,7 +202,7 @@
           },
           "items": [
             {
-              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
               "type": "string"
             }
           ],
@@ -227,6 +227,22 @@
         },
         "hint": {
           "type": "string"
+        },
+        "container": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sshSystems": {
+          "items": {
+            "enum": [
+              "windows",
+              "linux",
+              "macos"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "required": [
@@ -326,7 +342,7 @@
           },
           "items": [
             {
-              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
               "type": "string"
             }
           ],
@@ -379,7 +395,7 @@
             },
             "items": [
               {
-                "minLength": 1,
+                "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
                 "type": "string"
               }
             ],
@@ -582,7 +598,7 @@
       "type": "string"
     },
     "command": {
-      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"
     },
     "configEnv": {
@@ -635,7 +651,7 @@
       "type": "string"
     },
     "versionBanner": {
-      "minLength": 1,
+      "format": "regex",
       "type": "string"
     },
     "versionCheckArgs": {

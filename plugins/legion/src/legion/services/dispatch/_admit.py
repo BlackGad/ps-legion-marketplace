@@ -46,7 +46,6 @@ from legion.core._settings_models import (
     ResolvedWorker,
     WorkerSystem,
     container_name,
-    copilot_ssh_refusal,
     resolve_worker,
 )
 from legion.services import workers
@@ -769,8 +768,6 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
         system = require_system(worker, system)
     except workers.WorkerError as error:
         raise _RefusalError(str(error)) from None
-    if reason := copilot_ssh_refusal(agent.tool, system):
-        raise _RefusalError(reason)
     deadline = time.monotonic() + REMOTE_ADMISSION_SECONDS
     hello = _remote_reply(worker, system, "hello", deadline=deadline)
     if hello.get("identity") != identity:

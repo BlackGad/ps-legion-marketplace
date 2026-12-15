@@ -26,9 +26,10 @@ from legion.hook._hook import HookInput
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.channels import _overseer
-from legion.services.dispatch import _tool_version
+from legion.services.dispatch import _contained, _tool_version
+from legion.services.dispatch._security import SecurityError
 from legion.services.foundry import recipe
-from legion.services.lifecycle import _catalog, _plugins
+from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
 from legion.services.limits.limit_probes import LimitRow, Measurement, probe
 from legion.services.repository import _repository
@@ -243,14 +244,55 @@ def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixt
         load_limits(sample.tool)
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 3: probe the descriptor executable")
 @pytest.mark.usefixtures("client_environment")
-def test_eligibility(sample: Agent, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_options: RunResult(exit_code=0, output="Sample Studio 1.2.3\n", error="", timed_out=False))
-    version = _tool_version.host_tool_version(sample.tool)
-    if version is None:
-        raise CapabilityGapError("the version check looks up the ID instead of the executable")
-    assert version == "1.2.3"
+def test_eligibility(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def read_banner(program: str, words: list[str], *_args: object, **_options: object) -> RunResult:
+        assert Path(program) == tmp_path / "bin" / EXECUTABLE
+        assert words == ["--version"]
+        return RunResult(exit_code=0, output="Sample Studio 1.2.3\n", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_version, "run_command", read_banner)
+    assert _tool_version.host_tool_version(sample.tool) == "1.2.3"
+
+
+@pytest.mark.parametrize(("leaf", "value"), [("command", "../sample-cli"), ("install.check", [r"C:\sample-cli", "--version"])])
+def test_descriptor_refuses_paths_in_executable_names(sample: Agent, packaged_fixture: Path, leaf: str, value: object) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, leaf, value)
+    with pytest.raises(ValueError, match=leaf.replace(".", r"\.")):
+        _validate.load_tool_descriptor(sample.tool)
+
+
+@pytest.mark.parametrize("proven", [False, True])
+def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fixture: Path, tmp_path: Path, proven: bool) -> None:
+    if proven:
+        descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+        test_tools_index.edit_json(descriptor, "install.container", True)
+    # The definition is deliberately missing so no Docker command can run.
+    error = "devcontainer" if proven else "does not run in a container"
+    with pytest.raises(SecurityError, match=error):
+        _contained.preflight(tmp_path / "missing", home=tmp_path, tool=sample.tool)
+
+
+def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for placement, reason in (("container", "does not run in a container"), ("build-box", "runs on this machine only")):
+        assert _lifecycle.add_account(tmp_path, sample.tool, sample.id, placement, yes=False, source=None) == 1
+        assert reason in capsys.readouterr().err
+    assert not settings_path(tmp_path).exists()
+
+
+@pytest.mark.parametrize(("tool", "ssh_evidence", "reason"), [("fixture", ["linux"], "runs on this machine only"), ("claude", ["windows"], "has not been verified"), ("claude", ["linux"], "")])
+def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent, packaged_fixture: Path, tool: str, ssh_evidence: list[str], reason: str) -> None:
+    descriptor = packaged_fixture / f"plugins/legion/skills/legion-{tool}/tool.json"
+    test_tools_index.edit_json(descriptor, "install.sshSystems", ssh_evidence)
+    settings = {
+        "schemaVersion": 1,
+        "agents": [{"id": sample.id, "tool": tool, "worker": "build-box"}],
+        "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}],
+        "channels": [],
+    }
+    issues = _validate.validate_text("personalisation", json.dumps(settings))
+    assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
 
 
 @pytest.mark.parametrize(
