@@ -1,6 +1,6 @@
 # Claude Code accounts
 
-Create an account with `legion account add claude` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Local setup adds the member launch permission and sets attribution defaults while preserving values the owner has set. The owner runs the command to log in and handles credential files.
+Create an account with `legion account add claude` using the [add guide](../../legion-personalisation/references/create.md). For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Local setup adds the member launch permission and fills missing attribution defaults in `settings.json`, preserving other permissions and existing attribution. Repeating setup leaves the file untouched once those entries are in place. The owner runs the command to log in and handles credential files.
 
 ## Foundry agent
 

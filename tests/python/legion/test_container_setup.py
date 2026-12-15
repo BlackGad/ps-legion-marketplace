@@ -53,7 +53,11 @@ def test_prepares_codex_file_store(tmp_path: Path, initial: bytes | None) -> Non
         config.parent.mkdir(parents=True)
         config.write_bytes(initial)
     _container.prepare_container_profile(tmp_path, agent)
-    assert config.read_bytes() == (initial or b'cli_auth_credentials_store = "file"\n')
+    expected = initial or b'cli_auth_credentials_store = "file"\n'
+    assert config.read_bytes() == expected
+    written = config.stat().st_mtime_ns
+    _container.prepare_container_profile(tmp_path, agent)
+    assert (config.read_bytes(), config.stat().st_mtime_ns) == (expected, written)
 
 
 def test_signin_leaves_nonempty_config_for_owner(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

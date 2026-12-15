@@ -100,9 +100,9 @@ def login_file_present(folder: Path, filename: str) -> bool:
     return not _home.is_reparse(login) and login.is_file()
 
 
-def require_unlinked_login_config(folder: Path, tool: ToolDescriptor) -> None:
-    for filename in tool.login_files.values():
-        if _home.is_reparse(folder / filename):
+def require_unlinked_login_config(folder: Path, tool: ToolDescriptor, *, ready: bool = True) -> None:
+    for kind, filename in tool.login_files.items():
+        if (ready or kind != "ready") and _home.is_reparse(folder / filename):
             raise SecurityError("The login file is linked; move the link out of the account folder")
 
 

@@ -1500,11 +1500,16 @@ def test_copilot_add_prepares_a_dedicated_container_profile(lifecycle: Lifecycle
     monkeypatch.setattr(_container, "container_prerequisites", list)
     monkeypatch.setattr(_container, "apply_prerequisites", lambda _steps: None)
     monkeypatch.setattr(_container, "check_profile_access", lambda _folder: None)
-    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--container", "default", "--yes")
+    account = "legion-fixture-profile-account"
+    args = ("account", "add", "copilot", account, "--container", "default", "--yes")
+    outcome = lifecycle.invoke(*args)
     [agent] = read_json(lifecycle.settings)["agents"]
     assert (agent["tool"], agent["worker"]) == ("copilot", "container")
-    assert Path(agent["configDir"]).is_dir()
-    assert outcome.output.splitlines()[-1].endswith("account signin copilot-a")
+    folder = Path(agent["configDir"])
+    assert list(folder.iterdir()) == []
+    assert outcome.output.splitlines()[-1].endswith(f"account signin {account}")
+    assert f"skip: account {account} (already done)" in lifecycle.invoke(*args).output
+    assert list(folder.iterdir()) == []
 
 
 def test_container_add_works_from_a_home_that_holds_legion_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1694,18 +1699,24 @@ def test_setup_with_nothing_to_do(lifecycle: Lifecycle) -> None:
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: dict[str, str] | None) -> None:
     lifecycle.enable("claude")
-    lifecycle.add("claude")
-    folder = lifecycle.account("claude")
+    account = "legion-fixture-profile-account"
+    lifecycle.invoke("account", "add", "claude", account, "--source", str(lifecycle.source), "--yes")
+    folder = lifecycle.home / ".legion/agents" / account
     settings_file = folder / "settings.json"
     expected = {"commit": "", "pr": ""}
     if existing is not None:
-        settings = read_json(settings_file)
-        settings["attribution"] = existing
-        settings["permissions"]["allow"].append("Read")
-        settings_file.write_text(json.dumps(settings), encoding="utf-8")
+        permissions = {"allow": "Read", "deny": ["Write"], "ask": ["Edit"]}
+        original = json.dumps({"permissions": permissions, "attribution": existing, "other": True}).encode()
+        settings_file.write_bytes(original)
         expected.update(existing)
+        preview = lifecycle.invoke("setup", answer="n\n")
+        assert "Allow Bash(LEGION_ROLE=member *)" in preview.output
+        assert "Set defaults for attribution" in preview.output
+        assert settings_file.read_bytes() == original
         lifecycle.invoke("setup", "--yes")
-        assert "Read" in read_json(settings_file)["permissions"]["allow"]
+        permissions["allow"] = ["Read", "Bash(LEGION_ROLE=member *)"]
+        merged = {"permissions": permissions, "attribution": expected, "other": True}
+        assert settings_file.read_bytes() == (json.dumps(merged, indent=2) + "\n").encode()
     assert read_json(settings_file)["attribution"] == expected
     before = settings_file.read_bytes()
     written = settings_file.stat().st_mtime_ns
@@ -1713,6 +1724,24 @@ def test_setup_fills_missing_claude_attribution(lifecycle: Lifecycle, existing: 
     assert f"skip: attribution in {folder} (already done)" in result.output
     assert settings_file.read_bytes() == before
     assert settings_file.stat().st_mtime_ns == written
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_refuses_shared_account_settings(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    account = "legion-fixture-profile-account"
+    lifecycle.invoke("account", "add", "claude", account, "--source", str(lifecycle.source), "--yes")
+    shared = lifecycle.home / "shared.json"
+    original = b'{"permissions":{"allow":["Read"]}}'
+    shared.write_bytes(original)
+    settings_file = lifecycle.home / ".legion/agents" / account / "settings.json"
+    settings_file.unlink()
+    settings_file.hardlink_to(shared)
+
+    result = lifecycle.invoke("setup", "--yes", code=1)
+    assert "regular, unshared file" in result.output
+    assert settings_file.samefile(shared)
+    assert shared.read_bytes() == original
 
 
 @pytest.mark.integration

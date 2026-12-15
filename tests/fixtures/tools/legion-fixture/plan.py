@@ -5,8 +5,13 @@ import sys
 from pathlib import Path
 
 
-def profile(folder: Path) -> tuple[Path, str]:
-    return folder / "profile.ini", "[workspace]\nlogin_store=file\n"
+def describe_profile(_file: Path, contents: bytes | None, _tool: object) -> tuple[bytes | None, list[str], list[str]]:
+    if contents is None:
+        return b"[workspace]\nlogin_store=file\n", ["set the sample login store"], []
+    return None, [], []
+
+
+PROFILE = ("worker", "profile.ini", "sample profile.ini", "set the sample login store", describe_profile)
 
 
 def resume_arguments(session: str) -> list[str]:

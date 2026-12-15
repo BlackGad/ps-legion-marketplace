@@ -40,8 +40,8 @@ from legion.core._skill_limits import load_limits
 from legion.core._validate import placement_refusal
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.accounts._codex_config import ensure_file_store, file_store_ready
-from legion.services.dispatch._security import SecurityError
+from legion.services.accounts._profile import account_profile
+from legion.services.dispatch._security import SecurityError, require_unlinked_login_config
 from legion.services.dispatch._tool_version import host_tool_version
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
@@ -126,7 +126,8 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incompl
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
-    if reason := placement_refusal(_accounts.get_tool(tool), "ssh", _OS[sys.platform]):
+    descriptor = _accounts.get_tool(tool)
+    if reason := placement_refusal(descriptor, "ssh", _OS[sys.platform]):
         raise RemoteRefusalError(reason)
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
@@ -137,7 +138,8 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     elif state == "incomplete":
         _accounts.finish_worker_subscription(home, agent)
     folder = home / ".legion" / "agents" / account
-    configured = tool == "codex" and ensure_file_store(folder)
+    profile = account_profile(folder, descriptor, worker=True)
+    configured = profile is not None and bool(profile.changes("apply")[0])
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
     with bound_commands(180):
         _, result = _plugins.install(entry, folder, source, False, lambda _line: None)
@@ -146,8 +148,12 @@ def _add_account(home: Path, account: str, tool: str) -> int:
 
 
 def _account_ready(folder: Path, tool: str) -> bool:
-    if tool == "codex" and not file_store_ready(folder):
-        return False
+    if profile := account_profile(folder, _accounts.get_tool(tool), worker=True):
+        try:
+            if profile.changes("check")[0]:
+                return False
+        except SecurityError:
+            return False
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
     return _targets.installed_version(folder, entry) is not None
 
@@ -181,13 +187,11 @@ def _account(home: Path, verb: str, account: str) -> int:
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
-        if (filename := tool.login_files.get("link")) and _home.is_reparse(folder / filename):
-            raise SecurityError("The login file is linked; move the link out of the account folder")
+        profile = account_profile(folder, tool, worker=True) if verb == "signin" else None
+        require_unlinked_login_config(folder, tool, ready=profile is not None)
         if verb == "signin":
-            if tool.id == "codex":
-                if (filename := tool.login_files.get("ready")) and _home.is_reparse(folder / filename):
-                    raise SecurityError("The login file is linked; move the link out of the account folder")
-                ensure_file_store(folder)
+            if profile is not None:
+                profile.changes("apply")
             code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         return _probe_account(tool.id, folder, account_command)

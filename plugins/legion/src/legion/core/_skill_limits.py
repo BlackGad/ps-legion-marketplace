@@ -19,7 +19,7 @@ CLEANUP_SECONDS = 0.2
 
 @cache
 def _load_script(script: Path) -> ModuleType:
-    spec = spec_from_file_location(f"{script.parent.name}_limits", script)
+    spec = spec_from_file_location(f"{script.parent.name}_{script.stem}", script)
     if spec is None or spec.loader is None:
         raise PackagedToolsError(UPDATE_PLUGIN)
     module = module_from_spec(spec)
@@ -30,11 +30,15 @@ def _load_script(script: Path) -> ModuleType:
     return module
 
 
-def load_limits(tool: str, *names: str) -> ModuleType:
-    module = _load_script(tool_file(tool, "limits.py"))
+def load_skill(tool: str, script: str, *names: str) -> ModuleType:
+    module = _load_script(tool_file(tool, script))
     if not all(hasattr(module, name) for name in names):
         raise PackagedToolsError(UPDATE_PLUGIN)
     return module
+
+
+def load_limits(tool: str, *names: str) -> ModuleType:
+    return load_skill(tool, "limits.py", *names)
 
 
 def tool_label(tool: str, *, full: bool = False) -> str:
