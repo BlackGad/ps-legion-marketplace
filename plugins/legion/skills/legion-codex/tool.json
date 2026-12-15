@@ -6,6 +6,7 @@
   "foundry": {"deploymentPrefix": "gpt", "aliases": []},
   "overseerArgs": [],
   "identityEnvironment": {
+    "localPresenceOnly": true,
     "prefixes": ["CODEX_", "OPENAI_", "AZURE_OPENAI_"],
     "reserved": ["OPENAI_BASE_URL"],
     "clearOnLaunch": ["CODEX_THREAD_ID"]

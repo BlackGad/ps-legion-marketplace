@@ -589,6 +589,8 @@ class MemberResume(ToolModel):
 
 
 class IdentityEnvironment(ToolModel):
+    local_presence_only: bool = False
+    requires_terminal: bool = False
     prefixes: list[EnvironmentName] = Field(default_factory=list)
     config_variable: EnvironmentName | None = None
     directory: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")] | None = None
@@ -663,6 +665,10 @@ class ToolDescriptor(ToolModel):
                 if name not in self.model_fields_set:
                     raise ValueError(f"a plugin requires {to_camel(name)}")
         return self
+
+    @property
+    def presence_only(self) -> bool:
+        return bool(self.identity_environment and self.identity_environment.local_presence_only and "ready" in self.login_files)
 
 
 class CatalogTool(ToolModel):

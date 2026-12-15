@@ -17,12 +17,12 @@ from typing import IO, Literal
 
 from filelock import Timeout
 
-from legion.core import _settings_io, _stop_event
+from legion.core import _stop_event
 from legion.core._atomic_write import atomic_write, atomic_write_bytes
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._run import GUEST_BIN, tool_environment
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
-from legion.core._settings_models import Agent, container_name, resolve_worker
+from legion.core._settings_models import Agent, container_name
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import (
@@ -48,13 +48,12 @@ from legion.services.dispatch._contained_engine import (
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.container_environments import ContainerEnvironmentError, runtime_grant_payload
-from legion.services.limits import check_copilot_login, copilot_login_refusal
 from legion.services.limits.limit_probes import (
     CLEANUP_SECONDS,
     Measurement,
     probe_stdio,
 )
-from legion.services.runs._named_run import RESULT, RunRefusalError
+from legion.services.runs._named_run import RESULT
 
 GUEST_HELPER = "/opt/legion/guest.py"
 GUEST_PYTHON = "/opt/legion/uv/bin/python"
@@ -170,17 +169,9 @@ class ContainedRun:
         command, environment = self._probe_call(agent, deadline)
         return probe_stdio(agent.tool, command, environment, cwd, deadline, wait_for_exit=True)
 
-    def require_copilot_login(self, home: Path, agent: Agent, stop_requested: Callable[[], bool]) -> None:
-        binding = resolve_worker(_settings_io.load(home), agent.worker)
-        cwd = self._scratch
-
-        def probe(deadline: float) -> tuple[str, str] | None:
-            command, environment = self._probe_call(agent, deadline)
-            return load_limits("copilot", "check_login_stdio").check_login_stdio(command, environment, cwd, deadline, stop_requested=stop_requested)
-
-        result = check_copilot_login(home, agent, binding, probe)
-        if reason := copilot_login_refusal(agent.id, result):
-            raise RunRefusalError(reason)
+    def probe_login(self, agent: Agent, deadline: float, *, stop_requested: Callable[[], bool]) -> tuple[str, ...] | None:
+        command, environment = self._probe_call(agent, deadline)
+        return load_limits(agent.tool, "check_login_stdio").check_login_stdio(command, environment, self._scratch, deadline, stop_requested=stop_requested)
 
     def stage(self, home: Path, commit: str, archive: IO[bytes]) -> None:
         launch, owner, container = self._destination()

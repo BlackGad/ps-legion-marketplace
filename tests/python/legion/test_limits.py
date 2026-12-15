@@ -45,12 +45,12 @@ from legion.services.limits.limit_probes import (
 )
 from legion.services.limits import (
     AccountLimits,
-    CopilotLogin,
+    LoginStatus,
     account_limits,
     bars_lines,
     check_account,
-    check_copilot_login,
-    copilot_login_refusal,
+    check_login,
+    login_refusal,
     limits,
     report_lines,
 )
@@ -1401,17 +1401,17 @@ def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench, copilot
         assert before + 30 <= deadline <= time.monotonic() + 30
         return identity
 
-    assert check_copilot_login(bench.home, agent, worker, login) == "no pin"
-    assert check_copilot_login(bench.home, agent, worker, lambda _: None) == "signed out"
+    assert check_login(bench.home, agent, worker, login) == "no pin"
+    assert check_login(bench.home, agent, worker, lambda _: None) == "signed out"
     assert enroll_identity(bench.home, agent, worker, identity)
-    assert check_copilot_login(bench.home, agent, worker, login) == "pinned"
+    assert check_login(bench.home, agent, worker, login) == "pinned"
     for other in [("github.example.test", identity[1]), (identity[0], "other-user")]:
-        assert check_copilot_login(bench.home, agent, worker, lambda _, other=other: other) == "other identity"
+        assert check_login(bench.home, agent, worker, lambda _, other=other: other) == "other identity"
 
     def failed(_: float) -> tuple[str, str]:
         raise ThrottledError(time.time() + 120)
 
-    assert check_copilot_login(bench.home, agent, worker, failed) == "failed"
+    assert check_login(bench.home, agent, worker, failed) == "failed"
     assert retry_deadline(bench.home, agent) == retry_at
     storage = bench.home / ".legion/temp/limits"
     [pin] = (storage / "identity").iterdir()
@@ -1424,13 +1424,13 @@ def test_copilot_login_compares_only_the_enrolled_identity(bench: Bench, copilot
     replacement = ("github.com", "other-user")
     assert enroll_identity(bench.home, agent, worker, replacement)
     assert key_path.read_bytes() == key
-    assert check_copilot_login(bench.home, agent, worker, login) == "other identity"
-    assert check_copilot_login(bench.home, agent, worker, lambda _: replacement) == "pinned"
+    assert check_login(bench.home, agent, worker, login) == "other identity"
+    assert check_login(bench.home, agent, worker, lambda _: replacement) == "pinned"
     pin.write_bytes(b"invalid fingerprint")
-    assert check_copilot_login(bench.home, agent, worker, lambda _: replacement) == "failed"
+    assert check_login(bench.home, agent, worker, lambda _: replacement) == "failed"
     assert not enroll_identity(bench.home, agent, worker, None)
     assert not pin.exists()
-    assert check_copilot_login(bench.home, agent, worker, login) == "no pin"
+    assert check_login(bench.home, agent, worker, login) == "no pin"
 
 
 def test_enrolling_copilot_identity_reports_a_malformed_pool_key(bench: Bench, copilot_pin_account: tuple[Agent, ResolvedWorker]) -> None:
@@ -1469,8 +1469,8 @@ def test_enrolling_copilot_identity_refuses_a_linked_pool_key(bench: Bench, copi
         ("failed", "could not verify Copilot sign-in for account copilot-a"),
     ],
 )
-def test_copilot_login_refusals(result: CopilotLogin, description: str | None) -> None:
-    assert copilot_login_refusal("copilot-a", result) == (f"{description}; run legion account signin copilot-a" if description else None)
+def test_login_refusals(result: LoginStatus, description: str | None) -> None:
+    assert login_refusal(Agent.model_validate(ACCOUNTS[2]), result) == (f"{description}; run legion account signin copilot-a" if description else None)
 
 
 @pytest.mark.integration

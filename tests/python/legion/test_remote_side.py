@@ -8,8 +8,12 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Mapping, Sequence
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
+import fake_cli
 import pytest
 from click.testing import CliRunner, Result
 from launcher_fakes import only_on_path, write_executable
@@ -24,9 +28,11 @@ from legion.cli import main
 from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core import _lifetime
+from legion.core._run import RunResult
 from legion.core._settings_models import Agent
 from legion.services.dispatch._remote_run import probe_account
 from legion.services.installation import _user_path
+from legion.services.lifecycle import _plugins
 from legion.services.runs._named_run import NamedRun, RunRefusalError
 from legion.services.workers import _remote, run
 
@@ -239,6 +245,47 @@ def test_account_add_refuses_an_unrelated_empty_folder(worker_home: Path, identi
     assert (added.exit_code, added.stdout.strip()) == (2, "could not complete the worker request")
     assert folder.is_dir()
     assert not _home.settings_path(worker_home).exists()
+
+
+def test_ssh_codex_prepares_profile_on_add_and_signin(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    only_on_path(monkeypatch, worker_home)
+    (worker_home / ("codex.exe" if sys.platform == "win32" else "codex")).touch(mode=0o700)
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(_plugin.PLUGIN_ROOT.parents[1]))
+
+    def plugin_command(_command: str, args: Sequence[str], *, env: Mapping[str, str], **_options: object) -> RunResult:
+        output = io.StringIO()
+        with monkeypatch.context() as invocation, redirect_stdout(output):
+            invocation.setenv("CODEX_HOME", env["CODEX_HOME"])
+            code = fake_cli.main("codex", list(args))
+        return RunResult(exit_code=code, output=output.getvalue(), error="", timed_out=False)
+
+    monkeypatch.setattr(_plugins, "run_command", plugin_command)
+    account = "fixture-ssh-profile"
+    folder = worker_home / ".legion/agents" / account
+    config = folder / "config.toml"
+    expected = b'cli_auth_credentials_store = "file"\n'
+    added = remote(worker_home, "account-add", identity, account, "codex")
+    assert (added.exit_code, added.stdout.strip()) == (0, "added")
+    assert config.read_bytes() == expected
+    written = config.stat().st_mtime_ns
+    again = remote(worker_home, "account-add", identity, account, "codex")
+    assert (again.exit_code, again.stdout.strip()) == (0, f"skip: account {account} (already done)")
+    assert config.stat().st_mtime_ns == written
+    assert json.loads(remote(worker_home, "account", identity, account).stdout)["state"] == "ok"
+    config.unlink()
+    assert json.loads(remote(worker_home, "account", identity, account).stdout)["state"] == "absent"
+
+    def signin(args: list[str], *, env: dict[str, str], check: bool) -> subprocess.CompletedProcess[bytes]:
+        assert args[1:] == ["login", "--device-auth"]
+        assert not check
+        assert Path(env["CODEX_HOME"]) == folder
+        assert config.read_bytes() == expected
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(_remote, "subprocess", SimpleNamespace(run=signin))
+    result = remote(worker_home, "signin", identity, account)
+    assert result.exit_code == 0, result.output
+    assert config.read_bytes() == expected
 
 
 def archive(*entries: tuple[str, bytes]) -> bytes:
