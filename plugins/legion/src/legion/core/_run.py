@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core._home import resolve_directory, same_path
 from legion.core._settings_models import ToolDescriptor
-from legion.core._validate import identity_controls
+from legion.core._validate import identity_names
 
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
@@ -76,15 +76,17 @@ def tool_environment(
     probe: PurePath | None = None,
     guest: bool = False,
 ) -> dict[str, str]:
-    names, prefixes = identity_controls(tool)
+    names = identity_names()
     names.update(name.upper() for name in clear)
     defaults: dict[str, str] = {}
+    prefixes: tuple[str, ...] = ()
     if probe is not None:
         names.update(("BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS"))
         defaults.update(CI="1", GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(probe.parent), GIT_CONFIG_NOSYSTEM="1")
-        if not guest:
-            defaults.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), str(probe)))
     if tool is not None and (policy := tool.identity_environment) is not None:
+        # Guest members receive approved grants. Tools with a separate identity directory still isolate that login.
+        if not guest or policy.config_variable:
+            prefixes = tuple(policy.prefixes)
         if guest:
             defaults.update(policy.guest_defaults)
             if policy.directory:

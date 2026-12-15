@@ -38,5 +38,5 @@ SHELL ["/bin/sh", "-c"]
 USER member
 WORKDIR /work
 ENV HOME=/home/member PATH=/usr/local/bin:/usr/bin:/bin \
-    UV_PYTHON_INSTALL_DIR=/opt/legion/python
+    UV_PYTHON_INSTALL_DIR=/opt/legion/python DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1
 RUN ["/usr/bin/env", "-i", "HOME=/home/member", "PATH=/usr/local/bin:/usr/bin:/bin", "/bin/sh", "-e", "/opt/legion/check.sh", "verify-tool"]

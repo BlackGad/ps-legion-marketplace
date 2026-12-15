@@ -15,7 +15,6 @@ from legion.core._limit_hit import epoch_reset
 from legion.core._run import _native_command
 from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
 from legion.services.accounts._account_command import AccountCommand
-from legion.services.accounts._accounts import get_tool
 from legion.services.limits._models import LimitRow
 from legion.services.limits.limit_probes._stdio import (
     MAX_REPLY,
@@ -188,7 +187,7 @@ def paid_row(
 
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
-    environment = command.environment(probe=cwd, tool=get_tool(tool))
+    environment = command.environment(probe=cwd)
     return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline)
 
 

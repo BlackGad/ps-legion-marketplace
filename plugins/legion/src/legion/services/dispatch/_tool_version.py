@@ -86,6 +86,7 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         environment = {key: os.environ[key] for key in ("PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "WINDIR") if key in os.environ}
         with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
             scratch = Path(folder)
+            environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
             environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
         if (version := reported_version(descriptor, result)) is None:

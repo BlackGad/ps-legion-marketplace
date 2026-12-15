@@ -75,18 +75,17 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     return tool
 
 
-def identity_controls(selected: ToolDescriptor | None = None) -> tuple[set[str], tuple[str, ...]]:
+def identity_names(*, grants: bool = False) -> set[str]:
     names: set[str] = set()
-    prefixes: list[str] = []
-    for packaged in load_descriptors(ToolDescriptor, "tool.json"):
-        tool = selected if selected is not None and selected.id == packaged.id else packaged
+    for tool in load_descriptors(ToolDescriptor, "tool.json"):
         names.add(tool.config_env)
         if policy := tool.identity_environment:
             if policy.config_variable:
                 names.add(policy.config_variable)
-            names.update(policy.reserved, policy.clear_on_launch, policy.probe_defaults, policy.guest_defaults)
-            prefixes.extend(policy.prefixes)
-    return names, tuple(prefixes)
+            names.update(policy.reserved, policy.clear_on_launch)
+            if grants:
+                names.update(policy.probe_defaults, policy.guest_defaults)
+    return names
 
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None) -> str | None:

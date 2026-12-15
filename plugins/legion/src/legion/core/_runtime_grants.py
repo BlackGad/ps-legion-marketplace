@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Literal
 
-from legion.core._validate import identity_controls
+from legion.core._validate import identity_names
 
 SourceKind = Literal["dockerfile", "image"]
 ENV_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -64,6 +64,7 @@ _RESERVED_PREFIXES = (
     "XDG_",
     "UV_",
     "GIT_CONFIG_",
+    "CLAUDE_CODE_",
 )
 RUNTIME_GRANT_LIMIT = 64 * 1024
 _OVERSIZED = "Runtime secrets exceed the 64 KiB start limit."
@@ -77,9 +78,7 @@ class ContainerEnvironmentError(ValueError):
 
 
 def canonical_grants(build: Iterable[str], runtime: Iterable[str], *, source_kind: SourceKind) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    tool_names, tool_prefixes = identity_controls()
-    reserved = _RESERVED | tool_names
-    prefixes = _RESERVED_PREFIXES + tool_prefixes
+    reserved = _RESERVED | identity_names(grants=True)
     seen: dict[str, str] = {}
     phases: list[tuple[str, ...]] = []
     for phase in (build, runtime):
@@ -88,7 +87,7 @@ def canonical_grants(build: Iterable[str], runtime: Iterable[str], *, source_kin
             if not isinstance(name, str) or not ENV_IDENTIFIER.fullmatch(name):
                 raise ContainerEnvironmentError("Use a portable environment variable name for each secret.")
             upper = name.upper()
-            if upper in reserved or upper.startswith(prefixes):
+            if upper in reserved or upper.startswith(_RESERVED_PREFIXES):
                 raise ContainerEnvironmentError(f"Secret name {name} is reserved for launch controls.")
             if seen.setdefault(upper, name) != name:
                 raise ContainerEnvironmentError("Secret names differ only by case.")

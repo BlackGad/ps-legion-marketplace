@@ -28,24 +28,23 @@ class AccountCommand:
     program: Path
     prefix: list[str]
     set_env: dict[str, str]
+    tool: ToolDescriptor
     clear_env: list[str] = field(default_factory=list[str])
     provider_file: Optional[tuple[Path, ProviderFile]] = None
     notice: Optional[str] = None
     home: Path | None = None
-    tool: ToolDescriptor | None = None
 
     def words(self, arguments: Sequence[str]) -> list[str]:
         return [str(self.program), *self.prefix, *arguments]
 
     # The caller's environment (by default this process's, without legion's own virtual environment), changed for the account.
-    def environment(self, base: Optional[Mapping[str, str]] = None, *, probe: Path | None = None, tool: ToolDescriptor | None = None) -> dict[str, str]:
-        tool = tool or self.tool
+    def environment(self, base: Optional[Mapping[str, str]] = None, *, probe: Path | None = None) -> dict[str, str]:
+        tool = self.tool
         inherited = launch_environment() if base is None else base
         if probe is not None:
-            assert tool is not None
             return tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe) | {tool.config_env: self.set_env[tool.config_env]}
         scratch = None
-        if tool is not None and (policy := tool.identity_environment) is not None and policy.directory:
+        if (policy := tool.identity_environment) is not None and policy.directory:
             assert self.home is not None
             scratch = self.home / ".legion" / "temp" / policy.directory
             if not owner_path_safe(scratch, self.home):
@@ -87,6 +86,6 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
         environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, clear, home=home, tool=tool)
+        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, tool, clear, home=home)
     launch = recipe(agent).launch(agent, home, token_check())
-    return AccountCommand(program, prefix, launch.set | environment, [*clear, *launch.clear], launch.provider_file, launch.notice, home, tool)
+    return AccountCommand(program, prefix, launch.set | environment, tool, [*clear, *launch.clear], launch.provider_file, launch.notice, home)

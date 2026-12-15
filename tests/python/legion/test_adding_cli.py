@@ -336,10 +336,13 @@ def test_isolation(tool: str, sample: Agent, packaged_fixture: Path, tmp_path: P
     command = account_command(sample.model_copy(update={"tool": tool}), tmp_path)
     environment = command.environment({"SaMpLe_LoGiN_OLD": "decoy", "sample_reserved": "decoy", "sample_parent": "decoy", "KEEP": "yes"})
     assert environment["KEEP"] == "yes"
-    assert not {"SaMpLe_LoGiN_OLD", "sample_reserved", "sample_parent"} & environment.keys()
+    assert not {"sample_reserved", "sample_parent"} & environment.keys()
     if tool == FOURTH:
+        assert "SaMpLe_LoGiN_OLD" not in environment
         assert Path(environment["SAMPLE_LOGIN_DIR"]).is_dir()
         assert command.program.name == EXECUTABLE
+    else:
+        assert environment["SaMpLe_LoGiN_OLD"] == "decoy"
 
 
 @pytest.mark.usefixtures("client_environment", "sample")
@@ -351,13 +354,15 @@ def test_worker_signin_uses_only_the_selected_profile(tmp_path: Path, monkeypatc
     identity = seed_worker_identity(tmp_path)
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.setenv("sAmPlE_lOgIn_OlD", "decoy")
+    monkeypatch.setenv("cOdEx_ThReAd_Id", "decoy")
     monkeypatch.setenv("SAMPLE_KEEP", "yes")
 
     def sign_in(words: list[str], *, env: dict[str, str], **_options: object) -> CompletedProcess[str]:
         assert words[-2:] == ["login", "--device-auth"]
         assert env["CODEX_HOME"] == str(profile)
         assert env["SAMPLE_KEEP"] == "yes"
-        assert "SAMPLE_LOGIN_OLD" not in {key.upper() for key in env}
+        assert "CODEX_THREAD_ID" not in {key.upper() for key in env}
+        assert {key.upper(): value for key, value in env.items()}["SAMPLE_LOGIN_OLD"] == "decoy"
         return CompletedProcess(words, 0)
 
     monkeypatch.setattr(subprocess, "run", sign_in)
@@ -368,10 +373,11 @@ def test_worker_signin_uses_only_the_selected_profile(tmp_path: Path, monkeypatc
 def test_runtime_grants_reserve_names_from_every_skill(packaged_fixture: Path) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "identityEnvironment.reserved", ["SAMPLE_RESERVED"])
-    for name in ("Sample_Reserved", "Sample_Login_Old", "Sample_Home"):
+    for name in ("Sample_Reserved", "Sample_Login_Dir", "Sample_Home", "Disable_Telemetry"):
         with pytest.raises(ContainerEnvironmentError, match="reserved for launch controls"):
             encode_runtime_grants({name: "fixture"})
-    assert encode_runtime_grants({"UNRELATED_SETTING": "fixture"}) == b'{"UNRELATED_SETTING":"fixture"}'
+    grants: dict[str, str] = dict.fromkeys(("SAMPLE_LOGIN_OLD", "GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"), "fixture")
+    assert json.loads(encode_runtime_grants(grants)) == grants
 
 
 @pytest.mark.parametrize("relative", ["profiles", "profiles/fixture", "profiles/fixture/child", "unrelated"])
@@ -411,16 +417,19 @@ def test_version_probe_uses_the_skills_defaults(packaged_fixture: Path, tmp_path
 def test_limit_probe_uses_the_skills_defaults(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-codex/tool.json"
     test_tools_index.edit_json(descriptor, "identityEnvironment.probeDefaults", {"SAMPLE_UPDATE": "off"})
-    monkeypatch.setenv("sAmPlE_lOgIn_OlD", "decoy")
+    monkeypatch.setenv("oPeNaI_aPi_KeY", "decoy")
+    home = {name: str(tmp_path / name) for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME")}
+    for name, value in home.items():
+        monkeypatch.setenv(name, value)
     account = sample.model_copy(update={"tool": "codex"})
 
     def capture(_words: list[str], **options: object) -> None:
         env = options["env"]
         assert isinstance(env, dict)
         assert env["SAMPLE_UPDATE"] == "off"
-        assert "SAMPLE_LOGIN_OLD" not in {key.upper() for key in env}
+        assert "OPENAI_API_KEY" not in {key.upper() for key in env}
         assert env["CODEX_HOME"] == account.config_dir
-        assert env["HOME"] == str(tmp_path)
+        assert {name: env[name] for name in home} == home
         raise ReachedProbeError
 
     monkeypatch.setattr(subprocess, "Popen", capture)

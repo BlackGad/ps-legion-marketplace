@@ -18,6 +18,7 @@ from legion.core._run import _native_command
 from legion.core._settings_models import Agent
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
+from legion.services.accounts._accounts import get_tool
 from legion.services.limits import check_account
 from legion.services.limits.limit_probes import (
     Measurement,
@@ -33,7 +34,7 @@ from waiting import eventually
 def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand:
     folder.mkdir()
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": token, **fields}}), encoding="utf-8")
-    return AccountCommand(folder / "unused", [], {"CLAUDE_CONFIG_DIR": str(folder)})
+    return AccountCommand(folder / "unused", [], {"CLAUDE_CONFIG_DIR": str(folder)}, get_tool("claude"))
 
 
 def claude_read(command: AccountCommand) -> Measurement:
@@ -42,7 +43,7 @@ def claude_read(command: AccountCommand) -> Measurement:
 
 
 def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
-    command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""})
+    command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""}, get_tool("claude"))
     with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
         probe("claude", command, tmp_path, time.monotonic() + 5)
 

@@ -68,7 +68,7 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment" / "guest.py"))["member"]
     launch = Launch(args=[], stdin=False, mode="review", author=("Member", "member@example.invalid"))
-    grants = {"GH_TOKEN": "synthetic", "COPILOT_PROVIDERS_CONFIG": "synthetic", "fixture_auth_env": "synthetic", "FIXTURE_GRANT": "kept"}
+    grants = dict.fromkeys(("GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COPILOT_PROVIDERS_CONFIG", "fixture_auth_env", "FIXTURE_GRANT"), "fixture")
     command = member(tmp_path, ToolDescriptor.model_validate(data), launch, grants=grants)
     assert {key: value for key, value in command.env.items() if value == "/member/account"} == {variable: "/member/account"}
     if tool == "copilot" and override:
@@ -76,10 +76,12 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
         assert command.env["FIXTURE_CONFIG_DIR"] == "/opt/legion/fixture-empty"
         assert command.env["FIXTURE_UPDATE"] == "off"
     elif tool == "copilot":
-        assert "GH_TOKEN" not in command.env
-        assert "COPILOT_PROVIDERS_CONFIG" not in command.env
         assert command.env["GH_CONFIG_DIR"] == "/opt/legion/gh-none"
-    assert command.env["FIXTURE_GRANT"] == "kept"
+    if tool == "copilot":
+        assert {"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDERS_CONFIG"}.isdisjoint(command.env)
+    else:
+        assert {name: command.env[name] for name in grants} == grants
+    assert command.env["FIXTURE_GRANT"] == grants["FIXTURE_GRANT"]
 
 
 def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

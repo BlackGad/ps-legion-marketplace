@@ -166,6 +166,7 @@ def test_account_environment_uses_only_the_selected_login(tmp_path: Path, tool: 
         "GITHUB_TOKEN": "fixture",
         "COPILOT_GITHUB_TOKEN": "fixture",
         "copilot_home": "inherited",
+        "GITHUB_ACTIONS": "true",
         "gitHUB_debug": "fixture",
         "gh_config_dir": "inherited",
         "AnThRoPiC_API_KEY": "fixture",
@@ -177,11 +178,30 @@ def test_account_environment_uses_only_the_selected_login(tmp_path: Path, tool: 
     environment = command.environment(inherited)
     assert environment[config_env] == str(profile)
     assert environment["KEEP"] == "yes"
-    assert inherited.keys().isdisjoint(environment.keys() - {"KEEP"})
+    assert {"copilot_home", "gh_config_dir", "CoDeX_THREAD_ID", "claudecode"}.isdisjoint(environment)
     if tool == "copilot":
+        assert {"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_ACTIONS", "gitHUB_debug"}.isdisjoint(environment)
         gh_config = Path(environment["GH_CONFIG_DIR"])
         assert gh_config.is_dir()
         assert not list(gh_config.iterdir())
+    else:
+        assert environment["GITHUB_ACTIONS"] == "true"
+        assert environment["GH_TOKEN"] == inherited["GH_TOKEN"]
+        own_key = "AnThRoPiC_API_KEY" if tool == "claude" else "openai_api_key"
+        assert own_key not in environment
+
+
+def test_host_launch_keeps_the_owners_telemetry_setting(tmp_path: Path) -> None:
+    program = fake_cli(tmp_path / "bin", "claude")
+    command = account_command(agent("sample-account", tmp_path / "profile", "claude", str(program)), tmp_path)
+    assert command.environment({"DISABLE_TELEMETRY": "0"})["DISABLE_TELEMETRY"] == "0"
+
+
+def test_claude_launch_keeps_the_owners_git_bash_path(tmp_path: Path) -> None:
+    program = fake_cli(tmp_path / "bin", "claude")
+    command = account_command(agent("sample-account", tmp_path / "profile", "claude", str(program)), tmp_path)
+    bash = str(tmp_path / "shell")
+    assert command.environment({"CLAUDE_CODE_GIT_BASH_PATH": bash})["CLAUDE_CODE_GIT_BASH_PATH"] == bash
 
 
 def test_account_command_foundry_sets_provider_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
