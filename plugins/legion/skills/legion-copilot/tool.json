@@ -9,7 +9,12 @@
   "minimumMemberVersion": "1.0.125",
   "versionBanner": "GitHub Copilot CLI {version}\\.(?:\\r?\\nRun 'copilot update' to check for updates\\.)?(?:\\r?\\n)?",
   "versionCheckArgs": ["--no-auto-update"],
-  "identityEnvironment": {"prefixes": ["COPILOT_", "GH_", "GITHUB_"], "configVariable": "GH_CONFIG_DIR", "directory": "gh-none"},
+  "identityEnvironment": {
+    "prefixes": ["COPILOT_", "GH_", "GITHUB_"],
+    "configVariable": "GH_CONFIG_DIR",
+    "directory": "gh-none",
+    "probeDefaults": {"GH_PROMPT_DISABLED": "1"}
+  },
   "plugin": {
     "defaultConfigDir": "~/.copilot",
     "installedRoot": "installed-plugins/ps-legion-marketplace/legion",

@@ -14,20 +14,25 @@ from pydantic import BaseModel, ConfigDict
 from legion.core import _home, _settings_io
 from legion.core._run import (
     GUEST_BIN,
-    GUEST_CONFIG_ROOT,
     GUEST_UID,
     _native_command,
     display_command,
     run_command,
+    tool_environment,
 )
-from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
+from legion.core._settings_models import (
+    Agent,
+    PersonalisationSettings,
+    container_name,
+    resolve_worker,
+)
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._codex_config import ensure_file_store
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
 from legion.services.dispatch._admit import _git_dirs
-from legion.services.dispatch._contained_engine import AccountMount, GUEST_ACCOUNT
+from legion.services.dispatch._contained_engine import GUEST_ACCOUNT, AccountMount
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch.container_environments import ContainerEnvironmentError
@@ -36,7 +41,6 @@ from legion.services.limits import copilot_login_refusal
 from legion.services.limits._pool import enroll_identity, forget_identity
 from legion.services.limits.limit_probes import ProbeError
 from legion.services.workers._setup import signin_command
-from legion.core._settings_models import container_name
 
 _INSTALL_SECONDS = 600
 _LINUX_FOLDER = "Use a Linux login with UID 1000 and a dedicated account folder owned and writable by that login"
@@ -235,19 +239,13 @@ def _account_run(container: _contained.Container, folder: Path, *, tty: bool) ->
 
 def _run_signin(container: _contained.Container, agent: Agent, folder: Path) -> None:
     tool = get_tool(agent.tool)
-    policy = tool.identity_environment
-    identity_config = [f"{policy.config_variable}={GUEST_CONFIG_ROOT / policy.directory}"] if policy is not None else []
+    environment = tool_environment({"HOME": "/home/member", "PATH": "/usr/local/bin:/usr/bin:/bin", "TERM": "xterm"}, tool, guest=True)
+    environment[tool.config_env] = GUEST_ACCOUNT
     command = [
         *_account_run(container, folder, tty=True),
         "/usr/bin/env",
         "-i",
-        "HOME=/home/member",
-        "PATH=/usr/local/bin:/usr/bin:/bin",
-        "TERM=xterm",
-        "DISABLE_AUTOUPDATER=1",
-        "DISABLE_TELEMETRY=1",
-        *identity_config,
-        f"{tool.config_env}={GUEST_ACCOUNT}",
+        *(f"{key}={value}" for key, value in environment.items()),
         f"{GUEST_BIN}/{tool.command}",
         *tool.signin_args,
     ]

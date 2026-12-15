@@ -12,8 +12,7 @@ from unittest.mock import Mock
 import pytest
 from cli_runner import run
 from container_fakes import SAFE_IMAGE, Containers
-from legion.core import _plugin
-from legion.core import _settings_io
+from legion.core import _plugin, _settings_io
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.services.dispatch import _contained
 from legion.services.dispatch._container_base import BaseEngine, docker_client_environment
@@ -60,7 +59,12 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     if override:
         data["configEnv"] = variable
     if tool == "copilot" and override:
-        data["identityEnvironment"] = {"prefixes": ["FIXTURE_AUTH_"], "configVariable": "FIXTURE_CONFIG_DIR", "directory": "fixture-empty"}
+        data["identityEnvironment"] = {
+            "prefixes": ["COPILOT_", "GH_", "GITHUB_", "FIXTURE_AUTH_"],
+            "configVariable": "FIXTURE_CONFIG_DIR",
+            "directory": "fixture-empty",
+            "guestDefaults": {"FIXTURE_UPDATE": "off"},
+        }
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment" / "guest.py"))["member"]
     launch = Launch(args=[], stdin=False, mode="review", author=("Member", "member@example.invalid"))
@@ -70,6 +74,7 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
     if tool == "copilot" and override:
         assert "fixture_auth_env" not in command.env
         assert command.env["FIXTURE_CONFIG_DIR"] == "/opt/legion/fixture-empty"
+        assert command.env["FIXTURE_UPDATE"] == "off"
     elif tool == "copilot":
         assert "GH_TOKEN" not in command.env
         assert "COPILOT_PROVIDERS_CONFIG" not in command.env

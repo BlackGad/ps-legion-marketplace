@@ -8,18 +8,20 @@ from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from subprocess import CompletedProcess
 from types import ModuleType
 
 import pytest
-from click.testing import CliRunner
 import test_tools_index
-from fake_cli import sample_listing
-
+from click.testing import CliRunner
 from conftest import REPO
-from legion.core import _plugin, _validate
+from fake_cli import sample_listing
+from legion.core import _lifetime, _plugin, _validate
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._home import create_guardian, settings_path
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
+from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import HookInput
@@ -27,7 +29,8 @@ from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.channels import _overseer
 from legion.services.dispatch import _contained, _tool_version
-from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._contained_run import guest_probe_words
+from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import recipe
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
@@ -35,7 +38,8 @@ from legion.services.limits.limit_probes import LimitRow, Measurement, probe
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.status import status
-from legion.services.workers import _container
+from legion.services.workers import _container, _remote
+from ssh_fake import seed_worker_identity
 
 if sys.platform == "win32":
     import _winapi
@@ -323,21 +327,112 @@ def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent,
     assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
 
 
-@pytest.mark.parametrize(
-    "tool",
-    [FOURTH, pytest.param("codex", marks=pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 4: clear reserved identity across clients"))],
-)
+@pytest.mark.parametrize("tool", [FOURTH, "codex"])
 @pytest.mark.usefixtures("client_environment")
-def test_isolation(tool: str, sample: Agent, tmp_path: Path) -> None:
+def test_isolation(tool: str, sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.reserved", ["SAMPLE_RESERVED"])
+    test_tools_index.edit_json(descriptor, "identityEnvironment.clearOnLaunch", ["SAMPLE_PARENT"])
     command = account_command(sample.model_copy(update={"tool": tool}), tmp_path)
-    environment = command.environment({"SaMpLe_LoGiN_OLD": "decoy", "KEEP": "yes"})
+    environment = command.environment({"SaMpLe_LoGiN_OLD": "decoy", "sample_reserved": "decoy", "sample_parent": "decoy", "KEEP": "yes"})
     assert environment["KEEP"] == "yes"
-    if tool != FOURTH and environment.get("SaMpLe_LoGiN_OLD") == "decoy":
-        raise CapabilityGapError("another client's launch inherited the sample login variable")
-    assert "SaMpLe_LoGiN_OLD" not in environment
+    assert not {"SaMpLe_LoGiN_OLD", "sample_reserved", "sample_parent"} & environment.keys()
     if tool == FOURTH:
         assert Path(environment["SAMPLE_LOGIN_DIR"]).is_dir()
         assert command.program.name == EXECUTABLE
+
+
+@pytest.mark.usefixtures("client_environment", "sample")
+def test_worker_signin_uses_only_the_selected_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = tmp_path / ".legion/agents/sample-worker-account"
+    profile.mkdir(parents=True)
+    account = Agent.model_validate({"id": profile.name, "tool": "codex", "configDir": str(profile)})
+    write_settings(tmp_path, account)
+    identity = seed_worker_identity(tmp_path)
+    monkeypatch.setattr(_lifetime, "administrator", lambda: False)
+    monkeypatch.setenv("sAmPlE_lOgIn_OlD", "decoy")
+    monkeypatch.setenv("SAMPLE_KEEP", "yes")
+
+    def sign_in(words: list[str], *, env: dict[str, str], **_options: object) -> CompletedProcess[str]:
+        assert words[-2:] == ["login", "--device-auth"]
+        assert env["CODEX_HOME"] == str(profile)
+        assert env["SAMPLE_KEEP"] == "yes"
+        assert "SAMPLE_LOGIN_OLD" not in {key.upper() for key in env}
+        return CompletedProcess(words, 0)
+
+    monkeypatch.setattr(subprocess, "run", sign_in)
+    assert _remote.main(["signin", str(EXCHANGE_PROTOCOL), identity, account.id], home=tmp_path) == 0
+
+
+@pytest.mark.usefixtures("sample")
+def test_runtime_grants_reserve_names_from_every_skill(packaged_fixture: Path) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.reserved", ["SAMPLE_RESERVED"])
+    for name in ("Sample_Reserved", "Sample_Login_Old", "Sample_Home"):
+        with pytest.raises(ContainerEnvironmentError, match="reserved for launch controls"):
+            encode_runtime_grants({name: "fixture"})
+    assert encode_runtime_grants({"UNRELATED_SETTING": "fixture"}) == b'{"UNRELATED_SETTING":"fixture"}'
+
+
+@pytest.mark.parametrize("relative", ["profiles", "profiles/fixture", "profiles/fixture/child", "unrelated"])
+@pytest.mark.usefixtures("sample")
+def test_container_mount_checks_every_skills_protected_directory(packaged_fixture: Path, tmp_path: Path, relative: str) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/profiles/fixture")
+    folder = tmp_path / relative
+    account = Agent.model_validate({"id": "fixture-account", "tool": "codex", "worker": "container", "configDir": str(folder)})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
+    if relative == "unrelated":
+        assert container_folder(tmp_path, account, settings) == folder
+    else:
+        with pytest.raises(SecurityError, match="overlaps a host tool or credential folder"):
+            container_folder(tmp_path, account, settings)
+
+
+@pytest.mark.usefixtures("client_environment", "sample")
+def test_version_probe_uses_the_skills_defaults(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.probeDefaults", {"SAMPLE_UPDATE": "off"})
+    monkeypatch.setenv("sAmPlE_lOgIn_OlD", "decoy")
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    def run(_program: str, _arguments: list[str], _timeout: int, env: dict[str, str], cwd: Path, **_options: object) -> RunResult:
+        assert env["SAMPLE_UPDATE"] == "off"
+        assert "SAMPLE_LOGIN_OLD" not in {key.upper() for key in env}
+        assert Path(env["SAMPLE_HOME"]) == Path(env["SAMPLE_LOGIN_DIR"]) == Path(env["HOME"]) == cwd
+        assert not list(cwd.iterdir())
+        return RunResult(exit_code=0, output="Sample Studio 1.2.3", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_version, "run_command", run)
+    assert _tool_version.host_tool_version(FOURTH) == "1.2.3"
+
+
+@pytest.mark.usefixtures("client_environment")
+def test_limit_probe_uses_the_skills_defaults(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-codex/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.probeDefaults", {"SAMPLE_UPDATE": "off"})
+    monkeypatch.setenv("sAmPlE_lOgIn_OlD", "decoy")
+    account = sample.model_copy(update={"tool": "codex"})
+
+    def capture(_words: list[str], **options: object) -> None:
+        env = options["env"]
+        assert isinstance(env, dict)
+        assert env["SAMPLE_UPDATE"] == "off"
+        assert "SAMPLE_LOGIN_OLD" not in {key.upper() for key in env}
+        assert env["CODEX_HOME"] == account.config_dir
+        assert env["HOME"] == str(tmp_path)
+        raise ReachedProbeError
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    with pytest.raises(ReachedProbeError):
+        probe(account.tool, account_command(account, tmp_path), tmp_path, time.monotonic() + 20)
+
+
+def test_guest_probe_uses_the_skills_guest_defaults(sample: Agent, packaged_fixture: Path) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-codex/tool.json"
+    test_tools_index.edit_json(descriptor, "identityEnvironment.guestDefaults", {"SAMPLE_GUEST": "isolated"})
+    words = guest_probe_words(sample.model_copy(update={"tool": "codex"}), TOKEN, time.monotonic() + 20)
+    assert words.count("SAMPLE_GUEST=isolated") == 1
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 5: prepare the profile from its skill format")

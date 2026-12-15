@@ -13,8 +13,8 @@ from legion.core._home import (
     owner_path_safe,
 )
 from legion.core._launch_record import PAIRING, PAIRING_KIND
-from legion.core._run import isolate_identity_environment, launch_environment
-from legion.core._settings_models import Agent, ChannelDescriptor, IdentityEnvironment
+from legion.core._run import launch_environment, tool_environment
+from legion.core._settings_models import Agent, ChannelDescriptor, ToolDescriptor
 from legion.core._validate import load_descriptors
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError, command_prefix, target
@@ -32,34 +32,31 @@ class AccountCommand:
     provider_file: Optional[tuple[Path, ProviderFile]] = None
     notice: Optional[str] = None
     home: Path | None = None
-    identity_environment: IdentityEnvironment | None = None
+    tool: ToolDescriptor | None = None
 
     def words(self, arguments: Sequence[str]) -> list[str]:
         return [str(self.program), *self.prefix, *arguments]
 
     # The caller's environment (by default this process's, without legion's own virtual environment), changed for the account.
-    def environment(self, base: Optional[Mapping[str, str]] = None, *, empty_config_dir: Path | None = None, keep: Callable[[str], bool] | None = None) -> dict[str, str]:
-        clear = {name.casefold() for name in self.clear_env}
-        environment = {name: value for name, value in (launch_environment() if base is None else base).items() if name.casefold() not in clear}
-        # Probes supply a complete filter for inherited and account-provided variables.
-        if keep is not None:
-            environment |= self.set_env
-        if (policy := self.identity_environment) is not None:
-            if empty_config_dir is None:
-                assert self.home is not None
-                empty_config_dir = self.home / ".legion" / "temp" / policy.directory
-                if not owner_path_safe(empty_config_dir, self.home):
-                    raise LauncherError(link_refusal(empty_config_dir))
-                try:
-                    empty_config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                except FileExistsError:
-                    raise LauncherError(f"{empty_config_dir} must be empty; move its files out by hand") from None
-                if next(empty_config_dir.iterdir(), None) is not None:
-                    raise LauncherError(f"{empty_config_dir} must be empty; move its files out by hand")
-            environment = isolate_identity_environment(environment, policy, empty_config_dir, keep=keep)
-        elif keep is not None:
-            environment = {name: value for name, value in environment.items() if keep(name)}
-        return environment | self.set_env if keep is None else environment
+    def environment(self, base: Optional[Mapping[str, str]] = None, *, probe: Path | None = None, tool: ToolDescriptor | None = None) -> dict[str, str]:
+        tool = tool or self.tool
+        inherited = launch_environment() if base is None else base
+        if probe is not None:
+            assert tool is not None
+            return tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe) | {tool.config_env: self.set_env[tool.config_env]}
+        scratch = None
+        if tool is not None and (policy := tool.identity_environment) is not None and policy.directory:
+            assert self.home is not None
+            scratch = self.home / ".legion" / "temp" / policy.directory
+            if not owner_path_safe(scratch, self.home):
+                raise LauncherError(link_refusal(scratch))
+            try:
+                scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+            except FileExistsError:
+                raise LauncherError(f"{scratch} must be empty; move its files out by hand") from None
+            if next(scratch.iterdir(), None) is not None:
+                raise LauncherError(f"{scratch} must be empty; move its files out by hand")
+        return tool_environment(inherited, tool, clear=self.clear_env, empty_config=scratch) | self.set_env
 
 
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
@@ -90,6 +87,6 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
         environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, clear, home=home, identity_environment=tool.identity_environment)
+        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, clear, home=home, tool=tool)
     launch = recipe(agent).launch(agent, home, token_check())
-    return AccountCommand(program, prefix, launch.set | environment, [*clear, *launch.clear], launch.provider_file, launch.notice, home, tool.identity_environment)
+    return AccountCommand(program, prefix, launch.set | environment, [*clear, *launch.clear], launch.provider_file, launch.notice, home, tool)

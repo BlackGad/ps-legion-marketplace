@@ -5,6 +5,7 @@
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": []},
   "overseerArgs": [],
+  "identityEnvironment": {"prefixes": ["CODEX_", "OPENAI_", "AZURE_OPENAI_"]},
   "plugin": {
     "defaultConfigDir": "~/.codex",
     "installedRoot": "plugins/cache/ps-legion-marketplace/legion",

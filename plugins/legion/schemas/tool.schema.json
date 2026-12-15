@@ -184,13 +184,38 @@
         "directory": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
           "type": "string"
+        },
+        "reserved": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clearOnLaunch": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "probeDefaults": {
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "guestDefaults": {
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
         }
       },
-      "required": [
-        "prefixes",
-        "configVariable",
-        "directory"
-      ],
       "type": "object"
     },
     "Install": {

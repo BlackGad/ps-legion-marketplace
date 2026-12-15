@@ -21,7 +21,8 @@ from typing import IO, Iterator, Optional
 from pydantic import BaseModel, ConfigDict
 
 from legion.core._home import resolve_directory, same_path
-from legion.core._settings_models import IdentityEnvironment
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import identity_controls
 
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
@@ -66,14 +67,34 @@ def launch_environment() -> dict[str, str]:
     return environment
 
 
-def isolate_identity_environment(inherited: Mapping[str, str], policy: IdentityEnvironment, config_dir: PurePath, *, keep: Callable[[str], bool] | None = None) -> dict[str, str]:
-    if keep is None:
-        prefixes = tuple(policy.prefixes)
-        environment = {name: value for name, value in inherited.items() if not name.upper().startswith(prefixes)}
-    else:
-        environment = {name: value for name, value in inherited.items() if keep(name)}
-    environment[policy.config_variable] = str(config_dir)
-    return environment
+def tool_environment(
+    inherited: Mapping[str, str],
+    tool: ToolDescriptor | None,
+    *,
+    clear: Sequence[str] = (),
+    empty_config: PurePath | None = None,
+    probe: PurePath | None = None,
+    guest: bool = False,
+) -> dict[str, str]:
+    names, prefixes = identity_controls(tool)
+    names.update(name.upper() for name in clear)
+    defaults: dict[str, str] = {}
+    if probe is not None:
+        names.update(("BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_DIR", "GIT_WORK_TREE", "GIT_ASKPASS", "SSH_ASKPASS"))
+        defaults.update(CI="1", GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(probe.parent), GIT_CONFIG_NOSYSTEM="1")
+        if not guest:
+            defaults.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), str(probe)))
+    if tool is not None and (policy := tool.identity_environment) is not None:
+        if guest:
+            defaults.update(policy.guest_defaults)
+            if policy.directory:
+                empty_config = GUEST_CONFIG_ROOT / policy.directory
+        if probe is not None:
+            defaults.update(policy.probe_defaults)
+        if policy.config_variable and (scratch := empty_config or probe) is not None:
+            defaults[policy.config_variable] = str(scratch)
+    names.update(defaults)
+    return {name: value for name, value in inherited.items() if name.upper() not in names and not name.upper().startswith(prefixes)} | defaults
 
 
 class RunResult(BaseModel):

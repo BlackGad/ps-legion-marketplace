@@ -21,8 +21,6 @@ from launcher_fakes import (
     python_cli,
     recording_cli,
 )
-from settings_fakes import save_settings
-
 from legion.core import _home, _stop_event, _validate
 from legion.core._context import clean_context_folders
 from legion.core._launch_record import launch_path, publish_launch
@@ -32,8 +30,9 @@ from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
-from legion.services.repository import _lease
 from legion.services.foundry._az import AzAccessToken
+from legion.services.repository import _lease
+from settings_fakes import save_settings
 from waiting import eventually
 
 RUNNER = "import sys; from legion import cli as _cli; _cli.main(sys.argv[1:], prog_name='legion')"
@@ -157,8 +156,8 @@ def test_account_command_stock_when_unset(tmp_path: Path, stock: Path) -> None:
     assert command.provider_file is None
 
 
-@pytest.mark.parametrize("tool", ["copilot", "claude", "codex"])
-def test_account_environment_uses_only_the_selected_copilot_login(tmp_path: Path, tool: str) -> None:
+@pytest.mark.parametrize(("tool", "config_env"), [("copilot", "COPILOT_HOME"), ("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")])
+def test_account_environment_uses_only_the_selected_login(tmp_path: Path, tool: str, config_env: str) -> None:
     program = fake_cli(tmp_path / "bin", tool)
     profile = tmp_path / "profile"
     command = account_command(agent(f"{tool}-a", profile, tool, str(program)), tmp_path)
@@ -169,18 +168,20 @@ def test_account_environment_uses_only_the_selected_copilot_login(tmp_path: Path
         "copilot_home": "inherited",
         "gitHUB_debug": "fixture",
         "gh_config_dir": "inherited",
+        "AnThRoPiC_API_KEY": "fixture",
+        "openai_api_key": "fixture",
+        "CoDeX_THREAD_ID": "fixture",
+        "claudecode": "fixture",
         "KEEP": "yes",
     }
     environment = command.environment(inherited)
-    if tool != "copilot":
-        assert environment == inherited | command.set_env
-        return
-    assert environment["COPILOT_HOME"] == str(profile)
+    assert environment[config_env] == str(profile)
     assert environment["KEEP"] == "yes"
     assert inherited.keys().isdisjoint(environment.keys() - {"KEEP"})
-    gh_config = Path(environment["GH_CONFIG_DIR"])
-    assert gh_config.is_dir()
-    assert not list(gh_config.iterdir())
+    if tool == "copilot":
+        gh_config = Path(environment["GH_CONFIG_DIR"])
+        assert gh_config.is_dir()
+        assert not list(gh_config.iterdir())
 
 
 def test_account_command_foundry_sets_provider_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
