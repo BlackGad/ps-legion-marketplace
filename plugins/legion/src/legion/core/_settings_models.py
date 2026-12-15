@@ -414,6 +414,7 @@ def _listing_env_schema(schema: JsonSchemaValue) -> None:
 class Foundry(ToolModel):
     deployment_prefix: Text
     aliases: UniqueItems[list[Text]]
+    preferred_token: Text | None = None
 
 
 class MarketplaceListing(ToolModel):

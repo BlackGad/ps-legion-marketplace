@@ -147,6 +147,10 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "preferredToken": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [

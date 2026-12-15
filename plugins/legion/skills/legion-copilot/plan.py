@@ -1,16 +1,37 @@
 """
 Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, stdin, fallback, session} plan.
 
-Standard library only. It never starts the tool and never sees credentials.
+The dispatch planner uses only the standard library. Legion calls the Foundry renderer separately.
 """
 
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from legion.core._settings_models import Provider
+    from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree", "run")
 PROFILE = None
+
+
+def foundry_providers(provider: "Provider", bearer: str) -> bytes:
+    data = {
+        "providers": [{"name": "legion-foundry", "type": "anthropic", "baseUrl": provider.endpoint + "/anthropic", "bearerToken": bearer, "headers": {"anthropic-version": "2023-06-01"}}],
+        "models": [{"id": item.name, "provider": "legion-foundry", "modelId": item.model or item.name, "wireModel": item.name} for item in provider.deployments],
+    }
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+FOUNDRY: "FoundryRecipe" = {
+    "temporary_prefix": "copilot-providers",
+    "temporary_suffix": ".json",
+    "temporary_env": "COPILOT_PROVIDERS_CONFIG",
+    "render_temporary": foundry_providers,
+}
 
 
 def read_request() -> dict:

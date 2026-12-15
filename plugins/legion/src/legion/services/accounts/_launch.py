@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext, suppress
+from contextlib import ExitStack, nullcontext, suppress
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
@@ -29,8 +29,8 @@ from legion.core._session_id import reported_session_id, valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
+from legion.services.foundry import provider_file
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.foundry.copilot import write_provider
 
 
 # True when this process is in the terminal's foreground group: a Ctrl+C typed there reached the account's program too.
@@ -196,7 +196,6 @@ def run_account_result(
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     reader = load_output_stream(agent.tool) if member else None
     stdout_reader = reader.for_arguments(arguments) if reader else None
-    path = command.provider_file[0] if command.provider_file else None
     ready = threading.Event()
     identity: psutil.Process | None = None
     stop_lock = threading.Lock()
@@ -223,10 +222,9 @@ def run_account_result(
 
     tracking = nullcontext() if guardian else _stop_event.registered(home, account=registration, launch_id="" if member else launch_id)
     try:
-        with tracking, _stop_event.watching(home, stop_after_start, wait_for_stop=True):
+        with tracking, _stop_event.watching(home, stop_after_start, wait_for_stop=True), ExitStack() as scope:
             try:
-                if command.provider_file:
-                    write_provider(*command.provider_file)
+                scope.enter_context(provider_file(command.provider_file))
                 if command.notice:
                     print(command.notice, flush=True)
                 words = command.words(arguments)
@@ -252,5 +250,3 @@ def run_account_result(
     finally:
         if launch is not None and not guardian:
             launch.unlink(missing_ok=True)
-        if path is not None:
-            path.unlink(missing_ok=True)
