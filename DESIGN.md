@@ -398,6 +398,8 @@ A host and a worker on different protocols refuse each other (`services/workers/
 
 **Placement eligibility.** Account setup and admission use the packaged skill's `install.container` and `install.sshSystems`. Omitted values grant local placement only. SSH admission checks the recorded worker system against the skill before contacting the worker. SSH also requires the tool in the protocol 5 roster. Worker deploy can install every tool in that roster. Foundry and custom commands stay local-only.
 
+**Foundry.** The selected skill describes the provider format and environment in `plan.py`. The descriptor's `foundry.preferredAlias` guides the shared deployment selection. Direct launches and local members use the same temporary provider file scope, with exclusive creation and cleanup on exit or failed start.
+
 Legion validates executable basenames in packaged commands. A skill's `versionBanner` must capture `{version}`. Legion uses the banner and version arguments to parse host and image output and applies the same minimum-version comparison wherever one is declared. The guest helper checks the member UID for image verification and before the selected executable runs.
 
 ## Key decisions and trade-offs

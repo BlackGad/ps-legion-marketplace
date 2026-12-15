@@ -3,7 +3,7 @@
   "id": "claude", "command": "claude", "configEnv": "CLAUDE_CONFIG_DIR",
   "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
-  "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"]},
+  "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredAlias": "sonnet"},
   "overseerArgs": [],
   "overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},
   "allowRules": ["Bash(LEGION_ROLE=member *)"],

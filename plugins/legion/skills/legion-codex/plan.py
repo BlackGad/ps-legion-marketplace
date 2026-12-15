@@ -1,20 +1,62 @@
 """
 Dispatch plan for Legion: reads the request JSON on stdin, prints the {args, stdin, fallback} plan.
 
-Standard library only. It never starts the tool and never sees credentials.
+The dispatch planner uses only the standard library. Legion calls the Foundry formatter separately.
 """
 
 import json
 import sys
 import tomllib
+from collections.abc import MutableMapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import ToolDescriptor
+    from legion.core._settings_models import Provider, ToolDescriptor
 
 TEXT_FIELDS = ("brief", "report", "worktree")
 PROFILE_ERROR = "Use a readable, writable Codex config.toml with valid UTF-8 TOML"
+FOUNDRY_ERROR = "config.toml is not valid TOML; fix it before configuring Foundry"
+
+
+# Assigning replaces the item and its quote style, so a value that already matches is left as the owner wrote it.
+# tomlkit's nested tables hold mixed owner-defined values and preserve their formatting.
+def set_value(table: MutableMapping[str, Any], key: str, value: Any) -> None:
+    if key not in table or table[key] != value:
+        table[key] = value
+
+
+def foundry_settings(provider: "Provider", text: str | None) -> str:
+    # The standalone dispatch planner runs without Legion or its dependencies.
+    import tomlkit  # noqa: PLC0415
+    from tomlkit.exceptions import TOMLKitError  # noqa: PLC0415
+
+    from legion.services.foundry._az import RESOURCE, az  # noqa: PLC0415
+
+    try:
+        doc = tomlkit.parse(text or "")
+    except TOMLKitError:
+        raise ValueError(FOUNDRY_ERROR) from None
+    set_value(doc, "model", provider.default)
+    set_value(doc, "model_provider", "legion-foundry")
+    if "model_providers" not in doc:
+        doc["model_providers"] = tomlkit.table()
+    providers = doc["model_providers"]
+    if "legion-foundry" not in providers:
+        providers["legion-foundry"] = tomlkit.table()
+    settings = providers["legion-foundry"]
+    set_value(settings, "base_url", provider.endpoint + "/openai/v1")
+    set_value(settings, "wire_api", "responses")
+    if "auth" not in settings:
+        settings["auth"] = tomlkit.table()
+    auth = settings["auth"]
+    set_value(auth, "command", str(az()))
+    set_value(auth, "args", ["account", "get-access-token", "--resource", RESOURCE, "--query", "accessToken", "-o", "tsv"])
+    set_value(auth, "refresh_interval_ms", 1800000)
+    return tomlkit.dumps(doc)
+
+
+FOUNDRY = (("config.toml", FOUNDRY_ERROR, foundry_settings), None, None)
 
 
 def describe_profile(file: Path, contents: str | None, _tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:

@@ -10,9 +10,47 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from legion.core._settings_models import ToolDescriptor
+    from legion.core._settings_models import Provider, ToolDescriptor
 
 TEXT_FIELDS = ("brief", "report", "worktree")
+FOUNDRY_ERROR = "settings.json is not valid JSON; fix or remove it"
+
+
+def foundry_settings(provider: "Provider", text: str | None) -> str:
+    try:
+        settings = json.loads(text) if text is not None else {}
+        if not isinstance(settings, dict):
+            raise TypeError
+    except (ValueError, TypeError):
+        raise ValueError(FOUNDRY_ERROR) from None
+    settings["modelPicker"] = {"replaceBuiltInOptions": True, "options": [{"model": item.name, "label": item.name} for item in provider.deployments]}
+    return json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
+
+
+def foundry_environment(provider: "Provider", aliases: list[str]) -> tuple[dict[str, str], list[str]]:
+    variables = {
+        "CLAUDE_CODE_USE_FOUNDRY": "1",
+        "ANTHROPIC_FOUNDRY_BASE_URL": provider.endpoint + "/anthropic",
+        "ANTHROPIC_MODEL": provider.default,
+    }
+    variables.update({f"ANTHROPIC_DEFAULT_{item.alias.upper()}_MODEL": item.name for item in provider.deployments if item.alias})
+    clear = [
+        "ANTHROPIC_FOUNDRY_RESOURCE",
+        "ANTHROPIC_FOUNDRY_API_KEY",
+        "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+        "ANTHROPIC_SMALL_FAST_MODEL",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_GATEWAY",
+        *(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL" for alias in aliases),
+    ]
+    return variables, clear
+
+
+FOUNDRY = (("settings.json", FOUNDRY_ERROR, foundry_settings), foundry_environment, None)
 
 
 def describe_profile(file: Path, contents: str | None, tool: "ToolDescriptor") -> tuple[bytes | None, list[str], list[str]]:

@@ -123,6 +123,62 @@ def test_unknown_account_is_refused_before_az(bench: Bench) -> None:
     assert bench.calls("az") == []
 
 
+@pytest.mark.parametrize("failed_start", [False, True])
+def test_provider_file_lifetime(bench: Bench, monkeypatch: pytest.MonkeyPatch, failed_start: bool) -> None:
+    folder = bench.home / ".legion" / "temp"
+    folder.mkdir(parents=True)
+    expired = folder / "copilot-providers-100-00000000-0000-0000-0000-000000000001.json"
+    fresh = folder / "copilot-providers-4102444800-00000000-0000-0000-0000-000000000002.json"
+    for path in (expired, fresh):
+        path.write_bytes(b"fixture")
+
+    def start(_line: object, *, env: dict[str, str], **_kwargs: object) -> SimpleNamespace:
+        path = Path(env["COPILOT_PROVIDERS_CONFIG"])
+        expected = (
+            '{"providers":[{"name":"legion-foundry","type":"anthropic",'
+            f'"baseUrl":"{ENDPOINT}/anthropic","bearerToken":"fixture",'
+            '"headers":{"anthropic-version":"2023-06-01"}}],"models":['
+            '{"id":"claude-opus-x","provider":"legion-foundry","modelId":"claude-opus-x","wireModel":"claude-opus-x"},'
+            '{"id":"claude-sonnet-x","provider":"legion-foundry","modelId":"claude-sonnet-x","wireModel":"claude-sonnet-x"}]}'
+        )
+        assert path.read_bytes() == expected.encode("utf-8")
+        if failed_start:
+            raise OSError("fixture failed to start")
+        return SimpleNamespace(pid=2**30, wait=lambda: 0, stdout=None, stderr=None)
+
+    monkeypatch.setattr(_launch.subprocess, "Popen", start)
+    token = AzAccessToken.model_validate({"accessToken": "fixture", "expires_on": 4102444800})
+    if failed_start:
+        with pytest.raises(OSError, match="fixture failed to start"):
+            _launch.run_account_result("copilot-dev", ["--version"], bench.home, token_check=lambda: token)
+    else:
+        assert _launch.run_account_result("copilot-dev", ["--version"], bench.home, token_check=lambda: token).code == 0
+    assert bench.temp_files() == [fresh]
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_foundry_launch_environment(bench: Bench, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    def start(_line: object, *, env: dict[str, str], **_kwargs: object) -> SimpleNamespace:
+        if tool == "claude":
+            assert Path(env["CLAUDE_CONFIG_DIR"]) == bench.home / ".legion/agents/claude-dev"
+            assert {name: value for name, value in env.items() if name.startswith("ANTHROPIC_")} == {
+                "ANTHROPIC_FOUNDRY_BASE_URL": ENDPOINT + "/anthropic",
+                "ANTHROPIC_MODEL": "claude-opus-x",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-x",
+            }
+            assert env["CLAUDE_CODE_USE_FOUNDRY"] == "1"
+            assert "CLAUDE_CODE_USE_VERTEX" not in env
+        else:
+            assert Path(env["CODEX_HOME"]) == bench.home / ".legion/agents/codex-dev"
+            assert "COPILOT_PROVIDERS_CONFIG" not in env
+        return SimpleNamespace(pid=2**30, wait=lambda: 0, stdout=None, stderr=None)
+
+    monkeypatch.setattr(_launch.subprocess, "Popen", start)
+    token = AzAccessToken.model_validate({"accessToken": "fixture"})
+    inherited = {"ANTHROPIC_DEFAULT_SONNET_MODEL": "fixture", "CLAUDE_CODE_USE_VERTEX": "1"}
+    assert _launch.run_account_result(f"{tool}-dev", ["--version"], bench.home, environment=inherited, token_check=lambda: token).code == 0
+
+
 @pytest.mark.integration
 def test_a_subscription_account_runs_without_az(bench: Bench) -> None:
     assert _launch.run_account("subscription", ["-p", "hi"], bench.home) == 0

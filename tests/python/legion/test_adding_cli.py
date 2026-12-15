@@ -20,7 +20,12 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from legion.core import _lifetime, _plugin, _validate
+from legion.core import (
+    _lifetime,
+    _plugin,
+    _settings_io,
+    _validate,
+)
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._home import create_guardian, run_folder, settings_path
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
@@ -29,7 +34,7 @@ from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtim
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import HookInput
-from legion.services.accounts import _launch
+from legion.services.accounts import _accounts, _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
@@ -44,7 +49,8 @@ from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
 from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
-from legion.services.foundry import recipe
+from legion.services.foundry import _discovery
+from legion.services.foundry._az import AzAccessToken
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
 from legion.services.limits._pool import enroll_identity
@@ -661,11 +667,22 @@ def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_pat
     assert f"model requested-model is not available for {sample.id}; pick another model" in waited.lines[0]
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 8: select the provider recipe from the packaged skill")
-def test_provider(sample: Agent) -> None:
-    with gap(KeyError, repr(FOURTH)):
-        provider = recipe(sample)
-    assert callable(provider.launch)
+@pytest.mark.parametrize("preferred", ["studio", "workbench"])
+@pytest.mark.usefixtures("client_environment", "sample")
+def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preferred: str) -> None:
+    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+    test_tools_index.edit_json(descriptor, "foundry.aliases", ["studio", "workbench"])
+    test_tools_index.edit_json(descriptor, "foundry.preferredAlias", preferred)
+    deployments = [_discovery.DiscoveredDeployment(name=f"sample-{alias}-1", model=f"sample/{alias}") for alias in ("studio", "workbench")]
+    monkeypatch.setattr(_discovery, "discover", lambda *_args: _discovery.FoundryDiscovery(source="management", error="", deployments=deployments))
+    endpoint = "https://example-resource.cognitiveservices.azure.com"
+    account = "fixture-provider-account"
+    _accounts.add_foundry(tmp_path, account, FOURTH, endpoint, [], None, None, True, False)
+    [agent] = _settings_io.load(tmp_path).agents
+    assert agent.provider is not None
+    assert agent.provider.default == f"sample-{preferred}-1"
+    command = account_command(agent, tmp_path, token_check=lambda: AzAccessToken.model_validate({"accessToken": "fixture"}))
+    assert command.environment({})["SAMPLE_DEPLOYMENT"] == f"sample-{preferred}-1"
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 9: recognize the interactive alias declared by the skill")
