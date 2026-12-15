@@ -31,10 +31,6 @@ def log_call(path: Path, args: list[str]) -> None:
     append_json_line(path, args)
 
 
-def record_call(path: Path, args: list[str]) -> None:
-    path.write_text(json.dumps({"argv": args, "env": dict(os.environ)}), encoding="utf-8")
-
-
 def stall(path: Path) -> None:
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE) as child:
         pending = path.with_suffix(".tmp")

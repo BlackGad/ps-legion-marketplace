@@ -192,6 +192,18 @@ def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, 
     assert "This session loaded Legion skills 0.44.1; 0.44.2 is installed. Ask the owner to restart the session." in skills
 
 
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+def test_member_pack_is_fixed_text_for_the_tool(tool: str) -> None:
+    text = build_member_pack(tool)
+
+    assert text.startswith("Legion context.")
+    assert "member never starts agents or messages the owner" in text
+    assert f"Load now: `legion-member`, `legion-{tool}`." in text
+    assert all(heading not in text for heading in ("## Overrides", "## Owner notes", "## For every agent", "## Repository rules", "## State", "## Guardian profile"))
+    assert "legion-knowledge" not in text
+    assert text == build_member_pack(tool)
+
+
 def test_member_pack_refuses_an_unknown_tool() -> None:
     with pytest.raises(ValueError, match="valid tool"):
         build_member_pack("other")

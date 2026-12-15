@@ -1,9 +1,0 @@
-{
-  "refusals": {
-    "linux": "Copilot sign-in storage has not been verified on SSH workers running linux.",
-    "macos": "Copilot sign-in storage has not been verified on SSH workers running macos.",
-    "windows": "Copilot sign-in storage has not been verified on SSH workers running windows."
-  },
-  "launch": null,
-  "probe": null
-}
