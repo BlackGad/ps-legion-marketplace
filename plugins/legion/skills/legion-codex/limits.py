@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 
 CONFIG_ENV = "CODEX_HOME"
+LABEL = TITLE = "Codex"
+ICON = "🔵"
+BAR_WINDOWS = (("5h",), ("7d",), None)
+BAR_SCOPES = {"codex": None}
 ARGUMENTS = ("app-server", "--listen", "stdio://")
 FRAMED = False
 CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")

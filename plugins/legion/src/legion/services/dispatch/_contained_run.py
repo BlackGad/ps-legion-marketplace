@@ -180,7 +180,7 @@ class ContainedRun:
 
         def probe(deadline: float) -> tuple[str, str] | None:
             command, environment = self._probe_call(agent, deadline)
-            return load_limits("copilot").check_login_stdio(command, environment, cwd, deadline, stop_requested=stop_requested)
+            return load_limits("copilot", "check_login_stdio").check_login_stdio(command, environment, cwd, deadline, stop_requested=stop_requested)
 
         result = check_copilot_login(home, agent, binding, probe)
         if reason := copilot_login_refusal(agent.id, result):

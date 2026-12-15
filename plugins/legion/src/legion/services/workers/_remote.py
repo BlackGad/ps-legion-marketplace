@@ -200,7 +200,7 @@ def _account(home: Path, verb: str, account: str) -> int:
 def _probe_account(tool: str, config_env: str, folder: Path, account_command: AccountCommand) -> int:
     deadline = time.monotonic() + PROBE_SECONDS
     if tool == "codex":
-        reader = load_limits(tool)
+        reader = load_limits(tool, "local_provider", "LOCAL_PROVIDER_REPLY")
         if reader.local_provider(folder):
             sys.stdin.buffer.readline(4096)
             print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)

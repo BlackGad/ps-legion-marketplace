@@ -1,5 +1,4 @@
 import json
-import re
 from pathlib import Path
 
 from pydantic import (
@@ -9,9 +8,14 @@ from pydantic import (
 from pydantic_core import ErrorDetails
 
 from legion.core._home import guardian_profile, scan_guardians, settings_path
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import (
+    PLUGIN_ROOT,
+    UPDATE_PLUGIN,
+    PackagedToolsError,
+    packaged_skills,
+    skill_file,
+)
 from legion.core._settings_models import (
-    NAME_PATTERN,
     REMOTE_TOOLS,
     ChannelDescriptor,
     PersonalisationSettings,
@@ -53,18 +57,20 @@ def _describe(problem: ErrorDetails) -> str:
 
 
 def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: str) -> list[Descriptor]:
+    if file_name == "tool.json":
+        return [model.model_validate(load_tool_descriptor(tool_id)) for tool_id in packaged_skills(PLUGIN_ROOT)]
     paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
     return [model.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
 
 
 def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
-    if not re.fullmatch(NAME_PATTERN, tool_id):
+    folder = packaged_skills(PLUGIN_ROOT).get(tool_id)
+    if folder is None:
         return None
-    path = PLUGIN_ROOT / "skills" / f"legion-{tool_id}" / "tool.json"
-    if not path.is_file():
-        return None
-    tool = ToolDescriptor.model_validate_json(path.read_bytes())
-    return tool if tool.id == tool_id else None
+    tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())
+    if tool.id != tool_id:
+        raise PackagedToolsError(UPDATE_PLUGIN)
+    return tool
 
 
 def _reference_issues(settings: PersonalisationSettings, tools: list[ToolDescriptor], channel_kinds: list[ChannelDescriptor]) -> list[str]:

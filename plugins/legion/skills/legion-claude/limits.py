@@ -25,6 +25,11 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
+LABEL, TITLE, ICON = "Claude", "Claude Code", "🟠"
+_SESSION = ("5h", "five_hour", "session")
+_WEEKLY = ("7d", "seven_day", "weekly", "weekly_all")
+BAR_WINDOWS = (_SESSION, _WEEKLY, None)
+BAR_SCOPES = {"account": None, "session": _SESSION, "weekly": _WEEKLY}
 ARGUMENTS = ("-I", __file__)
 RENEWAL_ARGUMENTS = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config")
 AUTH_STATUS_ARGUMENTS = ("auth", "status")

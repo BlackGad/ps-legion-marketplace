@@ -19,6 +19,7 @@ from legion.core._home import (
     resolve_directory,
     settings_path,
 )
+from legion.core._plugin import PackagedToolsError
 from legion.core._settings_io import SettingsError, load_or_empty, missing_settings_message
 from legion.core._settings_models import (
     Agent,
@@ -228,7 +229,7 @@ def check_account(
     if destination != "ssh" and agent.tool == "codex":
         with suppress(OSError, RuntimeError):
             profile = resolve_directory(home_path(agent.config_dir, home))
-            if load_limits("codex").local_provider(profile):
+            if load_limits(agent.tool, "local_provider").local_provider(profile):
                 return _local_provider_snapshot(time.time())
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
@@ -247,10 +248,10 @@ def check_account(
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
         return _unknown(error.reason)
-    except ProbeError as error:
-        return _unknown(error.reason)
-    except subprocess.TimeoutExpired:
-        return _unknown("check timed out")
+    except (ProbeError, subprocess.TimeoutExpired) as error:
+        return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
+    except PackagedToolsError:
+        raise
     except (KeyError, LauncherError, OSError, ValueError):
         return _unknown("check failed")
     if worker_identity is not None and not _still_bound(home, agent, worker_identity):

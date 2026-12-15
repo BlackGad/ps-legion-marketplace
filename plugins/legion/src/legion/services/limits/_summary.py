@@ -6,6 +6,7 @@ from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe
+from legion.core._plugin import PackagedToolsError
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent, ResolvedWorker
 from legion.services.limits import LimitsError, check_account
@@ -49,6 +50,8 @@ def limit_summary(home: Path, agent: Agent, worker: ResolvedWorker, *, guest_pro
         reading = _reading(home, agent, worker, guest_probe, progress)
     except LimitsError:
         return f"{agent.id}: unknown (worker unreachable)"
+    except PackagedToolsError as error:
+        return f"{agent.id}: {error}"
     except (OSError, RuntimeError, SettingsError, ValueError):
         return f"{agent.id}: unknown (check failed)"
     if reading.state == "unlimited":

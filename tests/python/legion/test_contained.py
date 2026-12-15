@@ -464,7 +464,7 @@ def test_cached_copilot_image_without_its_version_label_is_rebuilt(tmp_path: Pat
 
 def test_image_carries_the_hooks_and_the_code_they_import() -> None:
     dockerfile = (_contained.DEFINITION / "Dockerfile").read_text(encoding="utf-8")
-    for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/src/legion"):
+    for destination in ("/opt/legion/plugin/hooks", "/opt/legion/plugin/plugin.json", "/opt/legion/plugin/tools.json", "/opt/legion/plugin/src/legion"):
         assert f" {destination}\n" in dockerfile + "\n"
     # The hook entry resolves the package beside it exactly as the image lays it out.
     assert "src" in (PLUGIN_ROOT / "hooks" / "session_start.py").read_text(encoding="utf-8")
@@ -2344,7 +2344,7 @@ def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
             path = image / name
         elif name.startswith("legion/"):
             path = image / "plugin/src" / name
-        elif name.startswith("skills/") and name.endswith(("/limits.py", "/tool.json")):
+        elif name == "tools.json" or (name.startswith("skills/") and name.endswith(("/SKILL.md", "/limits.py", "/tool.json"))):
             path = image / "plugin" / name
         else:
             continue

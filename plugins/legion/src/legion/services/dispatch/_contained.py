@@ -39,7 +39,6 @@ GUEST_USER = "member"
 ALLOWED_KEYS = frozenset({"name", "image", "remoteUser", "containerUser", "updateRemoteUserUID", "overrideCommand", "runArgs"})
 RUN_ARGS = frozenset({"--cap-drop=ALL", "--security-opt=no-new-privileges", "--runtime=runc"})
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
-TOOLS = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot"}
 _LABEL = "io.legion.container."
 _BUILD_CONTRACT = "legion-container-v3"
 # A build must not see the owner's proxy settings, which can carry credentials.
@@ -210,6 +209,7 @@ def _fixed_files(definition: Path) -> dict[str, bytes]:
     files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "guest.py", "check.sh")}
     files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
+    files["tools.json"] = (PLUGIN_ROOT / "tools.json").read_bytes()
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in folder.rglob("*"):
             relative = path.relative_to(folder)

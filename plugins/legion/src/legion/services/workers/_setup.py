@@ -39,7 +39,8 @@ PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
 # Account provisioning: the worker allows 180 s per plugin command and one cold install runs several, so the host waits for the whole.
 PROVISION_SECONDS = 900
-TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot CLI"}
+
+
 DISPATCH_PAUSE_NOTICE = "New dispatches on this machine pause during worker preparation."
 PREPARATION_NOTICES = [
     "Worker preparation requires a standard SSH user. Any installs go into that user's home without elevation.",
@@ -216,7 +217,7 @@ def probe_copilot_login(worker: ResolvedWorker, account: str, deadline: float, *
     except WorkerError:
         raise OSError("worker unreachable") from None
     with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-        return load_limits("copilot").check_login_stdio(call.command, call.environment, Path(folder), deadline, stop_requested=stop_requested)
+        return load_limits("copilot", "check_login_stdio").check_login_stdio(call.command, call.environment, Path(folder), deadline, stop_requested=stop_requested)
 
 
 def signin(home: Path, account: str) -> int:
