@@ -22,7 +22,15 @@ def _utc(value: datetime) -> datetime:
 ResetTime = Annotated[AwareDatetime, AfterValidator(_utc)]
 CheckFailure = Literal[
     "check timed out",
-    "check failed",
+    "check rejected by the tool",
+    "check stopped",
+    "could not send the probe request",
+    "could not run the probe",
+    "could not prepare the probe",
+    "account changed during the check",
+    "unreadable reply",
+    "tool missing",
+    "not signed in",
     "check unauthorized",
     "check access denied",
     "check offline",

@@ -21,7 +21,6 @@ from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
-
 from legion.core._home import (
     create_guardian,
     home_path,
@@ -31,17 +30,9 @@ from legion.core._home import (
 from legion.core._process import process_started_at
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
-from legion.services.channels import _overseer
 from legion.services import limits as limit_service
 from legion.services.accounts._account_command import account_command
-from legion.services.limits.limit_probes import (
-    LimitsError,
-    LimitRow,
-    Measurement,
-    ProbeError,
-    ThrottledError,
-    probe,
-)
+from legion.services.channels import _overseer
 from legion.services.limits import (
     AccountLimits,
     LoginStatus,
@@ -49,13 +40,21 @@ from legion.services.limits import (
     bars_lines,
     check_account,
     check_login,
-    login_refusal,
     limits,
+    login_refusal,
     report_lines,
 )
-from legion.services.limits._pool import enroll_identity
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
+from legion.services.limits._pool import enroll_identity
+from legion.services.limits.limit_probes import (
+    LimitRow,
+    LimitsError,
+    Measurement,
+    ProbeError,
+    ThrottledError,
+    probe,
+)
 from waiting import eventually
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
@@ -151,7 +150,7 @@ def test_limits_returns_rows_per_account_in_requested_order(bench: Bench) -> Non
     write_settings(bench.home, ACCOUNTS)
     reports = limits(bench.home, ["copilot-a", "claude-a"])
     assert [(item.account, item.tool) for item in reports] == [("copilot-a", "copilot"), ("claude-a", "claude")]
-    assert [item.reason for item in reports] == ["check failed", "account identity unavailable"]
+    assert [item.reason for item in reports] == ["unreadable reply", "not signed in"]
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
 
 
@@ -378,7 +377,7 @@ def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, c
     reports = [
         AccountLimits(account="codex-b", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable"),
         AccountLimits(account="codex-a", tool="codex", running=2, pool=pool, state="unknown", rows=[LimitRow()], reason="check timed out"),
-        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow()], reason="check failed"),
+        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow()], reason="unreadable reply"),
     ]
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
     assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a"]) == 0
@@ -388,7 +387,7 @@ def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, c
         "   ↳ shared by a",
         "   ↳ worker unreachable",
         "⚫ a          ?         ?         ?",
-        "   ↳ check failed",
+        "   ↳ unreadable reply",
         "🟠 Claude · 🔵 Codex · ⚫ Copilot",
     ]
 
@@ -654,7 +653,7 @@ def test_codex_changes_only_the_bucket_returned_by_each_call(bench: Bench) -> No
         assert [(row.limit_id, row.used) for row in result.rows] == [("codex", "12%"), ("fast", f"{used}%"), (None, "unknown")]
         assert result.blocks == ({"fast": datetime.fromtimestamp(reset, UTC)} if used == 100 else {})
     bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
-    with pytest.raises(ProbeError, match=r"^check failed$"):
+    with pytest.raises(ProbeError, match=r"^check rejected by the tool$"):
         direct_probe(bench, 1)
 
 
@@ -858,11 +857,11 @@ def test_copilot_timeout_reports_the_shared_reason(bench: Bench, method: str) ->
 @pytest.mark.parametrize(
     ("reply", "reason"),
     [
-        ("bogus-json", "check failed"),
+        ("bogus-json", "unreadable reply"),
         ({"error": {"code": -32000, "data": {"status": 401}}}, "check unauthorized"),
         ({"error": {"code": 403, "message": "private diagnostic"}}, "check access denied"),
         ({"result": {"rateLimits": []}}, "no limit readout"),
-        ("X" * (257 * 1024), "check failed"),
+        ("X" * (257 * 1024), "unreadable reply"),
     ],
 )
 def test_explicit_failed_reply_is_unknown_with_its_reason(bench: Bench, capsys: pytest.CaptureFixture[str], reply: object, reason: str) -> None:
@@ -878,7 +877,7 @@ def test_explicit_failed_reply_is_unknown_with_its_reason(bench: Bench, capsys: 
 def test_explicit_codex_does_not_read_quota_without_bound_identity(bench: Bench, capsys: pytest.CaptureFixture[str], account: object) -> None:
     write_settings(bench.home, ACCOUNTS)
     bench.metadata("codex", codex_replies({}, account={"result": {"account": account}}))
-    assert explicit_limits(bench, capsys, "codex-a")["reason"] == "account identity unavailable"
+    assert explicit_limits(bench, capsys, "codex-a")["reason"] == ("not signed in" if account is None else "account identity unavailable")
     assert [request["method"] for request in bench.requests("codex")] == ["initialize", "initialized", "account/read"]
 
 
@@ -988,7 +987,7 @@ def test_failed_limits_check_is_unknown_without_private_diagnostics(bench: Bench
     output = capsys.readouterr().out
     assert "private diagnostic" not in output
     [result] = json.loads(output)
-    assert result["reason"] == "check failed"
+    assert result["reason"] == "unreadable reply"
     assert (result["state"], result["observed_at"], result["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert not (bench.home / ".legion/temp/limits").exists()
 
@@ -997,11 +996,26 @@ def measurement(used: str, blocked_until: datetime | None = None) -> Measurement
     return Measurement([LimitRow(window="5h", used=used, reset_at=blocked_until)], time.time(), {None: blocked_until} if blocked_until else {})
 
 
+@pytest.mark.parametrize(
+    ("scope", "seconds", "blocked"),
+    [(None, 3600, True), ("requested-model", 3600, True), ("other-model", 3600, False), (None, -3600, False), (None, None, False)],
+    ids=["account-wide", "exact-model", "unrelated-model", "expired", "unknown-reset"],
+)
+def test_limit_snapshot_only_blocks_on_a_relevant_future_reset(bench: Bench, scope: str | None, seconds: int | None, blocked: bool) -> None:
+    agent = Agent.model_validate(ACCOUNTS[1])
+    now = datetime.now(UTC)
+    reset = now + timedelta(seconds=seconds) if seconds is not None else None
+    quota = Measurement([LimitRow(window="5h", used="100%", reset_at=reset)], now.timestamp(), {scope: reset} if reset else {})
+    reading = check_account(bench.home, agent, model="requested-model", guest_probe=lambda _deadline: quota)
+    assert reading.reset_at == (reset if blocked else None)
+    assert reading.reason is None
+
+
 def test_every_check_is_its_own_live_answer_and_leaves_no_saved_capacity(bench: Bench) -> None:
     write_settings(bench.home, ACCOUNTS)
     agent = Agent.model_validate(ACCOUNTS[1])
     reset = datetime.now(UTC) + timedelta(hours=1)
-    answers: list[Measurement | Exception] = [measurement("100%", reset), measurement("20%"), ProbeError("check failed"), measurement("100%", datetime.now(UTC) - timedelta(seconds=1))]
+    answers: list[Measurement | Exception] = [measurement("100%", reset), measurement("20%"), ProbeError("unreadable reply"), measurement("100%", datetime.now(UTC) - timedelta(seconds=1))]
     seen = []
     for answer in answers:
 
@@ -1012,7 +1026,7 @@ def test_every_check_is_its_own_live_answer_and_leaves_no_saved_capacity(bench: 
 
         result = check_account(bench.home, agent, guest_probe=guest_probe)
         seen.append((result.state, result.reset_at, result.rows[0].left, result.reason))
-    assert seen == [("current", reset, "0%", None), ("current", None, "80%", None), ("unknown", None, "unknown", "check failed"), ("current", None, "0%", None)]
+    assert seen == [("current", reset, "0%", None), ("current", None, "80%", None), ("unknown", None, "unknown", "unreadable reply"), ("current", None, "0%", None)]
     assert not (bench.home / ".legion/temp/limits").exists()
 
 

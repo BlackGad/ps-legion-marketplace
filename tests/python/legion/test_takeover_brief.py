@@ -13,13 +13,12 @@ from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
 from lease_fakes import register_launch, write_lease
-from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import TextContent
-
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
 
 pytest_plugins = ["status_parity"]
 
@@ -462,7 +461,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         assert brief["files"][name]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
-    assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
+    assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
     assert brief["inbox_pending"] is False
 
     async def check() -> None:
@@ -493,7 +492,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     assert run(["takeover-brief", "--json"]) == 0
     brief = json.loads(capsys.readouterr().out)
     assert brief["settings"] == settings
-    assert brief["limits"] == ["claude-a: unknown (check failed)", "codex-a: unknown (check failed)"]
+    assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
 
 
 @pytest.mark.integration

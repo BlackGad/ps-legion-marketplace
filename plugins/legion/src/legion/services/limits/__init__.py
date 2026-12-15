@@ -34,6 +34,10 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits import _pool
+from legion.services.limits._backoff import (
+    retry_deadline,
+    save_retry_deadline,
+)
 from legion.services.limits._bars import bars_lines
 from legion.services.limits._binding import matches_account_binding
 from legion.services.limits._models import (
@@ -41,10 +45,6 @@ from legion.services.limits._models import (
     LimitRow,
     LimitSnapshot,
     limit_reached_line,
-)
-from legion.services.limits._backoff import (
-    retry_deadline,
-    save_retry_deadline,
 )
 from legion.services.limits.limit_probes import (
     PROBE_SECONDS,
@@ -238,10 +238,10 @@ def check_account(
     except UnknownWorkerError:
         return _unknown("worker unreachable")
     destination = worker.kind
-    if destination != "ssh" and agent.tool == "codex":
+    local_provider = getattr(load_limits(agent.tool), "local_provider", None) if destination != "ssh" else None
+    if local_provider:
         with suppress(OSError, RuntimeError):
-            profile = resolve_directory(home_path(agent.config_dir, home))
-            if load_limits(agent.tool, "local_provider").local_provider(profile):
+            if local_provider(resolve_directory(home_path(agent.config_dir, home))):
                 return _local_provider_snapshot(time.time())
     if destination != "local" and guest_probe is None:
         # Only the caller that holds the container or the pipe can probe.
@@ -270,9 +270,9 @@ def check_account(
         return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
     except PackagedToolsError:
         raise
-    except (KeyError, LauncherError, OSError, ValueError, SettingsError):
-        return _unknown("check failed")
-    return _measured_snapshot(home, agent, worker, model, measurement) if bound else _unknown("check failed")
+    except (KeyError, LauncherError, OSError, SettingsError, ValueError) as error:
+        return _unknown("tool missing" if getattr(error, "program_missing", False) else "could not prepare the probe")
+    return _measured_snapshot(home, agent, worker, model, measurement) if bound else _unknown("account changed during the check")
 
 
 def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: str | None, measurement: Measurement) -> LimitSnapshot:

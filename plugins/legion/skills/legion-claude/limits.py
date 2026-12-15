@@ -1,5 +1,4 @@
 # The HTTP reader also runs in the Contained image with standard-library dependencies.
-from __future__ import annotations
 
 import hashlib
 import http.client
@@ -11,15 +10,18 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import datetime
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Sequence
+    from typing import IO
 
+    from legion.services.accounts._account_command import AccountCommand
     from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
@@ -34,6 +36,7 @@ ARGUMENTS = ("-I", __file__)
 RENEWAL_ARGUMENTS = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config")
 AUTH_STATUS_ARGUMENTS = ("auth", "status")
 FRAMED = False
+PROBE_IDENTITY_PREFIXES = ("CLAUDE_CODE_",)
 MAX_BODY = 64 * 1024
 
 
@@ -97,12 +100,12 @@ def _request(token: str, deadline: float) -> dict[str, object]:
     except OSError:
         return {"error": "check offline"}
     except http.client.HTTPException:
-        return {"error": "check failed"}
+        return {"error": "unreadable reply"}
     try:
         if len(body) <= MAX_BODY:
             return {"status": 200, "body": body.decode("utf-8")}
     except UnicodeDecodeError:
-        return {"error": "check failed"}
+        return {"error": "unreadable reply"}
     return {"error": "no limit readout"}
 
 
@@ -122,7 +125,7 @@ def _expired(login: dict[str, object]) -> bool:
     return isinstance(expiry, (int, float)) and not isinstance(expiry, bool) and expiry <= time.time() * 1000
 
 
-def _renew_login(config: str, deadline: float, command: str | Sequence[str]) -> dict[str, object]:
+def _renew_login(config: str, deadline: float, command: "str | Sequence[str]") -> dict[str, object]:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise subprocess.TimeoutExpired(command, 0)
@@ -136,28 +139,37 @@ def _renew_login(config: str, deadline: float, command: str | Sequence[str]) -> 
             check=False,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
-        if result.returncode == 0:
-            return _login(config, deadline)
+    except FileNotFoundError:
+        raise
     except (OSError, RecursionError, ValueError):
         pass
+    else:
+        if result.returncode == 0:
+            with suppress(OSError, RecursionError, ValueError):
+                return _login(config, deadline)
     return {}
 
 
-def read_usage(config: str, deadline: float, renewal_command: str | Sequence[str]) -> dict[str, object]:
+def read_usage(config: str, deadline: float, renewal_command: "str | Sequence[str]") -> dict[str, object]:
     if not config:
-        return {"error": "account identity unavailable"}
+        return {"error": "not signed in"}
     try:
         login = _login(config, deadline)
         token = _token(login)
         if token is None:
             return {"error": "account identity unavailable"}
         if _expired(login):
-            login = _renew_login(config, deadline, renewal_command)
+            try:
+                login = _renew_login(config, deadline, renewal_command)
+            except FileNotFoundError:
+                return {"error": "tool missing"}
             token = _token(login)
             if token is None or _expired(login):
                 return {"error": "account login expired"}
     except subprocess.TimeoutExpired:
         return {"error": "check timed out"}
+    except FileNotFoundError:
+        return {"error": "not signed in"}
     except (OSError, RecursionError, ValueError):
         return {"error": "account identity unavailable"}
     scopes = login.get("scopes")
@@ -172,7 +184,7 @@ CLAUDE_GROUPS = {"account", "model", "organization", "session", "subscription", 
 CLAUDE_MODEL = re.compile(r"(?:claude-)?(?:opus|sonnet|haiku|fable)(?:-[0-9]{1,2}){0,2}(?:-[0-9]{8})?")
 
 
-def read_identity(command: str | Sequence[str], deadline: float) -> dict[str, str] | None:
+def read_identity(command: "str | Sequence[str]", deadline: float) -> dict[str, str] | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
@@ -202,8 +214,16 @@ def read_identity(command: str | Sequence[str], deadline: float) -> dict[str, st
     return None
 
 
-def probe_arguments(deadline: float, renewal_command: str | Sequence[str], status_command: str | Sequence[str]) -> list[str]:
+def probe_arguments(deadline: float, renewal_command: "str | Sequence[str]", status_command: "str | Sequence[str]") -> list[str]:
     return [*ARGUMENTS, str(deadline), json.dumps(renewal_command), json.dumps(status_command)]
+
+
+def probe_command(command: "AccountCommand", deadline: float) -> list[str]:
+    from legion.core._run import _native_command  # noqa: PLC0415
+
+    renewal = _native_command(str(command.program), [*command.prefix, *RENEWAL_ARGUMENTS])
+    status = _native_command(str(command.program), [*command.prefix, *AUTH_STATUS_ARGUMENTS])
+    return [sys.executable, *probe_arguments(deadline, renewal, status)]
 
 
 def probe_guest(program: str, seconds: float) -> None:
@@ -223,16 +243,26 @@ def _usage(data: dict[str, object]) -> dict[str, object]:
         response_error(data)
     reason = data.get("error")
     if reason is not None:
-        if isinstance(reason, str) and reason in ("account identity unavailable", "account login expired", "check access denied", "check offline", "check timed out", "no limit readout"):
+        if isinstance(reason, str) and reason in (
+            "account identity unavailable",
+            "account login expired",
+            "check access denied",
+            "check offline",
+            "check timed out",
+            "no limit readout",
+            "unreadable reply",
+            "tool missing",
+            "not signed in",
+        ):
             raise ProbeError(reason)
-        raise ProbeError("check failed")
+        raise ProbeError("unreadable reply")
     body = data.get("body")
     if data.get("status") != 200 or not isinstance(body, str):
-        raise ProbeError("check failed")
+        raise ProbeError("unreadable reply")
     try:
         return object_fields(json.loads(body, parse_float=Decimal))
     except (ArithmeticError, RecursionError, ValueError):
-        raise ProbeError("check failed") from None
+        raise ProbeError("unreadable reply") from None
 
 
 def _money(value: object) -> tuple[str, Decimal] | None:
@@ -247,7 +277,7 @@ def _money(value: object) -> tuple[str, Decimal] | None:
     return currency, Decimal(f"{minor}e-{exponent}")
 
 
-def _paid_usage(usage: dict[str, object]) -> LimitRow:
+def _paid_usage(usage: dict[str, object]) -> "LimitRow":
     from legion.services.limits._models import LimitRow  # noqa: PLC0415
     from legion.services.limits.limit_probes._shared import budget_used_percent, object_fields, paid_row, percent  # noqa: PLC0415
 
@@ -282,7 +312,7 @@ def _paid_usage(usage: dict[str, object]) -> LimitRow:
     return paid_row(money[0] if money else None, used_amount, cap_amount, status=status, used_percent=used_percent)
 
 
-def measurement(data: dict[str, object]) -> Measurement:
+def measurement(data: dict[str, object]) -> "Measurement":
     from legion.services.limits.limit_probes._shared import Measurement, identified, keep_block, object_fields, percent, row_for  # noqa: PLC0415
     from legion.services.limits.limit_probes._stdio import ProbeError  # noqa: PLC0415
 
@@ -349,8 +379,74 @@ def measurement(data: dict[str, object]) -> Measurement:
     )
 
 
-def read_pipe(pipe: Stdio) -> Measurement:
+def read_pipe(pipe: "Stdio") -> "Measurement":
     return measurement(pipe.receive())
+
+
+CLAUDE_HIT = re.compile(r"Claude AI usage limit reached\|(\d{9,11})\s*$")
+
+
+# These models load only on the host. The executable helper uses the standard library.
+if __name__ != "__main__":
+    from legion.core._limit_hit import Hit, epoch_reset
+    from pydantic import BaseModel, Field, FiniteFloat, ValidationError
+
+    def claude_result_hit(text: str) -> Hit | None:
+        found = CLAUDE_HIT.fullmatch(text.strip())
+        return Hit(epoch_reset(int(found[1]))) if found else None
+
+    class UnifiedWindow(BaseModel):
+        resets_at: FiniteFloat | None = Field(default=None, alias="resetsAt")
+        status: str | None = None
+
+    class RateLimitInfo(UnifiedWindow):
+        unified_windows: dict[str, UnifiedWindow] | None = Field(default=None, alias="unifiedWindows")
+
+    class StreamMessage(BaseModel):
+        type: str
+        rate_limit_info: RateLimitInfo | None = None
+        session_id: str | None = None
+        result: str | None = None
+        is_error: bool = False
+        errors: list[str] | None = None
+
+    class OutputStream:
+        @classmethod
+        def for_arguments(cls, arguments: "Sequence[str]") -> "OutputStream | None":
+            stream_json = "--output-format=stream-json" in arguments or ("--output-format", "stream-json") in pairwise(arguments)
+            return cls() if stream_json else None
+
+        def __init__(self, on_hit: "Callable[[Hit], None] | None" = None) -> None:
+            self.on_hit = on_hit
+            self.result: str | None = None
+            self.session_id: str | None = None
+
+        def read(self, stream: "Iterable[bytes]", sink: "IO[bytes] | None" = None) -> None:
+            for line in stream:
+                try:
+                    message = StreamMessage.model_validate_json(line)
+                except ValidationError:
+                    if sink is not None and not line.lstrip().startswith(b"{"):
+                        sink.write(line)
+                        sink.flush()
+                    continue
+                if message.type == "rate_limit_event" and (info := message.rate_limit_info):
+                    if self.on_hit is not None and (hit := _rejected_window(info)):
+                        self.on_hit(hit)
+                elif message.type in ("system", "result"):
+                    self.session_id = message.session_id or self.session_id
+                    if message.type == "result":
+                        self.result = message.result or "\n".join(message.errors or [])
+                        if self.on_hit is not None and message.is_error and (hit := claude_result_hit(self.result)):
+                            self.on_hit(hit)
+
+    # A rejected window is a hit that does not end the work by itself.
+    def _rejected_window(info: RateLimitInfo) -> Hit | None:
+        rejected = [window for window in (*(info.unified_windows or {}).values(), info) if window.status == "rejected"]
+        if not rejected:
+            return None
+        resets = [reset for window in rejected if window.resets_at and (reset := epoch_reset(window.resets_at))]
+        return Hit(max(resets, default=None), terminal=False)
 
 
 if __name__ == "__main__":

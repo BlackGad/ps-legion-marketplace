@@ -26,7 +26,7 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
-from legion.core._skill_limits import tool_label
+from legion.core._skill_limits import load_limits, tool_label
 from legion.core._text import decode_text
 
 FRAME = "$: {}; run legion setup to update your settings"
@@ -77,9 +77,11 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
 
 def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
     names: set[str] = set()
-    prefixes = ["ANTHROPIC_", "CLAUDE_CODE_", "CODEX_", "OPENAI_", "AZURE_OPENAI_"] if account_probe else []
+    prefixes: list[str] = []
     for tool in load_descriptors(ToolDescriptor, "tool.json"):
         names.add(tool.config_env)
+        if account_probe:
+            prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
         if policy := tool.identity_environment:
             names.update(policy.reserved, policy.clear_on_launch)
             if grants:

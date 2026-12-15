@@ -6,12 +6,16 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stdout
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
+from typing import IO
 
+import psutil
 import pytest
+import test_dispatch_failures
 import test_tools_index
 from click.testing import CliRunner
 from conftest import REPO
@@ -30,16 +34,29 @@ from legion.services.accounts._account_command import AccountCommand, account_co
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
-from legion.services.dispatch import _contained, _tool_version
+from legion.services.dispatch import (
+    _contained,
+    _journal,
+    _tool_version,
+    wait,
+)
 from legion.services.dispatch._contained_run import guest_probe_words
+from legion.services.dispatch._local_run import LocalRun
+from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import recipe
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, bars_lines, check_account
 from legion.services.limits._pool import enroll_identity
-from legion.services.limits.limit_probes import LimitRow, Measurement, probe
+from legion.services.limits.limit_probes import (
+    LimitRow,
+    Measurement,
+    _shared,
+    probe,
+)
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
+from legion.services.runs._named_run import MemberCommand, NamedRun
 from legion.services.status import status
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
@@ -189,21 +206,6 @@ def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     lines = bars_lines([report])
     assert "🟩 sample   ████░ 70" in lines
     assert lines[-1].endswith("🟩 Sample Studio")
-
-
-@pytest.mark.usefixtures("client_environment")
-def test_catalog_selects_a_packaged_reader(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    script = packaged_fixture / "plugins/legion/skills/legion-fixture/limits.py"
-    with script.open("a", encoding="utf-8") as source:
-        source.write("\n\ndef read_pipe(pipe):\n    raise AssertionError('probe should only plan its command')\n")
-
-    def capture(words: list[str], **_options: object) -> None:
-        assert words == [str(tmp_path / "bin" / EXECUTABLE), "meter", "--json"]
-        raise ReachedProbeError
-
-    monkeypatch.setattr(subprocess, "Popen", capture)
-    with pytest.raises(ReachedProbeError):
-        probe(sample.tool, account_command(sample, tmp_path), tmp_path, time.monotonic() + 20.0)
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
@@ -564,20 +566,83 @@ def test_identity_pin_gates_quota(sample: Agent, tmp_path: Path, login: str) -> 
         assert [name for name, _ in requests] == ["identity"]
 
 
-@pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 7: implement the packaged quota reader")
 @pytest.mark.usefixtures("client_environment")
 def test_limits(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     command = account_command(sample, tmp_path)
-    reached: list[list[str]] = []
 
-    def capture(words: list[str], **_options: object) -> None:
-        reached.append(words)
-        raise ReachedProbeError
+    class Meter:
+        def receive(self) -> dict[str, object]:
+            return {"percent_used": 25}
 
-    monkeypatch.setattr(subprocess, "Popen", capture)
-    with gap(_plugin.PackagedToolsError, _plugin.UPDATE_PLUGIN), pytest.raises(ReachedProbeError):
-        probe(sample.tool, command, tmp_path, time.monotonic() + 20.0)
-    assert reached == [command.words(["meter", "--json"])]
+    @contextmanager
+    def open_meter(words: list[str], *_args: object, **_options: object) -> Iterator[Meter]:
+        assert words == [str(tmp_path / "bin" / EXECUTABLE), "meter", "--json"]
+        yield Meter()
+
+    monkeypatch.setattr(_shared, "open_stdio", open_meter)
+    reading = probe(sample.tool, command, tmp_path, time.monotonic() + 20.0)
+    assert [(row.window, row.left) for row in reading.rows] == [("meter", "75%")]
+
+
+@pytest.mark.usefixtures("client_environment")
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [(FileNotFoundError("private diagnostic"), "tool missing"), (subprocess.TimeoutExpired(EXECUTABLE, 0), "check timed out")],
+)
+def test_limit_probe_reports_why_it_could_not_run(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception, reason: str) -> None:
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(subprocess, "Popen", interrupted)
+    reading = check_account(tmp_path, sample)
+    assert (reading.state, reading.reason) == ("unknown", reason)
+
+
+@pytest.mark.usefixtures("client_environment")
+def test_limit_probe_strips_skill_prefixes_for_every_account(sample: Agent, tmp_path: Path) -> None:
+    inherited: dict[str, str] = dict.fromkeys(("sAmPlE_pRoBe_value", "claude_code_value", "openai_value", "unrelated"), "fixture")
+    for agent in (sample, sample.model_copy(update={"tool": "codex"})):
+        command = account_command(agent, tmp_path)
+        assert set(command.environment(inherited, probe=tmp_path)) & inherited.keys() == {"unrelated"}
+    assert account_command(sample, tmp_path).environment(inherited)["sAmPlE_pRoBe_value"] == "fixture"
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_selected_skill_reads_terminal_failure(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, eligible: bool) -> None:
+    root = tmp_path / "run"
+    (root / "repo").mkdir(parents=True)
+    (root / "brief.md").touch()
+    (root / "staged").write_text("1" * 40, encoding="ascii")
+    (root / "launch.json").write_text(
+        json.dumps({"args": [], "stdin": False, "mode": "review", "author": ["Fixture", "fixture@example.invalid"]}),
+        encoding="utf-8",
+    )
+
+    class Finished:
+        def poll(self) -> int:
+            return 0
+
+    @contextmanager
+    def own(*_args: object, stderr: IO[bytes], **_kwargs: object) -> Iterator[Finished]:
+        stderr.write(b"meter closed until 2099-01-02\n")
+        yield Finished()
+
+    monkeypatch.setattr(_lifetime, "own", own)
+    monkeypatch.setattr(_lifetime, "end_and_confirm", lambda _process: True)
+    NamedRun(root, within=tmp_path).supervise(lambda _launch: MemberCommand(sample.tool, [EXECUTABLE], {}, eligible=eligible))
+    manifest = json.loads((root / "result/result.json").read_bytes())
+    assert manifest["hit"] == (datetime(2099, 1, 2, tzinfo=UTC).isoformat() if eligible else None)
+
+
+def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_dispatch_failures._reserve(tmp_path, monkeypatch, sample.tool)
+    process = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
+    test_dispatch_failures._seal(tmp_path, b"studio rejected model: private-diagnostic\n", 1, has_report=True)
+    collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
+    waited = wait(tmp_path, "task-1", timeout=0)
+    assert waited.code == 1
+    assert test_dispatch_failures.MODEL_REASON in waited.lines[0]
 
 
 @pytest.mark.xfail(strict=True, raises=CapabilityGapError, reason="PR 8: select the provider recipe from the packaged skill")
