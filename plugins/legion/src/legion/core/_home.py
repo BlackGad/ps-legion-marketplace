@@ -1,14 +1,17 @@
 # Where legion keeps its files in the owner's home; status, limits and the inbox share this layout.
 
-import ctypes
 import hashlib
 import os
 import re
 import stat
+import sys
 from collections.abc import Callable
-from ctypes import wintypes
 from pathlib import Path
 from typing import Optional
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
 
 
 # No --home means the owner's real home.
@@ -145,6 +148,9 @@ def unlink_readonly(root: Path, function: Callable[..., object], name: str, erro
 
 
 def _unlink_shared_readonly(path: Path) -> None:
+    if sys.platform != "win32":
+        raise NotImplementedError("Read-only hardlink deletion requires Windows")
+
     # Remove this name without changing the read-only attribute shared by the other names.
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)

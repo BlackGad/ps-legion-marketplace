@@ -86,7 +86,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         assert not run.exists()
         if outside:
             assert original.read_bytes() == b"git object"
-            assert original.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            assert not original.stat().st_mode & stat.S_IWRITE
     finally:
         for path in (result, report, original, linked):
             if path.exists():
@@ -94,32 +94,33 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows marker replacement can briefly deny reads")
-@pytest.mark.parametrize("blocked", [False, True])
-def test_local_state_reads_the_heartbeat_during_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool) -> None:
+@pytest.mark.parametrize("blocked_marker", ["heartbeat", "supervisor"])
+def test_local_state_with_a_blocked_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked_marker: str) -> None:
     token = "a" * 32
     run = _exchange.local_run_base(tmp_path) / token
     run.mkdir(parents=True)
     (run / "started").touch()
     (run / "supervisor").write_text(json.dumps([os.getpid(), psutil.Process().create_time()]), encoding="ascii")
-    heartbeat = run / "heartbeat"
-    heartbeat.write_bytes(b"3\n")
+    (run / "heartbeat").write_bytes(b"3\n")
+    blocked_path = run / blocked_marker
     original_open = Path.open
-    first_read = True
+    denied = False
 
     def open_marker(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
-        nonlocal first_read
-        if path == heartbeat and (first_read or blocked):
-            first_read = False
+        nonlocal denied
+        if path == blocked_path and (not denied or blocked_marker == "supervisor"):
+            denied = True
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
         return original_open(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", open_marker)
     local = LocalRun(tmp_path, token)
-    if blocked:
+    if blocked_marker == "supervisor":
         with pytest.raises(_exchange.CollectError) as failure:
             local.state()
-        assert str(heartbeat) in str(failure.value)
+        assert str(blocked_path) in str(failure.value)
     else:
+        assert local.state() == "running 0"
         assert local.state() == "running 3"
 
 

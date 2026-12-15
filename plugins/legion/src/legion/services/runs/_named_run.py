@@ -246,17 +246,6 @@ def _read(root: Path, name: str, size: int) -> bytes:
         return source.read(size)
 
 
-def _read_state_marker(root: Path, name: str, size: int) -> bytes:
-    try:
-        return _read(root, name, size)
-    except PermissionError:
-        if sys.platform != "win32":
-            raise
-        # Windows can briefly deny a read while the supervisor publishes the marker.
-        time.sleep(POLL_SECONDS)
-        return _read(root, name, size)
-
-
 def _state(root: Path) -> str:
     sealed = root / RESULT
     if _regular(root, sealed / exchange.RESULT_MANIFEST):
@@ -264,11 +253,17 @@ def _state(root: Path) -> str:
     if not (root / STARTED).exists():
         return "staged" if root.is_dir() else "absent"
     try:
-        pid, started = json.loads(_read_state_marker(root, SUPERVISOR, 128))
+        pid, started = json.loads(_read(root, SUPERVISOR, 128))
         if type(pid) is int and pid > 0 and type(started) in (float, int):
             process = psutil.Process(pid)
             if process.create_time() == started and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
-                counter = _read_state_marker(root, HEARTBEAT, 32).strip()
+                try:
+                    counter = _read(root, HEARTBEAT, 32).strip()
+                except PermissionError:
+                    if sys.platform == "win32":
+                        # Windows can deny a read during replacement. Keep the run live without renewing its deadline.
+                        return "running 0"
+                    raise
                 return f"running {int(counter) if counter.isdigit() else 0}"
     except (ValueError, TypeError, psutil.Error):
         pass
