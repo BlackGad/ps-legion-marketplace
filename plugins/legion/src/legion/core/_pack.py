@@ -14,7 +14,7 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._plugin import packaged_skills
+from legion.core._plugin import packaged_skills, worker_only_tools
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -214,6 +214,8 @@ def build_pack(
     if channel is not None and not re.fullmatch(r"[a-z][a-z0-9-]*", channel):
         raise ValueError("Context pack requires a valid tool and channel kind")
     _require_packaged_tool(tool)
+    if tool in worker_only_tools():
+        raise ValueError(f"tool '{tool}' cannot lead a session")
 
     personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
     handoff = sources.repo / ".legion/state/handoff.md"

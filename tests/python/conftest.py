@@ -79,7 +79,7 @@ class Fence:
 
 def config_environments() -> list[str]:
     catalog = json.loads((REPO / "plugins" / "legion" / "tools.json").read_text(encoding="utf-8"))
-    return [tool["configEnv"] for tool in catalog["tools"]]
+    return [tool["configEnv"] for tool in catalog["tools"] if "configEnv" in tool]
 
 
 # Fixture Git reads no inherited Git setting and no system config, so it cannot write an index or trace elsewhere.

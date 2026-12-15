@@ -282,11 +282,10 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if settings is not None:
         for agent in settings.agents:
             destination, alias = _account_placement(settings, agent)
-            if destination == "ssh":
+            tool = next((item for item in tools if item.id == agent.tool), None)
+            if destination == "ssh" or (tool is not None and tool.plugin is None):
                 accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=alias))
                 continue
-            matches = [tool for tool in tools if tool.id == agent.tool]
-            tool = matches[0] if len(matches) == 1 else None
             if destination == "container":
                 ready = _container_login_file(home, agent, settings, tool)
                 accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, config_dir=agent.config_dir, login_file_present=ready))

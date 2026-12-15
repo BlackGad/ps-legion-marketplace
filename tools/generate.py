@@ -48,7 +48,10 @@ def _check_channels(skills: Path, tool_ids: set[str]) -> None:
         except ValueError as error:
             raise ValueError(f"invalid channel descriptor '{path}': {error}") from error
         _check_skill(path, "channel", channel.id)
-        for tool_id in channel.launch:
+        targets = set(channel.launch) | set(channel.state or {}) | set(channel.receiver_pid_files or {})
+        if channel.ready:
+            targets.update(channel.ready.plugin_folder)
+        for tool_id in sorted(targets):
             if tool_id not in tool_ids:
                 raise ValueError(f"unknown channel tool '{tool_id}': {path}")
 
@@ -61,7 +64,7 @@ def _check_helpers(path: Path, tools: dict[str, ToolDescriptor]) -> None:
     for helper_id in helpers:
         if helper_id in tools:
             raise ValueError(f"helper/tool id collision '{helper_id}': {path}")
-    recipes = {**helpers, **{tool.id: tool.install for tool in tools.values()}}
+    recipes = {**helpers, **{tool.id: tool.install for tool in tools.values() if tool.install is not None}}
     for recipe_id, recipe in recipes.items():
         for platform in (recipe.macos, recipe.linux):
             for need in platform.needs:
@@ -92,14 +95,11 @@ def render_tools_index(skills: Path) -> str:
         if tool.id in tools:
             raise ValueError(f"duplicate tool id '{tool.id}': {path}")
         tools[tool.id] = tool
-        entries[tool.id] = {
-            "id": tool.id,
-            "command": tool.command,
-            "configEnv": tool.config_env,
-            "plugin": source["plugin"],
-            "hooks": source["hooks"],
-            "installHint": tool.install.hint,
-        }
+        entry = entries[tool.id] = {"id": tool.id, "command": tool.command}
+        if tool.install is not None:
+            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks=source["hooks"], installHint=tool.install.hint)
+        elif tool.install_hint:
+            entry["installHint"] = tool.install_hint
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
         if skill_error is None:
             try:
@@ -108,7 +108,7 @@ def render_tools_index(skills: Path) -> str:
                 skill_error = error
     if skill_error is not None:
         raise skill_error
-    _check_channels(skills, set(tools))
+    _check_channels(skills, {tool.id for tool in tools.values() if tool.plugin is not None})
     _check_helpers(skills.parent / "helpers.json", tools)
 
     data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries)]}
@@ -142,9 +142,9 @@ def main(check: bool) -> None:
             atomic_write_bytes(copy, script.encode("utf-8"), keep_mode=False, add_mode=0o644)
             click.echo(f"updated: bootstrap copy {name}")
         if not check:
-            _schemas.main(PLUGIN_ROOT / "schemas")
             if not current:
                 atomic_write_bytes(index, content, keep_mode=False, add_mode=0o644)
+            _schemas.main(PLUGIN_ROOT / "schemas")
             if not scripts_current:
                 atomic_write_bytes(scripts, script_index, keep_mode=False, add_mode=0o644)
                 click.echo("updated: repository tools index")

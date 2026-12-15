@@ -26,7 +26,7 @@ from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
-from legion.core._plugin import NAME_PATTERN
+from legion.core._plugin import NAME_PATTERN, worker_only_tools
 
 DEFAULT_REREAD_HOURS = 2
 
@@ -200,6 +200,13 @@ def _agent_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["required"] = [name for name in schema["required"] if name != "configDir"]
     del schema["properties"]["configDir"]["default"]
+    if workers := worker_only_tools():
+        schema["allOf"] = [
+            {
+                "if": {"properties": {"tool": {"enum": sorted(workers)}}},
+                "then": {"properties": {"worker": {"const": "local"}, "command": False, "provider": False}},
+            }
+        ]
     schema["if"] = {"required": ["worker"], "properties": {"worker": {"not": {"anyOf": [{"const": "local"}, {"pattern": _CONTAINER_PATTERN}]}}}}
     schema["then"] = {"properties": {to_camel(name): False for name in _REMOTE_REFUSED}}
     schema["else"] = {
@@ -215,7 +222,7 @@ class Agent(SettingsModel):
     id: Name = Field(description="Unique lowercase hyphenated account id.")
     tool: Name = Field(description="CLI provider.")
     # Unset only for a remote account, which the validator below enforces; typed as text so code for accounts on this machine stays simple.
-    config_dir: Text = Field(cast(str, None), description="Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.")
+    config_dir: Text = Field(cast(str, None), description="Account folder, normally ~/.legion/agents/<id>/. Worker-only tools reserve the path without creating a folder. SSH accounts omit it.")
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
     worker: Optional[str] = Field(
@@ -271,6 +278,8 @@ class Agent(SettingsModel):
     @model_validator(mode="after")
     def _placement_fields(self) -> Self:
         destination, _ = parse_worker(self.worker)
+        if self.tool in worker_only_tools() and (destination != "local" or self.command is not None or self.provider is not None):
+            raise ValueError(f"tool '{self.tool}' requires a local account without command or provider")
         if destination == "local":
             return self
         refused = _REMOTE_REFUSED if destination == "ssh" else _CONTAINER_REFUSED
@@ -296,6 +305,13 @@ class PersonalisationSettings(SettingsModel):
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
+
+    @model_validator(mode="after")
+    def _one_registration_per_worker_tool(self) -> Self:
+        for tool in worker_only_tools():
+            if sum(agent.tool == tool for agent in self.agents) > 1:
+                raise ValueError(f"only one {tool} account can be registered in these settings")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -582,15 +598,40 @@ class IdentityEnvironment(ToolModel):
     guest_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
 
 
+_PLUGIN_FIELDS = ("config_env", "overseer_args", "hooks", "install")
+_PROFILE_FIELDS = (*_PLUGIN_FIELDS, "overseer_name_args", "member_resume", "allow_rules", "account_settings")
+_WORKER_FIELDS = ("install_hint", "login_status_args")
+
+
+def _tool_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
+    _settings_schema(schema, model)
+    schema["if"] = {"required": ["plugin"]}
+    schema["then"] = {
+        "required": list(map(to_camel, _PLUGIN_FIELDS)),
+        "properties": dict.fromkeys(map(to_camel, _WORKER_FIELDS), False),
+    }
+    schema["else"] = {
+        "properties": {
+            **dict.fromkeys(map(to_camel, _PROFILE_FIELDS), False),
+            "identityEnvironment": {"properties": {"configVariable": False, "directory": False}},
+            "loginFiles": {"maxProperties": 0},
+            "foundry": {"type": "null"},
+        }
+    }
+
+
 class ToolDescriptor(ToolModel):
+    model_config = ConfigDict(json_schema_extra=_tool_schema)
+
     schema_version: SchemaVersion
     id: Name
     command: Executable
-    config_env: EnvironmentName
+    config_env: EnvironmentName | None = None
     signin_args: list[str]
+    login_status_args: Annotated[list[Text], Field(min_length=1)] | None = None
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
-    overseer_args: list[str]
+    overseer_args: list[str] | None = None
     overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
@@ -599,9 +640,29 @@ class ToolDescriptor(ToolModel):
     identity_environment: Optional[IdentityEnvironment] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
-    plugin: Plugin
-    hooks: Hooks
-    install: Install
+    plugin: Plugin | None = None
+    hooks: Hooks | None = None
+    install: Install | None = None
+    install_hint: Text | None = None
+
+    @model_validator(mode="after")
+    def _plugin_fields(self) -> Self:
+        if self.plugin is None:
+            for name in _PROFILE_FIELDS:
+                if name in self.model_fields_set:
+                    raise ValueError(f"{to_camel(name)} requires a plugin")
+            if self.login_files or self.foundry is not None:
+                raise ValueError("worker-only tools require empty loginFiles and null foundry")
+            if (policy := self.identity_environment) and (policy.config_variable or policy.directory):
+                raise ValueError("worker-only tools cannot configure an identity directory")
+        else:
+            for name in _WORKER_FIELDS:
+                if name in self.model_fields_set:
+                    raise ValueError(f"plugin tools cannot declare {to_camel(name)}")
+            for name in _PLUGIN_FIELDS:
+                if name not in self.model_fields_set:
+                    raise ValueError(f"a plugin requires {to_camel(name)}")
+        return self
 
 
 class CatalogTool(ToolModel):
@@ -621,10 +682,21 @@ class PluginPin(ToolModel):
     commit: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
 
+class CatalogWorker(ToolModel):
+    id: Name
+    command: Executable
+    install_hint: Text | None = None
+
+
 class ToolsCatalog(ToolModel):
     schema_version: SchemaVersion
-    tools: list[CatalogTool]
+    entries: list[CatalogTool | CatalogWorker] = Field(alias="tools")
     wiki: Optional[PluginPin] = None
+
+    @property
+    def tools(self) -> list[CatalogTool]:
+        # Only plugin tools participate in installation and maintenance.
+        return [entry for entry in self.entries if isinstance(entry, CatalogTool)]
 
 
 class HelpersCatalog(RootModel[dict[Name, InstallRecipe]]):

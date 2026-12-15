@@ -204,6 +204,11 @@ def test_member_pack_is_fixed_text_for_the_tool(tool: str) -> None:
     assert text == build_member_pack(tool)
 
 
+def test_agy_cannot_lead(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="cannot lead"):
+        build_pack(read_pack_sources(tmp_path, tmp_path, mode="Private"), tool="agy")
+
+
 def test_member_pack_refuses_an_unknown_tool() -> None:
     with pytest.raises(ValueError, match="valid tool"):
         build_member_pack("other")

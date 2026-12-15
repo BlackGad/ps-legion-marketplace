@@ -87,7 +87,9 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
             scratch = Path(folder)
             environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
-            environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
+            environment = tool_environment(environment, descriptor, probe=scratch)
+            if descriptor.config_env is not None:
+                environment[descriptor.config_env] = folder
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
         if (version := reported_version(descriptor, result)) is None:
             raise SecurityError(refusal)
@@ -106,7 +108,7 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
     if (minimum := tool.minimum_member_version) is None:
         return
     name = tool_label(tool.id, full=True)
-    unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
+    unreadable = f"cannot read the {name} version on {placement}. Version {minimum} or later is required."
     if version is None:
         raise SecurityError(unreadable)
     try:
@@ -114,7 +116,7 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
     except ValueError:
         raise SecurityError(unreadable) from None
     if comparison < 0:
-        raise SecurityError(f"{name} {version} is older than {minimum}; update it and dispatch again")
+        raise SecurityError(f"{name} {version} is older than {minimum}; update it and try again")
 
 
 def require_local_member_version(tool: ToolDescriptor, program: Path | None = None) -> None:

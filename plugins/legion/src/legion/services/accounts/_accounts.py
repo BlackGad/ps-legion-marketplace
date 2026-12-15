@@ -14,6 +14,7 @@ from legion.core._home import (
     owner_path_safe,
     settings_path,
 )
+from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -74,6 +75,10 @@ def check_new_id(settings: PersonalisationSettings, account: str) -> None:
 
 
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
+    if tool in worker_only_tools():
+        for agent in settings.agents:
+            if agent.tool == tool:
+                return agent.id
     number = 1
     while True:
         account = f"{tool}{number}"
@@ -93,6 +98,8 @@ def new_folder(home: Path, account: str) -> Path:
 def add_subscription(home: Path, account: str, tool_id: str) -> None:
     _check_id(account)
     tool = get_tool(tool_id)
+    if tool.plugin is None:
+        raise AccountError(f"tool '{tool_id}' has no subscription profile")
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         check_new_id(settings, account)
@@ -107,6 +114,8 @@ def add_subscription(home: Path, account: str, tool_id: str) -> None:
 
 
 def finish_worker_subscription(home: Path, agent: Agent) -> None:
+    if agent.tool in worker_only_tools():
+        raise AccountError(f"tool '{agent.tool}' has no subscription profile")
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
         if _find(settings, agent.id) != agent:
@@ -128,7 +137,8 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
-    data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
+    config_dir = full_path(folder) if tool in worker_only_tools() else new_folder(home, account)
+    data = {"id": account, "tool": tool, "configDir": str(config_dir)}
     if worker is not None:
         data["worker"] = worker
     return Agent.model_validate(data)
@@ -370,6 +380,8 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
+        if old.tool in worker_only_tools():
+            raise AccountError(f"Account {account} cannot be renamed. Remove it and add it again with the new id.")
         if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id

@@ -20,7 +20,16 @@ class PackagedToolsError(ValueError):
 
 
 def packaged_skills(root: Path | None = None) -> dict[str, Path]:
-    root = PLUGIN_ROOT if root is None else root
+    skills, _ = _packaged_tools(PLUGIN_ROOT if root is None else root)
+    return skills
+
+
+def worker_only_tools() -> frozenset[str]:
+    _, workers = _packaged_tools(PLUGIN_ROOT)
+    return workers
+
+
+def _packaged_tools(root: Path) -> tuple[dict[str, Path], frozenset[str]]:
     index = root / "tools.json"
     try:
         if not owner_path_safe(index, root):
@@ -29,6 +38,7 @@ def packaged_skills(root: Path | None = None) -> dict[str, Path]:
         if type(data["schemaVersion"]) is not int or data["schemaVersion"] != 1 or not isinstance(data["tools"], list) or not data["tools"]:
             raise ValueError
         skills: dict[str, Path] = {}
+        workers: set[str] = set()
         for entry in data["tools"]:
             tool = entry["id"]
             if not isinstance(tool, str) or not re.fullmatch(NAME_PATTERN, tool) or tool in skills:
@@ -36,7 +46,9 @@ def packaged_skills(root: Path | None = None) -> dict[str, Path]:
             folder = root / "skills" / f"legion-{tool}"
             skill_file(folder, "SKILL.md")
             skills[tool] = folder
-        return skills
+            if "plugin" not in entry:
+                workers.add(tool)
+        return skills, frozenset(workers)
     except (OSError, ValueError, TypeError, KeyError):
         raise PackagedToolsError(UPDATE_PLUGIN) from None
 

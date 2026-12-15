@@ -9,7 +9,10 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from legion.core import _plugin
+from legion.core._plugin import packaged_skills
 from legion.core._settings_models import ToolsCatalog
+from legion.core._skill_limits import load_limits
 
 REPO = Path(__file__).resolve().parents[3]
 PLUGIN = REPO / "plugins" / "legion"
@@ -207,7 +210,7 @@ def test_rejects_invalid_tool_download_pattern(generator: ModuleType, plugin: Pa
         generator.render_tools_index(plugin / "skills")
 
 
-@pytest.mark.parametrize("skill", ["codex", "telegram"])
+@pytest.mark.parametrize("skill", ["agy", "codex", "telegram"])
 def test_requires_skill_markdown(generator: ModuleType, plugin: Path, skill: str) -> None:
     (plugin / "skills" / f"legion-{skill}" / "SKILL.md").unlink()
     with pytest.raises(ValueError, match=r"SKILL\.md"):
@@ -235,12 +238,48 @@ def test_duplicate_tool_id_takes_precedence_over_a_skill_error(generator: Module
         generator.render_tools_index(plugin / "skills")
 
 
+def test_worker_only_skill_round_trip(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
+    runner = CliRunner()
+    index = plugin / "tools.json"
+    schema = plugin / "schemas/personalisation.schema.json"
+    assert runner.invoke(generator.main).exit_code == 0
+    original = index.read_bytes(), schema.read_bytes()
+    skill = plugin / "skills/legion-reviewer"
+    shutil.copytree(plugin / "skills/legion-agy", skill)
+    edit_json(skill / "tool.json", "id", "reviewer")
+    assert runner.invoke(generator.main).exit_code == 0
+    assert "reviewer" in packaged_skills()
+    assert "reviewer" in _plugin.worker_only_tools()
+    assert '"reviewer"' in schema.read_text(encoding="utf-8")
+    shutil.rmtree(skill)
+    assert runner.invoke(generator.main).exit_code == 0
+    assert (index.read_bytes(), schema.read_bytes()) == original
+
+
+def test_agy_is_validated_before_catalogue_projection(generator: ModuleType, plugin: Path) -> None:
+    skills = plugin / "skills"
+    assert (skills / "legion-agy/tool.json").is_file()
+    content = generator.render_tools_index(skills)
+    assert content.encode() == (PLUGIN / "tools.json").read_bytes()
+    assert "agy" in packaged_skills()
+    assert "agy" not in {entry.id for entry in ToolsCatalog.model_validate_json(content).tools}
+    display = load_limits("agy", "BAR_WINDOWS", "BAR_SCOPES")
+    assert (display.LABEL, display.TITLE, display.ICON) == ("Antigravity", "Antigravity CLI", "🟢")
+    edit_json(skills / "legion-codex/tool.json", "id", "agy")
+    with pytest.raises(ValueError, match="duplicate tool id 'agy'"):
+        generator.render_tools_index(skills)
+
+
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
         ("schemaVersion", 2, "schemaVersion"),
         ("id", "wrong", "does not match"),
         ("launch", {"claude": [], "unknown": []}, "unknown channel tool 'unknown'"),
+        ("launch", {"claude": [], "agy": []}, "unknown channel tool 'agy'"),
+        ("receiverPidFiles.agy", "reviewer.pid", "unknown channel tool 'agy'"),
         ("launch", {"claude": [1]}, "launch"),
         ("launch", {"claude": "not an array"}, "launch"),
         ("launch", {"codex": []}, "pairing requires Claude launch arguments and state"),
@@ -269,11 +308,12 @@ def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str,
         generator.render_tools_index(plugin / "skills")
 
 
-def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path) -> None:
+@pytest.mark.parametrize("tool", ["codex", "agy"])
+def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path, tool: str) -> None:
     helpers = plugin / "helpers.json"
     recipe = json.loads(helpers.read_bytes())["node"]
-    edit_json(helpers, "codex", recipe)
-    with pytest.raises(ValueError, match="helper/tool id collision 'codex'"):
+    edit_json(helpers, tool, recipe)
+    with pytest.raises(ValueError, match=f"helper/tool id collision '{tool}'"):
         generator.render_tools_index(plugin / "skills")
 
 

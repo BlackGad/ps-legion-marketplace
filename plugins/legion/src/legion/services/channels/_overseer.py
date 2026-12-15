@@ -37,6 +37,7 @@ from legion.core._launch_record import (
     publish_launch,
 )
 from legion.core._lease_record import Lease
+from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -146,7 +147,8 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
         return selected
-    eligible = [agent for agent in settings.agents if resolve_worker(settings, agent.worker).kind == "local" and (not tool or agent.tool == tool)]
+    workers = worker_only_tools()
+    eligible = [agent for agent in settings.agents if agent.tool not in workers and resolve_worker(settings, agent.worker).kind == "local" and (not tool or agent.tool == tool)]
     for channel_id in channels:
         channel = _owned_channel(settings, channel_id, guardian)
         supported = _channel._descriptor(channel.kind).launch
@@ -213,6 +215,8 @@ def _launch(
     pairing: tuple[str, str] | None = None,
 ) -> Launch:
     tool = get_tool(agent.tool)
+    if tool.overseer_args is None:
+        raise OverseerError(f"tool '{agent.tool}' cannot lead a session")
     full_home = str(_home.full_path(home))
     launch = Launch(account=agent.id, tool=agent.tool, home=full_home, arguments=[], guardian=guardian, environment={"LEGION_HOME": full_home}, pairing=pairing)
     channel_args: list[str] = []
@@ -890,7 +894,8 @@ def _select_launch(
     pick: bool,
 ) -> tuple[Launch, bool]:
     bare = not (account or tool or channels or arguments)
-    known = {agent.id for agent in settings.agents}
+    workers = worker_only_tools()
+    known = {agent.id for agent in settings.agents if agent.tool not in workers}
     last = load_last(repo, home)
     saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
     if bare and not pick:

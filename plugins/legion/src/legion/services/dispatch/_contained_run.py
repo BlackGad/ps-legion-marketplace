@@ -63,6 +63,8 @@ UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
     tool = get_tool(agent.tool)
+    if tool.config_env is None:
+        raise SecurityError(f"{tool.id} does not run in a container")
     environment = tool_environment({"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/member"}, tool, probe=PurePosixPath("/"), guest=True)
     environment[tool.config_env] = GUEST_ACCOUNT
     cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS

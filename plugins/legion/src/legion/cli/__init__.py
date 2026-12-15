@@ -786,10 +786,14 @@ def remote_remove(context: click.Context, alias: str) -> None:
 @click.pass_context
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
+    from legion.core._plugin import worker_only_tools
     from legion.core._settings_models import resolve_worker
+    from legion.services.accounts._account_command import account_command
     from legion.services.accounts._accounts import AccountError
-    from legion.services.accounts._launch import run_account_result
+    from legion.services.accounts._launch import run_account_result, signin_worker_only
     from legion.services.accounts._launchers import LauncherError
+    from legion.services.dispatch._security import SecurityError
+    from legion.services.dispatch._tool_version import require_local_member_version
     from legion.services.limits import _pool
     from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
@@ -806,15 +810,20 @@ def account_signin(context: click.Context, account_id: str) -> None:
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
-            result = run_account_result(agent, [], home)
-            code = 0 if result.stop_reason else result.code
+            if agent.tool in worker_only_tools():
+                command = account_command(agent, home)
+                require_local_member_version(command.tool, command.program)
+                code = signin_worker_only(command)
+            else:
+                result = run_account_result(agent, [], home)
+                code = 0 if result.stop_reason else result.code
             if code:
                 click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
             context.exit(code)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
-    except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
+    except (AccountError, LauncherError, SecurityError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 
@@ -876,7 +885,7 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
     _report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
 
 
-@account.command("add", help="Add a new claude, codex or copilot account. Omit placement options for a local account.")
+@account.command("add", help="Add a tool account or register a local reviewer. Omit placement options for a local account.")
 @click.argument("tool")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.argument("account_id", required=False, metavar="[ID]")
@@ -1073,7 +1082,7 @@ def forget_container_command(context: click.Context, dispatch_id: str) -> None:
 
 
 # Starts an account's program with its config folder: `legion run --account <id> -- <tool arguments>`.
-@main.command("run", help="Run an account's tool with that account's folder", context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
+@main.command("run", help="Run an account's tool with its local plugin profile", context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
 @click.option("--account", required=True)
 @click.argument("arguments", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
@@ -1090,7 +1099,7 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
         context.exit(1)
 
 
-@account.command("rename", help="Give an account a new id; its folder stays")
+@account.command("rename", help="Give a profile account a new id and keep its folder")
 @click.argument("account_id", metavar="ID")
 @click.argument("new_id")
 @click.pass_context
@@ -1100,7 +1109,7 @@ def account_rename(context: click.Context, account_id: str, new_id: str) -> None
     _report_account(context, lambda: _accounts.rename(_home.legion_home(context.obj), account_id, new_id))
 
 
-@account.command("remove", help="Remove an account (its folder is kept)")
+@account.command("remove", help="Remove an account and keep any existing folder")
 @click.argument("account_id", metavar="ID")
 @click.option("--forget", is_flag=True, help="Forget the account here even if its worker cannot be reached (it stays set up on the worker).")
 @click.pass_context

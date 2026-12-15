@@ -13,6 +13,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
+from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
@@ -31,10 +32,10 @@ LEGION_MARKETPLACE = "ps-legion-marketplace"
 LEGION_PLUGIN = f"legion@{LEGION_MARKETPLACE}"
 
 
-# Host setup and update maintain local accounts.
+# Host setup and update maintain local plugin accounts.
 def is_host_account(settings: PersonalisationSettings, agent: Agent) -> bool:
     try:
-        return resolve_worker(settings, agent.worker).kind == "local"
+        return agent.tool not in worker_only_tools() and resolve_worker(settings, agent.worker).kind == "local"
     except UnknownWorkerError:
         # Lifecycle can inspect settings that still contain an unenrolled SSH account.
         return False
@@ -56,6 +57,8 @@ def folder_key(folder: Path) -> str:
 
 
 def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | None:
+    if tool.plugin is None:
+        return None
     value = tool.plugin.default_config_dir
     return full_path(home_path(value, home)) if value else None
 
@@ -115,6 +118,8 @@ def plugin_names(pin: PluginPin) -> dict[str, str]:
 
 
 def plugin_copy(folder: Path, tool: CatalogTool | ToolDescriptor, pin: PluginPin | None = None, *, version: str | None = None) -> tuple[str, Path] | None:
+    if tool.plugin is None:
+        return None
     root = tool.plugin.installed_root
     name = "legion"
     if pin:

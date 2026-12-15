@@ -15,6 +15,7 @@ from legion.core._home import (
     home_path,
     settings_path,
 )
+from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -49,6 +50,8 @@ def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     worker = resolve_worker(settings, matches[0].worker)
     if worker.kind != "local":
         raise ChannelError(nonlocal_refusal(matches[0], worker.alias))
+    if matches[0].tool in worker_only_tools():
+        raise ChannelError(f"tool '{matches[0].tool}' cannot lead a session or use channels")
     return matches[0]
 
 

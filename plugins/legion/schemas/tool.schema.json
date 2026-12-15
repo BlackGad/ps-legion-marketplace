@@ -613,6 +613,35 @@
     }
   },
   "additionalProperties": false,
+  "else": {
+    "properties": {
+      "configEnv": false,
+      "overseerArgs": false,
+      "hooks": false,
+      "install": false,
+      "overseerNameArgs": false,
+      "memberResume": false,
+      "allowRules": false,
+      "accountSettings": false,
+      "identityEnvironment": {
+        "properties": {
+          "configVariable": false,
+          "directory": false
+        }
+      },
+      "loginFiles": {
+        "maxProperties": 0
+      },
+      "foundry": {
+        "type": "null"
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "plugin"
+    ]
+  },
   "properties": {
     "schemaVersion": {
       "const": 1,
@@ -634,6 +663,14 @@
       "items": {
         "type": "string"
       },
+      "type": "array"
+    },
+    "loginStatusArgs": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
       "type": "array"
     },
     "loginFiles": {
@@ -714,21 +751,32 @@
     },
     "install": {
       "$ref": "#/$defs/Install"
+    },
+    "installHint": {
+      "minLength": 1,
+      "type": "string"
     }
   },
   "required": [
     "schemaVersion",
     "id",
     "command",
-    "configEnv",
     "signinArgs",
     "loginFiles",
-    "foundry",
-    "overseerArgs",
-    "plugin",
-    "hooks",
-    "install"
+    "foundry"
   ],
+  "then": {
+    "properties": {
+      "installHint": false,
+      "loginStatusArgs": false
+    },
+    "required": [
+      "configEnv",
+      "overseerArgs",
+      "hooks",
+      "install"
+    ]
+  },
   "type": "object",
   "title": "legion tool descriptor"
 }

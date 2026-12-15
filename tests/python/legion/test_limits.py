@@ -58,6 +58,7 @@ from legion.services.limits._backoff import retry_deadline, save_retry_deadline
 from legion.services.limits._models import LimitSnapshot
 from waiting import eventually
 
+BAR_LEGEND = "🟢 Antigravity · 🟠 Claude · 🔵 Codex · ⚫ Copilot"
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 CONFIG_ENVIRONMENT = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
@@ -369,7 +370,7 @@ def test_cli_limits_displays_bars_for_the_selected_pools(bench: Bench, capsys: p
         "   ↳ shared by linux, third",
         "⚫ personal   —         —       ░░░░░ 0",
         "   ↳ paid: █████ 91",
-        "🟠 Claude · 🔵 Codex · ⚫ Copilot",
+        BAR_LEGEND,
     ]
 
 
@@ -389,7 +390,7 @@ def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, c
         "   ↳ worker unreachable",
         "⚫ a          ?         ?         ?",
         "   ↳ check failed",
-        "🟠 Claude · 🔵 Codex · ⚫ Copilot",
+        BAR_LEGEND,
     ]
 
 
@@ -403,7 +404,7 @@ def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsy
     assert capsys.readouterr().out.splitlines()[1:] == [
         "🔵 b        ███░░ 60    — ▶3",
         "   ↳ shared by a, c",
-        "🟠 Claude · 🔵 Codex · ⚫ Copilot",
+        BAR_LEGEND,
     ]
 
 
@@ -431,7 +432,7 @@ def test_cli_limits_wraps_between_account_names(bench: Bench, capsys: pytest.Cap
         "              —       ████░ 80",
         "   ↳ shared by alpha-one, beta-two,",
         "     gamma-three",
-        "🟠 Claude · 🔵 Codex · ⚫ Copilot",
+        BAR_LEGEND,
     ]
 
 
@@ -450,7 +451,7 @@ def test_cli_limits_shows_when_an_account_block_ends_in_local_time(bench: Bench,
     assert capsys.readouterr().out.splitlines()[1:] == [
         "🔵 a        ░░░░░ 0     —",
         f"   ↳ out until {reset.astimezone():%H:%M}",
-        "🟠 Claude · 🔵 Codex · ⚫ Copilot",
+        BAR_LEGEND,
     ]
 
 
@@ -1549,7 +1550,7 @@ def test_self_hosted_codex_limits(bench: Bench, placement: str, capsys: pytest.C
         "------- ----  ------- ---- ------ ---- --------- ------",
         "codex-a codex 0       -    -      -    -         local · no limit",
     ]
-    assert bars_lines([reading]) == ["            5 hours   week      month", "🔵 a        local · no limit", "🟠 Claude · 🔵 Codex · ⚫ Copilot"]
+    assert bars_lines([reading]) == ["            5 hours   week      month", "🔵 a        local · no limit", BAR_LEGEND]
     result = explicit_limits(bench, capsys, "codex-a")
     assert (result["state"], result["rows"][0]["status"], result["pool"], result["plan"]) == ("unlimited", "local · no limit", None, None)
     assert not bench.calls("codex")

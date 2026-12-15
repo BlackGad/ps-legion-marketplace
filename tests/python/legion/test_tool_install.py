@@ -14,7 +14,7 @@ import httpx
 import pytest
 from cli_runner import run
 
-from legion.core import _http
+from legion.core import _http, _validate
 from legion.core._http import https_client
 from legion.services.installation import _tool_install
 from legion.services.installation import _user_path
@@ -136,6 +136,35 @@ class Bench:
 @pytest.fixture
 def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(tmp_path, monkeypatch)
+
+
+def test_agy_is_discovered_but_not_installable(bench: Bench) -> None:
+    descriptor = _validate.load_tool_descriptor("agy")
+    assert descriptor is not None
+    assert "agy" not in {tool.id for tool in _tool_install.load_tools()}
+    hint = descriptor.install_hint
+    assert hint is not None
+    assert _tool_install.install_hints("agy", "macos") == [hint]
+    with pytest.raises(ToolInstallError):
+        recipe("agy")
+    with pytest.raises(ToolInstallError) as error:
+        bench.run("agy", "linux", yes=True)
+    assert hint in str(error.value)
+    assert bench.commands == []
+    assert bench.requests == []
+
+
+def test_worker_install_hint_follows_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill = tmp_path / "skills/legion-reviewer"
+    skill.mkdir(parents=True)
+    worker = {"schemaVersion": 1, "id": "reviewer", "command": "reviewer", "signinArgs": [], "loginFiles": {}, "foundry": None, "installHint": "reviewer setup"}
+    (skill / "tool.json").write_text(json.dumps(worker), encoding="utf-8")
+    (skill / "SKILL.md").touch()
+    (tmp_path / "tools.json").write_text(json.dumps({"schemaVersion": 1, "tools": [{"id": "reviewer"}]}), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
+    assert _tool_install.install_hints("reviewer", "linux") == ["reviewer setup"]
+    with pytest.raises(ToolInstallError, match="Install reviewer manually with reviewer setup"):
+        recipe("reviewer")
 
 
 # --- descriptor data ---
