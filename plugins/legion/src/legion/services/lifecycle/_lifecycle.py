@@ -46,15 +46,13 @@ from legion.core._settings_models import (
     PluginPin,
     ToolDescriptor,
     ToolsCatalog,
-    CONTAINER_TOOLS,
-    REMOTE_TOOLS,
     NAME_PATTERN,
     container_name,
     parse_worker,
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
-from legion.core._validate import read_text
+from legion.core._validate import placement_refusal, read_text
 from legion.services.accounts import _accounts, _launchers
 from legion.services.installation import (
     _knowledge_hub,
@@ -474,9 +472,6 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         return value if re.fullmatch(NAME_PATTERN, value) else _generated.owner_shell_literal(value)
 
     destination, alias = parse_worker(worker)
-    if (destination == "container" and tool_id not in CONTAINER_TOOLS) or (destination == "ssh" and tool_id not in REMOTE_TOOLS):
-        click.echo(f"{' '.join(tool_id.split()).capitalize()} runs on this machine only for now.", err=True)
-        return 1
     placement_flag = ""
     if alias is not None:
         placement_flag = f" --remote {operand(alias)}"
@@ -493,6 +488,8 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     try:
         with saved_path():
             tool = _accounts.get_tool(tool_id)
+            if alias is None and (reason := placement_refusal(tool, destination)):
+                raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
             if alias is not None:
                 if source is not None:

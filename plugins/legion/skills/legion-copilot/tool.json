@@ -27,6 +27,7 @@
   },
   "hooks": {"hint": ""},
   "install": {
+    "container": true,
     "check": ["copilot", "--version"], "hint": "npm install -g @github/copilot",
     "windows": {
       "wingetId": "GitHub.Copilot", "portableCommand": "copilot.exe",

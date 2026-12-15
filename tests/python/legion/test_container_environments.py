@@ -14,7 +14,7 @@ from cli_runner import run
 from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin
 from legion.core import _settings_io
-from legion.core._settings_models import PersonalisationSettings
+from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.services.dispatch import _contained
 from legion.services.dispatch._container_base import BaseEngine, docker_client_environment
 from legion.services.dispatch.container_environments import (
@@ -61,15 +61,11 @@ def test_guest_member_uses_tool_descriptor(tmp_path: Path, monkeypatch: pytest.M
         data["configEnv"] = variable
     if tool == "copilot" and override:
         data["identityEnvironment"] = {"prefixes": ["FIXTURE_AUTH_"], "configVariable": "FIXTURE_CONFIG_DIR", "directory": "fixture-empty"}
-    target = tmp_path / descriptor
-    target.parent.mkdir(parents=True)
-    target.write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", tmp_path)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment" / "guest.py"))["member"]
     launch = Launch(args=[], stdin=False, mode="review", author=("Member", "member@example.invalid"))
     grants = {"GH_TOKEN": "synthetic", "COPILOT_PROVIDERS_CONFIG": "synthetic", "fixture_auth_env": "synthetic", "FIXTURE_GRANT": "kept"}
-    command = member(tmp_path, tool, launch, grants=grants)
+    command = member(tmp_path, ToolDescriptor.model_validate(data), launch, grants=grants)
     assert {key: value for key, value in command.env.items() if value == "/member/account"} == {variable: "/member/account"}
     if tool == "copilot" and override:
         assert "fixture_auth_env" not in command.env
@@ -86,10 +82,7 @@ def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Pat
     descriptor = Path("skills/legion-copilot/tool.json")
     data = json.loads((plugin / descriptor).read_bytes())
     data["memberResume"] = {"directory": "fixture-sessions", "argumentPrefix": "--fixture-reopen="}
-    target = tmp_path / descriptor
-    target.parent.mkdir(parents=True)
-    target.write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", tmp_path)
+    tool = ToolDescriptor.model_validate(data)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     member = runpy.run_path(str(plugin / "containment/guest.py"))["member"]
     account = tmp_path / "account"
@@ -99,9 +92,9 @@ def test_guest_reopen_uses_the_tool_session_directory_and_argument(tmp_path: Pat
     launch = Launch(args=[f"--fixture-reopen={session}"], stdin=False, mode="review", author=("Member", "member@example.invalid"), session=session)
 
     with pytest.raises(RunRefusalError, match=r"Copilot session .* is missing from account container-profile"):
-        member(tmp_path, "copilot", launch, grants={})
+        member(tmp_path, tool, launch, grants={})
     (account / "fixture-sessions" / session).mkdir(parents=True)
-    assert member(tmp_path, "copilot", launch, grants={}).command == ["/usr/local/bin/copilot", f"--fixture-reopen={session}"]
+    assert member(tmp_path, tool, launch, grants={}).command == ["/usr/local/bin/copilot", f"--fixture-reopen={session}"]
 
 
 @pytest.mark.parametrize(("platform", "forwarded"), [("win32", True), ("linux", False), ("darwin", False)])

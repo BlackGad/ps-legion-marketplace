@@ -76,14 +76,15 @@ def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, m
     only_on_path(monkeypatch, worker_home)
     hello = remote(worker_home, "hello")
     assert hello.exit_code == 0, hello.output
-    assert json.loads(hello.stdout) == {
+    expected = {
         "protocol": EXCHANGE_PROTOCOL,
-        "identity": None,
         "os": {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform],
         "root": str(worker_home / ".legion/run/remote"),
+        "identity": None,
         "version": json.loads((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
         "programs": {"claude": False, "codex": False, "copilot": False, "git": False},
     }
+    assert hello.stdout == json.dumps(expected) + "\n"
     assert not (worker_home / ".legion").exists()
     identity = seed_worker_identity(worker_home)
     identity_file = worker_home / ".legion/run/remote/identity"
@@ -91,7 +92,7 @@ def test_hello_is_read_only_and_reports_the_worker_identity(worker_home: Path, m
     for _ in range(2):
         hello = remote(worker_home, "hello")
         assert hello.exit_code == 0, hello.output
-        assert json.loads(hello.stdout)["identity"] == identity
+        assert hello.stdout == json.dumps(expected | {"identity": identity}) + "\n"
     assert identity_file.read_bytes() == f"{identity}\n".encode("ascii")
     assert identity_file.stat().st_mtime_ns == before.st_mtime_ns
     assert "_remote" not in CliRunner().invoke(main, ["--help"]).output
@@ -140,7 +141,7 @@ def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path,
     assert json.loads(accounts.stdout) == {"accounts": [ACCOUNT]}
 
     added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
-    reason = f"Copilot sign-in storage has not been verified on SSH workers running {SYSTEM}."
+    reason = f"Copilot CLI does not support SSH workers running {SYSTEM}; its skill lists: none."
     assert (added.exit_code, added.stdout.strip()) == (2, reason)
     for verb in ("account", "account-remove", "signin", "probe"):
         refused = remote(worker_home, verb, identity, ACCOUNT)
@@ -453,7 +454,7 @@ def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, ident
         settings.parent.mkdir(parents=True, exist_ok=True)
         agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}
         settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []}), encoding="utf-8")
-        reason = f"Copilot sign-in storage has not been verified on SSH workers running {SYSTEM}."
+        reason = f"Copilot CLI does not support SSH workers running {SYSTEM}; its skill lists: none."
     root = worker_home / ".legion/run/remote" / TOKEN
     (root / "repo").mkdir(parents=True)
     (root / "brief.md").write_bytes(b"task")

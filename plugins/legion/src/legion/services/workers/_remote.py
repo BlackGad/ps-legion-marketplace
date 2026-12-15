@@ -31,14 +31,13 @@ from legion.core._run import (
 )
 from legion.core._settings_models import (
     NAME_PATTERN,
-    REMOTE_TOOLS,
     Agent,
     PluginManifest,
     WorkerSystem,
-    copilot_ssh_refusal,
     placement,
 )
 from legion.core._skill_limits import load_limits
+from legion.core._validate import placement_refusal
 from legion.services.accounts import _accounts, _launchers, _remove
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.accounts._codex_config import ensure_file_store, file_store_ready
@@ -121,15 +120,13 @@ def worker_account(home: Path, account: str) -> tuple[Literal["absent", "incompl
     agent = next((entry for entry in _worker_agents(home) if entry.id == account), None)
     if agent is None:
         return "absent", None
-    if reason := copilot_ssh_refusal(agent.tool, _OS[sys.platform]):
+    if reason := placement_refusal(_accounts.get_tool(agent.tool), "ssh", _OS[sys.platform]):
         raise RunRefusalError(reason)
     return _worker_account_state(home, agent), agent
 
 
 def _add_account(home: Path, account: str, tool: str) -> int:
-    if tool not in REMOTE_TOOLS:
-        raise RemoteRefusalError("this tool cannot run on an SSH worker")
-    if reason := copilot_ssh_refusal(tool, _OS[sys.platform]):
+    if reason := placement_refusal(_accounts.get_tool(tool), "ssh", _OS[sys.platform]):
         raise RemoteRefusalError(reason)
     source = _plugins.Source(DEFAULT_SOURCE, installed_track(home))
     state, agent = worker_account(home, account)
@@ -276,18 +273,14 @@ def _context(home: Path) -> RunContext:
     return RunContext(_home.run_folder(home) / "remote", home, partial(_supervisor_command, home), partial(_member_scope, home))
 
 
-def _tool_versions() -> dict[str, str]:
-    versions = {}
-    for tool in _exchange_archive.EXCHANGE_TOOLS:
-        with suppress(SecurityError):
-            if installed := host_tool_version(tool):
-                versions[tool] = installed
-    return versions
-
-
 def _read_worker(verb: str, home: Path, operands: dict[str, str]) -> None:
     if verb == "versions":
-        print(json.dumps(_tool_versions()))
+        versions = {}
+        for tool in _exchange_archive.EXCHANGE_TOOLS:
+            with suppress(SecurityError):
+                if installed := host_tool_version(tool):
+                    versions[tool] = installed
+        print(json.dumps(versions))
     else:
         accounts = sorted(agent.id for agent in _worker_agents(home) if agent.tool == operands["tool"] and _worker_account_state(home, agent) != "mismatch")
         print(json.dumps({"accounts": accounts}))

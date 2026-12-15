@@ -26,6 +26,8 @@ from legion.core._settings_models import IdentityEnvironment
 # After a timeout kill, how long to wait for the pipes to close; a process that left the tree can hold them.
 DRAIN_SECONDS = 5
 GUEST_CONFIG_ROOT = PurePosixPath("/opt/legion")
+GUEST_BIN = "/usr/local/bin"
+GUEST_UID = 1000
 
 
 class CommandTimeoutError(Exception):

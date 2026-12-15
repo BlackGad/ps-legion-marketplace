@@ -15,6 +15,7 @@ from ssh_fake import (
     PROGRAMS,
     SYSTEM,
     Workers,
+    proven_copilot_plugin,
     seed_worker_identity,
     windows_executable,
     write_copilot_shim,
@@ -70,7 +71,6 @@ OVERRIDDEN = [
 def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declined: bool) -> None:
     if administrator():
         pytest.skip("worker success requires an unelevated login")
-    monkeypatch.setattr(_settings_models, "COPILOT_PROVEN_SSH_SYSTEMS", (SYSTEM,))
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     worker = ssh_fake.add(
         "build-box",
@@ -78,14 +78,15 @@ def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: 
             "import os, sys\n"
             "from pathlib import Path\n"
             "sys.path.pop(0)  # The fake legion.py must not shadow the installed package.\n"
-            "from legion.core import _settings_models\n"
+            "from legion.core import _validate\n"
             "from legion.services.workers._remote import main\n"
-            f"_settings_models.COPILOT_PROVEN_SSH_SYSTEMS = ({SYSTEM!r},)\n"
+            "_validate.PLUGIN_ROOT = Path('proven-plugin').resolve()\n"
             "for name in ('GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'):\n"
             "    os.environ[name] = 'fixture-ambient'\n"
             "sys.exit(main(sys.argv[2:], home=Path.cwd()))\n"
         ),
     )
+    proven_copilot_plugin(worker, monkeypatch)
     identity = seed_worker_identity(worker)
     host = tmp_path / "host"
     account = "copilot-a"
