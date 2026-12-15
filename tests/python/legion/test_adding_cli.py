@@ -16,6 +16,7 @@ from typing import IO
 import anyio
 import psutil
 import pytest
+import test_repository
 import test_tools_index
 from click.testing import CliRunner
 from conftest import REPO
@@ -83,6 +84,8 @@ if sys.platform == "win32":
     import _winapi
 
 generator = test_tools_index.generator
+code_repo_template = test_repository.code_repo_template
+rules_repo = test_repository.repo
 
 PLUGIN = REPO / "plugins/legion"
 FIXTURES = REPO / "tests/fixtures/tools"
@@ -161,35 +164,40 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
         ("!include AGENTS.md\n", "Owner rules", "AGENTS.md"),
         ("Owner rules", "@STUDIO.md\n", "STUDIO.md"),
         ("!include AGENTS.md\n", "@STUDIO.md\n", None),
-        ("See !include AGENTS.md for details.\n", "Owner rules", None),
+        ("See !include AGENTS.md for details.\n", "Owner rules", "AGENTS.md"),
+        ("- !include AGENTS.md\n", "Owner rules", "AGENTS.md"),
+        ("!include AGENTS.md.bak\n", "Owner rules", None),
         ("```\n!include AGENTS.md\n```", "Owner rules", None),
         ("@AGENTS.md\n", "Owner rules", None),
     ],
 )
 @pytest.mark.usefixtures("sample")
-def test_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sample_text: str, agents_text: str, expected: str | None) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
+def test_rules_choice_from_descriptors(rules_repo: Path, sample_text: str, agents_text: str, expected: str | None) -> None:
+    repo = rules_repo
     (repo / "STUDIO.md").write_text(sample_text, encoding="utf-8")
     (repo / "AGENTS.md").write_text(agents_text, encoding="utf-8")
-    monkeypatch.setattr(_repository, "run_command", lambda *_args: pytest.fail("rules discovery must work offline"))
-    if expected:
-        assert _repository.rules_name(repo, None) == expected
-    else:
+    test_repository.git(repo, "add", ".")
+    test_repository.git(repo, "commit", "--quiet", "-m", "Rules choice")
+    requested = None
+    if expected is None:
         with pytest.raises(_repository.RepositoryError, match=r"choose --rules-file: AGENTS\.md, STUDIO\.md"):
-            _repository.rules_name(repo, None)
-        assert _repository.rules_name(repo, "STUDIO.md") == "STUDIO.md"
+            _repository.setup(repo, "shared", None, None)
+        assert not (repo / ".legion").exists()
+        requested = expected = "STUDIO.md"
+    _repository.setup(repo, "shared", None, requested)
+    assert f"- Rules file: `{expected}`" in (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8")
+    assert "## legion orchestration" in (repo / expected).read_text(encoding="utf-8")
 
 
 @pytest.mark.usefixtures("sample")
-def test_startup_reads_changed_rules_format(packaged_fixture: Path, tmp_path: Path) -> None:
+def test_rules_choice_reads_changed_filename_and_prefix(packaged_fixture: Path, rules_repo: Path) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "hooks.rulesFile", "WORKBENCH.md")
     test_tools_index.edit_json(descriptor, "hooks.importPrefix", "include: ")
-    (tmp_path / "WORKBENCH.md").write_text("include: AGENTS.md\n", encoding="utf-8")
-    (tmp_path / "AGENTS.md").write_text("Owner rules\n", encoding="utf-8")
-    (tmp_path / "STUDIO.md").write_text("Old rules\n", encoding="utf-8")
-    assert _repository.rules_name(tmp_path, None) == "AGENTS.md"
+    (rules_repo / "WORKBENCH.md").write_text("include: AGENTS.md\n", encoding="utf-8")
+    (rules_repo / "STUDIO.md").write_text("Old rules\n", encoding="utf-8")
+    _repository.setup(rules_repo, "shared", None, None)
+    assert "## legion orchestration" in (rules_repo / "AGENTS.md").read_text(encoding="utf-8")
 
 
 @pytest.fixture

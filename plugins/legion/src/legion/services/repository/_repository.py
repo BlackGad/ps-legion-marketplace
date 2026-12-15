@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Literal, Optional
@@ -130,7 +131,7 @@ def rules_files() -> set[tuple[str, str | None]]:
     return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if (name := tool.hooks.rules_file)}
 
 
-def rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
+def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     if requested:
         return contained_file(repo, requested).relative_to(repo).as_posix()
     formats = rules_files()
@@ -138,10 +139,14 @@ def rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     if len(present) < 2:
         return present[0] if present else None
     imports: set[tuple[str, str]] = set()
-    for name in present:
+    for name, prefix in formats:
+        if name not in present:
+            continue
         _no_links(repo, repo / name)
-        lines = {line.strip() for line in outside_fences(read_optional(repo / name).splitlines()).values()}
-        imports.update((name, target) for source, prefix in formats if source == name and prefix for target in present if target != name and prefix + target in lines)
+        visible = "\n".join(outside_fences(read_optional(repo / name).splitlines()).values())
+        for target in present:
+            if prefix and target != name and re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible):
+                imports.add((name, target))
     if len(targets := {target for _, target in imports}) == 1 and len(imports) == len(present) - 1:
         return targets.pop()
     raise RepositoryError("choose --rules-file: " + ", ".join(present))
@@ -397,7 +402,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
         raise RepositoryError("This layout already has Private Git history")
     if not shared and git(repo, "ls-files", "--", ".legion", failure="Cannot check tracked orchestration files").strip():
         raise RepositoryError("The code repo already shares .legion (Shared)")
-    rules = rules_name(repo, rules_file)
+    rules = _rules_name(repo, rules_file)
     if shared and not rules:
         raise RepositoryError("Shared needs a rules file: choose --rules-file <file>")
     rules_path = repo / rules if rules else None
