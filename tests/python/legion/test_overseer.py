@@ -1065,8 +1065,8 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         menus[scope] = json.loads(fields["commands"])
         return True
 
-    def account(*_args: object, before_start: Callable[[dict[str, str]], None], **_kwargs: object) -> int:
-        before_start({})
+    def account(*_args: object, before_start: Callable[[dict[str, str]], None], launch_id: str, **_kwargs: object) -> int:
+        before_start({"LEGION_LAUNCH_ID": launch_id})
         events.append("started account")
         return 0
 
@@ -1187,9 +1187,9 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
                         seen.set()
                 return status
 
-        def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
+        def child(*_args: object, before_start: Any, launch_id: str, **_kwargs: object) -> int:
             (folder / "bot.pid").write_text(str(receiver.pid), encoding="utf-8")
-            before_start({})
+            before_start({"LEGION_LAUNCH_ID": launch_id})
             eventually(seen.is_set, "receiver watcher to find the running receiver")
             receiver.kill()
             receiver.wait(timeout=5)
@@ -1481,8 +1481,9 @@ def test_codex_saves_only_the_exiting_launchs_thread(home: Path, repo: Path, mon
     lease.write_text(Lease("codex", "codex-a", "a" * 32, THREAD).to_json(), encoding="utf-8")
     calls: list[list[str]] = []
 
-    def account(_account_id: str, words: list[str], *_args: object, launch_id: str, **_options: object) -> int:
+    def account(_account_id: str, words: list[str], *_args: object, launch_id: str, before_start: Callable[[dict[str, str]], None], **_options: object) -> int:
         calls.append(words)
+        before_start({"LEGION_LAUNCH_ID": launch_id})
         if holds_lease:
             with monkeypatch.context() as child_environment:
                 child_environment.setenv("LEGION_LAUNCH_ID", launch_id)
@@ -1850,8 +1851,8 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
 
     monkeypatch.setattr(subprocess, "Popen", start)
 
-    def child(*_args: object, before_start: Any, **_kwargs: object) -> int:
-        before_start({})
+    def child(*_args: object, before_start: Any, launch_id: str, **_kwargs: object) -> int:
+        before_start({"LEGION_LAUNCH_ID": launch_id})
         events.append("session")
         if fails:
             raise OSError("fixture failed")

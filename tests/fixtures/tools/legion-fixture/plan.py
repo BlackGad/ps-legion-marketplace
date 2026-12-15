@@ -10,6 +10,10 @@ if TYPE_CHECKING:
     from legion.services.foundry import FoundryRecipe
 
 
+INTERACTIVE_MODES = ("studio", "reopen")
+NONINTERACTIVE_MODES = {"--batch"}
+
+
 def describe_profile(_file: Path, contents: str | None, _tool: object) -> tuple[bytes | None, list[str], list[str]]:
     if contents is None:
         return b"[workspace]\nlogin_store=file\n", ["set the sample login store"], []

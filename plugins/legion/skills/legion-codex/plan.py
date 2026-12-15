@@ -16,6 +16,25 @@ if TYPE_CHECKING:
     from legion.services.foundry import FoundryRecipe
 
 TEXT_FIELDS = ("brief", "report", "worktree")
+INTERACTIVE_MODES = ("resume", "--")
+NONINTERACTIVE_MODES = {"--help", "-h", "--version", "-V", "app-server", "mcp-server", "exec", "review"}
+
+# A shared app server may have started under a different client. Shell settings do not reach MCP.
+LAUNCH_OVERRIDES = (
+    "-c",
+    "shell_environment_policy.set.LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",
+    "-c",
+    "shell_environment_policy.set.LEGION_HOME={LEGION_HOME}",
+    "-c",
+    'mcp_servers.legion.command="legion"',
+    "-c",
+    'mcp_servers.legion.args=["mcp"]',
+    "-c",
+    "mcp_servers.legion.env.LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",
+    "-c",
+    "mcp_servers.legion.env.LEGION_HOME={LEGION_HOME}",
+)
+
 PROFILE_ERROR = "Use a readable, writable Codex config.toml with valid UTF-8 TOML"
 FOUNDRY_ERROR = "config.toml is not valid TOML; fix it before configuring Foundry"
 

@@ -633,10 +633,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 _create_pairing_folder(kind, token, pairing_command)
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
-            receipt = launch_path(home, launch.launch_id)
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
-            publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind)
-            registration.callback(receipt.unlink, missing_ok=True)
         context = GuardianLaunch(Lease(agent.tool, agent.id, launch.launch_id), guardian, _home.resolve_directory(repo), channel, channel_kind)
         _announce_context_size(home, context, launch.pairing)
         if launch.saved is not None:
@@ -644,11 +641,16 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
         with ExitStack() as receivers:
 
             def prepare_session(environment: dict[str, str]) -> None:
+                if not (launch_id := environment.get(LAUNCH_ID)):
+                    return
+                receipt = launch_path(home, launch_id)
+                publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind)
+                registration.callback(receipt.unlink, missing_ok=True)
                 if launch.pairing is not None:
-                    kind, channel = launch.pairing
+                    kind, pairing_channel = launch.pairing
                     environment[PAIRING_KIND] = kind
-                    environment[PAIRING] = channel
-                    click.echo(f"starting pairing for channel {channel} on {launch.account}")
+                    environment[PAIRING] = pairing_channel
+                    click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}")
                 else:
                     _refresh_telegram_menu(launch.channels.get("telegram"), home)
                 _start_receivers(launch, repo, home, settings, folders, environment, receivers)
