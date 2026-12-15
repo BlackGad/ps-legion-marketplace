@@ -1,6 +1,7 @@
 # Standard placement: the named run on this host, in a private folder under the Legion home.
 
 import subprocess
+import tempfile
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
