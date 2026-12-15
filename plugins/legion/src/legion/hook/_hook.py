@@ -96,6 +96,7 @@ def mode_text(folder: Path, environment: Mapping[str, str], session: str | None 
         lease, notice = None, LEASE_NOTES["unreadable"]
 
     guardian = NO_GUARDIAN
+    update = ""
     if launch_id := environment.get(LAUNCH_ID):
         try:
             home = Path(configured_home) if configured_home else Path.home()
@@ -111,10 +112,10 @@ def mode_text(folder: Path, environment: Mapping[str, str], session: str | None 
                 ):
                     return deliver_pack(home, launch, pairing, kind)
         except PackagedToolsError as error:
-            return str(error)
+            update = f"\n{error}"
         except Exception:
             pass  # Keep the session-start guidance if the receipt or pack is unavailable.
-    text = f"{ORCHESTRATED}{notice}\n{ASK_PLAINLY}\n{guardian}"
+    text = f"{ORCHESTRATED}{notice}\n{ASK_PLAINLY}\n{guardian}{update}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"
 

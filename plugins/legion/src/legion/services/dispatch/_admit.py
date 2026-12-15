@@ -1,6 +1,5 @@
 # Plan a member run, then admit and start it under the dispatch and lease locks.
 
-import ast
 import hashlib
 import json
 import os
@@ -38,7 +37,7 @@ from legion.core import (
 )
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
-from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError, tool_file
+from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, is_member, launch_environment
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -227,11 +226,8 @@ def _normalize(request: Request) -> Request:
 def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout) -> _Plan:
     try:
         script = tool_file(agent.tool, "plan.py")
-        exports = ast.parse(script.read_bytes()).body
-    except (PackagedToolsError, OSError, SyntaxError, ValueError):
-        raise _RefusalError(UPDATE_PLUGIN) from None
-    if not any(isinstance(node, ast.FunctionDef) and node.name == "plan" for node in exports):
-        raise _RefusalError(UPDATE_PLUGIN)
+    except PackagedToolsError as error:
+        raise _RefusalError(str(error)) from None
     environment = {}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]

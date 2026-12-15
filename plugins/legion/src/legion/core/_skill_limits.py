@@ -9,7 +9,6 @@ from legion.core._plugin import (
     UPDATE_PLUGIN,
     PackagedToolsError,
     packaged_skills,
-    skill_file,
     tool_file,
 )
 
@@ -31,28 +30,15 @@ def _load_script(script: Path) -> ModuleType:
     return module
 
 
-def load_limits(tool: str, *functions: str) -> ModuleType:
+def load_limits(tool: str, *names: str) -> ModuleType:
     module = _load_script(tool_file(tool, "limits.py"))
-    if not (
-        isinstance(getattr(module, "CONFIG_ENV", None), str)
-        and isinstance(getattr(module, "ARGUMENTS", None), tuple)
-        and isinstance(getattr(module, "FRAMED", None), bool)
-        and all(callable(getattr(module, name, None)) for name in ("read_pipe", *functions))
-    ):
-        raise PackagedToolsError(UPDATE_PLUGIN)
-    return module
-
-
-def limits_display(folder: Path) -> ModuleType:
-    module = _load_script(skill_file(folder, "limits.py"))
-    if not {"LABEL", "TITLE", "ICON", "BAR_WINDOWS", "BAR_SCOPES"} <= vars(module).keys():
+    if not all(hasattr(module, name) for name in names):
         raise PackagedToolsError(UPDATE_PLUGIN)
     return module
 
 
 def tool_label(tool: str, *, full: bool = False) -> str:
-    folder = packaged_skills().get(tool)
-    if folder is None:
+    if tool not in packaged_skills():
         return tool
-    display = limits_display(folder)
-    return display.TITLE if full else display.LABEL
+    name = "TITLE" if full else "LABEL"
+    return getattr(load_limits(tool, name), name)

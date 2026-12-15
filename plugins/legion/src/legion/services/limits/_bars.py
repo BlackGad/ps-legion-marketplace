@@ -3,7 +3,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 from legion.core._plugin import packaged_skills
-from legion.core._skill_limits import limits_display
+from legion.core._skill_limits import load_limits
 from legion.services.limits._models import LimitRow
 
 if TYPE_CHECKING:
@@ -43,7 +43,7 @@ def _bar(row: LimitRow) -> str:
 
 
 def bars_lines(reports: list["AccountLimits"]) -> list[str]:
-    displays = {tool: limits_display(folder) for tool, folder in packaged_skills().items()}
+    displays = {tool: load_limits(tool, "LABEL", "ICON", "BAR_WINDOWS", "BAR_SCOPES") for tool in packaged_skills()}
     pools: dict[str, dict[str, AccountLimits]] = {}
     for report in reports:
         pool_id = report.pool[0] if report.pool else report.account

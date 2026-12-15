@@ -58,11 +58,7 @@ def _describe(problem: ErrorDetails) -> str:
 
 def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: str) -> list[Descriptor]:
     if file_name == "tool.json":
-        skills = packaged_skills(PLUGIN_ROOT)
-        tools = [model.model_validate_json(skill_file(folder, file_name).read_bytes()) for folder in skills.values()]
-        if any(getattr(tool, "id", None) != tool_id for tool, tool_id in zip(tools, skills, strict=True)):
-            raise PackagedToolsError(UPDATE_PLUGIN)
-        return tools
+        return [model.model_validate(load_tool_descriptor(tool_id)) for tool_id in packaged_skills(PLUGIN_ROOT)]
     paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
     return [model.model_validate_json(path.read_text(encoding="utf-8")) for path in paths]
 

@@ -220,10 +220,11 @@ def check_account(
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
-    try:
-        worker = worker or resolve_worker(load_or_empty(home, references=False), agent.worker)
-    except UnknownWorkerError:
-        return _unknown("worker unreachable")
+    if worker is None:
+        try:
+            worker = resolve_worker(load_or_empty(home, references=False), agent.worker)
+        except UnknownWorkerError:
+            return _unknown("worker unreachable")
     destination = worker.kind
     if destination != "ssh" and agent.tool == "codex":
         with suppress(OSError, RuntimeError):
@@ -247,10 +248,8 @@ def check_account(
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
         return _unknown(error.reason)
-    except ProbeError as error:
-        return _unknown(error.reason)
-    except subprocess.TimeoutExpired:
-        return _unknown("check timed out")
+    except (ProbeError, subprocess.TimeoutExpired) as error:
+        return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
     except PackagedToolsError:
         raise
     except (KeyError, LauncherError, OSError, ValueError):

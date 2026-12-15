@@ -625,12 +625,6 @@ class ToolsCatalog(ToolModel):
     tools: list[CatalogTool]
     wiki: Optional[PluginPin] = None
 
-    @field_validator("tools")
-    @classmethod
-    def unique_tool_ids(cls, tools: list[CatalogTool]) -> list[CatalogTool]:
-        _unique([tool.id for tool in tools])
-        return tools
-
 
 class HelpersCatalog(RootModel[dict[Name, InstallRecipe]]):
     model_config = ConfigDict(strict=True)

@@ -21,7 +21,7 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
-from legion.core._skill_limits import PROBE_SECONDS, load_limits, tool_label
+from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.services.workers import (
     ADMIN_REFUSAL,
     UNENROLLED,
@@ -39,10 +39,6 @@ PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 STEP_SECONDS = 30
 # Account provisioning: the worker allows 180 s per plugin command and one cold install runs several, so the host waits for the whole.
 PROVISION_SECONDS = 900
-
-
-def tool_name(tool: str) -> str:
-    return tool_label(tool, full=True)
 
 
 DISPATCH_PAUSE_NOTICE = "New dispatches on this machine pause during worker preparation."

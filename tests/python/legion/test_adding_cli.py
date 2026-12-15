@@ -36,6 +36,9 @@ from legion.services.runs._entry import run_layout
 from legion.services.status import status
 from legion.services.workers import _container
 
+if sys.platform == "win32":
+    import _winapi
+
 generator = test_tools_index.generator
 
 PLUGIN = REPO / "plugins/legion"
@@ -202,6 +205,26 @@ def test_catalog_refuses_inconsistent_plugin_copy(sample: Agent, packaged_fixtur
     index.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="update Legion and restart"):
         build_member_pack(sample.tool)
+
+
+def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
+    skill = packaged_fixture / "plugins/legion/skills/legion-fixture"
+    target = skill.rename(tmp_path / "outside-skill")
+    try:
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(target), str(skill))
+        else:
+            skill.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory links are unavailable")
+    try:
+        with pytest.raises(ValueError, match="update Legion and restart"):
+            build_member_pack(sample.tool)
+    finally:
+        if sys.platform == "win32":
+            skill.rmdir()
+        else:
+            skill.unlink()
 
 
 @pytest.mark.usefixtures("client_environment")

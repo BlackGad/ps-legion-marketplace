@@ -15,10 +15,8 @@ from typing import IO
 from filelock import FileLock, Timeout
 
 from legion.core import _home
-from legion.core._plugin import PLUGIN_ROOT, packaged_skills
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import GUEST_CONFIG_ROOT, RunResult, run_command
-from legion.core._settings_models import CONTAINER_TOOLS
-from legion.core._skill_limits import limits_display
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _container_base, container_environments
@@ -205,10 +203,6 @@ def _fingerprint(*fields: str | bytes) -> str:
 
 def tool_dockerfile(tool: str) -> Path:
     return PLUGIN_ROOT / "skills" / f"legion-{tool}" / "Dockerfile"
-
-
-def tool_labels() -> dict[str, str]:
-    return {tool: limits_display(folder).LABEL for tool, folder in packaged_skills().items() if tool in CONTAINER_TOOLS}
 
 
 def _fixed_files(definition: Path) -> dict[str, bytes]:

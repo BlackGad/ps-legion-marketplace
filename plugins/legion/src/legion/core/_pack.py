@@ -14,7 +14,7 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError, packaged_skills
+from legion.core._plugin import packaged_skills
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -168,7 +168,7 @@ def _section(heading: str, *parts: str) -> str:
 
 def _require_packaged_tool(tool: str) -> None:
     if tool not in packaged_skills():
-        raise PackagedToolsError(f"Context pack requires a valid tool. {UPDATE_PLUGIN}")
+        raise ValueError("Context pack requires a valid tool")
 
 
 # The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.

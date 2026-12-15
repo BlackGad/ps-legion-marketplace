@@ -12,7 +12,6 @@ from pathlib import Path, PurePath
 from typing import TypeGuard
 
 from legion.core._run import _native_command
-from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError
 from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import load_descriptors
 from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
@@ -194,21 +193,19 @@ def paid_row(
 
 # Run one exchange with an already selected command and account environment.
 def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
-    reader = load_limits(tool)
+    reader = load_limits(tool, "CONFIG_ENV")
     environment = probe_account_environment(command, reader.CONFIG_ENV, cwd)
     return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline)
 
 
 def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str]:
     if tool == "claude":
-        reader = load_limits(tool, "probe_arguments")
-        if not all(isinstance(getattr(reader, name, None), tuple) for name in ("RENEWAL_ARGUMENTS", "AUTH_STATUS_ARGUMENTS")):
-            raise PackagedToolsError(UPDATE_PLUGIN)
+        reader = load_limits(tool, "probe_arguments", "RENEWAL_ARGUMENTS", "AUTH_STATUS_ARGUMENTS")
         renewal = _native_command(str(command.program), [*command.prefix, *reader.RENEWAL_ARGUMENTS])
         status = _native_command(str(command.program), [*command.prefix, *reader.AUTH_STATUS_ARGUMENTS])
         # The reader needs time to return its own failure reason before the outer exchange expires.
         return [sys.executable, *reader.probe_arguments(deadline - 2 * CLEANUP_SECONDS, renewal, status)]
-    return command.words(load_limits(tool).ARGUMENTS)
+    return command.words(load_limits(tool, "ARGUMENTS").ARGUMENTS)
 
 
 def probe_account_environment(command: AccountCommand, config_variable: str, cwd: Path) -> dict[str, str]:
@@ -247,7 +244,7 @@ def probe_stdio(
     wait_for_exit: bool = False,
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
-    reader = load_limits(tool)
+    reader = load_limits(tool, "FRAMED", "read_pipe")
     measurement: Measurement | None = None
     try:
         with open_stdio(

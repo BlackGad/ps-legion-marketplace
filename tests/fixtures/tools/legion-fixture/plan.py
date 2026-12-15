@@ -13,10 +13,7 @@ def resume_arguments(session: str) -> list[str]:
     return ["reopen", session]
 
 
-def plan(request: dict[str, str | None]) -> dict[str, object]:
-    args = resume_arguments(request["resume"]) if request["resume"] else ["work"]
-    return {"args": [*args, "--brief", request["brief"]], "stdin": "none", "fallback": f"{request['report']}.txt"}
-
-
 if __name__ == "__main__":
-    print(json.dumps(plan(json.load(sys.stdin))))
+    request = json.load(sys.stdin)
+    args = resume_arguments(request["resume"]) if request["resume"] else ["work"]
+    print(json.dumps({"args": [*args, "--brief", request["brief"]], "stdin": "none", "fallback": request["report"] + ".txt"}))
