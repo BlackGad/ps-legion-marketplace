@@ -1,6 +1,5 @@
 import math
 import subprocess
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -12,7 +11,6 @@ from pathlib import Path
 from typing import TypeGuard
 
 from legion.core._limit_hit import epoch_reset
-from legion.core._run import _native_command
 from legion.core._skill_limits import CLEANUP_SECONDS, load_limits
 from legion.services.accounts._account_command import AccountCommand
 from legion.services.limits._models import LimitRow
@@ -106,7 +104,7 @@ def response_error(error: object) -> None:
         raise ThrottledError(_retry_deadline(fields, time.time()))
     if -32601 in codes:
         raise ProbeError("no limit readout")
-    raise ProbeError("check failed")
+    raise ProbeError("check rejected by the tool")
 
 
 def rpc(pipe: Stdio, id: int, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
@@ -125,7 +123,7 @@ def rpc(pipe: Stdio, id: int, method: str, params: dict[str, object] | None = No
                 return result
         elif "id" not in response and isinstance(response.get("method"), str):
             continue
-        raise ProbeError("check failed")
+        raise ProbeError("unreadable reply")
 
 
 def identified(value: object) -> TypeGuard[str]:
@@ -192,13 +190,11 @@ def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Mea
 
 
 def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str]:
-    if tool == "claude":
-        reader = load_limits(tool, "probe_arguments", "RENEWAL_ARGUMENTS", "AUTH_STATUS_ARGUMENTS")
-        renewal = _native_command(str(command.program), [*command.prefix, *reader.RENEWAL_ARGUMENTS])
-        status = _native_command(str(command.program), [*command.prefix, *reader.AUTH_STATUS_ARGUMENTS])
-        # The reader needs time to return its own failure reason before the outer exchange expires.
-        return [sys.executable, *reader.probe_arguments(deadline - 2 * CLEANUP_SECONDS, renewal, status)]
-    return command.words(load_limits(tool, "ARGUMENTS").ARGUMENTS)
+    reader = load_limits(tool, "ARGUMENTS")
+    if planner := getattr(reader, "probe_command", None):
+        # A helper needs time to return its own failure reason before the outer exchange expires.
+        return planner(command, deadline - 2 * CLEANUP_SECONDS)
+    return command.words(reader.ARGUMENTS)
 
 
 def probe_stdio(
@@ -227,9 +223,12 @@ def probe_stdio(
     except subprocess.TimeoutExpired:
         if measurement is None:
             raise ProbeError("check timed out") from None
+    except FileNotFoundError:
+        if measurement is None:
+            raise ProbeError("tool missing") from None
     except OSError:
         if measurement is None:
-            raise ProbeError("check failed") from None
+            raise ProbeError("could not run the probe") from None
     except ProbeError:
         if measurement is None:
             raise

@@ -2341,12 +2341,13 @@ def packaged_guest(tmp_path_factory: pytest.TempPathFactory) -> Path:
     files = _contained._fixed_files(PLUGIN_ROOT / "containment")
     for bundled_tool in ("claude", "codex", "copilot"):
         assert f"skills/legion-{bundled_tool}/limits.py" in files
+    assert "skills/legion-claude/stream.py" in files
     for name, content in files.items():
         if name == "guest.py":
             path = image / name
         elif name.startswith("legion/"):
             path = image / "plugin/src" / name
-        elif name == "tools.json" or (name.startswith("skills/") and name.endswith(("/SKILL.md", "/limits.py", "/tool.json"))):
+        elif name == "tools.json" or (name.startswith("skills/") and name.endswith(("/SKILL.md", "/limits.py", "/stream.py", "/tool.json"))):
             path = image / "plugin" / name
         else:
             continue

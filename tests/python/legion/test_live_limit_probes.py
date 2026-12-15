@@ -42,7 +42,7 @@ def claude_read(command: AccountCommand) -> Measurement:
     return reader.measurement(reader.read_usage(command.set_env["CLAUDE_CONFIG_DIR"], time.monotonic() + 5, command.words(reader.RENEWAL_ARGUMENTS)))
 
 
-def test_claude_stdio_reports_missing_login(tmp_path: Path) -> None:
+def test_claude_stdio_reports_an_unconfigured_account(tmp_path: Path) -> None:
     command = AccountCommand(tmp_path / "unused", [], {"CLAUDE_CONFIG_DIR": ""}, get_tool("claude"))
     with pytest.raises(ProbeError, match=r"^account identity unavailable$"):
         probe("claude", command, tmp_path, time.monotonic() + 5)
@@ -92,7 +92,7 @@ class LoginPipe:
         ({"result": {"isAuthenticated": False}}, None, None),
         ({"result": {"isAuthenticated": True, "authType": "gh-cli", "login": "sample-user"}}, None, "account identity unavailable"),
         ({"result": {}}, None, "account identity unavailable"),
-        ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check failed"),
+        ({"error": {"code": -32603, "message": "private diagnostics"}}, None, "check rejected by the tool"),
     ],
 )
 def test_copilot_login_interprets_auth_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object], identity: tuple[str, str] | None, error: str | None) -> None:
@@ -137,7 +137,7 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tupl
         with pytest.raises(KeyboardInterrupt):
             check(words, environment, tmp_path, deadline, stop_requested=stopped)
     else:
-        reason = "check timed out" if end == "timeout" else "check failed"
+        reason = "check timed out" if end == "timeout" else "check stopped"
         with pytest.raises(ProbeError, match=f"^{reason}$"):
             check(words, environment, tmp_path, deadline, stop_requested=stopped)
     [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
@@ -426,7 +426,7 @@ def test_claude_keeps_named_windows_with_different_scopes_and_unreadable_values(
         (Response(401, "private diagnostic"), "check unauthorized"),
         (Response(403, "private diagnostic"), "check access denied"),
         (Response(429, "private diagnostic", **{"Retry-After": "30"}), "check throttled"),
-        (Response(302, Location="https://example.invalid"), "check failed"),
+        (Response(302, Location="https://example.invalid"), "check rejected by the tool"),
         (OSError("private diagnostic"), "check offline"),
     ],
 )
@@ -455,6 +455,7 @@ def test_claude_checks_the_selected_credential_before_connecting(tmp_path: Path,
         pytest.fail("the probe should reject the credential locally")
 
     monkeypatch.setattr(http.client, "HTTPSConnection", unexpected_request)
+    monkeypatch.setattr(subprocess, "run", lambda words, **_kwargs: subprocess.CompletedProcess(words, 1))
     account = claude_account(tmp_path / "a", "fixture-a", **fields)
     with pytest.raises(ProbeError, match=f"^{reason}$"):
         claude_read(account)
