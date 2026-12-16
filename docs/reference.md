@@ -489,7 +489,7 @@ Run `legion status` to find bot token files in tool-default channel folders. A s
 
 Claude sessions can download incoming Telegram audio to a file. The Codex inbox receives text or captions only. Both the Claude plugin and Legion sender send audio as a document. [Claude audio](../plugins/legion/skills/legion-telegram/references/tools/claude.md#receive-and-reply) and [Codex audio](../plugins/legion/skills/legion-telegram/references/tools/codex.md)
 
-For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). The overseer sets it up with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
+For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). For incoming voice messages, the overseer checks for usable audio before asking to set up transcription. When audio is unavailable, it uses a usable caption or asks for text or a caption. The overseer sets up voice with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
 The console and each connected channel are equal; the rules are in the [personalisation skill](../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules).
 
