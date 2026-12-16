@@ -47,6 +47,44 @@ Why: all three CLIs load the same skills, so one text serves every host, and an 
 What must stay true: one home for each rule, and every rule says why it exists. Refer to another skill by name or link to its root `SKILL.md`, optionally with a valid anchor. Local links from packaged skills stay inside `plugins/legion/`. Use GitHub web links for repository documentation outside the plugin.
 The repository tests check the public entry boundary, local link targets and anchors, required phrases and that skills stop when a skill they need is missing.
 
+### Tool roles
+
+The proposed contract requires each tool to declare `roles` in its skill's `tool.json` as a nonempty list of distinct values from `overseer` and `member`. The Guardian launcher offers only accounts whose tools declare `overseer`, including for pairing. Automatic selection skips ineligible saved or leased accounts. An explicit request for an ineligible tool or account is refused with a reason, for example, “Tool quill cannot oversee this repository. Choose an overseer account.” Dispatch checks for `member` before preparing fresh or resumed work and refuses an ineligible tool with “Tool quill cannot run as a member. Choose a member account.” Plain `legion run` keeps its existing behavior for setup and diagnostics.
+
+Each tool must meet the required features for every role it declares, with its Legion adapter or launcher handling the parts it owns. Optional features follow their own checks when used. Claude Code, Codex CLI and Copilot CLI each qualify for both roles. Both roles use the existing native plugin setup and discovery contract. Descriptor validation checks the role list and requires `overseerArgs` for tools that declare `overseer`, accepting an empty array for the default interactive invocation. Member-only tools may omit it. Test each declared role and verify actual client behavior in installed-client checks. Launch and dispatch eligibility use the descriptor and require no live capability probes.
+
+#### Overseer
+
+| Feature | Need | Reason |
+| --- | --- | --- |
+| Interactive session with the chosen local account and repository | Required | The owner needs an ongoing conversation in the right repository. |
+| Read Legion skills and repository instructions | Required | The session follows the overseer workflow and local rules. |
+| Session-start hook | Required | It delivers mode guidance or the context pack pointer at startup and on supported context resets. |
+| Guardian receipt, launch identity and repository lease | Required | They establish which session may coordinate the repository. |
+| Read the context pack and takeover brief | Required | The overseer needs the current rules, handoff and work status. |
+| Shell and Legion MCP access | Required | Shell commands manage leases and waits, and MCP starts dispatches with the caller's identity. |
+| Conversation-specific identity | Optional | A launch can hold the lease on its own. A bound conversation must match across shell, MCP and hooks. |
+| Turn-end reminders and completion notifications | Optional | The overseer can use foreground waits. |
+| External channels and pairing | Optional | The owner can work at the console. |
+| Inbox nudge or enqueue | Optional | The overseer can read stored messages directly. |
+| Reopen a saved conversation | Optional | A fresh session can take over with the brief. |
+| Session naming | Optional | A name helps the owner identify a session. |
+
+#### Member
+
+| Feature | Need | Reason |
+| --- | --- | --- |
+| Headless execution | Required | A supervised process must run one task and exit without interaction. |
+| Staged brief, role markers and task inputs | Required | The brief and supplied inputs give the member its task and boundaries. |
+| Read Legion skills and repository rules | Required | The member must follow the task workflow within its assigned scope. |
+| Work in the private checkout with the selected account | Required | Reviews preserve the checkout and builds can write and commit within scope. |
+| Write the staged report file | Required | Legion collects the report from the assigned output path. |
+| Process exit status | Required | Legion uses it with the stop and quota results to determine success. |
+| Separate final-answer fallback | Optional | The launch plan can use the staged report as its fallback path. |
+| Session-start hook and strategy MCP reads | Optional | The staged task can activate member mode and the brief or inbox can supply strategy evidence. |
+| Native client sandbox, container or SSH support | Optional | Local execution is sufficient. Each additional placement has its own rules. |
+| Resume | Optional | Fresh tasks require no previous session. Resume needs a matching settled run. |
+
 ### Python app and CLI
 
 The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`) on top of `services/` (installation, accounts, repository, strategy, channels, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only.
