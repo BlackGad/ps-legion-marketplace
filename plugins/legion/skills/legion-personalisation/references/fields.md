@@ -1,6 +1,8 @@
 # Settings fields
 
-Save preferences using the [shared memory rule](../SKILL.md#identity-and-hard-rules). Personal, cross-repository preferences belong in `~/.legion/configuration/notes.md`. Read notes before selecting accounts, dispatching, communicating or knowledge work; an overseer with a context pack follows the pack ([rule](../../legion-overseer/SKILL.md#follow-pack)). Follow stated models, exclusions, account purposes, reviewer and worker order, careful-use choices and paid-use approval. Pass a model only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow. Save new owner preferences as plain sentences when stated. Re-read after edits. Current owner instructions win. Scripts never parse notes.
+Use the [remember guide](remember.md) to save durable owner choices. Read `~/.legion/configuration/notes.md` before selecting accounts, dispatching, communicating or knowledge work; an overseer with a context pack follows the pack ([rule](../../legion-overseer/SKILL.md#follow-pack)). Follow stated models, exclusions, account purposes, reviewer and worker order, careful-use choices and paid-use approval. Use [legion-overseer](../../legion-overseer/SKILL.md) for model tiers and when to pass a model. Re-read after edits. Current owner instructions win. Scripts never parse notes.
+
+Telegram supports emoji reactions. A long or multi-step job, a wait or the result of a choice can call for a short text acknowledgement. A playful profile might say "Your wish is my command."
 
 Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missing. Any chosen session may oversee without channels.
 
@@ -30,7 +32,7 @@ legion validate
 
 The command also checks Guardian profiles, including the owner of each channel, and the current repository’s project file when present. To select a different home, run `legion --home <home> validate`.
 
-Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Unknown fields require setup. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Record stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
+Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Unknown fields require setup. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
 
 For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 

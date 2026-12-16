@@ -1,6 +1,6 @@
 # Set up, add or remove accounts
 
-Read account settings and existing workers with the [read tools](../../legion-overseer/references/read-tools.md). Follow the [placement conversation](../SKILL.md#add-an-account).
+Use [legion-overseer](../../legion-overseer/SKILL.md) to read account settings and existing workers and to dispatch work. Follow the [placement conversation](../SKILL.md#add-an-account).
 
 1. Preview `legion account add <tool> [<id>]` for a local account, append `--container default` for Legion's default container or `--container <name>` for a named environment, or append `--remote <alias>` for SSH. Use closed input to read the preview without applying. Legion shows any pending settings and notes files, profile work and missing prerequisites. It picks a free ID when the owner leaves it open.
 2. For a container, tell the owner it needs two programs besides Docker (Docker Desktop is enough for the engine). The first is the Dev Container CLI, `devcontainer`. Legion uses it to create a fresh container for each run. The second is Node.js 22.12 or newer, which that CLI needs. If either is missing, offer the install, `npm install -g @devcontainers/cli` or the Node.js LTS installer, and run it only after the owner's yes. Then confirm `devcontainer --version` works. Have the owner follow any other prerequisite instructions addressed to them and preview the same add again. On native Linux, use a UID 1000 login and a local Docker engine without user namespace remapping. When ready to apply, run the exact printed apply command with its ID and approval code. At an interactive terminal, one `y` at `Apply? [y/N]` applies the displayed plan. An empty or closed answer declines. If an add fails, use the printed retry command. For an occupied container folder, the command keeps the selected home and environment and omits the ID. Leave the occupied folder in place.
@@ -14,7 +14,7 @@ Use the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketp
 
 Send the REMOTE administrator the worker guide for [Windows](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-windows.md), [Linux](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-linux.md) or [macOS](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-macos.md).
 
-- Add with `legion account add <tool> [<id>] --remote <alias>`. Prepare or update with `legion remote deploy <alias>`.
+- Add with `legion account add <tool> [<id>] --remote <alias>`. The add shows `Ready to sign in: legion account signin <id>` for the owner. Prepare or update with `legion remote deploy <alias>`.
 - Preview with closed input. After the owner's yes, run the exact `Apply with:` command. If work remains and approval no longer matches, show the new preview and ask again. An already-current add reports a skip.
 - If the preview names a refused SSH setting, check the host and system-wide SSH config. Follow the [SSH configuration guidance](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#resolve-an-ssh-configuration-refusal).
-- After sign-in, dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
+- After sign-in, the owner supplies the tool version if the overseer asks for it. Dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
