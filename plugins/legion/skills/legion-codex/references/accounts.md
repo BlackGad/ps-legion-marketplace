@@ -6,7 +6,7 @@ Container and SSH setup use file storage for the dedicated profile. Legion initi
 
 ## Foundry agent
 
-Codex is **not yet proven against Foundry**. Use this flow when GPT access exists and the owner wants to verify it. Use the Foundry model mapping in [legion-personalisation](../../legion-personalisation/SKILL.md) for discovery, approval and whole-home setup. To apply explicit choices:
+Codex is **not yet proven against Foundry**. Use this flow when GPT access exists and the owner wants to verify it. Use the Foundry model mapping in [legion-personalisation](../../legion-personalisation/SKILL.md) for discovery, approval, replacement rules and whole-home setup. To apply explicit choices:
 
 ```powershell
 legion account add codex <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment gpt-x --default gpt-x
