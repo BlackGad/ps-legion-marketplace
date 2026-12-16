@@ -10,7 +10,7 @@ For SSH runs, the fallback holds the collected tail of the member's stdout.
 
 The Claude skill reads usage errors from bounded stream lines in its `stream.py` reader. A rejected window event alone leaves the run active. A terminal quota error fails that run. Follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when wait reports the hit.
 
-For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and follow the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route). The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct.
+For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and use [legion-overseer](../../legion-overseer/SKILL.md) for the frozen review.
 
 For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 
