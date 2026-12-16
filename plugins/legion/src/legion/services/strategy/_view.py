@@ -1,6 +1,6 @@
-# The text the read commands print. The JSON carries everything; the text expands only the current goal and milestone.
+# The text the strategy read commands print.
 
-from typing import Union
+from typing import Union, get_args
 
 from legion.core._strategy_models import (
     BacklogList,
@@ -9,6 +9,7 @@ from legion.core._strategy_models import (
     GoalList,
     GoalShow,
     Milestone,
+    MilestoneStage,
     Task,
 )
 from legion.services.strategy._read import current
@@ -42,23 +43,49 @@ def _problems(problems: list[str]) -> list[str]:
     return [f"problems: {'; '.join(problems)}"] if problems else []
 
 
+def _roadmap_label(item: Union[Goal, Milestone, Task], name: str) -> str:
+    label = _label(item, name)
+    return f"{label} (planned)" if item.status == "planned" else label
+
+
+def _closing_lines(milestone: Milestone) -> list[str]:
+    if milestone.stage is None:
+        return ["    Stage not recorded"]
+    stages = get_args(MilestoneStage)
+    position = stages.index(milestone.stage)
+    start = stages.index("Rethink")
+    lines = [f"    Stage: {milestone.stage}"]
+    for index, stage in enumerate(stages[start:], start):
+        status = "done" if index < position else "current" if index == position else "ahead"
+        lines.append(f"    {stage} ({status})")
+    return lines
+
+
 def goal_list_lines(report: GoalList) -> list[str]:
     lines = ["goals"]
     ordered = set(report.goal_order)
-    now = current(report.goals)
+    current_milestones = 0
     undecided_started = False
     for goal in report.goals:
         if goal.id not in ordered and not undecided_started:
             lines.append("not ordered")
             undecided_started = True
-        lines.append(_label(goal, goal.title))
-        if goal is not now:
-            continue
-        running = current(goal.milestones or [])
+        lines.append(_roadmap_label(goal, goal.title))
         for milestone in goal.milestones or []:
-            lines.append("  " + _label(milestone, milestone.title))
-            if milestone is running:
-                lines.extend(_task_lines(milestone, "    "))
+            lines.append("  " + _roadmap_label(milestone, milestone.title))
+            tasks = milestone.tasks or []
+            lines.extend("    " + _roadmap_label(task, f"task {task.id} {task.title}") for task in tasks)
+            if milestone.status in ("active", "waiting"):
+                current_milestones += 1
+                if not tasks:
+                    lines.append("    No tasks recorded")
+                lines.extend(_closing_lines(milestone))
+            elif milestone.stage is not None:
+                lines.append(f"    Stage: {milestone.stage}")
+    if current_milestones > 1:
+        lines.insert(1, "Multiple current milestones")
+    elif current_milestones == 0 and current(report.goals) is None and not report.problems:
+        lines.append("Between requests")
     return [*lines, *_closed_lines(report.closed), *_problems(report.problems)]
 
 
