@@ -499,7 +499,7 @@ One overseer plans, dispatches tasks to other accounts, reviews results and keep
 
 | Mode | When | What happens |
 | --- | --- | --- |
-| Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report, and read access to strategy |
+| Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report, and read access to strategy when the session exposes it |
 | Overseer | You say continue, progress or next in a repo with `.legion/state/` | Takes the lease, reads the context pack in full, then the takeover brief, and continues the work |
 | Setup | You ask to set up orchestration | Creates the repo layout |
 | Ad hoc | Anything else | Nothing changes; an orchestrated repo shows one hint line |
