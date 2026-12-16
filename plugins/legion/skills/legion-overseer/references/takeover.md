@@ -1,8 +1,8 @@
 # Takeover and handoff
 
-Reconcile all promised future outcomes under [pending results](pending-results.md), including hosted checks and external jobs as well as worker rows.
+Apply the member guard in [legion-overseer](../SKILL.md) before any takeover. Activate only on the owner's request in a repo with `.legion/state`. Read the repository rules before taking over.
 
-Activate only on the owner's request in a repo with `.legion/state`. Either member marker (`LEGION_ROLE=member` or `LEGION_TASK`) disables the overseer. Read the repository rules before taking over.
+Reconcile all promised future outcomes under [pending results](pending-results.md), including hosted checks and external jobs as well as worker rows.
 
 Open the repository with `legion`. Run `legion lease take` in its Guardian session at every takeover, including after a resume or relaunch. Run it again after context compaction before resuming overseer work. A new take checks the launch receipt and reports the previous holder when replacing it. A repeat refreshes the context pack and leaves the lease in place. Add `--repo <repo>` from a different directory and use `legion --home <home> lease take` for an explicit home.
 

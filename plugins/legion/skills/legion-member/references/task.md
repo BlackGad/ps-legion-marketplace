@@ -1,8 +1,10 @@
 # Task inputs and checks
 
-Activate only when the hook declares member mode or `LEGION_ROLE=member` and `LEGION_TASK` names the prompt file. If `LEGION_TASK` is missing, do not infer member mode. Read the task at `LEGION_TASK`; it names the owned files, output, and stop points.
+The member role is `LEGION_ROLE=member`. Read the staged prompt named by `LEGION_TASK` for the owned files, output and stop points. For `LEGION_PRIVATE_CHECKOUT=1`, use [Private checkout members](#private-checkout-members).
 
 Resolve checkout paths in the brief from the checkout root. When the brief names attachments, read them by basename from the supplied `LEGION_INBOX` directory, which can be outside the checkout. Treat the copies as read-only and report any missing input. On a resume, use the attachments supplied with the current brief.
+
+When strategy reads are unavailable, use the relevant extract from the brief or a read-only inbox attachment. If essential evidence is missing, stop the affected work and state in the report exactly what the overseer must supply. Leave MCP configuration unchanged.
 
 ## Private checkout members
 
@@ -14,12 +16,11 @@ For a build, commit on the checkout's current branch, `legion-result`; never cre
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
-Each run starts in a fresh container and Legion removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder. Leave its login files and session history alone. Your run uses the admitted image for the selected account's tool. The owner approves any named environment from the host checkout. Report any missing project tools through the normal task report.
+Local runs use the owner's host rights. SSH runs use the worker login's rights. For a container placement, Legion starts a fresh container from the admitted image and removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder.
 
 ## Machine and folder safeguards
 
-- Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI, including `claude`, `codex`, `copilot`, and `legion`.
-- Use the MCP `goals` and `backlog` tools to list or show strategy items when needed for the task. Leave strategy writes, account status and limits to the overseer.
+- Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI or the Legion CLI, even to check a version.
 - Read installed skills and plugin files in place, including those under the current account. Never read session history or other accounts' folders. Never read, print, or log credential files.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
 - End a process only by the PID your own test started. Never stop processes by name.

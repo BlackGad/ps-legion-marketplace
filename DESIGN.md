@@ -28,7 +28,7 @@ flowchart LR
     Overseer -->|review, then pull request| Repo
 
     Overseer <-->|strategy tools| MCP["Legion MCP server"]
-    Members -.->|read goals and backlog| MCP
+    Members -.->|read goals and backlog when exposed| MCP
     MCP <--> State[(".legion/state<br/>strategy, history")]
     Overseer -->|handoff, while holding the lease| State
     CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
@@ -58,7 +58,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 `core/_pack.py` builds the context pack in memory from the owner’s notes, repository workflow and session facts. The fixed boundaries apply before all other context. Repository personal notes and Overrides each take precedence over their global counterparts. Dates resolve conflicts within the same source and precedence tier. Personal Overrides come before Safety defaults. Legion ignores any Overrides section in the Shared workflow and reports it under Repository rules. The Guardian profile governs tone and message format. State records session facts and names the handoff and lesson candidates paths. The takeover brief provides the handoff status and preview.
 
-`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
+`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
 
 ### Session-start hook
 
@@ -92,7 +92,7 @@ The milestone JSON owns its optional stage. Entering a stage uses the ordinary r
 
 Why: agents are good at prose and bad at keeping structured files consistent. Each write holds a short file lock, rereads the item, refuses a stale revision and commits only its own paths, so two writers cannot silently overwrite each other and Git always holds the last good state. Under that lock, a goals move resolves a unique source before checking the revision and builds the change from the stored item. A planned item may finish directly only when every descendant is done or dropped; unreadable or inconsistent child state refuses the move. Closing an item leaves a receipt in yearly history files.
 
-What must stay true: members can read goals and backlog. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease or a lease whose tool is absent from the packaged index blocks the write because ownership cannot be established.
+Members can list or show goals and backlog through MCP when those tools are exposed in the session. Otherwise, the overseer supplies the needed strategy evidence in the brief or read-only inbox. Members leave private owner state unread. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease or a lease whose tool is absent from the packaged index blocks the write because ownership cannot be established.
 
 ### Takeover brief
 

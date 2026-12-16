@@ -551,7 +551,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Members can read goals and backlog through MCP. The overseer edits the handoff under lease. Strategy writes refuse members, non-holders of an active lease and unreadable leases. A free lease allows writes. For an unreadable lease, run `legion lease take`.
+- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. The overseer edits the handoff under lease. Strategy writes refuse members, non-holders of an active lease and unreadable leases. A free lease allows writes. For an unreadable lease, run `legion lease take`.
 
 ### One run lifecycle
 
@@ -584,7 +584,7 @@ sequenceDiagram
 
 1. Supply a clean, attached linked worktree for a build. For a fresh review, give the commit and omit the worktree to let Legion prepare a clean, detached checkout. Put its brief and report in the repository's `.legion/temp/`. You can supply a clean, detached worktree if you need to manage it yourself. Legion captures the target and reserves the worktree and outputs. Local admission refuses a leftover run folder or a link in its path below the Legion home.
 2. Legion starts a detached runner and returns a receipt. The live account check runs after the runner claims the reservation. For Contained, the runner starts and inspects the fresh container before using it to probe the account or stage inputs. A failed inspection prevents member execution.
-3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief starts with a fixed member pack, the same for every placement, with no owner notes or host paths. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. A Copilot member also gets its run folder granted with `--add-dir`, so it can read the brief and inbox and write `out/` without a prompt. The runner attempts member start once and monitors the heartbeat.
+3. After the capacity check, the runner stages the admitted commit, brief and inbox in a fresh checkout. The brief starts with a fixed member pack, the same for every placement, with no owner notes, repository text or host paths. Members work from the checkout and supplied inputs and leave private owner state unread. Builds use the admitted target's Git author name and email. The checkout path derives from the host worktree so folder-based sessions can reopen there. A Copilot member also gets its run folder granted with `--add-dir`, so it can read the brief and inbox and write `out/` without a prompt. The runner attempts member start once and monitors the heartbeat.
 
 Legion assigns a new session ID to each fresh local Copilot dispatch. To resume, use the earlier dispatch ID on the same account and worktree. Legion checks the account's session folder before starting the member and reopens that exact session. If the folder is missing, start a fresh dispatch.
 
@@ -868,9 +868,9 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 
 | Skill | Job |
 | --- | --- |
-| `legion-personalisation` | Your accounts, routing, channels and projects |
-| `legion-overseer` | Setup and dismissal, repo layout, scripts index, rules-file block, takeover, milestone flow, task loop, reviews, handoff |
-| `legion-member` | The working agent's contract and report |
+| `legion-personalisation` | Owner-side settings for accounts, routing, channels and projects |
+| `legion-overseer` | Owner-side orchestration, including setup and dismissal, repo layout, scripts index, rules-file block, takeover, milestone flow, task loop, reviews and handoff |
+| `legion-member` | The working agent's brief, evidence and report |
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |

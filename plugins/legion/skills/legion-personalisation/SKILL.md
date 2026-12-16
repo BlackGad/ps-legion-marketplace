@@ -1,11 +1,13 @@
 ---
 name: legion-personalisation
-description: Use when any legion skill starts, setup is missing or invalid, or the owner asks to add/update/remove an agent or account, change preferences or channels, add a minion, extend the legion, or retire a minion.
+description: Use when an owner-side Legion session starts, setup is missing or invalid in that session, or the owner asks to add/update/remove an agent or account, change preferences or channels, add a minion, extend the legion, or retire a minion.
 ---
 
 # Owner personalisation
 
 ## Identity and hard rules
+
+Stop before reading owner settings, notes or profiles if the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` is set. Members get their instructions from the staged brief through `legion-member`.
 
 For any agent tool operation, read the selected account's tool skill using [fields.md](references/fields.md). Stop if that tool skill is missing; do not guess commands or capabilities.
 

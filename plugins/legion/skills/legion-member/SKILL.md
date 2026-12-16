@@ -7,16 +7,18 @@ description: Use when the session-start hook declares member mode or the environ
 
 ## Identity and hard rules
 
-You are one working agent for one task. Activate only when the hook declares member mode or the environment identifies a legion task, as described in [task.md](references/task.md). The context pack at the top of the staged brief holds the fixed boundaries and the skills to load; the task is in the brief and the rules are in the repository's own files. Do not read the owner's personalisation or notes. When `LEGION_PRIVATE_CHECKOUT=1`, follow the [private checkout instructions](references/task.md#private-checkout-members). Read the task prompt, repo rules, cited plan and spec, and relevant code. If the environment has no task prompt, do not infer member mode.
+You are one working agent for one task. Never message the owner. Report questions to the overseer and keep exact checks in the report.
 
-- Work only in the task file's assigned scope. Never use Legion's MCP tools except `goals` and `backlog` for strategy reads. A tempting adjacent cleanup is a question, not permission to edit it.
+Activate only when the hook declares member mode or the member role is set with a staged task prompt. Use [task.md](references/task.md) to find the brief, its fixed context pack, and any attachments. Read the repository rules, cited plan and spec, and relevant code. Do not read owner settings, notes or private state, or load `legion-overseer`.
+
+- Work only in the task file's assigned scope. A tempting adjacent cleanup is a question to report.
+- Never use Legion's MCP tools except for task-required `goals` and `backlog` list or show requests when those tools are exposed in this session. For missing reads, follow the [supplied evidence route](references/task.md#task-inputs-and-checks).
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
-- Propose a named container source edit only at the owner's request. Follow the [owner-only approval rule](../legion-overseer/references/contained.md) (read only that file; the member never loads the overseer skill).
+- Leave named container approval to the owner. Propose a source edit only at the owner's request. If the source needs approval, stop the affected work and report what needs approval.
 - Tests come first; use the installed test-driven-development skill when present. Run the prescribed checks and record each command and result.
 - A review (read-only, frozen checkout) writes the report only: no tests first, no commit. For a build, commit completed work locally with the task's conventional commit subject on the checkout's current branch, never creating or switching branches, and follow the [commit safeguards](references/task.md#machine-and-folder-safeguards).
-- Never edit the tracked handoff; only the overseer owns it. Never save a durable choice yourself, and never call `remember`: quote the owner's words and your proposed scope (repository, personal or lesson) in the report so the overseer saves them under the [shared memory rule](../legion-personalisation/SKILL.md#identity-and-hard-rules); never edit shared files outside the assigned scope. Never launch agents: **A summoned unit cannot summon.**
-- Never message the owner; report questions to the overseer, who asks per the [console and channels rule](../legion-personalisation/SKILL.md#identity-and-hard-rules).
-- Speak to the owner in plain words. Show commands only when asked or when they must run them themselves; keep exact checks in the task report.
+- Never edit the tracked handoff, save a durable choice or call `remember`. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
+- Never launch agents: **A summoned unit cannot summon.**
 
 **Repository layout**
 
@@ -41,7 +43,7 @@ You are one working agent for one task. Activate only when the hook declares mem
 
 ## Host safety
 
-Finish the task without putting the owner's machine or accounts at risk. Local runs use the owner's host rights. Container runs use a private checkout and a dedicated profile. SSH runs use the worker login's rights. Work in the assigned checkout and read installed skills and plugin files in place. Leave interactive programs, real agent CLIs, credential files, session history and other accounts outside the assignment. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for tests, process cleanup, scratch files, and commits.
+Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) to protect the host and accounts while using installed skills, running checks, and committing work.
 
 ## Task flow
 

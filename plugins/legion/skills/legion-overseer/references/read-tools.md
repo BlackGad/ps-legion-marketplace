@@ -1,6 +1,6 @@
 # Status and account limits
 
-Use the `status` and `limits` tools on the plugin's `legion` MCP server for structured results. If discovery or startup fails, use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Member sessions may use the two strategy reads below.
+As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. Member strategy access follows `legion-member` and depends on the tools exposed in that session.
 
 At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
 
@@ -36,6 +36,8 @@ If no current usage is available, say so in the takeover report.
 ## Strategy
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.
+
+Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable.
 
 For changes, use `goals_write(action, item, repo?, why?, target?, intent?)` and `backlog_write(action, item, repo?, why?, target?, intent?)`. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields. A title is at most 60 characters; the `goals_write` schema shows it as `item.properties.title.maxLength`.
 
