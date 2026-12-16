@@ -14,8 +14,7 @@ Use the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketp
 
 Send the REMOTE administrator the worker guide for [Windows](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-windows.md), [Linux](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-linux.md) or [macOS](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-macos.md).
 
-- Add with `legion account add <tool> [<id>] --remote <alias>`. Prepare or update with `legion remote deploy <alias>`.
+- Add with `legion account add <tool> [<id>] --remote <alias>`. The add shows `Ready to sign in: legion account signin <id>` for the owner. Prepare or update with `legion remote deploy <alias>`.
 - Preview with closed input. After the owner's yes, run the exact `Apply with:` command. If work remains and approval no longer matches, show the new preview and ask again. An already-current add reports a skip.
 - If the preview names a refused SSH setting, check the host and system-wide SSH config. Follow the [SSH configuration guidance](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#resolve-an-ssh-configuration-refusal).
-- Read the printed sign-in command from `Ready to sign in: legion account signin <id>`.
-- After sign-in, the owner supplies the tool version if it is missing from Legion's inventory. Dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
+- After sign-in, the owner supplies the tool version if the overseer asks for it. Dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
