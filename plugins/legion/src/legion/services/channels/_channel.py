@@ -113,18 +113,21 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
     lines: list[str] = []
-    if descriptor.command:
-        lines.append(f"{descriptor.command:<10} {'found' if shutil.which(descriptor.command) else 'not found'}")
+    checked: set[str] = set()
     states = descriptor.states
     state = None
     for account in accounts:
         agent = require_agent(settings, account)
         if state is None:
             state = states.get(agent.tool)
-        if agent.tool not in descriptor.tools:
+        ref = descriptor.tools.get(agent.tool)
+        if ref is None:
             lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.tools)})")
             continue
-        folder = descriptor.tools[agent.tool].plugin_folder
+        if ref.command and ref.command not in checked:
+            checked.add(ref.command)
+            lines.append(f"{ref.command:<10} {'found' if shutil.which(ref.command) else 'not found'}")
+        folder = ref.plugin_folder
         if not folder:
             lines.append(f"{account:<10} {kind} plugin not needed")
             continue

@@ -1623,8 +1623,8 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     extra.mkdir()
     literals = ["--channels", "second value", "", "2026-11-19", "semi;literal", "quote'value"]
     (extra / "channel.json").write_text(json.dumps({"schemaVersion": 1, "id": "fixture"}), encoding="utf-8")
-    (extra / "tools").mkdir()
-    (extra / "tools/claude.md").write_text("~~~json\n" + json.dumps({"attach": literals}) + "\n~~~", encoding="utf-8")
+    (extra / "references/tools").mkdir(parents=True)
+    (extra / "references/tools/claude.md").write_text("~~~json\n" + json.dumps({"attach": literals}) + "\n~~~", encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
     settings = _settings_io.load(home)
@@ -1634,7 +1634,7 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     with pytest.raises(_overseer.OverseerError, match="does not support tool 'fourth'"):
         _overseer.run(repo, home, account="fourth-a", channels=("main",))
     assert not launched
-    reference = skills / "legion-telegram/tools/fourth.md"
+    reference = skills / "legion-telegram/references/tools/fourth.md"
     reference.parent.mkdir(exist_ok=True)
     reference.write_text('~~~json\n{"attach":["--listen"]}\n~~~\n\nReceive messages directly.', encoding="utf-8")
     assert _overseer.run(repo, home, account="fourth-a", channels=("main",)) == 0
@@ -2048,7 +2048,7 @@ def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid
             raise stop_error
 
     process = SimpleNamespace(pid=123, kill=kill, wait=wait)
-    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home, "codex")
+    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), pid_file, home)
     assert events == (["kill"] if isinstance(stop_error, PermissionError) else ["kill", "wait"])
     assert pid_file.exists() == (pid != process.pid)
 

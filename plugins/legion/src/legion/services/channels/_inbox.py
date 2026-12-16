@@ -18,7 +18,7 @@ from pydantic import (
     Field,
 )
 
-from legion.services.accounts._accounts import AccountError
+from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
@@ -28,7 +28,6 @@ from legion.core._home import inbox_root, legion_home, repo_key
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
-from legion.services.channels import _channel
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -114,15 +113,10 @@ def _nudge(repo: Path, sender: str, home: Path) -> None:
     if lease is None or not lease.session:
         return
     try:
-        for channel in _channel.descriptors():
-            ref = channel.tools.get(lease.tool)
-            if ref and ref.queue:
-                if _queue_pointer(lease.account, lease.session, sender, home, ref.queue):
-                    return
-                break
-        else:
+        template = get_tool(lease.tool).inbox_queue_args
+        if not template or _queue_pointer(lease.account, lease.session, sender, home, template):
             return
-    except (OSError, ValueError):
+    except (AccountError, OSError, ValueError):
         pass
     print(f"warning: inbox message saved; {tool_label(lease.tool)} nudge failed.", file=sys.stderr)
 

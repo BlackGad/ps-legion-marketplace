@@ -382,14 +382,13 @@ class ChannelTool(SettingsModel):
     receiver_pid_file: Optional[ReceiverFilename] = None
     pairing: Optional[ChannelPairing] = None
     bridge: bool = False
-    queue: list[str] = Field(default_factory=list)
+    command: Optional[Text] = None
 
 
 class ChannelDescriptor(SettingsModel):
     schema_version: SchemaVersion
     id: Name
     state: Optional[ChannelState] = None
-    command: Optional[Text] = None
     _tools: dict[str, ChannelTool] = PrivateAttr(default_factory=dict)
 
     @property
@@ -620,6 +619,7 @@ class ToolDescriptor(ToolModel):
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
     overseer_args: list[str]
+    inbox_queue_args: list[str] = Field(default_factory=list)
     overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None

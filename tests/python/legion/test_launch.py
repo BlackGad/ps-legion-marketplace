@@ -249,7 +249,7 @@ def test_fixture_descriptor_with_unrelated_variable_names_is_stripped_even_when_
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", skills.parent / "tools.json")
     fixture = Path(__file__).resolve().parents[2] / "fixtures/channels/legion-fixture-renamed"
     shutil.copytree(fixture, skills / fixture.name)
-    descriptor = skills / fixture.name / "tools/claude.md"
+    descriptor = skills / fixture.name / "references/tools/claude.md"
     text = descriptor.read_text(encoding="utf-8")
     descriptor.write_text(text.replace('"remove": []', '"remove": ["OTHER_RECEIVER_SECRET"]'), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", skills.parent)

@@ -39,7 +39,7 @@ def plugin(tmp_path: Path) -> Path:
         shutil.copyfile(descriptor, skill / descriptor.name)
         shutil.copyfile(descriptor.parent / "SKILL.md", skill / "SKILL.md")
         if descriptor.name == "channel.json":
-            shutil.copytree(descriptor.parent / "tools", skill / "tools")
+            shutil.copytree(descriptor.parent / "references/tools", skill / "references/tools")
         if (descriptor.parent / "hooks").is_dir():
             shutil.copytree(descriptor.parent / "hooks", skill / "hooks")
     shutil.copytree(PLUGIN / "schemas", root / "schemas")
@@ -329,7 +329,7 @@ def test_rejects_invalid_channel(generator: ModuleType, plugin: Path, field: str
     ],
 )
 def test_rejects_invalid_channel_tool(generator: ModuleType, plugin: Path, tool: str, data: dict, message: str) -> None:
-    path = plugin / "skills/legion-telegram/tools" / f"{tool}.md"
+    path = plugin / "skills/legion-telegram/references/tools" / f"{tool}.md"
     path.write_text("~~~json\n" + json.dumps(data) + "\n~~~", encoding="utf-8")
     with pytest.raises(ValueError, match=re.escape(message)):
         generator.render_tools_index(plugin / "skills")

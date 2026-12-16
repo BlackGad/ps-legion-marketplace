@@ -61,13 +61,15 @@ def _describe(problem: ErrorDetails) -> str:
 
 def read_channel(path: Path) -> ChannelDescriptor:
     channel = ChannelDescriptor.model_validate_json(path.read_text(encoding="utf-8"))
-    for file in sorted((path.parent / "tools").glob("*.md")):
+    for file in sorted((path.parent / "references/tools").glob("*.md")):
         block, separator, _ = file.read_text(encoding="utf-8").partition("\n~~~")
         if not separator or not block.startswith("~~~json\n"):
             raise ValueError(f"missing JSON block in {file}")
         ref = ChannelTool.model_validate_json(block.removeprefix("~~~json\n"))
         if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
             raise ValueError("pairing requires one tool with channel state")
+        if ref.bridge and channel.id != "telegram":
+            raise ValueError("bridge is only supported for Telegram")
         if ref.bridge and not ref.receiver_pid_file:
             raise ValueError("a bridge requires a receiver PID file")
         channel.tools[file.stem] = ref

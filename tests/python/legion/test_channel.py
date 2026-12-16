@@ -327,7 +327,18 @@ def test_check_reports_bun_and_each_account_plugin(home: Path, monkeypatch: pyte
     ]
     (home / "claude1-config/plugins/cache/claude-plugins-official/telegram").mkdir(parents=True)
     bun.unlink()
+    assert _channel.check(home, "telegram", ["codex1"]) == ["codex1     telegram plugin not needed"]
     assert _channel.check(home, "telegram", ["claude1"]) == ["bun        not found", "claude1    telegram plugin found"]
+
+
+def test_rejects_non_telegram_bridge(tmp_path: Path) -> None:
+    path = tmp_path / "channel.json"
+    path.write_text('{"schemaVersion":1,"id":"fixture"}', encoding="utf-8")
+    tools = tmp_path / "references/tools"
+    tools.mkdir(parents=True)
+    (tools / "fourth.md").write_text('~~~json\n{"attach":[],"bridge":true,"receiverPidFile":"test.pid"}\n~~~', encoding="utf-8")
+    with pytest.raises(ValueError, match="bridge is only supported for Telegram"):
+        _validate.read_channel(path)
 
 
 def test_check_refuses_an_unknown_account(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -411,7 +422,7 @@ def test_check_reports_bot_folder_per_row_from_requested_account_tools(home: Pat
             shutil.copyfile(source, dest)
             shutil.copyfile(source.with_name("SKILL.md"), dest.with_name("SKILL.md"))
     path = plugin / "skills/legion-telegram/channel.json"
-    tools = shutil.copytree(_validate.PLUGIN_ROOT / "skills/legion-telegram/tools", path.parent / "tools")
+    tools = shutil.copytree(_validate.PLUGIN_ROOT / "skills/legion-telegram/references/tools", path.parent / "references/tools")
     state = json.loads(path.read_text(encoding="utf-8"))["state"]
     state.update(tokenFile="configured", setup="set up the fixture")
     (tools / "codex.md").write_text("~~~json\n" + json.dumps({"attach": [], "state": state}) + "\n~~~", encoding="utf-8")

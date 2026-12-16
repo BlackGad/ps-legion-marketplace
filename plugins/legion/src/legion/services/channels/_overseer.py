@@ -296,19 +296,19 @@ def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path
         return subprocess.Popen(command, cwd=repo, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
 
 
-def stop_bridge(process: subprocess.Popen[bytes], folder: Path, home: Path, tool: str) -> None:
+def stop_bridge(process: subprocess.Popen[bytes], pid_file: Path, home: Path) -> None:
     # The direct interpreter owns the PID claim. Kill only the process this launch started.
     try:
         process.kill()
         process.wait(timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    filenames = _channel._descriptor("telegram").receiver_pid_files
-    if filename := filenames.get(tool):
-        _bridge.release_pid_file(folder / filename, process.pid, home)
+    _bridge.release_pid_file(pid_file, process.pid, home)
 
 
-def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack) -> Callable[[], None] | None:
+def _bridge_worker(
+    launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack, filename: str
+) -> Callable[[], None] | None:
     registration = _stop_event.guardian_registration(home, launch.launch_id)
     if registration is None:
         return None
@@ -316,11 +316,11 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
     pending = start_bridge(launch, repo, home, folders, environment)
     if pending is None:
         return None
-    folder = folders["telegram"]
+    pid_file = folders["telegram"] / filename
 
     def clean_pending() -> None:
         if pending is not None:
-            stop_bridge(pending, folder, home, launch.tool)
+            stop_bridge(pending, pid_file, home)
 
     def run_bridge() -> int:
         nonlocal pending
@@ -340,7 +340,7 @@ def _bridge_worker(launch: Launch, repo: Path, home: Path, folders: dict[str, Pa
                 stop.wait(_receivers.POLL_INTERVAL)
             return _bridge.STOPPED
         finally:
-            stop_bridge(process, folder, home, launch.tool)
+            stop_bridge(process, pid_file, home)
 
     def registration_live() -> bool:
         return _stop_event.guardian_registration(home, launch.launch_id) == registration
@@ -361,8 +361,8 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
     stop = threading.Event()
     kind, channel = next(iter(launch.channels.items()))
     ref = _channel._descriptor(kind).tools[launch.tool]
-    if ref.bridge:
-        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup)
+    if ref.bridge and ref.receiver_pid_file:
+        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file)
         if worker is None:
             return
         thread = threading.Thread(target=worker)
