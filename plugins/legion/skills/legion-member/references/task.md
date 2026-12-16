@@ -16,12 +16,11 @@ For a build, commit on the checkout's current branch, `legion-result`; never cre
 
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
-Local runs use the owner's host rights. SSH runs use the worker login's rights. For a container placement, Legion starts a fresh container from the admitted image and removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder.
+For a container placement, Legion starts a fresh container from the admitted image and removes it after settling the result. The container mounts the dedicated account at `/member/account`. Other runs on that account may share the folder.
 
 ## Machine and folder safeguards
 
-- Never start an interactive program such as a REPL, editor, or pager. Never start a real agent CLI or the Legion CLI, even to check a version.
-- Read installed skills and plugin files in place, including those under the current account. Never read session history or other accounts' folders. Never read, print, or log credential files.
+- Read installed skills and plugin files in place, including those under the current account.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
 - End a process only by the PID your own test started. Never stop processes by name.
 - Never download or install an SDK, runtime, package manager, or tool, including a portable copy inside the repo. Do not fetch a replacement or change the machine setup to make a check pass.
