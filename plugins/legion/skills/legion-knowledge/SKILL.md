@@ -7,7 +7,7 @@ description: Use when the session says the Legion baseline is not imported, the 
 
 ## Identity and hard rules
 
-Members read only matching material supplied in their authorised task inputs. Report missing evidence to the overseer. The member lookup ends there.
+Members read only notes whose titles match their task from the hub index supplied at session start, plus material supplied in their authorised task inputs. Leave the owner's personal notes, hub methods and personalisation to the overseer. Report missing evidence to the overseer. The member lookup ends there.
 
 For other roles, check `knowledgeEnabled` in personalisation before opening notes or the hub. If it is missing or false, stop. Then load `legion-personalisation` and follow its notes. Use [consult.md](references/consult.md) for the neutral label and the selected account's tool skill before any agent tool operation. Speak to the owner in plain words. Show commands only when asked or when they must run them themselves.
 
