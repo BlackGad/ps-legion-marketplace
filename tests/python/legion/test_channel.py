@@ -22,7 +22,7 @@ from waiting import eventually
 if sys.platform == "win32":
     import _winapi
 
-SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
+SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 GIT = shutil.which("git")
 REMOVE = ["remove", "--id", "my-telegram"]
 
