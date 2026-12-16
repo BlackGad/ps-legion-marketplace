@@ -13,4 +13,4 @@ codex plugin add legion@ps-legion-marketplace
 
 Plugin hooks run only after trust. Start `legion run --account <id> --` and run `/hooks`. Repeated plugin installation preserves that trust. Codex records trust against the hook and the script it runs, so a legion update that changes either asks for trust again: run `/hooks` once more after such an update.
 
-Codex discovers the generated `hooks/hooks.json` through its plugin manifest. The native template lives in [the Claude skill](../../legion-claude/hooks/hooks.json), since both tools use this file.
+Codex discovers the generated `hooks/hooks.json` through its plugin manifest. The generator uses the native Claude hook template shared by both tools.
