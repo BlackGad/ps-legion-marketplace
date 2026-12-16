@@ -306,7 +306,6 @@ def test_duplicate_tool_id_takes_precedence_over_a_skill_error(generator: Module
     ("field", "value", "message"),
     [
         ("schemaVersion", 2, "schemaVersion"),
-        ("id", "wrong", "does not match"),
         ("state", None, "must not be null"),
         ("extra", 1, "extra"),
     ],
@@ -315,6 +314,13 @@ def test_rejects_invalid_channel(generator: ModuleType, plugin: Path, field: str
     edit_json(plugin / "skills" / "legion-telegram" / "channel.json", field, value)
     with pytest.raises(ValueError, match=re.escape(message)):
         generator.render_tools_index(plugin / "skills")
+
+
+def test_channel_id_must_match_skill_directory(generator: ModuleType, plugin: Path) -> None:
+    skills = plugin / "skills"
+    (skills / "legion-telegram").rename(skills / "legion-wrong")
+    with pytest.raises(ValueError, match="channel id 'telegram' does not match"):
+        generator.render_tools_index(skills)
 
 
 @pytest.mark.parametrize(

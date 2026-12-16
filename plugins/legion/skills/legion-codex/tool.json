@@ -5,6 +5,7 @@
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
   "overseerArgs": [],
+  "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
   "identityEnvironment": {
     "localPresenceOnly": true,
     "prefixes": ["CODEX_", "OPENAI_", "AZURE_OPENAI_"],

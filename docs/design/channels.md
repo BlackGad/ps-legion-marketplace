@@ -4,12 +4,12 @@ A Guardian owns a binding. The channel skill declares which tools can use that b
 
 ## Files
 
-`channel.json` names the kind and can provide a shared state folder, credential filename, environment rules and readiness command. Each `tools/<cli>.md` starts with a JSON block fenced by `~~~json` and `~~~`, followed by instructions for connecting, receiving and replying. The filename supplies the tool ID. The generator checks the references against packaged tools.
+`channel.json` names the kind and can provide a shared state folder, credential filename and environment rules. Each `references/tools/<cli>.md` starts with a JSON block fenced by `~~~json` and `~~~`, followed by instructions for connecting, receiving and replying. The filename supplies the tool ID. The generator checks the references against packaged tools.
 
-- `attach` lists literal arguments, possibly empty. A `promptSeparator` goes before the overseer prompt. A tool can specify its own `state` or a `pluginFolder` for readiness checks.
+- `attach` lists literal arguments, possibly empty. A `promptSeparator` goes before the overseer prompt. A tool can specify its own `state` and readiness checks for a `command` and a `pluginFolder`. Only the Claude reference requires Bun.
 - One reference can provide `pairing` with a menu label and setup steps. The launcher and turn-end hook use that same tool. Telegram requires the owner's approval in Claude and rechecks the single approved chat before saving.
-- `receiverPidFile` identifies a receiver in the binding folder. Legion checks all such files before launch. `bridge` starts the Legion receiver for Telegram. Claude uses the plugin's push delivery.
-- `queue` supplies the account arguments for a best-effort notification. Legion replaces whole arguments `{session}` and `{pointer}`. The same thread notification applies to ordinary repository posts. The inbox holds the message even if the notification fails.
+- `receiverPidFile` identifies a receiver in the binding folder. Legion checks all such files before launch. Only Telegram may set `bridge` to true to start the Legion receiver. Claude uses the plugin's push delivery.
+- The CLI skill’s `tool.json` supplies optional `inboxQueueArgs` for a best-effort notification independently of channel support. Legion replaces whole arguments `{session}` and `{pointer}`. The same thread notification applies to ordinary repository posts. The inbox holds the message even if the notification fails.
 - The session follows the reply instructions in the reference and verifies the Guardian and destination before sending.
 
 ## Telegram delivery
