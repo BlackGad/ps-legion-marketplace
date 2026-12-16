@@ -2,7 +2,7 @@
 
 The Judge in [milestone-flow.md](milestone-flow.md) is the milestone end review. Use the same frozen review route for the Judge and every read-only review.
 
-Follow the owner notes in the context pack at each review round, rechecks included ([the rule](../SKILL.md#follow-pack)). Owner preferences settle only the roles they name. Save newly stated preferences using the [shared memory rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Follow [default routing](task-loop.md#default-routing) for every choice the owner left open. The reviewer is always distinct from the author. Every Judge selection, including an account the owner named, runs on another provider than the work it judges; if no other provider is usable, record that and ask the owner. Other reviews keep the same-provider fallback of [default routing](task-loop.md#default-routing), with disclosure. If the owner's choices assign the author to review their own code, ask the owner to resolve it. Reviewer content comes from an installed review skill when present. Legion owns dispatch and synthesis.
+Start each review with the [dispatch checklist](task-loop.md#dispatch-checklist), which leads to [default routing](task-loop.md#default-routing) for reviewer selection. Use an installed review skill for the review method when present. Legion owns dispatch and synthesis.
 
 ## Frozen review route
 
@@ -31,4 +31,4 @@ Keep review volume low, in this order: batched reviews at stop points first (one
 
 - For a change to skills: can each job be done from its path, with each rule in one home?
 
-Merge confirmed findings by underlying rule and owner type. Rank agreement between independent reviewers first, then severity; report at most one screen to the owner. Ask for the fix round before dispatching [prompts/fix.md](prompts/fix.md). If [default routing](task-loop.md#default-routing) or the owner's requested diversity cannot be met with configured accounts, record the limitation and ask the owner how to proceed.
+Merge confirmed findings by underlying rule and owner type. Rank agreement between independent reviewers first, then severity. Report at most one screen to the owner. Ask for the fix round before dispatching [prompts/fix.md](prompts/fix.md).

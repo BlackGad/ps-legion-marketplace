@@ -10,7 +10,7 @@ Use `dispatches` in JSON status for this repository's active runs and finished r
 
 ## Placement and system
 
-`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the worker alias in `worker`. A local account runs on this machine. A container is Linux. The worker's system (`windows`, `linux` or `macos`) is `workers[].os` in the owner's settings file ([location](../../legion-personalisation/references/fields.md)). Match the account's `worker` alias to the record with that `id`; an empty or missing `os` means the system is unknown. Status does not show it, nor does it show GPUs or other hardware. The recorded system answers only system questions. For those, read repository choices and notes for facts saved earlier, or probe ([placement rules](task-loop.md#placement-rules)).
+`legion status --json` gives each account's `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
 
 ## Account limits
 
@@ -23,7 +23,7 @@ Include the plan once per pool when `plan` is available.
 
 For `unlimited` accounts, route based on the machine's load without a subscription quota constraint.
 
-Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check when you need a reading the brief or close result did not supply. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
+Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check for missing windows, pool membership or running counts. Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A failed check gives a short reason. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
 
 ## Overseer account warnings
 

@@ -2,7 +2,7 @@
 
 For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting on every connected channel.
 
-Write every owner message in the [Guardian's profile](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Follow [owner notes](../../legion-personalisation/references/fields.md) and repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away, right after any required Constructive Dissent warning. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
+Write every owner message in the [Guardian's profile](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Use [legion-personalisation](../../legion-personalisation/SKILL.md) for fields and owner notes, and follow repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Put open decisions first when the owner is away, right after any required Constructive Dissent warning. Send reports and owner questions as the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
@@ -28,7 +28,7 @@ After approval, handoff order is strict: write accurate handoff to disk; release
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
 ```
 
-The owner can also run `legion` directly. Follow the [shared launcher guide](../../legion-personalisation/references/launcher.md) for saved launches, account selection and channel defaults.
+The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including saved launches, account selection and channel defaults.
 
 The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session must reacquire the lease before resuming oversight.
 

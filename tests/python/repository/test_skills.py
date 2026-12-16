@@ -383,21 +383,21 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     assert routing
     for phrase in (
         "reviewer is never the author",
-        "another provider",
         "task tier, capacity and cost",
-        "not provider-independent",
         "no distinct account",
-        "Owner notes win for the roles they name",
+        "notes win for the roles they name",
+        "follow the owner's recorded review preferences",
     ):
         assert phrase.lower() in routing[0].lower()
-    reviews = read("legion-overseer/references/reviews.md").lower()
-    assert "settle only the roles they name" in reviews
-    assert "without preferences" not in reviews
-    assert "always distinct" in reviews
+    assert re.search(r"Judge[^.]*another provider[^.]*where one is eligible", routing[0])
+    reviews = read("legion-overseer/references/reviews.md").split("## Frozen review route", 1)[0]
+    assert "(task-loop.md#dispatch-checklist)" in reviews
+    assert "(task-loop.md#default-routing)" in reviews
+    assert "without preferences" not in reviews.lower()
     for file in ("SKILL.md", "references/reviews.md", "references/task-loop.md"):
         content = read(f"legion-overseer/{file}")
         assert "default routing" in content, file
-        assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider", content, re.IGNORECASE), file
+        assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider|not provider-independent|same-provider fallback", content, re.IGNORECASE), file
 
 
 def test_repository_setup_requires_evidence_for_its_mode() -> None:
