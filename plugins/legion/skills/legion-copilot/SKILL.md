@@ -13,9 +13,10 @@ If the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` 
 
 Start with [legion-personalisation](../legion-personalisation/SKILL.md) for owner notes, wording, credential protection, account changes and install permission.
 
-- **Dispatch or resume.** Use [legion-overseer](../legion-overseer/SKILL.md) for routing, model consent, account choice, handoff and waits. Use [the Copilot run guide](references/run.md) for the version floor, launch requirements and session evidence.
+- **Dispatch or resume.** Use [legion-overseer](../legion-overseer/SKILL.md) for routing, model consent, account choice and handoff. Use [the Copilot run guide](references/run.md) for the version floor, launch requirements and session evidence.
+- **Wait for a member, or reopen or name an overseer session.** Read [the run guide](references/run.md).
 - **Check limits.** Read [Copilot quota categories](references/limits.md).
-- **Set up or open an account.** Read [login and Foundry setup](references/accounts.md). Use [install.md](references/install.md) for a requested CLI-only install and legion-personalisation for the interactive launcher.
+- **Set up or open an account.** Read [login and Foundry setup](references/accounts.md). Use [install.md](references/install.md) for Legion plugin setup, the wiki fallback or a requested CLI-only install. Use legion-personalisation for the interactive launcher.
 
 ## Stop and verification
 
