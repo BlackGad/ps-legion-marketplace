@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.48.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.0...v0.48.1) (2026-12-16)
+
+
+### Fixes
+
+* **distribution:** allow packaged channel tool references ([#364](https://github.com/BlackGad/ps-legion-marketplace/issues/364)) ([06586db](https://github.com/BlackGad/ps-legion-marketplace/commit/06586db88c562a3cf721694183a8932727015dbe))
+
+
+### Refactoring
+
+* **channels:** keep each CLI's channel integration in the channel skill ([#360](https://github.com/BlackGad/ps-legion-marketplace/issues/360)) ([042f33e](https://github.com/BlackGad/ps-legion-marketplace/commit/042f33ee189ed26f1b5d0f9f72df3e33121cccc6))
+* simplify after the one-way refactors ([#363](https://github.com/BlackGad/ps-legion-marketplace/issues/363)) ([fc6160a](https://github.com/BlackGad/ps-legion-marketplace/commit/fc6160aaf1f6edad905c00ba0fdf67040c179f1a))
+
 ## [0.48.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.47.0...v0.48.0) (2026-12-16)
 
 
