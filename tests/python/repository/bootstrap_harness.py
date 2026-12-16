@@ -7,18 +7,30 @@ HARNESS = r"""
 # Runs the root bootstrap with fakes in the PowerShell that runs this file (5.1 or 7): no network, no real uv.
 param([string]$Installer, [string]$Mode, [string]$Scratch, [string]$Archive)
 $ErrorActionPreference = 'Stop'
+function Write-LiveStage($Stage) {
+    if ($Mode -eq 'uv-call') {
+        [IO.File]::AppendAllText([IO.Path]::Combine($Scratch, 'live-stages.txt'), "$Stage`n")
+    }
+}
+Write-LiveStage 'Dot-source install.ps1 -NoRun'
 . $Installer -NoRun
 $script:installHomeRoot = $Scratch
 $script:downloads = [Collections.Generic.List[string]]::new()
+Write-LiveStage 'Join-Path for the fake uv log'
 $uvLog = Join-Path $Scratch 'uv-log.txt'
+Write-LiveStage 'Remove-Item for the fake uv log'
 Remove-Item -LiteralPath $uvLog -ErrorAction SilentlyContinue
 $env:FAKE_UV_LOG = $uvLog
 $env:FAKE_UV_EXIT = '0'
 # The bootstrap's temporary folders go to the system temp folder; keep that inside the scratch folder.
 $systemTemp = Join-Path $Scratch 'tmp'
+Write-LiveStage 'New-Item for the scratch temp directory'
 New-Item -ItemType Directory -Path $systemTemp -Force | Out-Null
+Write-LiveStage 'Set-Item for the scratch temp environment'
 foreach ($name in @('TMP', 'TEMP', 'TMPDIR')) { Set-Item -Path "Env:$name" -Value $systemTemp }
+Write-LiveStage 'Remove-Item for the inherited uv environment'
 foreach ($name in @('UV_INSTALL_DIR', 'XDG_BIN_HOME')) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+Write-LiveStage 'Prepare bootstrap fakes'
 $onWindows = $env:OS -eq 'Windows_NT'
 $uvName = 'uv'
 if ($onWindows) { $uvName = 'uv.cmd' }
@@ -59,6 +71,7 @@ function Invoke-InstallDownload {
 $realInvokeUv = ${function:Invoke-InstallUv}
 function Invoke-InstallUv {
     param([string]$Uv, [string[]]$Arguments, [switch]$Worker)
+    Write-LiveStage 'Report the uv console code page'
     if ($script:Mode -eq 'uv-call') { Write-Host "uvCodePage=$([Console]::OutputEncoding.CodePage)" }
     if ($Uv -eq $script:fakeUvPath) {
         if (-not (Test-Path -LiteralPath $Uv -PathType Leaf)) { throw "Missing fixture uv: $Uv" }
@@ -66,7 +79,9 @@ function Invoke-InstallUv {
         $script:pathHead = ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0]
         $Uv = Join-Path $Scratch "fake-uv-source/$uvName"
     }
+    Write-LiveStage 'Hand over to uv'
     & $realInvokeUv -Uv $Uv -Arguments $Arguments -Worker:$Worker
+    Write-LiveStage 'Uv returned'
 }
 
 # A cleanup mode reserves the first temporary folder so it can identify the copied uv before bootstrapping.
@@ -205,15 +220,26 @@ switch ($Mode) {
     }
     'uv-call' {
         # Exercise the real hand-over with the executable fake on PATH.
+        Write-LiveStage 'Set the fake uv environment'
         $env:FAKE_UV_SAY = '1'
         $env:FAKE_UV_EXIT = '3'
         $env:LEGION_BOOTSTRAP_POWERSHELL = 'original'
-        if ($onWindows) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437) }
+        if ($onWindows) {
+            Write-LiveStage 'Set the initial console encoding to code page 437'
+            [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+        }
         $parameters.Remove('Yes')
         $parameters.Update = [switch]$true
+        Write-LiveStage 'Push-Location into the fake checkout'
         Push-Location -LiteralPath (Join-Path $Scratch 'checkout')
-        try { $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Get-Location).Path) }
+        try {
+            Write-LiveStage 'Get-Location in the fake checkout'
+            $checkoutRoot = (Get-Location).Path
+            Write-LiveStage 'Call Invoke-InstallBootstrap'
+            $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot $checkoutRoot)
+        }
         finally { Pop-Location }
+        Write-LiveStage 'Write the bootstrap result'
         Write-Output "resultCount=$($result.Count)"
         Write-Output "bootstrapAfter=$env:LEGION_BOOTSTRAP_POWERSHELL"
         Write-Output "codePageAfter=$([Console]::OutputEncoding.CodePage)"

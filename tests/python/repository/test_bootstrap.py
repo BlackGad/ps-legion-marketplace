@@ -363,11 +363,12 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
 class Console:
     # A running bootstrap whose output is read as it arrives, so a prompt without a newline can be seen.
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+    def __init__(self, process: subprocess.Popen[bytes], stages: Path) -> None:
         self.process = process
+        self.stages = stages
         self.chunks: queue.Queue[bytes] = queue.Queue()
         self.pending = b""
-        self.errors = b""
+        self.errors = bytearray()
         assert process.stdout is not None
         assert process.stderr is not None
         threading.Thread(target=self.pump, args=(process.stdout,), daemon=True).start()
@@ -381,13 +382,22 @@ class Console:
         self.chunks.put(b"")
 
     def collect_errors(self, stream: IO[bytes]) -> None:
-        self.errors = stream.read()
+        while chunk := stream.read(4096):
+            self.errors.extend(chunk)
 
     def fill(self) -> bool:
         try:
             chunk = self.chunks.get(timeout=WAIT)
         except queue.Empty:
-            return False
+            try:
+                stages = self.stages.read_text(encoding="utf-8", errors="replace").strip()
+            except FileNotFoundError:
+                stages = ""
+            except OSError as error:
+                stages = f"(unavailable: {error.strerror})"
+            raise AssertionError(
+                f"Timed out waiting for bootstrap output (exit {self.process.poll()}); got {self.pending!r}\nHarness stages:\n{stages or '(none recorded)'}\nChild stderr: {bytes(self.errors)!r}"
+            ) from None
         self.pending += chunk
         return bool(chunk)
 
@@ -417,7 +427,7 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
     unicode_file.write_text(unicode_text + "\n", encoding="utf-8", newline="\n")
     env = {**os.environ, "PATH": str(scratch.bin) + os.pathsep + os.environ["PATH"], "FAKE_UV_UTF8": str(unicode_file)}
     process = subprocess.Popen(scratch.command(runtime, "uv-call"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS)
-    console = Console(process)
+    console = Console(process, scratch.root / "live-stages.txt")
     try:
         for expected in ("skip: uv (already done)", "Preparing legion (first run can take a minute)..."):
             assert console.read_line() == expected, f"Bootstrap progress before the prompt in {runtime}"
