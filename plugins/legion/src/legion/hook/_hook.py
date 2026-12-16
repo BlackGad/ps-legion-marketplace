@@ -25,7 +25,7 @@ from legion.core._lease_record import (
     hook_rules,
     read_lease,
 )
-from legion.core._plugin import PackagedToolsError
+from legion.core._plugin import NAME_PATTERN, PackagedToolsError
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -104,7 +104,7 @@ def lease_note(lease: Lease | None) -> str:
     if lease is None:
         return ""
     # Only render identifiers in session context, where arbitrary lease text could act as instructions.
-    if not all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (lease.tool, lease.account)):
+    if not all(re.fullmatch(NAME_PATTERN, value) for value in (lease.tool, lease.account)):
         return LEASE_NOTES["unreadable"]
     return LEASE_NOTES["holder"].format(tool=lease.tool, account=lease.account)
 

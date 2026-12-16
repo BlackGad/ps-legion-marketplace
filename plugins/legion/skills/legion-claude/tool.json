@@ -12,6 +12,7 @@
     "localPresenceOnly": true,
     "prefixes": ["ANTHROPIC_"],
     "reserved": ["ANTHROPIC_BASE_URL", "CLAUDE_ENV_FILE"],
+    "grantPrefixes": ["CLAUDE_CODE_"],
     "clearOnLaunch": ["CLAUDECODE", "CLAUDE_CODE_OAUTH_TOKEN"],
     "probeDefaults": {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
     "guestDefaults": {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1"}

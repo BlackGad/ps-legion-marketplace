@@ -14,7 +14,7 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._plugin import packaged_skills
+from legion.core._plugin import NAME_PATTERN, packaged_skills
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -211,7 +211,7 @@ def build_pack(
     knowledge: str = "",
     stale_skills: tuple[str, str] | None = None,
 ) -> ContextPack:
-    if channel is not None and not re.fullmatch(r"[a-z][a-z0-9-]*", channel):
+    if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid tool and channel kind")
     _require_packaged_tool(tool)
 

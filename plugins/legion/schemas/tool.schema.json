@@ -230,6 +230,13 @@
           },
           "type": "array"
         },
+        "grantPrefixes": {
+          "items": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "clearOnLaunch": {
           "items": {
             "pattern": "^[A-Z_][A-Z0-9_]*$",

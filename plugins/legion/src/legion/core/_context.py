@@ -20,6 +20,7 @@ from legion.core._pack import (
     build_pack,
     read_pack_sources,
 )
+from legion.core._plugin import NAME_PATTERN, channel_pairing_tool
 
 _OWNER_SOURCES = {"repository overrides", "repository notes", "global overrides", "global notes", "workflow.md", "profile.md"}
 
@@ -27,11 +28,8 @@ _OWNER_SOURCES = {"repository overrides", "repository notes", "global overrides"
 def guardian_text(home: Path, launch: GuardianLaunch, pairing: str = "", pairing_kind: str = "") -> str:
     if launch.channel:
         channel = f"Connected channel: {launch.channel}."
-    elif launch.lease.tool == "claude" and all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (pairing, pairing_kind)):
-        if pairing_kind == "telegram":
-            channel = f"Pairing channel {pairing}. Ask the owner to message the bot and approve access with /telegram:access."
-        else:
-            channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
+    elif all(re.fullmatch(NAME_PATTERN, value) for value in (pairing, pairing_kind)) and launch.lease.tool == channel_pairing_tool(pairing_kind):
+        channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
     else:
         channel = "Console only: no channel connected."
     return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
