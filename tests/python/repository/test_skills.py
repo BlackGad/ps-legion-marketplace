@@ -383,21 +383,24 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     assert routing
     for phrase in (
         "reviewer is never the author",
-        "another provider",
         "task tier, capacity and cost",
-        "not provider-independent",
         "no distinct account",
-        "Owner notes win for the roles they name",
+        "notes win for the roles they name",
+        "follow the owner's recorded review preferences",
     ):
         assert phrase.lower() in routing[0].lower()
-    reviews = read("legion-overseer/references/reviews.md").lower()
-    assert "settle only the roles they name" in reviews
-    assert "without preferences" not in reviews
-    assert "always distinct" in reviews
+    assert re.search(r"task and ad hoc reviews[^.]*prefer an eligible reviewer on a different provider from the builder", routing[0])
+    assert re.search(r"If none is eligible[^.]*distinct eligible account on the builder's provider", routing[0])
+    assert re.search(r"Judge[^.]*including one the owner's notes name[^.]*another provider[^.]*where one is eligible", routing[0])
+    assert re.search(r"If the notes require otherwise[^.]*ask the owner", routing[0])
+    reviews = read("legion-overseer/references/reviews.md").split("## Frozen review route", 1)[0]
+    assert "(task-loop.md#dispatch-checklist)" in reviews
+    assert "(task-loop.md#default-routing)" in reviews
+    assert "without preferences" not in reviews.lower()
     for file in ("SKILL.md", "references/reviews.md", "references/task-loop.md"):
         content = read(f"legion-overseer/{file}")
         assert "default routing" in content, file
-        assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider", content, re.IGNORECASE), file
+        assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider|not provider-independent|same-provider fallback", content, re.IGNORECASE), file
 
 
 def test_repository_setup_requires_evidence_for_its_mode() -> None:
@@ -488,17 +491,18 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
     checklist = re.search(r"(?s)## Dispatch checklist.*?\n## ", task)
     assert checklist
     for phrase in (
-        "legion limits --id <id>",
+        "(read-tools.md#account-limits)",
         "owner notes",
         "model tiers",
         "routing line",
         "handoff row",
         "dispatch message",
-        "percent left",
-        "column header",
         "clear quota error from the account establishes exhaustion",
     ):
         assert phrase in checklist[0], phrase
+    limits = read("legion-overseer/references/read-tools.md").split("## Account limits\n", 1)[1].split("\n## ", 1)[0]
+    for phrase in ("legion limits --details", "--id <id>", "column header", "percent left"):
+        assert phrase in limits, phrase
     for tier in ("light", "fast", "working", "strong", "frontier", "on every provider"):
         assert tier in task.lower(), tier
     assert "task-loop.md#dispatch-checklist" in read("legion-overseer/SKILL.md")
