@@ -251,7 +251,7 @@ SSH workers require a standard local login with SSH access before Legion enrolls
 
 Preview remote add or deploy with closed input. Show the owner the read-only plan and ask for approval. After approval, run the printed `Apply with:` command exactly. If Legion prints a changed plan, get fresh approval. An already-current add can report a skip. Give the owner the `Ready to sign in:` command when an add prints it. [Host checklist](docs/reference.md#host-checklist)
 
-After sign-in, the overseer verifies the tool version from Legion's inventory for the selected worker and tool, or asks the owner for it if missing. Dispatch the owner's first task or the read-only worker check, then wait and collect the result. The check reports `git --version` or its error and leaves the checkout unchanged.
+After SSH sign-in, check the last approved `legion remote deploy <alias>` result or a saved observation for the selected worker and tool version. If neither gives the version, ask the owner and save the answer as a dated observation in the repository choices. Dispatch the owner's first task or the read-only worker check, then wait and collect the result. The check reports `git --version` or its error and leaves the checkout unchanged.
 
 [SSH worker preparation and protocol](DESIGN.md#ssh-worker-preparation-and-protocol)
 
