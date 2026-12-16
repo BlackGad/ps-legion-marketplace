@@ -389,6 +389,8 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
         "follow the owner's recorded review preferences",
     ):
         assert phrase.lower() in routing[0].lower()
+    assert re.search(r"task and ad hoc reviews[^.]*prefer an eligible reviewer on a different provider from the builder", routing[0])
+    assert re.search(r"If none is eligible[^.]*distinct eligible account on the builder's provider", routing[0])
     assert re.search(r"Judge[^.]*including one the owner's notes name[^.]*another provider[^.]*where one is eligible", routing[0])
     assert re.search(r"If the notes require otherwise[^.]*ask the owner", routing[0])
     reviews = read("legion-overseer/references/reviews.md").split("## Frozen review route", 1)[0]
