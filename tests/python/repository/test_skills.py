@@ -20,6 +20,7 @@ from legion.core._text import markdown_headings, outside_fences
 
 SKILLS = REPO / "plugins/legion/skills"
 SKILL_MARKDOWN = sorted(SKILLS.rglob("*.md"))
+REPOSITORY_BLOB_URL = "https://github.com/BlackGad/ps-legion-marketplace/blob/main/"
 OWNED = (
     "legion-personalisation/SKILL.md",
     "legion-personalisation/references/create.md",
@@ -37,7 +38,7 @@ OWNED = (
     "legion-overseer/references/communication.md",
 )
 
-# The forms used in our Markdown: inline links (including images), reference definitions and code spans.
+# Recognize single-line inline links (including images), reference definitions and code spans.
 CODE_SPAN = r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)"
 DESTINATION = r"<([^>]+)>|((?:[^\s()<>]|\([^()\s]*\))+)"
 INLINE_LINK = re.compile(rf"{CODE_SPAN}|(?<!\\)\[[^\]]+\]\(\s*(?:{DESTINATION})(?:\s+[^)]*)?\s*\)")
@@ -50,13 +51,18 @@ class LocalLink(NamedTuple):
     raw: str
     path: str
     fragment: str
+    repository_url: bool = False
 
 
-def local_links(source: Path) -> Iterator[LocalLink]:
+def local_links(source: Path, *, include_repository_urls: bool = False) -> Iterator[LocalLink]:
     for index, line in outside_fences(source.read_text(encoding="utf-8").splitlines()).items():
         reference = REFERENCE_LINK.match(line)
         targets = [reference[1] or reference[2]] if reference else [match[2] or match[3] for match in INLINE_LINK.finditer(line) if not match[1]]
         for raw in targets:
+            if include_repository_urls and raw.startswith(REPOSITORY_BLOB_URL):
+                url = urlsplit(raw.removeprefix(REPOSITORY_BLOB_URL))
+                yield LocalLink(index + 1, raw, unquote(url.path), unquote(url.fragment), repository_url=True)
+                continue
             # urlsplit treats a Windows drive letter as a URL scheme.
             drive = raw[:2] if re.match(r"^[a-z]:", raw, re.IGNORECASE) else ""
             url = urlsplit(raw.removeprefix(drive))
@@ -87,9 +93,14 @@ def link_location(source: Path, link: LocalLink) -> str:
 
 
 def assert_local_link_targets(source: Path) -> None:
-    for link in local_links(source):
-        target = source.parent / link.path if link.path else source
+    for link in local_links(source, include_repository_urls=True):
         location = link_location(source, link)
+        if link.repository_url:
+            target = REPO / link.path
+            assert is_under(target, REPO), f"{location}: target leaves checkout"
+            assert is_under(target.resolve(), REPO), f"{location}: target leaves checkout"
+        else:
+            target = source.parent / link.path if link.path else source
         assert target.exists(), f"{location}: missing target"
         if link.fragment:
             assert target.is_file(), f"{location}: fragment requires a file"
@@ -225,6 +236,15 @@ def test_judge_summary_and_body_require_matching_verdict() -> None:
 )
 def test_local_markdown_links_resolve(file: Path) -> None:
     assert_local_link_targets(file)
+
+
+def test_repository_web_link_requires_existing_fragment(tmp_path: Path) -> None:
+    source = tmp_path / "source.md"
+    url = "https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#no-such-heading"
+    source.write_text(f"[Guide]({url})\n", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match=re.escape(f"source.md:1: {url}: missing fragment")):
+        assert_local_link_targets(source)
 
 
 @pytest.mark.parametrize("file", SKILL_MARKDOWN, ids=lambda path: path.relative_to(SKILLS).as_posix())

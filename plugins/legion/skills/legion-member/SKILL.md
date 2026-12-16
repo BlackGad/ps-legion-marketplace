@@ -14,7 +14,7 @@ Activate only when the hook declares member mode or the member role is set with 
 - Work only in the task file's assigned scope. A tempting adjacent cleanup is a question to report.
 - Never use Legion's MCP tools except for task-required `goals` and `backlog` list or show requests when those tools are exposed in this session. For missing reads, follow the [supplied evidence route](references/task.md#task-inputs-and-checks).
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
-- Leave named container approval to the owner. Propose a source edit only at the owner's request. If the source needs approval, stop the affected work and report what needs approval.
+- Leave named container approval to the owner. Propose a named container source edit only at the owner's request. If it needs approval, stop the affected work and report what the owner needs to approve.
 - Follow the build or frozen review path in [Task flow](#task-flow). Keep a frozen checkout and its Git state unchanged.
 - Never edit the tracked handoff, save a durable choice or call `remember`. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
 - Never launch agents: **A summoned unit cannot summon.**
@@ -42,7 +42,7 @@ Activate only when the hook declares member mode or the member role is set with 
 
 ## Host safety
 
-Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) to protect the host and accounts while using installed skills, running checks, and committing work.
+Local runs use the owner's host rights. Container runs use a private checkout and a dedicated account profile. SSH runs use the worker login's rights. Never start interactive programs, real agent CLIs or the Legion CLI, even to check a version. Never read, print or log credential files. Leave session history and other accounts' folders alone. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for file access, checks and commits.
 
 ## Task flow
 
