@@ -2,7 +2,7 @@
 
 Use [legion-overseer](../../legion-overseer/SKILL.md) for model tiers and Foundry deployment selection before passing `model` to `dispatch`.
 
-Legion applies the plan and member environment to the dispatched process. Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for host rights by placement. Stop if the selected placement cannot apply the required unsandboxed CLI profile. Do not substitute a sandbox or provision tools.
+Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for host rights by placement. Stop if the selected placement cannot apply the required unsandboxed CLI profile. Do not substitute a sandbox or provision tools.
 
 `--strict-mcp-config` with no MCP config makes the Claude member load no MCP servers. Keep this isolation for every Claude member. Follow legion-overseer to supply strategy evidence. Set `request.resume` to the settled dispatch ID on the same account and worktree with the same Claude config directory.
 

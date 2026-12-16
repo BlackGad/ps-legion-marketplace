@@ -6,7 +6,7 @@ Local and container dispatches require Copilot CLI 1.0.125 or later before reser
 
 SSH worker inventory can report Copilot and its installed version with exchange protocol 5. Dispatch Copilot members through local or container accounts.
 
-Legion applies the plan and member environment to the dispatched process. Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for placement and host rights. If the report is missing, `legion wait <id>` names the fallback.
+Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for placement and host rights. If the report is missing, `legion wait <id>` names the fallback.
 
 The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports `resets unknown` for the quota diagnostic and suggests choosing another model for a recognized model error. Use the [named limits check](limits.md) for a live reading and [legion-overseer](../../legion-overseer/SKILL.md) for account limit handling and any replacement model.
 

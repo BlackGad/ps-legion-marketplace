@@ -8,7 +8,7 @@ For the reported local Codex and vLLM setup using the `nemotron` parser, the wor
 
 ## Member runs
 
-Legion applies the plan and member environment to the dispatched process. Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for host rights by placement. Stop if the selected placement cannot apply the required unsandboxed CLI profile. Do not substitute a sandbox or provision tools. Set `request.resume` to the settled dispatch ID on the same account and worktree. If the report is missing, `legion wait <id>` names the fallback.
+Use [legion-overseer](../../legion-overseer/SKILL.md) for the dispatch request and collection, and [legion-member](../../legion-member/SKILL.md#host-safety) for host rights by placement. Stop if the selected placement cannot apply the required unsandboxed CLI profile. Do not substitute a sandbox or provision tools. Set `request.resume` to the settled dispatch ID on the same account and worktree. If the report is missing, `legion wait <id>` names the fallback.
 
 Legion saves no quota from a run. At exit, the Codex skill checks the final nonempty stderr line for a terminal quota error or an unavailable-model error. Legion can report a quota hit without a session ID. A clock-only reset uses the next occurrence in the member process's time zone when it can be resolved. If the reported model is unsupported on a ChatGPT account, Legion suggests choosing another. Use [legion-overseer](../../legion-overseer/SKILL.md) for account limit handling and any replacement model.
 
