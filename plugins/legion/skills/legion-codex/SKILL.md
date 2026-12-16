@@ -13,7 +13,8 @@ If the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` 
 
 Start with [legion-personalisation](../legion-personalisation/SKILL.md) for owner notes, wording, credential protection, account changes and install permission.
 
-- **Dispatch or resume.** Use [legion-overseer](../legion-overseer/SKILL.md) for routing, model consent, account choice, handoff and waits. Use [the Codex run guide](references/run.md) for launch requirements and evidence, and [local provider guidance](references/run.md#local-providers-and-reasoning-effort) for local reasoning questions.
+- **Dispatch or resume.** Use [legion-overseer](../legion-overseer/SKILL.md) for routing, model consent, account choice and handoff. Use [the Codex run guide](references/run.md) for launch requirements and evidence, and [local provider guidance](references/run.md#local-providers-and-reasoning-effort) for local reasoning questions.
+- **Wait for a member, or reopen or name an overseer session.** Read [the run guide](references/run.md).
 - **Check limits.** Read [Codex quota windows](references/limits.md).
 - **Set up or open an account.** Read [login and Foundry setup](references/accounts.md) and [plugin setup and hook trust](references/plugins.md). Use [install.md](references/install.md) for a requested CLI-only install and legion-personalisation for the interactive launcher.
 
