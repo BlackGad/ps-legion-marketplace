@@ -1,5 +1,7 @@
 # Setup
 
+Preserve unrelated orchestration files, including installed skills and plugins.
+
 ## Choose where notes live
 
 Offer these once for a fresh setup. Put Private first and recommend it:
@@ -7,7 +9,7 @@ Offer these once for a fresh setup. Put Private first and recommend it:
 - **Private (default):** Orchestration notes, the handoff and history stay on this PC in `.legion/`, with their own Git history. Nothing appears in the repo or on GitHub. To keep them on other machines, you can later push `.legion/` to a private repo.
 - **Shared:** Orchestration notes are committed with the code. Teammates and other machines see them. Use this for private or team repos.
 
-For an existing setup, retain its mode only when the Git checks in [layout.md](layout.md) confirm it. If neither check matches, setup is not finished: ask the owner the setup choice again, with Private as the default, and complete it. Do not add a settings field.
+For an existing or incomplete setup, follow [storage and ignores](layout.md#storage-and-ignores) for Git evidence and when to ask the owner again.
 
 ## Create or update
 
@@ -19,8 +21,6 @@ For an existing setup, retain its mode only when the Git checks in [layout.md](l
 ## Setup script
 
 For tool operations, read `skills/legion-<agent.tool>/SKILL.md` using the selected account's `agent.tool`; stop if it is missing.
-
-Check the mode using [layout.md](layout.md) first. A `.legion/.git` folder or file means Private; otherwise `git ls-files .legion` must list tracked files for Shared. If neither check matches, setup is not finished: ask the owner the setup choice again, with Private as the default, and complete it.
 
 One run does the whole fresh setup, `--mode shared` for the other choice (Private is the default):
 
@@ -36,4 +36,10 @@ Setup seeds a new `handoff.md` with LF line endings from the [handoff template](
 
 For container members that need custom repository tools, follow the [container environment setup and qualification guide](contained.md).
 
-Run `legion dismiss [--yes]` inside the repository. It lists the changes under `Dismiss plan:` and asks `Apply? [y/N]` (closed input means no). It removes the legion orchestration section from the rules file even when setup did not write an edits record. It reverses external edits in `.legion/configuration/repository-edits.json` and lists unrecorded legion ignore lines left in `.gitignore` or the Git exclude file. Shared file changes stay uncommitted. It removes lane worktrees under `.legion/temp/` and then `.legion/`, and prints a results table followed by `Dismissed: legion is released from this repository.` Private warns first that its history goes with `.legion/`. It refuses in a member session or while the overseer lease belongs to another session. Without legion it prints `skip: legion in this repository (already dismissed)`.
+## Dismiss orchestration
+
+Tell the owner the dismissal plan first, including that Private loses its local history unless `.legion/` was pushed. Use only `legion dismiss [--yes]` from inside the repository. It lists the changes under `Dismiss plan:` and asks `Apply? [y/N]` (closed input means no). It removes the legion orchestration section from the rules file even when setup did not write an edits record. It reverses external edits in `.legion/configuration/repository-edits.json` and lists unrecorded legion ignore lines left in `.gitignore` or the Git exclude file. Shared file changes stay uncommitted. It removes lane worktrees under `.legion/temp/` and then `.legion/`, and prints a results table followed by `Dismissed: legion is released from this repository.` It refuses in a member session or while the overseer lease belongs to another session. Without legion it prints `skip: legion in this repository (already dismissed)`.
+
+## Update Legion
+
+Tell the owner “Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository.”

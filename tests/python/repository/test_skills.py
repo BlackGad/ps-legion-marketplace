@@ -374,7 +374,11 @@ def test_knowledge_installation_needs_owner_approval() -> None:
 
 def test_overseer_routes_updates_to_the_owners_terminal() -> None:
     overseer = read("legion-overseer/SKILL.md")
-    assert "Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository." in overseer
+    setup = read("legion-overseer/references/setup.md")
+    owner_steps = "Save your work, close Legion, run `legion update` in a terminal, check its result, then run `legion` in your repository."
+    assert owner_steps in setup.partition("## Update Legion\n")[2]
+    assert "(references/setup.md#update-legion)" in overseer
+    assert owner_steps not in overseer
 
 
 def test_overseer_default_routing_and_reviewer_independence() -> None:
@@ -407,13 +411,12 @@ def test_repository_setup_requires_evidence_for_its_mode() -> None:
     setup = read("legion-overseer/references/setup.md")
     assert "legion repository setup --repo <repo> [--mode shared] [--gate" in setup
     layout = read("legion-overseer/references/layout.md")
-    for content in (layout, setup):
-        assert re.search(r"\.legion/\.git` folder or file means Private", content, re.IGNORECASE)
-        assert "git ls-files .legion" in content
-        assert re.search(r"otherwise.*tracked.*Shared|otherwise.*git ls-files \.legion.*tracked.*Shared", content, re.IGNORECASE)
-    for content in (layout, setup):
-        assert re.search(r"If neither.*setup is not finished: ask the owner the setup choice again, with Private as the default, and complete it", content, re.IGNORECASE)
-        assert "Otherwise the layout is Shared" not in content
+    assert re.search(r"\.legion/\.git` folder or file means Private", layout, re.IGNORECASE)
+    assert "git ls-files .legion" in layout
+    assert re.search(r"otherwise.*tracked.*Shared|otherwise.*git ls-files \.legion.*tracked.*Shared", layout, re.IGNORECASE)
+    assert re.search(r"If neither.*setup is not finished: ask the owner the setup choice again, with Private as the default, and complete it", layout, re.IGNORECASE)
+    assert "(layout.md#storage-and-ignores)" in setup
+    assert "git ls-files .legion" not in setup
 
 
 def test_private_worktrees_copy_configuration_and_scripts_before_dispatch() -> None:
