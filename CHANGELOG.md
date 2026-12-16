@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.48.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.1...v0.48.2) (2026-12-16)
+
+
+### Fixes
+
+* **skills:** respect member strategy access by capability ([#373](https://github.com/BlackGad/ps-legion-marketplace/issues/373)) ([e02c83c](https://github.com/BlackGad/ps-legion-marketplace/commit/e02c83c4f1571cd885062bf322d4f4f3d8e369b8))
+* **skills:** respect placement rules and verified capabilities ([#370](https://github.com/BlackGad/ps-legion-marketplace/issues/370)) ([cc74e77](https://github.com/BlackGad/ps-legion-marketplace/commit/cc74e779883f4fd91423b06a3bb868fefcbf25f1))
+
+
+### Refactoring
+
+* **skills:** centralize pending result handling ([#369](https://github.com/BlackGad/ps-legion-marketplace/issues/369)) ([80d37e2](https://github.com/BlackGad/ps-legion-marketplace/commit/80d37e29674212e479d5f50f52388f37f0614824))
+* **skills:** order oversight entry and owner decisions ([#378](https://github.com/BlackGad/ps-legion-marketplace/issues/378)) ([eaf01e3](https://github.com/BlackGad/ps-legion-marketplace/commit/eaf01e38c444a013cf0c42294aee0c23c730ad62))
+* **skills:** scope review checks to the brief ([#375](https://github.com/BlackGad/ps-legion-marketplace/issues/375)) ([2153228](https://github.com/BlackGad/ps-legion-marketplace/commit/2153228106233bbf55feb4dfdb1a904c5333c461))
+* **skills:** separate account setup from tool recipes ([#371](https://github.com/BlackGad/ps-legion-marketplace/issues/371)) ([44dc7f4](https://github.com/BlackGad/ps-legion-marketplace/commit/44dc7f473136121d5c1fdbeb706e0e1d2fd8e569))
+* **skills:** separate knowledge lookup from reflection ([#374](https://github.com/BlackGad/ps-legion-marketplace/issues/374)) ([3f4493a](https://github.com/BlackGad/ps-legion-marketplace/commit/3f4493af17f3cf4ca0be65fd76d0be20f6869f98))
+* **skills:** separate owner setup from worker checks ([#368](https://github.com/BlackGad/ps-legion-marketplace/issues/368)) ([da4c5a6](https://github.com/BlackGad/ps-legion-marketplace/commit/da4c5a620c4efc5a8fd9ada0f597c76a970f936f))
+* **skills:** share tool rules and explain local Codex reasoning ([#376](https://github.com/BlackGad/ps-legion-marketplace/issues/376)) ([d5834f3](https://github.com/BlackGad/ps-legion-marketplace/commit/d5834f3209ef52b856fa0b305e748da5860b57e2))
+
+
+### Tests
+
+* **skills:** validate packaged links and anchors and retire size gates ([#365](https://github.com/BlackGad/ps-legion-marketplace/issues/365)) ([05ad632](https://github.com/BlackGad/ps-legion-marketplace/commit/05ad63258a7da2e146129f3e8ce83206d6cfbf50))
+
 ## [0.48.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.0...v0.48.1) (2026-12-16)
 
 
