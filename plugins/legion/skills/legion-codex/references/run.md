@@ -22,9 +22,7 @@ The Codex skill's `plan.py` declares interactive launch modes and the settings t
 
 The lease checks `CODEX_THREAD_ID` for shell commands, `_meta.threadId` for MCP dispatch, close, takeover and memory calls, and `session_id` for hook events. Strategy writes use `_meta.threadId` when supplied, then the server's `CODEX_THREAD_ID`. With neither, the launch ID is sufficient for a strategy write.
 
-Codex CLI has no launch option to name an overseer session. Follow the [Codex feature request](https://github.com/openai/codex/issues/46804).
-When Codex ships the option, add this entry to [tool.json](../tool.json) and adjust the arguments and resume setting to match the CLI.
-`"overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},`
+Codex CLI has no launch option to name an overseer session.
 
 ## Keep the session responsive
 
