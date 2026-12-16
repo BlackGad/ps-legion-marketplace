@@ -12,7 +12,7 @@ Use this planner to recommend offline voice on any channel. Voice is for the ove
 ## Start, use and finish
 
 1. If you are a legion member, stop before anything else, even before checking the voice folder. Never install, download, open the audio or speak; record the request in your report for the overseer.
-2. Read the Guardian's profile and the owner's notes. Use [setup](references/setup.md) to check the shared voice folder and prerequisites. If setup is missing, ask one question for the owner's yes and name the recommendation (Whisper for hearing and Kokoro for speech). The overseer handles setup after the yes.
+2. Read the Guardian's profile and the owner's notes. Use [setup](references/setup.md) to check the shared voice folder and prerequisites. If setup is missing, ask one question for the owner's yes and name the recommendation (Whisper for hearing and Kokoro for speech). The overseer handles setup after the yes. It is not a Legion dispatch.
 3. To hear a message, use the active channel's skill by name to get a local audio file, then [transcribe it with Whisper](references/hearing.md). If audio is unavailable, continue with a usable caption or ask the owner for text or a caption.
 4. For speech, recommend Kokoro and offer Piper as the lighter choice. Use [speaking](references/speaking.md) for samples and pitch or pace changes. Transcribe a new voice sample and compare it with the input. Let the owner choose after hearing the samples, with one question at a time, and save the choice in the Guardian's profile. Models and installs stay shared in the voice folder. Tell the owner spoken replies arrive as audio files. Use the active channel's skill by name for file delivery or share the local file for playback.
 
