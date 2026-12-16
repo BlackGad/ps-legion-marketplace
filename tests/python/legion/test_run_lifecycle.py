@@ -152,8 +152,9 @@ class Placement:
             for pid in {self.launcher_pid, row["runner_pid"]}:
                 if pid is not None:
                     with suppress(psutil.NoSuchProcess):
-                        psutil.Process(pid).wait(timeout=20)
-        # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
+                        if (process := psutil.Process(pid)).create_time() <= row["ended_at"]:
+                            process.wait(timeout=20)
+        # The runner and launcher have released their Windows log handles. Clear the old outputs and verify a new dispatch can use the same paths.
         for output in self.temp.glob(f"{ID}.md*"):
             output.unlink()
         self.admit(mode, id=NEXT)
