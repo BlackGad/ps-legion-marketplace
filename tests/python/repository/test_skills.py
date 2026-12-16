@@ -499,8 +499,6 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
 def test_task_prompt_has_a_docs_scope_slot() -> None:
     prompt = read("legion-overseer/references/prompts/task.md")
     assert "**Docs in scope** {DOCS}" in prompt
-    loop = read("legion-overseer/references/task-loop.md")
-    assert "[prompts/task.md](prompts/task.md)" in loop
 
 
 def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:

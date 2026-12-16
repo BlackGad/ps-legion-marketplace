@@ -29,6 +29,8 @@ Keep review volume low, in this order: batched reviews at stop points first (one
 - So readers can trust a change, check that each doc describing the changed behavior was updated in the same change (Documentation Stratification).
 - So the diff stays small and every doc stays exact, read the word-level doc diff against the base when accepting the result. Send back repeated facts, unrelated rewording and unrequested changes of meaning with the other findings (Documentation Stratification).
 
+**Skill changes**
+
 - For a change to skills: can each job be done from its path, with each rule in one home?
 
 Merge confirmed findings by underlying rule and owner type. Rank agreement between independent reviewers first, then severity; report at most one screen to the owner. Ask for the fix round before dispatching [prompts/fix.md](prompts/fix.md). If [default routing](task-loop.md#default-routing) or the owner's requested diversity cannot be met with configured accounts, record the limitation and ask the owner how to proceed.
