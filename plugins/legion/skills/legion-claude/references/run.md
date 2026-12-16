@@ -19,7 +19,3 @@ For interactive launches, use [legion-personalisation](../../legion-personalisat
 Claude Code delivers a completion notice for a background shell command. Run `legion wait <id>` in the background for a worker, or start a background command such as `gh run watch <id> --exit-status` for a hosted check. Read the result when the completion notice arrives. Follow [legion-overseer](../../legion-overseer/SKILL.md) for pending results and inbox handling.
 
 Claude Code's AskUserQuestion blocks the session. Use the plain-message question flow in [legion-personalisation](../../legion-personalisation/SKILL.md).
-
-## Dispatch plan
-
-`plan.py` in this skill folder holds the words of a Claude member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, run, model, resume}` on stdin (absolute paths) and the supplied worktree or repository as working folder. It reads `{args, stdin, fallback}` and, on resume, `session` with the recorded UUID. It uses the standard library only, never starts the tool and never sees credentials. Bad input exits nonzero with one stderr line.

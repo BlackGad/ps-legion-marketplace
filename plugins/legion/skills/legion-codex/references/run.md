@@ -33,7 +33,3 @@ Codex gets no completion notice. Use `legion wait <id> --timeout <seconds>` for 
 ## Taking the overseer lease
 
 Open the repository with `legion`, then follow [legion-overseer](../../legion-overseer/SKILL.md) for takeover. Legion checks the launch and conversation together, including when shell commands run through a shared app server. If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release and dismiss require the conversation that currently owns it.
-
-## Dispatch plan
-
-`plan.py` in this skill folder holds the words of a Codex member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, run, model, resume}` on stdin (absolute paths) and the supplied worktree or repository as working folder. It reads `{args, stdin, fallback}` and, on resume, `session` with the recorded UUID. It uses the standard library only, never starts the tool and never sees credentials. Bad input exits nonzero with one stderr line.

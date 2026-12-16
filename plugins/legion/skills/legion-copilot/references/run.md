@@ -12,6 +12,8 @@ The Copilot skill recognizes monthly quota exhaustion and unavailable-model erro
 
 Set `request.resume` to the settled dispatch ID on the same account and worktree only when `legion wait` reports a session ID. Legion retains the ID after successful settlement, including a completed build import. A failure, quota hit, stop or late collection calls for a fresh dispatch. If the session folder is missing, Legion refuses the resume before starting the member and asks for a fresh dispatch.
 
+The plan grants the `run` folder with `--add-dir`. A fresh run uses `--session-id=<uuid>` with a new UUID. A resume uses `--resume=<uuid>` with the recorded UUID after Legion checks `<COPILOT_HOME>/session-state/<uuid>/`. The `memberResume` entry in `tool.json` supplies the argument prefix and session directory name.
+
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and use [legion-overseer](../../legion-overseer/SKILL.md) for the frozen review.
 
 For interactive launches, use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher and [legion-overseer](../../legion-overseer/SKILL.md) for takeover. The launcher checks the exact saved session folder before reopening. If the folder is missing, it starts a fresh conversation. Legion sets the name to `<guardian-id> · <repository-folder>` on start. A reopened session keeps its existing name.
@@ -19,7 +21,3 @@ For interactive launches, use [legion-personalisation](../../legion-personalisat
 ## Keep the session responsive
 
 When Copilot gives no completion notice for the result, follow [legion-overseer](../../legion-overseer/SKILL.md) for the bounded foreground wait.
-
-## Dispatch plan
-
-`plan.py` in this skill folder holds the words of a Copilot member run. Legion runs it with `python -I`, the request JSON `{brief, report, worktree, run, model, resume}` on stdin, and the supplied worktree or repository as working folder. The paths are absolute and the plan grants the `run` folder with `--add-dir`. Legion reads `{args, stdin, fallback, session}` from stdout. A fresh run uses `--session-id=<uuid>` with a new UUID. A resume uses `--resume=<uuid>` with the recorded UUID after Legion checks `<COPILOT_HOME>/session-state/<uuid>/`. The `memberResume` entry in `tool.json` supplies the argument prefix and session directory name. The plan uses only the standard library. Bad input exits nonzero with one stderr line.
