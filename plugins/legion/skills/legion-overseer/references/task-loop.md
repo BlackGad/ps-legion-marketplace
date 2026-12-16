@@ -111,9 +111,11 @@ List the task's operating system, GPU or other hardware, driver, tool and servic
 
 ## Default routing
 
-Owner notes win for the roles they name and for any model they specify. Follow the owner's recorded review preferences for every review. For choices left open, select among eligible accounts by task tier, capacity and cost, and say which one.
+Owner notes win for the roles they name and for any model they specify. Follow the owner's recorded review preferences for every review. After applying the rules below, use task tier, capacity and cost to choose among the remaining eligible accounts. Say which account you chose.
 
-The reviewer is never the author. Choose the Judge, including one the owner's notes name, on another provider than the work it judges where one is eligible. If the notes require otherwise, no distinct account can review, a binding instruction cannot be met, or the Judge has no eligible account on another provider, record the limitation and ask the owner before launching.
+The reviewer is never the author. For task and ad hoc reviews left open by the owner's notes, prefer an eligible reviewer on a different provider from the builder. If none is eligible, use a distinct eligible account on the builder's provider.
+
+Choose the Judge, including one the owner's notes name, on another provider than the work it judges where one is eligible. If the notes require otherwise, no distinct account can review, a binding instruction cannot be met, or the Judge has no eligible account on another provider, record the limitation and ask the owner before launching.
 
 ## First legion dispatch
 
