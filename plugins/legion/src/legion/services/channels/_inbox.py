@@ -27,6 +27,8 @@ from legion.core import _settings_io
 from legion.core._home import inbox_root, legion_home, repo_key
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
+from legion.core._skill_limits import tool_label
+from legion.services.channels import _channel
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -109,17 +111,26 @@ def read_leased(home: Optional[Path] = None) -> None:
 
 def _nudge(repo: Path, sender: str, home: Path) -> None:
     lease = _lease.state(repo).lease
-    if lease is None or lease.tool != "codex" or not lease.session:
+    if lease is None or not lease.session:
         return
-    if _queue_pointer(lease.account, lease.session, sender, home):
-        return
-    print("warning: inbox message saved; Codex nudge failed.", file=sys.stderr)
+    try:
+        for channel in _channel.descriptors():
+            ref = channel.tools.get(lease.tool)
+            if ref and ref.queue:
+                if _queue_pointer(lease.account, lease.session, sender, home, ref.queue):
+                    return
+                break
+        else:
+            return
+    except (OSError, ValueError):
+        pass
+    print(f"warning: inbox message saved; {tool_label(lease.tool)} nudge failed.", file=sys.stderr)
 
 
-# Queues a short pointer in the overseer's Codex thread through the account's program; true when it worked.
-def _queue_pointer(account: str, session: str, sender: str, home: Path) -> bool:
+def _queue_pointer(account: str, session: str, sender: str, home: Path, template: list[str]) -> bool:
     pointer = f"New legion inbox message from {' '.join(sender.split())}; read it as the legion-overseer inbox reference describes (inbox.md)."
-    arguments = ["queue", "--thread", session, "--message", pointer]
+    values = {"{session}": session, "{pointer}": pointer}
+    arguments = [values.get(arg, arg) for arg in template]
     # A .cmd program reads its arguments in a second cmd.exe pass on Windows, so text that pass could change is not sent.
     if os.name == "nt" and any(CMD_CHANGES.search(argument) for argument in arguments):
         return False

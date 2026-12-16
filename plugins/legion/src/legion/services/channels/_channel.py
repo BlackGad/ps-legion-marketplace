@@ -112,20 +112,19 @@ def remove(home: Path, channel_id: str) -> str:
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
-    ready = descriptor.ready
     lines: list[str] = []
-    if ready is not None and ready.command:
-        lines.append(f"{ready.command:<10} {'found' if shutil.which(ready.command) else 'not found'}")
-    states = descriptor.state or {}
+    if descriptor.command:
+        lines.append(f"{descriptor.command:<10} {'found' if shutil.which(descriptor.command) else 'not found'}")
+    states = descriptor.states
     state = None
     for account in accounts:
         agent = require_agent(settings, account)
         if state is None:
             state = states.get(agent.tool)
-        if agent.tool not in descriptor.launch:
-            lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.launch)})")
+        if agent.tool not in descriptor.tools:
+            lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.tools)})")
             continue
-        folder = ready.plugin_folder.get(agent.tool) if ready is not None else None
+        folder = descriptor.tools[agent.tool].plugin_folder
         if not folder:
             lines.append(f"{account:<10} {kind} plugin not needed")
             continue

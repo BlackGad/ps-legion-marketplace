@@ -17,6 +17,7 @@ from pydantic import (
     ConfigDict,
     Field,
     ModelWrapValidatorHandler,
+    PrivateAttr,
     RootModel,
     ValidationError,
     field_validator,
@@ -359,11 +360,6 @@ class ChannelState(SettingsModel):
     setup: str
 
 
-class ChannelReady(SettingsModel):
-    command: str
-    plugin_folder: dict[str, str]
-
-
 def _receiver_filename(name: str) -> str:
     if name == "." or ".." in name:
         raise ValueError("receiver PID files must be plain file names")
@@ -378,20 +374,43 @@ class ChannelPairing(SettingsModel):
     steps: list[Text] = Field(min_length=1)
 
 
+class ChannelTool(SettingsModel):
+    attach: list[str]
+    prompt_separator: Optional[Text] = None
+    plugin_folder: Optional[Text] = None
+    state: Optional[ChannelState] = None
+    receiver_pid_file: Optional[ReceiverFilename] = None
+    pairing: Optional[ChannelPairing] = None
+    bridge: bool = False
+    queue: list[str] = Field(default_factory=list)
+
+
 class ChannelDescriptor(SettingsModel):
     schema_version: SchemaVersion
     id: Name
-    launch: dict[str, list[str]]
-    state: Optional[dict[str, ChannelState]] = None
-    ready: Optional[ChannelReady] = None
-    receiver_pid_files: Optional[dict[str, ReceiverFilename]] = None
-    pairing: Optional[ChannelPairing] = None
+    state: Optional[ChannelState] = None
+    command: Optional[Text] = None
+    _tools: dict[str, ChannelTool] = PrivateAttr(default_factory=dict)
 
-    @model_validator(mode="after")
-    def _pairing_state_required(self) -> "ChannelDescriptor":
-        if self.pairing is not None and ("claude" not in self.launch or "claude" not in (self.state or {})):
-            raise ValueError("pairing requires Claude launch arguments and state")
-        return self
+    @property
+    def tools(self) -> dict[str, ChannelTool]:
+        return self._tools
+
+    @property
+    def pairing_tool(self) -> str | None:
+        return next((name for name, ref in self.tools.items() if ref.pairing), None)
+
+    @property
+    def pairing(self) -> ChannelPairing | None:
+        return self.tools[self.pairing_tool].pairing if self.pairing_tool else None
+
+    @property
+    def receiver_pid_files(self) -> dict[str, str]:
+        return {name: ref.receiver_pid_file for name, ref in self.tools.items() if ref.receiver_pid_file}
+
+    @property
+    def states(self) -> dict[str, ChannelState]:
+        return {name: state for name, ref in self.tools.items() if (state := ref.state or self.state)}
 
 
 # Tool descriptor patterns use look-ahead, which needs Python's regular expressions.

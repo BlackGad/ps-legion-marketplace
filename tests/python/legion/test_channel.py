@@ -411,9 +411,10 @@ def test_check_reports_bot_folder_per_row_from_requested_account_tools(home: Pat
             shutil.copyfile(source, dest)
             shutil.copyfile(source.with_name("SKILL.md"), dest.with_name("SKILL.md"))
     path = plugin / "skills/legion-telegram/channel.json"
-    descriptor = json.loads(path.read_text(encoding="utf-8"))
-    descriptor["state"]["codex"].update(tokenFile="configured", setup="set up the fixture")
-    path.write_text(json.dumps(descriptor), encoding="utf-8")
+    tools = shutil.copytree(_validate.PLUGIN_ROOT / "skills/legion-telegram/tools", path.parent / "tools")
+    state = json.loads(path.read_text(encoding="utf-8"))["state"]
+    state.update(tokenFile="configured", setup="set up the fixture")
+    (tools / "codex.md").write_text("~~~json\n" + json.dumps({"attach": [], "state": state}) + "\n~~~", encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     settings = settings_path(home)
     data = json.loads(settings.read_text(encoding="utf-8"))

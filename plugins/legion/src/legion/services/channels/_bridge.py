@@ -84,7 +84,8 @@ def _owned_registration(home: Path, launch_id: str, repo: Path, channel: str, re
     if registration is None:
         raise TelegramError(refusal)
     _, tool, guardian, registered_repo = registration
-    if tool != "codex" or not same_path(Path(registered_repo), repo):
+    ref = _channel._descriptor("telegram").tools.get(tool)
+    if not ref or not ref.bridge or not same_path(Path(registered_repo), repo):
         raise TelegramError(refusal)
     receipt = read_guardian_launch(home, launch_id) if owner_path_safe(launch_path(home, launch_id), home) else None
     if receipt is None or receipt.channel != channel or receipt.guardian != guardian or receipt.lease.tool != tool or not same_path(receipt.repo, repo):
@@ -163,8 +164,8 @@ def run(
         repo = resolve_directory(repo)
         registration = _owned_registration(root, launch_id, repo, channel, refusal)
         folder = bot_folder(channel, root)
-        filenames = _channel._descriptor("telegram").receiver_pid_files or {}
-        pid_file = folder / filenames["codex"]
+        filenames = _channel._descriptor("telegram").receiver_pid_files
+        pid_file = folder / filenames[registration[1]]
         paths = [folder / name for name in filenames.values()]
         access = folder / "access.json"
         _require_real_file(access, root)

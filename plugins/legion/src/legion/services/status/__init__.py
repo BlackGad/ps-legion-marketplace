@@ -88,6 +88,7 @@ class ChannelStatus(BaseModel):
     id: str
     kind: str
     guardian: str
+    tools: list[str]
 
 
 class RepositoryStatus(BaseModel):
@@ -172,7 +173,7 @@ def channel_token_warnings(home: Path, settings: PersonalisationSettings | None)
     seen: set[str] = set()
     warnings = []
     for channel in channels:
-        for tool_id, state in (channel.state or {}).items():
+        for tool_id, state in channel.states.items():
             for config in config_dirs.get(tool_id, []):
                 folder = config / state.folder
                 token = folder / state.token_file
@@ -329,11 +330,14 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
     warnings.extend(_project_warnings(dispatch_repo))
+    support = {}
+    with suppress(OSError, ValueError):
+        support = {kind.id: list(kind.tools) for kind in load_descriptors(ChannelDescriptor, "channel.json")}
     return StatusReport(
         settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
-        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian) for channel in settings.channels] if settings else [],
+        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian, tools=support.get(channel.kind, [])) for channel in settings.channels] if settings else [],
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(

@@ -1622,13 +1622,24 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     extra = skills / "legion-fixture"
     extra.mkdir()
     literals = ["--channels", "second value", "", "2026-11-19", "semi;literal", "quote'value"]
-    (extra / "channel.json").write_text(json.dumps({"schemaVersion": 1, "id": "fixture", "launch": {"claude": literals}}), encoding="utf-8")
+    (extra / "channel.json").write_text(json.dumps({"schemaVersion": 1, "id": "fixture"}), encoding="utf-8")
+    (extra / "tools").mkdir()
+    (extra / "tools/claude.md").write_text("~~~json\n" + json.dumps({"attach": literals}) + "\n~~~", encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
     settings = _settings_io.load(home)
     settings.agents.append(settings.agents[0].model_copy(update={"id": "fourth-a", "tool": "fourth"}))
     settings.channels.append(settings.channels[0].model_copy(update={"id": "extra", "kind": "fixture"}))
     save_settings(home, settings)
+    with pytest.raises(_overseer.OverseerError, match="does not support tool 'fourth'"):
+        _overseer.run(repo, home, account="fourth-a", channels=("main",))
+    assert not launched
+    reference = skills / "legion-telegram/tools/fourth.md"
+    reference.parent.mkdir(exist_ok=True)
+    reference.write_text('~~~json\n{"attach":["--listen"]}\n~~~\n\nReceive messages directly.', encoding="utf-8")
+    assert _overseer.run(repo, home, account="fourth-a", channels=("main",)) == 0
+    assert "--listen" in launched[-1][1].arguments
+    reference.unlink()
     assert _overseer.run(repo, home, account="fourth-a", arguments=("--account", "account value", "", "2026-11-19")) == 0
     assert launched[-1][1].arguments == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "extra", "extra")) == 0
@@ -1678,7 +1689,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     assert launch.saved is not None
     assert launch.saved.channels == ["other-main"]
     assert run(["--home", str(home), "status"]) == 0
-    assert "channels main (telegram) -> fixture" in capsys.readouterr().out.splitlines()
+    assert "channels main (telegram) -> fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.integration
@@ -2037,7 +2048,7 @@ def test_bridge_stops_only_owned_process_and_clears_only_its_pid(home: Path, pid
             raise stop_error
 
     process = SimpleNamespace(pid=123, kill=kill, wait=wait)
-    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home)
+    _overseer.stop_bridge(cast(subprocess.Popen[bytes], process), home, home, "codex")
     assert events == (["kill"] if isinstance(stop_error, PermissionError) else ["kill", "wait"])
     assert pid_file.exists() == (pid != process.pid)
 

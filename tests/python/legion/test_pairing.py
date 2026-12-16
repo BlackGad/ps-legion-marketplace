@@ -192,7 +192,7 @@ def test_kind_without_pairing_refuses_in_one_line_and_leaves_nothing(
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
     fixture = plugin / "skills/legion-fixture/channel.json"
     fixture.parent.mkdir()
-    fixture.write_text('{"schemaVersion":1,"id":"fixture","launch":{"codex":[]}}', encoding="utf-8")
+    fixture.write_text('{"schemaVersion":1,"id":"fixture"}', encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     input_text(monkeypatch, terminal=False)
     assert run([*words(home, repo), "--kind", "fixture"]) == 1

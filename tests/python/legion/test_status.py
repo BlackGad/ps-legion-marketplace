@@ -118,7 +118,7 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
         (folder / ".credentials.json").touch()
     channels = _validate.load_descriptors(ChannelDescriptor, "channel.json")
     telegram = next(channel for channel in channels if channel.id == "telegram")
-    state = (telegram.state or {})["claude"]
+    state = telegram.states["claude"]
     write(folder / state.folder / state.token_file, "fixture")
     write(
         home / ".legion/configuration/personalisation.json",
@@ -258,9 +258,9 @@ def test_recent_dispatches_keep_the_newest_twenty_for_this_repo(tmp_path: Path, 
 def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
     assert run(["--home", str(home), "status"]) == 0
-    assert "channels main (telegram) -> keeper" in capsys.readouterr().out.splitlines()
+    assert "channels main (telegram) -> keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
     assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper"}]
+    assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
 
 
 @pytest.mark.integration
@@ -318,7 +318,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "  codex-a  codex  local  ~/.codex  legion missing",
         "  copilot-box  copilot  container  login checked at run",
         *(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion missing" for row in report.outlanders)] if report.outlanders else []),
-        "channels main (telegram) -> keeper",
+        "channels main (telegram) -> keeper  supports: claude, codex",
         "guardians: none",
         "knowledge: off (not asked)",
         "repo Shared   lease: free   handoff: yes",
@@ -496,7 +496,7 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         "accounts",
         "  claude-a  claude  local  ~/.claude  legion 0.6.0",
         "  codex-a  codex  local  ~/.codex-work  legion missing",
-        "channels my-telegram (telegram) -> keeper",
+        "channels my-telegram (telegram) -> keeper  supports: claude, codex",
         "guardians: none",
         "knowledge: on",
         "  knowledge hub missing: ~/.legion/knowledge",
