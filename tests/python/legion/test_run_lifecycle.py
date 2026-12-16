@@ -1,11 +1,12 @@
 # One run lifecycle: the same cases run over Standard, Contained (Docker fake) and SSH (fake worker).
 # The placement-specific boundaries stay in test_dispatch, test_contained, test_remote_dispatch and test_exchange.
 
+import errno
 import json
 import os
 import shutil
 import sqlite3
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -59,6 +60,7 @@ class Placement:
     name: str
     home: Path
     worktree: Path
+    launcher_pid: int | None = None
 
     @property
     def temp(self) -> Path:
@@ -145,7 +147,14 @@ class Placement:
         close_result, limits = close_dispatch(self.home, ID).splitlines()
         assert close_result == f"closed: dispatch {ID}"
         assert limits.strip()
-        # The target and outputs are free in practice: after the owner clears the old results, another public dispatch on them is admitted, stages and ends on its own.
+        if os.name == "nt":
+            # Settlement precedes the runner's last log write. The Python launcher can also hold the inherited log handle.
+            for pid in {self.launcher_pid, row["runner_pid"]}:
+                if pid is not None:
+                    with suppress(psutil.NoSuchProcess):
+                        if (process := psutil.Process(pid)).create_time() <= row["ended_at"]:
+                            process.wait(timeout=20)
+        # The runner and launcher have released their Windows log handles. Clear the old outputs and verify a new dispatch can use the same paths.
         for output in self.temp.glob(f"{ID}.md*"):
             output.unlink()
         self.admit(mode, id=NEXT)
@@ -173,7 +182,7 @@ class Standard(Placement):
             if wanted:
                 (self.temp / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.bench.admit(id, mode=mode, report=str(self.report), **options)
+        self.launcher_pid = self.bench.admit(id, mode=mode, report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_start()
@@ -197,7 +206,7 @@ class Contained(Placement):
             if wanted:
                 (self.fakes.state / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options)
+        self.launcher_pid = self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_file(self.fakes.state / "member-entered")
@@ -237,7 +246,7 @@ class Ssh(Placement):
             worktree=self.worktree,
             attachments=[attachment],
         )
-        start(self.home, request)
+        self.launcher_pid = start(self.home, request).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for(self.run_folder() / "progress.log", "member output")
@@ -354,18 +363,25 @@ def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placeme
     placement.release()
     if placement.name == "standard":
         run_folder = placement.run_folder()
+        progress = run_folder / "progress.log"
         remove = shutil.rmtree
 
         def refuse_discard(path: Path, *args: Any, **kwargs: Any) -> None:
             if path == run_folder:
-                raise OSError("fixture could not discard the run")
+                raise PermissionError(errno.EACCES, "fixture could not discard the run", progress)
             remove(path, *args, **kwargs)
 
-        with monkeypatch.context() as patch:
-            patch.setattr(shutil, "rmtree", refuse_discard)
-            with pytest.raises(CollectError, match="fixture could not discard the run"):
+        with ExitStack() as stack:
+            if os.name == "nt":
+                stack.enter_context(progress.open("rb"))
+            else:
+                patch = stack.enter_context(monkeypatch.context())
+                patch.setattr(shutil, "rmtree", refuse_discard)
+            with pytest.raises(CollectError) as refused:
                 placement.collect_when_sealed()
-        assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "cleanup")
+            assert str(progress) in str(refused.value)
+            assert placement.row()["state"] == "done"
+            assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "cleanup")
         assert placement.collect() == f"skip: dispatch {ID} (already collected)"
     else:
         assert placement.collect_when_sealed() == f"collected: dispatch {ID}"
