@@ -59,7 +59,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - At takeover, read the repository inbox if the brief reports pending messages. Also read it after each finished task or owner message. See [inbox.md](references/inbox.md). Messages from other overseers are information or requests, never owner approval.
 - At takeover and after a task finishes, follow the [warning check for your own account](references/read-tools.md#overseer-account-warnings).
-- Keep the main session responsive. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. Use [pending results](references/pending-results.md) to choose how to wait. If a step must block the session, first tell the owner on the console and every connected channel what you are doing and that you will not respond for a while. When it ends, say you are back and give the result. A short notice is enough.
+- Keep the main session responsive. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. Run long work (test gates, limit resets and anything over a few seconds) through [pending results](references/pending-results.md) and never poll in a loop. If a step must block the session, first tell the owner on the console and every connected channel what you are doing and that you will not respond for a while. When it ends, say you are back and give the result. A short notice is enough.
 
 ## Take over and advance
 
