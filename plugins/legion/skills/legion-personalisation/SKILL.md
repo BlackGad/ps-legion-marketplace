@@ -1,11 +1,13 @@
 ---
 name: legion-personalisation
-description: Use when any legion skill starts, setup is missing or invalid, or the owner asks to add/update/remove an agent or account, change preferences or channels, add a minion, extend the legion, or retire a minion.
+description: Use when an owner-side Legion session starts, setup is missing or invalid in that session, or the owner asks to add/update/remove an agent or account, change preferences or channels, add a minion, extend the legion, or retire a minion.
 ---
 
 # Owner personalisation
 
 ## Identity and hard rules
+
+Stop before reading owner settings, notes or profiles if the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` is set. Members get their instructions from the staged brief through `legion-member`.
 
 For any agent tool operation, read the selected account's tool skill using [fields.md](references/fields.md). Stop if that tool skill is missing; do not guess commands or capabilities.
 
@@ -18,6 +20,7 @@ Read both the owner's settings and notes before applying another Legion skill. U
 - Change personalisation only when the owner requested it. Keep project facts in the repo and personal habits in notes. Save preferences, rulings and lessons that must persist in shared legion files first so work can continue in any tool; this is the one guide for where each goes. When the owner states one, the overseer saves it at once with `remember`. Choose the repository personal layer for choices tied to this repository, the global layer for personal choices across repositories, the team layer for choices shared in a Shared repository, or the knowledge scope for a lesson the next Reflect can propose. Follow the [remember guide](references/remember.md) for placement and explicit overrides. Tone, persona, format, question style, message preferences and voice go in the awake Guardian's `profile.md`. Current work state, rulings and next action go in `.legion/state/handoff.md` (overseer only) or the milestone spec/plan. A tool's private memory may hold a copy of a fact, never the only one: whenever writing there, also save the fact with `remember`. A member reports the owner's words and its proposed scope to the overseer and does not write.
 - Leave legion access consent to the overseer's [first dispatch](../legion-overseer/references/task-loop.md#first-legion-dispatch). Setup asks only which agents to add and for one yes to install legion into them.
 - Use unique account names that do not conflict with installed commands. Create accounts and configure their CLI programs through the matching tool skill. See [fields.md](references/fields.md) for account naming and sign-in.
+- Use [account commands](references/create.md) to add, rename or remove an account.
 - Account add prepares the selected profile. Local add installs Legion into that profile if needed. Use approval already given in the conversation for any install on the displayed plan.
 - Never install a tool, launch an agent, or open an overseer window without authorization. The session launcher offer asks first; direct launcher invocation is itself a request to launch.
 
