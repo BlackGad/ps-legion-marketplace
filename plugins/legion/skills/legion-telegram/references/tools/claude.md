@@ -30,7 +30,7 @@ Read the [Claude skill](../../../legion-claude/SKILL.md) and check [prerequisite
 
 After approval, run `/plugin install telegram@claude-plugins-official` inside the chosen Claude account. The CLI manages [plugin](https://github.com/anthropics/claude-plugins-official/blob/main/external_plugins/telegram/README.md) updates.
 
-Use an interactive Claude subscription account for [pairing](../connect.md). The second launch holds `pairing.lock` until Claude exits. Follow the setup steps above. Only the owner approves access. [Telegram access commands](https://github.com/anthropics/claude-plugins-official/blob/main/external_plugins/telegram/skills/access/SKILL.md)
+Use an interactive local Claude subscription account for [pairing](../connect.md). The second launch holds `pairing.lock` until Claude exits. Follow the setup steps above. Only the owner approves access. [Telegram access commands](https://github.com/anthropics/claude-plugins-official/blob/main/external_plugins/telegram/skills/access/SKILL.md)
 
 At turn end Legion checks that the same single chat remains approved in `allowFrom` in `access.json` before saving the binding. If several chats are approved, have the owner use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again.
 

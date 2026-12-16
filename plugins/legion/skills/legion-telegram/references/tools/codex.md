@@ -8,7 +8,7 @@
 
 # Telegram with Codex
 
-Use the bot folder already paired through the [pairing account](../connect.md). Codex needs no channel plugin and cannot pair a bot. Close any session polling this bot before launching.
+For a connected launch, check [bot folder readiness](../bot-folder.md) for a bot already paired through the [pairing account](../connect.md). Codex needs no channel plugin and cannot pair a bot. Close any session polling this bot before launching.
 
 Legion starts the Telegram bridge to save approved messages in the repository inbox. If the previous overseer is still polling the same bot, the new bridge receives messages after the previous poller stops. If the terminal reports that the bridge stopped, close and reopen the session.
 
