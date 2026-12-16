@@ -14,7 +14,7 @@ Use `request.resume` only when `legion wait` reports a session ID. Legion retain
 
 The interactive launcher also checks the exact saved session folder before reopening an overseer conversation. If the folder is missing, the launcher starts a fresh conversation.
 
-For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and follow the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route). The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct.
+For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and use [legion-overseer](../../legion-overseer/SKILL.md) for the frozen review.
 
 For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 

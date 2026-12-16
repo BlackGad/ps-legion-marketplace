@@ -346,12 +346,13 @@ def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> No
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
     assert "dispatch with `request.mode` set to `review`" in run
     assert "legion wait <id>" in run
-    assert "reviews.md#frozen-review-route" in run
+    review_dispatch = next(line for line in run.splitlines() if "dispatch with `request.mode` set to `review`" in line)
+    assert "[legion-overseer](../../legion-overseer/SKILL.md)" in review_dispatch
 
 
 def test_frozen_review_route() -> None:
     reviews = read("legion-overseer/references/reviews.md")
-    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "permits the tracked checks named in the brief"):
+    for phrase in ("git worktree add --detach", "git status --porcelain", "git rev-parse HEAD", "Discard the result", "`{REVIEW_CHECKS}`", "`checkout: changed`"):
         assert phrase in reviews
     assert "reviews.md#frozen-review-route" in read("legion-overseer/references/milestone-flow.md")
 
@@ -427,8 +428,8 @@ def test_private_worktrees_copy_configuration_and_scripts_before_dispatch() -> N
     assert "In Shared mode the tracked `.legion/` files come with the commit" in task
     assert "members receive no `.legion/` files" in lanes
     assert "Never attach private gate scripts" in read("legion-overseer/references/task-loop.md")
-    assert "permits the tracked checks named in the brief" in read("legion-overseer/references/reviews.md")
-    assert "Run the check command in the brief and name it in the report" in task
+    assert "targeted, read-only tracked commands" in read("legion-overseer/references/reviews.md")
+    assert "[Task flow](../SKILL.md#task-flow)" in task
     assert "indexed gate scripts stay with the overseer" in task
     assert "tracked command" in read("legion-overseer/references/task-loop.md")
     assert re.search(r"script or rule needs changing, stop and report.*main tree", task, re.IGNORECASE)
@@ -498,7 +499,6 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
 def test_task_prompt_has_a_docs_scope_slot() -> None:
     prompt = read("legion-overseer/references/prompts/task.md")
     assert "**Docs in scope** {DOCS}" in prompt
-    assert "[task loop, step 1](../task-loop.md)" in prompt
 
 
 def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
