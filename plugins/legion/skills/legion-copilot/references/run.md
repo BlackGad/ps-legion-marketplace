@@ -6,7 +6,7 @@ Local and container dispatches require Copilot CLI 1.0.125 or later before reser
 
 SSH worker inventory can report Copilot and its installed version with exchange protocol 5. Dispatch Copilot members through local or container accounts.
 
-`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report and repository inside the `dispatch` tool's `request` object, plus the worktree for a build or resume, and the member uses the selected account's host tool or container image. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and use the selected placement. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's final response. To continue after a question on a supplied worktree, dispatch again with `request.resume` set to that dispatch's ID, on the same account and worktree.
+`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report and repository inside the `dispatch` tool's `request` object, plus the worktree for a build or resume, and the member uses the selected account's host tool or container image. Follow [legion-overseer](../../legion-overseer/SKILL.md) for dispatch and collection. Follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and use the selected placement. The member writes `<report>`. When it is missing, `legion wait <id>` names the fallback file holding the member's final response. To continue after a question on a supplied worktree, dispatch again with `request.resume` set to that dispatch's ID, on the same account and worktree.
 
 The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports those errors at settlement. The diagnostic supplies no reset, so wait reports `resets unknown`. Use the [named limits check](limits.md) for a live reading and follow the [limit hit guidance](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when collecting the run.
 
@@ -16,11 +16,11 @@ The interactive launcher also checks the exact saved session folder before reope
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and use [legion-overseer](../../legion-overseer/SKILL.md) for the frozen review.
 
-For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
+For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [legion-overseer](../../legion-overseer/SKILL.md) for takeover. Install and account login steps stay in [accounts.md](accounts.md).
 
 ## Keep the session responsive
 
-When this tool gives no completion notice, follow the [Codex wait cycle](../../legion-codex/references/run.md#keep-the-session-responsive) for dispatches, CI and the inbox.
+When Copilot gives no completion notice for the result, follow [legion-overseer](../../legion-overseer/SKILL.md) for the bounded foreground wait.
 
 ## Dispatch plan
 

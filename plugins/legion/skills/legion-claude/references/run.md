@@ -2,7 +2,7 @@
 
 Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/references/task-loop.md#model-tiers) allow; for Foundry, pass the deployment name as [Foundry routing](../../legion-overseer/references/task-loop.md#foundry-runs) says.
 
-`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report and repository inside the `dispatch` tool's `request` object, plus the worktree for a build or resume, and the member runs unsandboxed with the owner's installed tools. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Legion keeps the member's host boundary: follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools.
+`dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report and repository inside the `dispatch` tool's `request` object, plus the worktree for a build or resume, and the member runs unsandboxed with the owner's installed tools. Follow [legion-overseer](../../legion-overseer/SKILL.md) for dispatch and collection. Legion keeps the member's host boundary: follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools.
 
 `--strict-mcp-config` with no MCP config makes the Claude member load no MCP servers. Keep this isolation for every Claude member. Follow `legion-overseer` to supply strategy evidence for the task. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's last response. To continue after a question on a supplied worktree, dispatch again with `request.resume` set to that dispatch's ID, on the same account and worktree. Never resume a Claude session with another account.
 
@@ -12,15 +12,11 @@ The Claude skill reads usage errors from bounded stream lines in its `stream.py`
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and use [legion-overseer](../../legion-overseer/SKILL.md) for the frozen review.
 
-For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
+For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [legion-overseer](../../legion-overseer/SKILL.md) for takeover. Install and account login steps stay in [accounts.md](accounts.md).
 
 ## Keep the session responsive
 
-Read the [repository inbox](../../legion-overseer/references/inbox.md) at the next task or message boundary.
-
-Claude Code offers background shell commands: after `dispatch` returns, start `legion wait <id>` in the background and read its result when the completion notice arrives. An `overdue` answer (exit 5) is not the end: check the member, then start the wait again so a notice is always pending. Start one wait per active dispatch. If the turn-end hook holds the turn with "Wait on run <id>", start that background wait; with "Collect run <id>", run `legion wait <id>` and close the dispatch. Exit 2 is not always an unknown ID: read its one stderr line first (see the [wait result lines](../../legion-overseer/references/task-loop.md#dispatch)). Why and the blocking notice: [Keep the main session responsive](../../legion-overseer/SKILL.md#identity-and-hard-rules).
-
-The overseer never ends a turn on a promised result unless a background command is running that will notify on completion for that result. If the result has no process (hosted CI), start a background command that waits for its terminal state, for example `gh run watch <id> --exit-status`, and read the result when notified.
+Claude Code delivers a completion notice for a background shell command. Run `legion wait <id>` in the background for a worker, or start a background command such as `gh run watch <id> --exit-status` for a hosted check. Read the result when the completion notice arrives. Follow [legion-overseer](../../legion-overseer/SKILL.md) for pending results and inbox handling.
 
 ## Dispatch plan
 

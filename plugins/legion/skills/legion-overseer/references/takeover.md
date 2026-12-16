@@ -29,8 +29,6 @@ Commit handoff, history detail and item notes in the Git repository that owns `.
 
 If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch uses the saved assignment or an explicit `--guardian <id>` for an existing Guardian.
 
-If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release and dismiss require the conversation that currently owns it. If the previous overseer is still polling the same Telegram bot, the new Codex launch starts receiving Telegram messages after the previous poller stops.
-
 ## Lease checks
 
 At takeover, continue only after a successful takeover brief. Immediately before launching a member, run `legion lease status` and continue only if it prints `yours`. Goals and backlog writes check the lease themselves.
@@ -39,24 +37,15 @@ If Legion reports an unreadable lease, run `legion lease take` and repeat the fa
 
 ## Reconcile running work
 
-At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the current handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. An interrupted dispatch call may have left its ID only in the handoff. Poll each ID once with `legion wait <id> --timeout 0` and never dispatch a known ID again. Record the result in one table row per ID, then act on it.
+At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. If a dispatch request was interrupted, its ID may be recorded only in the handoff. Check each ID once with `legion wait <id> --timeout 0`. Record the result in one row per ID, then act on it.
 
-| `legion wait` result | Action |
-| --- | --- |
-| `unknown dispatch <id>` (exit 2) | The call never reserved a row. Load the exact request from the local scratch reference and repeat `dispatch` with the same ID and inputs. If the scratch file is unavailable, record the blocker and recover the inputs before retrying. |
-| `pending` or `overdue` (exit 5) | Still running. Re-arm one `legion wait <id>` with your tool's wait style. |
-| `done` | Collect by ID: read the report or the fallback `legion wait` names, the log and any task commit, and review it. Reports are reviewed with `legion-member/references/report-format.md`: commit, scope, checks and questions. |
-| `failed` | Collect the evidence first (report, fallback, log, commit, worktree changes), then decide the next action from it. |
-| Run force-stopped by `legion update` | Run `legion collect <id>` to settle it and collect its evidence; the worktree stays reserved until then. |
-| `stopped` otherwise | Collect the evidence first, as for `failed`. |
-| `lost` (exit 4) | Keep the dispatch ID and worktree reservation in the handoff and run `legion collect <id>`. A late result comes back as done or failed. |
-| Result still unsettled, including a `lost` or `stopped` run | Keep the dispatch ID and worktree reservation in the handoff. Use [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) before closure. Ask the owner before abandoning. |
+- If the journal knows the ID, keep its reservation. Re-arm [pending waits](pending-results.md) or follow [settlement](task-loop.md#settle-and-close) for a finished, stopped or lost run. Read results under the [legion-member](../../legion-member/SKILL.md) report contract.
+- If stderr confirms `unknown dispatch <id>` for an interrupted request, load the exact saved request and repeat it with the same ID and inputs. If the scratch file is unavailable, record the blocker and recover the inputs before retrying. For any other exit 2 diagnostic, follow the [wait exit codes](task-loop.md#dispatch) before retrying.
+- Resume any recorded review and next action even if its dispatch is already closed.
 
-For every terminal result (`done`, `failed`, `stopped`, `lost`, open or already closed), leave the milestone’s stored stage untouched while reviewing reports. Set `Activity: reviewing reports` and `Next action: review task N report, then indexed gates` before running a gate or another task action; save the evidence (state, report or fallback path, commit, checks) and the next action to the handoff; then call `dispatch_close` with the ID and remove its running row. Close needs the lease of the row's repository, and repeating it is safe. Use `legion dispatch-close <id>` if the MCP tool is unavailable. Use the returned account limits for the next routing decision.
+Only work with no dispatch ID, such as an ad hoc run from before dispatch existed, falls back to evidence. For such a `Legion running` row, check in this order: a report file (follow the member report contract above); a task commit with no report (review from the commit and the plan or scoped brief, and record the missing report); otherwise work left in the worktree. Save staged and unstaged tracked work with `git diff --binary HEAD` into a patch under `.legion/temp/`, list untracked files with `git ls-files --others --exclude-standard` and copy them separately under `.legion/temp/` preserving their relative paths, and record the paths in the handoff. Then dispatch afresh under a new ID with the patch and a fresh prompt. In a dry-run scenario, describe the proposed relaunch without executing it; show commands only when requested or when the owner must run them themselves.
 
-Only work with no dispatch ID, such as an ad hoc run from before dispatch existed, falls back to evidence. For such a `Legion running` row, check in this order: a report file (review it as above); a task commit with no report (review from the commit and the plan or scoped brief, and record the missing report); otherwise work left in the worktree. Save staged and unstaged tracked work with `git diff --binary HEAD` into a patch under `.legion/temp/`, list untracked files with `git ls-files --others --exclude-standard` and copy them separately under `.legion/temp/` preserving their relative paths, and record the paths in the handoff. Then dispatch afresh under a new ID with the patch and a fresh prompt. In a dry-run scenario, describe the proposed relaunch without executing it; show commands only when requested or when the owner must run them themselves.
-
-After every row is checked, report status in the owner's preferred style using the shared [terms](terms.md). Write the reconciled handoff before new dispatch or milestone questions. After completion, record commit/check/report evidence, remove its row, and set the next action. Each milestone step and owner question gets a write-ahead handoff update, written to disk and committed at once. Questions before taking the lease write nothing.
+After every row is checked, report status in the owner's preferred style using the shared [terms](terms.md). Write the reconciled handoff before new dispatch or milestone questions. Each milestone step and owner question gets a write-ahead handoff update, written to disk and committed at once. Questions before taking the lease write nothing.
 
 ### Record a dispatch before calling
 
