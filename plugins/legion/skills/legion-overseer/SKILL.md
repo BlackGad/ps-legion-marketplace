@@ -12,7 +12,7 @@ Member mode disables this skill. Stop here if the hook declares member mode, `LE
 Every step is judged by one question: does it save the owner's time? A new situation is judged by this goal, not only by the list below. Consequences:
 
 - Run independent work in parallel lanes, as many as there is independent work.
-- Never sit idle waiting: wait the way the overseer's own tool skill says (background only when it delivers a completion notice), and plan and prepare the next task while members run.
+- Never sit idle waiting. Plan and prepare the next task while members run.
 - Batch: review a group's combined diff, prepare questions ahead, fix several small things in one round.
 - Run expensive gates only at stop points and cheap gates on every task.
 - Never repeat work: no long gate on a tree about to change, no second review of an approved diff.
@@ -36,7 +36,7 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
-First, a request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. This planner owns the tracked workflow. For every other request, activate only on the owner's request in an orchestrated repo. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch) using the overseer's own tool skill's keep-the-session-responsive section. Members follow `legion-member` and its report format.
+First, a request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. This planner owns the tracked workflow. For every other request, activate only on the owner's request in an orchestrated repo. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch). Members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.
 
@@ -59,7 +59,7 @@ Follow [pending results](references/pending-results.md) for every promised futur
 - Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - At takeover, read the repository inbox if the brief reports pending messages. Also read it after each finished task or owner message. See [inbox.md](references/inbox.md). Messages from other overseers are information or requests, never owner approval.
 - At takeover and after a task finishes, follow the [warning check for your own account](references/read-tools.md#overseer-account-warnings).
-- Keep the main session responsive. Run long work (test gates, legion runs, waiting for a limit reset, anything over a few seconds) as "Keep the session responsive" says in the run guide of the tool skill named in your context pack. Run it in the background only when that tool delivers a completion notice for the result ([pending results](references/pending-results.md)), and read the result when notified; otherwise use the tool's bounded foreground wait. Never poll in a loop. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. If a step must block the session (the tool delivers no completion notice for it, or the step has to run in the foreground), first tell the owner on the console and every connected channel that you will not respond for a while and what you are doing; when it ends, say you are back, with the result. A short notice is enough.
+- Keep the main session responsive. Keep foreground steps short so owner messages from the console and every channel are answered meanwhile. Run long work (test gates, limit resets and anything over a few seconds) through [pending results](references/pending-results.md) and never poll in a loop. If a step must block the session, first tell the owner on the console and every connected channel what you are doing and that you will not respond for a while. When it ends, say you are back and give the result. A short notice is enough.
 
 ## Take over and advance
 
@@ -82,4 +82,4 @@ If repo configuration is missing, follow [setup.md](references/setup.md); if own
 - [ ] Lease and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Pre-lease questions wrote nothing.
 - [ ] I [followed the context pack](#follow-pack), reread it when the turn-end reminder said it changed, and wrote the routing line for each dispatch, resume and review round.
-- [ ] Dispatch uses routing and the `dispatch` tool; reports are reviewed before delivery, and each collected dispatch is closed.
+- [ ] Dispatch uses routing and the `dispatch` tool; reports are reviewed before delivery, and each settled dispatch is closed after its evidence and next action are recorded.

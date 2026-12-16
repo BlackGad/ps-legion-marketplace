@@ -192,8 +192,9 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
-    assert "Activity: reviewing reports" in takeover
-    assert "leave the milestone’s stored stage untouched" in takeover
+    task_loop = read("legion-overseer/references/task-loop.md")
+    assert "Activity: reviewing reports" in task_loop
+    assert "leave the milestone’s stored stage untouched" in task_loop
     assert "handoff-template.md" in takeover
     assert "roadmap.md#report-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")
@@ -454,15 +455,24 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "session itself is ending",
         "tool skill named in your overseer context pack",
         "without pushing",
+        "within about 60 seconds",
+        "oldest pending dispatch",
+        "every other pending dispatch",
+        "read the repository inbox",
+        "answer the owner",
     ):
         assert phrase.lower() in rule.lower()
     assert "report to the overseer" in rule
     assert "run guide" in rule
-    assert "legion-codex/references/run.md#keep-the-session-responsive" in read("legion-copilot/references/run.md")
+    copilot = read("legion-copilot/references/run.md").split("## Keep the session responsive", 1)[1].split("## Dispatch plan", 1)[0]
+    assert "../../legion-overseer/SKILL.md" in copilot
+    assert "legion-codex" not in copilot
     codex = read("legion-codex/references/run.md").lower()
-    for phrase in ("within about 60 seconds", "repository inbox", "answer the owner", "Before waiting, tell the owner"):
-        assert phrase.lower() in codex
-    assert "unless a background command is running that will notify" in read("legion-claude/references/run.md").lower()
+    assert "no completion notice" in codex
+    assert "`legion wait <id> --timeout <seconds>`" in codex
+    claude = read("legion-claude/references/run.md")
+    assert "`legion wait <id>` in the background" in claude
+    assert "completion notice" in claude
 
 
 def test_lanes_limit_full_suites_and_use_numbered_scratch() -> None:
