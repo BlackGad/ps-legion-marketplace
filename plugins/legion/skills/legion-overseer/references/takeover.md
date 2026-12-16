@@ -39,7 +39,7 @@ If Legion reports an unreadable lease, run `legion lease take` and repeat the fa
 
 At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. If a dispatch request was interrupted, its ID may be recorded only in the handoff. Check each ID once with `legion wait <id> --timeout 0`. Record the result in one row per ID, then act on it.
 
-- If the journal knows the ID, keep its reservation. Re-arm [pending waits](pending-results.md) or follow [settlement](task-loop.md#settle-and-close) for a finished, stopped or lost run. Read results under the [legion-member](../../legion-member/SKILL.md) report contract.
+- If the journal knows the ID, keep its reservation and never dispatch a known ID again. Re-arm [pending waits](pending-results.md) or follow [settlement](task-loop.md#settle-and-close) for a finished, stopped or lost run. Read results under the [legion-member](../../legion-member/SKILL.md) report contract.
 - If stderr confirms `unknown dispatch <id>` for an interrupted request, load the exact saved request and repeat it with the same ID and inputs. If the scratch file is unavailable, record the blocker and recover the inputs before retrying. For any other exit 2 diagnostic, follow the [wait exit codes](task-loop.md#dispatch) before retrying.
 - Resume any recorded review and next action even if its dispatch is already closed.
 
