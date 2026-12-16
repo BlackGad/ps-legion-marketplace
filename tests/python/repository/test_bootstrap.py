@@ -371,7 +371,7 @@ class Console:
         self.process = process
         self.chunks: queue.Queue[bytes] = queue.Queue()
         self.pending = b""
-        self.errors = b""
+        self.errors = bytearray()
         assert process.stdout is not None
         assert process.stderr is not None
         threading.Thread(target=self.pump, args=(process.stdout,), daemon=True).start()
@@ -385,7 +385,8 @@ class Console:
         self.chunks.put(b"")
 
     def collect_errors(self, stream: IO[bytes]) -> None:
-        self.errors = stream.read()
+        while chunk := stream.read(4096):
+            self.errors.extend(chunk)
 
     def fill(self) -> bool:
         try:
@@ -459,7 +460,8 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monke
         assert "bootstrap=1" in lines, "The installer gets the bootstrap context"
         assert "bootstrapAfter=original" in lines, "The flag context is scoped to uv"
         if ON_WINDOWS:
-            assert "codePageAfter=437" in lines, "The bootstrap restores the console code page"
+            (code_page_before,) = (line.removeprefix("codePageBefore=") for line in lines if line.startswith("codePageBefore="))
+            assert f"codePageAfter={code_page_before}" in lines, "The bootstrap restores the console code page"
         cwd = [line for line in lines if line.startswith("cwd=")]
         assert cwd, "uv reports its working directory"
         assert os.path.normcase(Path(cwd[0][4:]).resolve()) == os.path.normcase((scratch.root / "checkout").resolve()), "Relative arguments use the current PowerShell location"
@@ -467,6 +469,15 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch, monke
         assert "lastExit=3" in lines, "The exit code reaches the PowerShell caller"
         assert "resultCount=0" in lines, "uv output bypasses the output pipeline"
         assert console.errors.decode("utf-8").strip() == "fake uv diagnostic", "uv stderr reaches the owner"
+    except (AssertionError, subprocess.TimeoutExpired) as error:
+        try:
+            stages = (scratch.root / "live-stages.txt").read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            stages = "(none recorded)"
+        except OSError as read_error:
+            stages = f"(unavailable: {read_error.strerror})"
+        error.add_note(f"Harness stages:\n{stages}\nChild stderr: {bytes(console.errors)!r}")
+        raise
     finally:
         if process.poll() is None:
             kill_tree(process)

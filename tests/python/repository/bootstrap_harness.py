@@ -7,16 +7,26 @@ HARNESS = r"""
 # Runs the root bootstrap with fakes in the PowerShell that runs this file (5.1 or 7): no network, no real uv.
 param([string]$Installer, [string]$Mode, [string]$Scratch, [string]$Archive)
 $ErrorActionPreference = 'Stop'
+function Write-LiveStage($Stage) {
+    if ($Mode -eq 'uv-call') {
+        [IO.File]::AppendAllText([IO.Path]::Combine($Scratch, 'live-stages.txt'), "$Stage`n")
+    }
+}
+Write-LiveStage 'Dot-source installer'
 . $Installer -NoRun
 $script:installHomeRoot = $Scratch
 $script:downloads = [Collections.Generic.List[string]]::new()
+Write-LiveStage 'Resolve fake uv log path'
 $uvLog = Join-Path $Scratch 'uv-log.txt'
+Write-LiveStage 'Clear fake uv log'
 Remove-Item -LiteralPath $uvLog -ErrorAction SilentlyContinue
 $env:FAKE_UV_LOG = $uvLog
 $env:FAKE_UV_EXIT = '0'
 # The bootstrap's temporary folders go to the system temp folder; keep that inside the scratch folder.
+Write-LiveStage 'Create fixture temporary folder'
 $systemTemp = Join-Path $Scratch 'tmp'
 New-Item -ItemType Directory -Path $systemTemp -Force | Out-Null
+Write-LiveStage 'Set fixture environment'
 foreach ($name in @('TMP', 'TEMP', 'TMPDIR')) { Set-Item -Path "Env:$name" -Value $systemTemp }
 foreach ($name in @('UV_INSTALL_DIR', 'XDG_BIN_HOME')) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
 $onWindows = $env:OS -eq 'Windows_NT'
@@ -30,6 +40,7 @@ function Set-NoUvPath {
 # A fake uv release: a ZIP and its checksum sidecar.
 $uvAsset = 'uv-x86_64-pc-windows-msvc.zip'
 if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $uvAsset = 'uv-aarch64-pc-windows-msvc.zip' }
+Write-LiveStage 'Set up bootstrap fakes'
 $uvZip = Join-Path $Scratch 'uv-release.zip'
 function New-UvRelease {
     $folder = Join-Path $Scratch 'uv-release'
@@ -59,6 +70,7 @@ function Invoke-InstallDownload {
 $realInvokeUv = ${function:Invoke-InstallUv}
 function Invoke-InstallUv {
     param([string]$Uv, [string[]]$Arguments, [switch]$Worker)
+    Write-LiveStage 'Read uv console code page'
     if ($script:Mode -eq 'uv-call') { Write-Host "uvCodePage=$([Console]::OutputEncoding.CodePage)" }
     if ($Uv -eq $script:fakeUvPath) {
         if (-not (Test-Path -LiteralPath $Uv -PathType Leaf)) { throw "Missing fixture uv: $Uv" }
@@ -66,7 +78,9 @@ function Invoke-InstallUv {
         $script:pathHead = ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0]
         $Uv = Join-Path $Scratch "fake-uv-source/$uvName"
     }
+    Write-LiveStage 'Run fake uv'
     & $realInvokeUv -Uv $Uv -Arguments $Arguments -Worker:$Worker
+    Write-LiveStage 'Fake uv returned'
 }
 
 # A cleanup mode reserves the first temporary folder so it can identify the copied uv before bootstrapping.
@@ -205,17 +219,32 @@ switch ($Mode) {
     }
     'uv-call' {
         # Exercise the real hand-over with the executable fake on PATH.
+        Write-LiveStage 'Prepare live uv fixture'
         $env:FAKE_UV_SAY = '1'
         $env:FAKE_UV_EXIT = '3'
         $env:LEGION_BOOTSTRAP_POWERSHELL = 'original'
-        if ($onWindows) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437) }
+        Write-LiveStage 'Read initial console encoding'
+        if ($onWindows) {
+            # Use a non-UTF-8 baseline so a missed restore is detectable even on a UTF-8 host.
+            if ([Console]::OutputEncoding.CodePage -eq 65001) {
+                Write-LiveStage 'Set non-UTF-8 console baseline'
+                [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+            }
+            $codePageBefore = [Console]::OutputEncoding.CodePage
+        }
         $parameters.Remove('Yes')
         $parameters.Update = [switch]$true
+        Write-LiveStage 'Enter checkout folder'
         Push-Location -LiteralPath (Join-Path $Scratch 'checkout')
-        try { $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Get-Location).Path) }
+        try {
+            Write-LiveStage 'Call installer'
+            $result = @(Invoke-InstallBootstrap -Parameters $parameters -CheckoutRoot (Get-Location).Path)
+        }
         finally { Pop-Location }
+        Write-LiveStage 'Installer returned'
         Write-Output "resultCount=$($result.Count)"
         Write-Output "bootstrapAfter=$env:LEGION_BOOTSTRAP_POWERSHELL"
+        if ($onWindows) { Write-Output "codePageBefore=$codePageBefore" }
         Write-Output "codePageAfter=$([Console]::OutputEncoding.CodePage)"
     }
     'http-refused' {
