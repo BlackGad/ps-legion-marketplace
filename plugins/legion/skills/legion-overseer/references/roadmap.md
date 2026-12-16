@@ -51,4 +51,4 @@ For “where are we,” roadmap status or `/where`, use the [recorded roadmap](r
 
 ### Takeover status
 
-After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include any **Small requests** task in flight. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work, report that you're between requests. If the owner also asked for the recorded roadmap, give the listing first and keep the takeover update separate.
+After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include any **Small requests** task in flight. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work, report that you're between requests.
