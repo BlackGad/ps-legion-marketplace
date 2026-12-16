@@ -4,7 +4,7 @@ Use [legion-personalisation](../../legion-personalisation/SKILL.md) to add the a
 
 ## Foundry agent
 
-Use the Foundry model mapping in [legion-personalisation](../../legion-personalisation/SKILL.md) for discovery, approval and whole-home setup. To apply explicit choices:
+Use the Foundry model mapping in [legion-personalisation](../../legion-personalisation/SKILL.md) for discovery, approval, replacement rules and whole-home setup. To apply explicit choices:
 
 ```powershell
 legion account add claude <id> --provider foundry --endpoint https://<resource>.cognitiveservices.azure.com --deployment claude-opus-x --deployment claude-sonnet-x --default claude-opus-x --alias claude-opus-x=opus --alias claude-sonnet-x=sonnet
