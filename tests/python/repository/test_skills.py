@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from conftest import REPO
 
 from legion.cli import main
-from legion.core._home import is_under, resolve_directory
+from legion.core._home import is_under, resolve_directory, same_path
 from legion.core._plugin import packaged_skills
 from legion.core._strategy_models import MilestoneStage
 from legion.core._text import markdown_headings, outside_fences
@@ -44,6 +44,7 @@ DESTINATION = r"<([^>]+)>|((?:[^\s()<>]|\([^()\s]*\))+)"
 INLINE_LINK = re.compile(rf"{CODE_SPAN}|(?<!\\)\[[^\]]+\]\(\s*(?:{DESTINATION})(?:\s+[^)]*)?\s*\)")
 REFERENCE_LINK = re.compile(rf"^ {{0,3}}\[[^\]]+\]:[ \t]*(?:{DESTINATION})")
 HTML_ANCHOR = re.compile(r"""<(?:[a-z][\w-]*\b[^>]*?\sid|a\b[^>]*?\sname)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""", re.IGNORECASE)
+LITERAL_SKILL_PATH = re.compile(r"(?<![\w.-])legion-[\w-]+[/\\][\w./\\%-]*", re.IGNORECASE)
 
 
 class LocalLink(NamedTuple):
@@ -250,6 +251,77 @@ def test_repository_web_link_requires_existing_fragment(tmp_path: Path) -> None:
 @pytest.mark.parametrize("file", SKILL_MARKDOWN, ids=lambda path: path.relative_to(SKILLS).as_posix())
 def test_packaged_skill_links_stay_in_plugin(file: Path) -> None:
     assert_packaged_skill_links(file, SKILLS.parent)
+
+
+def assert_public_skill_links(source: Path, skills: Path) -> None:
+    root = resolve_directory(skills)
+    owner = root / source.resolve().relative_to(root).parts[0]
+    for link, path in skill_link_targets(source, root):
+        target = path.resolve()
+        if not is_under(target, root):
+            continue
+        sibling = root / target.relative_to(root).parts[0]
+        if sibling.is_dir() and not same_path(sibling, owner):
+            assert same_path(target, sibling / "SKILL.md"), f"{link_location(source, link)}: use {sibling.name}/SKILL.md"
+
+
+def skill_link_targets(source: Path, skills: Path) -> Iterator[tuple[LocalLink, Path]]:
+    for link in local_links(source, include_repository_urls=True):
+        base = REPO if link.repository_url else source.parent
+        yield link, base / link.path if link.path else source
+
+    for index, line in outside_fences(source.read_text(encoding="utf-8").splitlines()).items():
+        if REFERENCE_LINK.match(line):
+            continue
+        prose = INLINE_LINK.sub(lambda match: match[0] if match[1] else match[0].split("](", 1)[0], line)
+        for match in LITERAL_SKILL_PATH.finditer(unquote(prose)):
+            raw = match[0].rstrip(".")
+            path = raw.replace("\\", "/")
+            yield LocalLink(index + 1, raw, path, ""), skills / path
+
+
+@pytest.mark.parametrize("file", SKILL_MARKDOWN, ids=lambda path: path.relative_to(SKILLS).as_posix())
+def test_skill_links_use_public_entries(file: Path) -> None:
+    assert_public_skill_links(file, SKILLS)
+
+
+@pytest.mark.parametrize(
+    ("route", "private"),
+    [
+        ("[reference](<../../../legion-b/references/report-format.md>)", True),
+        ("[hook](../../../legion-b/hooks/start.json)", True),
+        ("[nested entry](../../../legion-b/references/SKILL.md)", True),
+        ("[directory](../../../legion-b/references/)", True),
+        ("[escaped](../../../legion-b/references/../references%2freport-format.md)", True),
+        ("Read `legion-b/references/report-format.md`.", True),
+        ("Read plugins/legion/skills/legion-b/hooks/start.json.", True),
+        ("[legion-b/references/report-format.md](../../../legion-b/SKILL.md)", True),
+        ("[entry](../../../legion-b/SKILL.md#route)", False),
+        ("[same page](#here)", False),
+        ("[local](../adapter.md) and `references/adapter.md`", False),
+        ("[normalized local](../../../legion-b/../legion-a/references/adapter.md)", False),
+    ],
+)
+def test_public_skill_link_targets(tmp_path: Path, route: str, private: bool) -> None:
+    skills = tmp_path / "legion/skills"
+    source = skills / "legion-a/references/prompts/source.md"
+    for path, content in {
+        source: f"# Here\n{route}\n",
+        skills / "legion-a/references/adapter.md": "# Adapter\n",
+        skills / "legion-b/SKILL.md": '<a id="route"></a>\n',
+        skills / "legion-b/references/SKILL.md": "# Nested\n",
+        skills / "legion-b/references/report-format.md": "# Report\n",
+        skills / "legion-b/hooks/start.json": "{}\n",
+    }.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    assert_local_link_targets(source)
+    if private:
+        with pytest.raises(AssertionError, match=r"source\.md:2: .*: use legion-b/SKILL.md"):
+            assert_public_skill_links(source, skills)
+    else:
+        assert_public_skill_links(source, skills)
 
 
 @pytest.mark.parametrize(
