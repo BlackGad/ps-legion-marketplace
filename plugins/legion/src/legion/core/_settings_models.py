@@ -605,6 +605,7 @@ class IdentityEnvironment(ToolModel):
     config_variable: EnvironmentName | None = None
     directory: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")] | None = None
     reserved: list[EnvironmentName] = Field(default_factory=list)
+    grant_prefixes: list[EnvironmentName] = Field(default_factory=list)
     clear_on_launch: list[EnvironmentName] = Field(default_factory=list)
     probe_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
     guest_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)

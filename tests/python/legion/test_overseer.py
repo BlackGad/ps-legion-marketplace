@@ -42,6 +42,7 @@ from legion.core import (
 )
 from legion.core._settings_models import PersonalisationSettings
 from legion.core._lease_record import Lease
+from legion.hook._hook import mode_text
 from waiting import eventually
 
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
@@ -1067,7 +1068,13 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         return True
 
     def account(*_args: object, before_start: Callable[[dict[str, str]], None], launch_id: str, **_kwargs: object) -> int:
-        before_start({"LEGION_LAUNCH_ID": launch_id})
+        environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+        before_start(environment)
+        if scenario == "pairing":
+            handoff = repo / ".legion/state/handoff.md"
+            handoff.parent.mkdir(parents=True, exist_ok=True)
+            handoff.touch()
+            assert "Pairing channel main. Use legion-telegram to finish pairing." in mode_text(repo, environment).splitlines()
         events.append("started account")
         return 0
 

@@ -98,8 +98,8 @@ sequenceDiagram
     participant L as Legion limits
     participant R as limits.py
     participant Q as Quill CLI
-    L->>R: Import CONFIG_ENV, ARGUMENTS, FRAMED
-    L->>Q: quill + ARGUMENTS over stdio, profile in CONFIG_ENV, identity prefixes cleared
+    L->>R: Import ARGUMENTS, FRAMED
+    L->>Q: quill + ARGUMENTS over stdio, profile in descriptor configEnv, identity prefixes cleared
     L->>R: read_pipe(pipe)
     R->>Q: send() requests, if it is a server
     Q-->>R: receive() JSON replies
@@ -178,6 +178,7 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | `versionBanner`, `versionCheckArgs`, `minimumMemberVersion` | When the banner or flags differ | A regular expression containing `{version}`; flags needed before `--version`, such as Copilot's `--no-auto-update`; a minimum when older releases lack features a run needs. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | The first three are required for a recipe; choose the supported download form per entry from the schema. Add the npm path when the client supports it. |
 | `identityEnvironment.prefixes`, `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Client reads identity from the environment | Names and directory the client uses for identity, plus names that need protection or clearing. The fixture declares `SAMPLE_LOGIN_`, `SAMPLE_LOGIN_DIR` and `sample-login`. |
+| `identityEnvironment.grantPrefixes` | A prefix is reserved for launch controls | Case-insensitive prefixes that Legion reserves for both container build and runtime grants across all packaged tools. |
 | `identityEnvironment.probeDefaults`, `identityEnvironment.guestDefaults`, `identityEnvironment.localPresenceOnly`, `identityEnvironment.requiresTerminal` | Probe or guest needs | Non-secret probe or guest defaults. `localPresenceOnly` with `loginFiles.ready` makes a file-presence check. `requiresTerminal` if sign-in needs a terminal. |
 | `accountSettings`, `allowRules` | Profile reader uses them | Profile settings or permission rules. |
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry support | Deployment prefix and alias list; optionally prefer a token from a deployment name. |
@@ -198,7 +199,7 @@ The fixture shows the `__main__` entry point, the required `INTERACTIVE_MODES`, 
 
 ### Quota reader
 
-- Match `CONFIG_ENV` to the descriptor and list extra identity prefixes to clear in `PROBE_IDENTITY_PREFIXES`.
+- List extra identity prefixes to clear during probes in `PROBE_IDENTITY_PREFIXES`. Legion uses the descriptor's `configEnv` to select the profile.
 - Set `LABEL`, `TITLE`, `ICON` and `BAR_WINDOWS` (short window, week, month; each a tuple of accepted names or `None`). `BAR_SCOPES` maps limit IDs to allowed windows, or `None` for all windows; `{}` for bars from unscoped rows only.
 - Set `ARGUMENTS` to the probe arguments. Inspect the raw wire output: an LSP-style `Content-Length` header and blank line mean `FRAMED = True`; one JSON object per line means `FRAMED = False`.
 - A one-shot command can call `pipe.receive()` directly. A request/response server uses `Stdio.send()` and `receive()`, or `rpc(pipe, id, method, params)` from `legion.services.limits.limit_probes._shared`, which adds the `jsonrpc` envelope for framed pipes. See the [Codex reader](../plugins/legion/skills/legion-codex/limits.py).
@@ -297,7 +298,7 @@ Run from the repository root, in order.
    export UV_PROJECT_ENVIRONMENT="$PWD/.legion/temp/python/env"
    ```
 
-2. Generate the catalog and hooks, then confirm they are current. Expect `tools.json` and the generated hook to change; schemas change only for new enumerated values in schema models.
+2. Generate the catalog, hooks and editor schemas, then confirm the generated files are current. Adding a CLI changes `tools.json` and adds its generated hook. Review schema changes whenever you edit a descriptor model.
 
    ```sh
    uv run --project plugins/legion python tools/generate.py
@@ -341,11 +342,5 @@ Run from the repository root, in order.
    ```
 
 8. For a real client, add [installed-client cases](../tests/integration/run.py) and [CI matrix](../.github/workflows/integration.yml) entries for each supported system. Exercise the marketplace and plugin lifecycle, skill and hook discovery, root expansion and the supported run paths.
-
-Known local failures:
-
-- A stray `plugins/legion/.venv` fails `test_no_pwsh.py`; the environment variable in step 1 prevents it.
-- Without `LEGION_TEST_PWSH`, the PowerShell 7 cases skip.
-- For any other failure, recheck it at the starting revision in a clean checkout with its own uv environment before blaming your change.
 
 `test_quill.py` proves the new tool; the rehearsal proves the shared code against Sample Studio. [`legion-fourth`](../tests/fixtures/tools/legion-fourth) is a descriptor fixture for generator argument tests. Keep both fixtures out of the shipped catalog and wheel.

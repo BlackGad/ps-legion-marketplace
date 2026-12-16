@@ -14,6 +14,7 @@ from legion.core._plugin import (
     UPDATE_PLUGIN,
     PackagedToolsError,
     packaged_skills,
+    read_channel_tool,
     skill_file,
 )
 from legion.core._settings_models import (
@@ -62,10 +63,7 @@ def _describe(problem: ErrorDetails) -> str:
 def read_channel(path: Path) -> ChannelDescriptor:
     channel = ChannelDescriptor.model_validate_json(path.read_text(encoding="utf-8"))
     for file in sorted((path.parent / "references/tools").glob("*.md")):
-        block, separator, _ = file.read_text(encoding="utf-8").partition("\n~~~")
-        if not separator or not block.startswith("~~~json\n"):
-            raise ValueError(f"missing JSON block in {file}")
-        ref = ChannelTool.model_validate_json(block.removeprefix("~~~json\n"))
+        ref = ChannelTool.model_validate_json(read_channel_tool(file))
         if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
             raise ValueError("pairing requires one tool with channel state")
         if ref.bridge and channel.id != "telegram":
@@ -104,6 +102,7 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
             names.update(policy.reserved, policy.clear_on_launch)
             if grants:
                 names.update(policy.probe_defaults, policy.guest_defaults, (policy.config_variable,) if policy.config_variable else ())
+                prefixes.extend(policy.grant_prefixes)
             if account_probe:
                 prefixes.extend(policy.prefixes)
     return names, tuple(prefixes)

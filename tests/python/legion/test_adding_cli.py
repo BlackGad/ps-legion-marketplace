@@ -37,7 +37,7 @@ from legion.core._home import create_guardian, run_folder, settings_path
 from legion.core._lease_record import read_lease
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
-from legion.core._runtime_grants import ContainerEnvironmentError, encode_runtime_grants
+from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import ORCHESTRATED, mode_text
@@ -468,10 +468,13 @@ def test_worker_signin_uses_only_the_selected_profile(tmp_path: Path, monkeypatc
 def test_runtime_grants_reserve_names_from_every_skill(packaged_fixture: Path) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "identityEnvironment.reserved", ["SAMPLE_RESERVED"])
-    for name in ("Sample_Reserved", "Sample_Login_Dir", "Sample_Home", "Disable_Telemetry"):
+    test_tools_index.edit_json(descriptor, "identityEnvironment.grantPrefixes", ["SAMPLE_CONTROL_"])
+    for name in ("Sample_Reserved", "Sample_Login_Dir", "Sample_Home", "Disable_Telemetry", "Sample_Control_Old", "Claude_Code_Fixture"):
+        with pytest.raises(ContainerEnvironmentError, match="reserved for launch controls"):
+            canonical_grants([name], [], source_kind="dockerfile")
         with pytest.raises(ContainerEnvironmentError, match="reserved for launch controls"):
             encode_runtime_grants({name: "fixture"})
-    grants: dict[str, str] = dict.fromkeys(("SAMPLE_LOGIN_OLD", "GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"), "fixture")
+    grants: dict[str, str] = dict.fromkeys(("SAMPLE_LOGIN_OLD", "SAMPLE_PROBE_OLD", "GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"), "fixture")
     assert json.loads(encode_runtime_grants(grants)) == grants
 
 
