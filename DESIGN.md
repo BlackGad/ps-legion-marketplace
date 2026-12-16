@@ -44,7 +44,8 @@ Skills in `plugins/legion/skills/` hold every workflow: the overseer's loop, the
 
 Why: all three CLIs load the same skills, so one text serves every host, and an agent can follow a changed rule as soon as it is installed. The cost is that skills are instructions, not enforcement, so anything that must never go wrong is checked in code as well.
 
-What must stay true: one home for each rule, and every rule says why it exists. Local links from packaged skills stay inside `plugins/legion/`. Use GitHub web links for repository documentation outside the plugin. The repository tests check local link targets and fragments, required phrases and that skills stop when a skill they need is missing.
+What must stay true: one home for each rule, and every rule says why it exists. Refer to another skill by name or link to its root `SKILL.md`, optionally with a valid anchor. Local links from packaged skills stay inside `plugins/legion/`. Use GitHub web links for repository documentation outside the plugin.
+The repository tests check the public entry boundary, local link targets and anchors, required phrases and that skills stop when a skill they need is missing.
 
 ### Python app and CLI
 
