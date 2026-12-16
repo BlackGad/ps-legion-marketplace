@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NoReturn, Optional
 
 import pytest
+from powershell_env import WINDOWS_POWERSHELL_CACHE_PATH
 
 if sys.platform == "win32":
     import _winapi
@@ -141,6 +142,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         folder = fence.home / name
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+    cache_path = WINDOWS_POWERSHELL_CACHE_PATH if sys.platform == "win32" else str(fence.home / "module-cache")
+    monkeypatch.setenv("PSModuleAnalysisCachePath", cache_path)
     fence_sockets(monkeypatch)
     # Children cannot inherit Python mocks. Standard proxy settings reject requests locally,
     # including on hosts with a proxy bypass list or lowercase proxy variables.

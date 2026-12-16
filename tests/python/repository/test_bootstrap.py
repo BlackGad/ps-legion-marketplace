@@ -34,11 +34,6 @@ WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, reason="Windows PowerShell 5.1
 POSIX_ONLY = pytest.mark.skipif(ON_WINDOWS, reason="install.sh runs on macOS and Linux")
 
 
-@pytest.fixture(autouse=True)
-def confine_powershell_cache(fence: Fence, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PSModuleAnalysisCachePath", str(fence.home / "module-cache"))
-
-
 @pytest.fixture(params=["pwsh", pytest.param("powershell", marks=WINDOWS_ONLY)])
 def runtime(request: pytest.FixtureRequest) -> str:
     if request.param == "pwsh":

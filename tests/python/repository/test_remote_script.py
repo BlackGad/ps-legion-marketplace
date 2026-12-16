@@ -13,7 +13,7 @@ WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Requires Wind
 
 
 def run_powershell(runtime: str, fence: Fence, *args: str) -> str:
-    env = {**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT), "PSModuleAnalysisCachePath": str(fence.home / "module-cache")}
+    env = {**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT)}
     if Path(runtime).name.lower() == "powershell.exe":
         env["PSModulePath"] = str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules")
     done = subprocess.run(
