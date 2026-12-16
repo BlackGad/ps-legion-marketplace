@@ -51,7 +51,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the milestone records its current stage, the handoff reflects the current activity, no completed row remains “running,” fixed steps used indexed scripts, and the lease is released only when the owner ends overseer work or hands over, not while waiting for the owner.
 
-Read the [repository inbox](references/inbox.md) after each finished task or owner message. Messages from other overseers are information or requests, never owner approval. Follow the [account warning check](references/read-tools.md#overseer-account-warnings) at takeover and after each finished task.
+Follow the [repository inbox](references/inbox.md). Follow the [account warning check](references/read-tools.md#overseer-account-warnings) at takeover and after each finished task.
 
 For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
 
@@ -73,5 +73,5 @@ If owner personalisation is missing, follow [legion-personalisation](../legion-p
 - [ ] Each run passed the [dispatch checklist](references/task-loop.md#dispatch-checklist), with its routing line recorded before launch.
 - [ ] Lease and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Pre-lease questions wrote nothing.
-- [ ] I [followed the context pack](#follow-pack), reread it when the turn-end reminder said it changed, and wrote the routing line for each dispatch, resume and review round.
+- [ ] I [followed the context pack](#follow-pack) and reread it when the turn-end reminder said it changed.
 - [ ] Dispatch uses routing and the `dispatch` tool; reports are reviewed before delivery, and each settled dispatch is closed after its evidence and next action are recorded.
