@@ -9,9 +9,9 @@ Use [legion-personalisation](../legion-personalisation/SKILL.md) to read the own
 
 ## Use an existing channel
 
-Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates. Check the delivery result before claiming it arrived.
+Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates.
 
-For incoming audio or file delivery, use the [adapter for the active account](references/install.md#supported-accounts). For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
+For incoming audio or file delivery, read `references/tools/<tool-id>.md` for the active account's tool ID. For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
 
 ## Set up a channel
 
