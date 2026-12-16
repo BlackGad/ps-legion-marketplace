@@ -205,6 +205,19 @@ def test_dropped_task_keeps_its_number_and_plan_order_in_text(repo: Path, capsys
     assert tasks[:2] == ["task 1 Write intro (dropped)", "▶ task 2 Edit"]
 
 
+def test_list_reports_a_damaged_task_without_claiming_emptiness(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = seed(repo)
+    milestone = state / f"goals/{GOAL}/milestones/{REVIEW}"
+    write_json(milestone / "milestone.json", item(REVIEW, "Review", "active", goalId=GOAL))
+    (milestone / "tasks/1.json").write_text("{bad", encoding="utf-8")
+
+    code, out, err = command(capsys, "goals", "list")
+
+    assert (code, err) == (0, "")
+    assert f"problems: goals/{GOAL}/milestones/{REVIEW}/tasks/1.json: Invalid JSON" in out
+    assert "No tasks recorded" not in out
+
+
 def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     legacy = repo / ".legion/state/roadmap/old.md"
     legacy.parent.mkdir(parents=True)
@@ -215,7 +228,7 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
         assert code == 0
         assert json.loads(out)[key] == []
         assert json.loads(out)["problems"] == []
-    assert command(capsys, "goals", "list")[1] == "goals\nBetween requests\n"
+    assert command(capsys, "goals", "list")[1] == "goals\n"
     assert tree(repo) == before
     assert not (repo / ".legion/state/goals").exists()
 

@@ -12,7 +12,6 @@ from legion.core._strategy_models import (
     MilestoneStage,
     Task,
 )
-from legion.services.strategy._read import current
 
 
 def _status(item: Union[Goal, Milestone, Task]) -> str:
@@ -31,8 +30,12 @@ def _label(item: Union[Goal, Milestone, Task], name: str) -> str:
     return text
 
 
+def _task_name(task: Task) -> str:
+    return f"task {task.id} {task.title}"
+
+
 def _task_lines(milestone: Milestone, indent: str) -> list[str]:
-    return [indent + _label(task, f"task {task.id} {task.title}") for task in milestone.tasks or []]
+    return [indent + _label(task, _task_name(task)) for task in milestone.tasks or []]
 
 
 def _closed_lines(rows: list[ClosedItem]) -> list[str]:
@@ -74,18 +77,16 @@ def goal_list_lines(report: GoalList) -> list[str]:
         for milestone in goal.milestones or []:
             lines.append("  " + _roadmap_label(milestone, milestone.title))
             tasks = milestone.tasks or []
-            lines.extend("    " + _roadmap_label(task, f"task {task.id} {task.title}") for task in tasks)
+            lines.extend("    " + _roadmap_label(task, _task_name(task)) for task in tasks)
             if milestone.status in ("active", "waiting"):
                 current_milestones += 1
-                if not tasks:
+                if not tasks and not report.problems:
                     lines.append("    No tasks recorded")
                 lines.extend(_closing_lines(milestone))
             elif milestone.stage is not None:
                 lines.append(f"    Stage: {milestone.stage}")
     if current_milestones > 1:
         lines.insert(1, "Multiple current milestones")
-    elif current_milestones == 0 and current(report.goals) is None and not report.problems:
-        lines.append("Between requests")
     return [*lines, *_closed_lines(report.closed), *_problems(report.problems)]
 
 

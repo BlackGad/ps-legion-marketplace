@@ -51,7 +51,7 @@ Run repository-scoped commands from the repository unless the command accepts `-
 
 `--all` includes closed summaries from history. Status and limits have no standalone schema files. Use JSON status for the read contract. Text status can finish setup steps after a version change.
 
-Use plain `legion goals list` for the human-readable roadmap. JSON and MCP return the recorded milestone stage for programmatic reads. [Strategy commands and tools](docs/reference.md#strategy-commands-and-tools)
+Use plain `legion goals list` for the human-readable roadmap. [Strategy commands and tools](docs/reference.md#strategy-commands-and-tools)
 
 Claude reads subscription usage over direct HTTPS without a proxy and includes scoped windows. Claude Code interprets `limits[].percent` as percent used. Legion omits empty windows and combines `session` with `five_hour` and `weekly` or `weekly_all` with `seven_day` when the scopes match. If no window has data, the check reports unknown capacity with `no limit readout`. When Claude Code cannot renew an expired access token, the check returns `account login expired`. Codex subscription checks read each app-server bucket. Legion checks the active Codex profile's `model_provider` first and falls back to the root setting. A selected custom provider reports unlimited quota when it has a non-empty string `base_url` and no credential source. Legion treats any non-empty `query_params` map as a possible credential source. Copilot accepts authoritative account budgets acquired during the empty-session refresh. The selected skill supplies the probe command and reads the reply. A failed check returns a short reason such as `check timed out`, `tool missing`, `not signed in` or `unreadable reply`.
 
