@@ -660,9 +660,13 @@ def test_the_waiting_gate_layout_has_one_home() -> None:
 
 
 def test_knowledge_filing_points_to_reflect() -> None:
-    knowledge = read("legion-knowledge/SKILL.md")
-    assert "File at milestone close-out" not in knowledge
-    assert "milestone-flow.md#reflect" in knowledge
+    knowledge = SKILLS / "legion-knowledge/SKILL.md"
+    filing = SKILLS / "legion-knowledge/references/file.md"
+    overseer = SKILLS / "legion-overseer/SKILL.md"
+    assert "File at milestone close-out" not in knowledge.read_text(encoding="utf-8")
+    for source in (knowledge, filing):
+        assert any((source.parent / link.path).resolve() == overseer and not link.fragment for link in local_links(source))
+    assert "reflect" in markdown_anchors(overseer.parent / "references/milestone-flow.md")
     assert "milestone close-out" not in read("legion-knowledge/references/file.md")
 
 
