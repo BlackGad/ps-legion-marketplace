@@ -251,6 +251,12 @@ description: Use when installing Quill CLI, signing in, checking quota, running 
 | `references/run.md` | Interactive and unattended invocations, where the report goes, and the same-account and checkout rules for resume. |
 | `references/plugins.md` | Native marketplace and plugin list, install, update and remove commands. Hook approval steps or a note that no approval is needed. |
 
+### Channels
+
+For each supported channel add one `tools/<cli>.md` in that channel's skill. Use the exact CLI ID as the filename stem. Follow the [channel reference format](design/channels.md) and explain how the session connects, receives messages and replies. Leave the file absent for an unsupported pair. Keep channel instructions out of the CLI skill.
+
+Test a request with and without the file. Verify that `legion status` lists the tool for the binding and that only an authorized Guardian can connect.
+
 ### Placement
 
 Start with local runs. For container or SSH support, follow the [placement rules](reference.md#member-placement). Container support needs a skill `Dockerfile`, for example [Claude's image](../plugins/legion/skills/legion-claude/Dockerfile), and checks of the shared guest, dedicated account, version and member UID. Legion also checks the existing SSH protocol roster, which a descriptor cannot extend.

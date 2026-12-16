@@ -4,7 +4,7 @@ Pass `model` to `dispatch` only as [model tiers](../../legion-overseer/reference
 
 `dispatch` starts members with the plan script below; the overseer builds no command and sets no member environment. The overseer supplies the brief, report and repository inside the `dispatch` tool's `request` object, plus the worktree for a build or resume, and the member runs unsandboxed with the owner's installed tools. Collect the result with `legion wait <id>` and close it with `dispatch_close` as [the dispatch guide](../../legion-overseer/references/task-loop.md#dispatch) says. Legion keeps the member's host boundary: follow the [member host boundary](../../legion-member/SKILL.md#host-safety), keep credentials out of briefs and logs, and stop if the unsandboxed profile cannot be applied; never fall back to a sandbox or provision tools.
 
-`--strict-mcp-config` with no MCP config makes the member load no MCP servers: only the overseer connects channels, and a member must never start a channel plugin or any other MCP server, or two programs poll one bot and the run swallows the owner's messages. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's last response. To continue after a question on a supplied worktree, dispatch again with `request.resume` set to that dispatch's ID, on the same account and worktree. Never resume a Claude session with another account.
+`--strict-mcp-config` with no MCP config makes the member load no MCP servers. Keep this isolation for every member. The member writes `<report>`. When it is missing, `legion wait` names the fallback file holding the member's last response. To continue after a question on a supplied worktree, dispatch again with `request.resume` set to that dispatch's ID, on the same account and worktree. Never resume a Claude session with another account.
 
 For SSH runs, the fallback holds the collected tail of the member's stdout.
 
@@ -12,7 +12,7 @@ The Claude skill reads usage errors from bounded stream lines in its `stream.py`
 
 For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request.mode` set to `review` and follow the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route). The reviewer may run repository gates there and writes its report under ignored scratch. The brief governs reviewer conduct.
 
-For interactive overseer launches with explicit account/model/argument choices and selected channels, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
+For interactive overseer launches with explicit account/model/argument choices, use the [launcher guide](../../legion-personalisation/references/launcher.md), then follow [takeover](../../legion-overseer/references/takeover.md) to take the lease. Install and account login steps stay in [accounts.md](accounts.md).
 
 ## Keep the session responsive
 

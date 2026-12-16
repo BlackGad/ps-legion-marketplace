@@ -7,6 +7,8 @@ description: Use when the owner wants to talk using Telegram, add a Telegram des
 
 Read the [owner's notes](../legion-personalisation/references/fields.md) first. Reuse known answers.
 
+Read the integration for the active tool, [Claude](tools/claude.md) or [Codex](tools/codex.md). Check which tools support a binding in Legion status.
+
 Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates.
 
 For Telegram audio files, follow [audio in and out](references/send.md#audio-in-and-out). For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
