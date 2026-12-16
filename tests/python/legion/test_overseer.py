@@ -45,7 +45,7 @@ from legion.core._lease_record import Lease
 from legion.hook._hook import mode_text
 from waiting import eventually
 
-TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
+TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
 
 

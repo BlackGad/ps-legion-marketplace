@@ -14,6 +14,6 @@ Legion starts the Telegram bridge to save approved messages in the repository in
 
 A queued pointer can appear in the active Codex thread after the bridge saves a message. Follow [legion-overseer](../../../legion-overseer/SKILL.md) for the inbox and [legion-codex](../../../legion-codex/SKILL.md) for how its session stays responsive. Send channel replies through the verified binding below.
 
-The inbox receives text or captions only. It cannot fetch audio or pass on an attachment ID. A voice message without text or a caption does not appear in the inbox.
+The inbox receives text or captions only. It cannot fetch audio or pass on an attachment ID. A voice message without text or a caption does not appear in the inbox. If the owner refers to audio, use any usable caption or ask for the words as text or a caption.
 
 Use the [Legion sender](../send.md#legion-sender) for the verified binding and check the returned message IDs. Send audio as a document with `--file` and the absolute audio file path.

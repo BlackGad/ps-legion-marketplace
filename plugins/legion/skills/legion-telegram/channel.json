@@ -8,6 +8,6 @@
       "TELEGRAM_BOT_TOKEN"
     ],
     "tokenFile": ".env",
-    "setup": "restore this bot's token privately. For a new binding, run legion --pair <id> to pair on Claude, save the token in the named file, then run it again"
+    "setup": "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
   }
 }
