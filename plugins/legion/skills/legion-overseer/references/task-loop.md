@@ -104,8 +104,10 @@ Owner placement rules come first, for example "all Windows testing goes to <work
 Before each dispatch, name what the task needs: operating system, GPU or other hardware, and tools or services it must run. Match that to the account's placement ([where to read it](read-tools.md#placement-and-system)). Local is this machine. A container is Linux with no GPU: Legion containers cannot reach a host GPU. An SSH worker is its recorded system, if known.
 
 - Never send Windows-specific work to a Linux or macOS placement, or GPU work to a placement without a GPU.
-- The recorded system answers only system questions. For a GPU, a driver or a tool, read the saved machine facts in the repository choices first. If none settles it, check that one need with a short read-only run under the account that would run the task, before the full job.
-- Save a machine fact you verified, from a probe or a failed run, with `remember` (repository scope), worded as an observation with its date and source, for example "Observed 2026-12-11 (probe): worker <x> has no GPU" ([remember](../../legion-personalisation/references/remember.md)). After a failure for lack of a capability, do not retry on that placement; if no owner rule binds the work, route elsewhere.
+- Legion checks tool support for the worker's system at account add and dispatch. If the system is missing, follow the approved `legion remote deploy <alias>` flow to record it before dispatch.
+- Verify the agent CLI version against Legion's inventory for the selected worker and tool. If it is missing, ask the owner to supply it after sign-in before dispatching. Members never launch an agent CLI to supply this evidence.
+- The recorded system answers only system questions. For a GPU, a driver or a tool the task needs, read the saved machine facts in the repository choices first. If none settles it, check that one need with a short read-only run under the account that would run the task, before the full job.
+- Use [legion-personalisation](../../legion-personalisation/SKILL.md) to save a verified machine fact from a probe or failed run. After a failure for lack of a capability, do not retry on that placement; if no owner rule binds the work, route elsewhere.
 
 ## Default routing
 
