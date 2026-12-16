@@ -1,11 +1,11 @@
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from conftest import REPO, Fence
+from powershell_trace import PowerShellTrace
 from remote_script_harness import HARNESS
 
 REMOTE_SCRIPT = REPO / "remote.ps1"
@@ -16,17 +16,15 @@ def run_powershell(runtime: str, fence: Fence, *args: str) -> str:
     env = {**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT)}
     if Path(runtime).name.lower() == "powershell.exe":
         env["PSModulePath"] = str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules")
-    done = subprocess.run(
+    done = PowerShellTrace(runtime, fence.home).run(
         [runtime, "-NoProfile", "-NonInteractive", *args],
+        REMOTE_SCRIPT,
         cwd=fence.home,
         env=env,
-        capture_output=True,
-        text=True,
         timeout=120,
-        check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    return done.stdout
+    return os.fsdecode(done.stdout)
 
 
 @pytest.fixture(params=["pwsh", pytest.param("powershell", marks=WINDOWS_ONLY)])

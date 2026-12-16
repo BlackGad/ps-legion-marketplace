@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 from bootstrap_harness import HARNESS
 from conftest import REPO, Fence
+from powershell_trace import PowerShellTrace
 
 BOOTSTRAP = REPO / "install.ps1"
 SHELL_BOOTSTRAP = REPO / "install.sh"
@@ -129,8 +130,8 @@ class Scratch:
         if uv_on_path:
             env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
         # Closed standard input: the bootstrap must never wait on it.
-        done = subprocess.run(self.command(runtime, mode), cwd=self.root, env=env, input="", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False)
-        return Result(done.returncode, (done.stdout + done.stderr).splitlines())
+        done = PowerShellTrace(runtime, self.root).run(self.command(runtime, mode), BOOTSTRAP, cwd=self.root, env=env, input=b"", timeout=TIMEOUT)
+        return Result(done.returncode, (done.stdout + done.stderr).decode("utf-8", errors="replace").splitlines())
 
 
 class Result:
@@ -254,30 +255,28 @@ def test_windows_worker_truncated_script_does_not_enter_guard(runtime: str, scra
     script = scratch.root / "payload.ps1"
     for end in (len(text), len(text) // 2, len(text) - 2, len(text) - 1):
         script.write_text(text[:end], encoding="utf-8")
-        done = subprocess.run(
+        done = PowerShellTrace(runtime, scratch.root).run(
             [runtime, "-NoProfile", "-NonInteractive", "-File", str(script), "-HomeRoot", str(scratch.root), "-Identity", WORKER_ID, "-Intent", "verify", "-DryRun"],
             cwd=scratch.root,
             env={**os.environ, "PATH": str(scratch.tmp), "UV_INSTALL_DIR": str(scratch.tmp), "XDG_BIN_HOME": str(scratch.tmp)},
-            input="",
-            capture_output=True,
-            text=True,
+            input=b"",
             timeout=TIMEOUT,
-            check=False,
+            file_exit=True,
         )
         if end == len(text):
             assert done.returncode != 0
-            assert "legion-step guard refused" in done.stdout.splitlines(), done.stdout + done.stderr
+            assert b"legion-step guard refused" in done.stdout.splitlines(), done.stdout + done.stderr
         else:
-            assert "legion-step " not in done.stdout
+            assert b"legion-step " not in done.stdout
         assert not (scratch.root / ".legion").exists()
 
 
 @pytest.mark.integration
-def test_bootstrap_parses_and_stays_plain(runtime: str) -> None:
+def test_bootstrap_parses_and_stays_plain(runtime: str, fence: Fence) -> None:
     # Parsed by each PowerShell: Windows PowerShell 5.1 must accept install.ps1 as written.
     command = "$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile($env:BOOTSTRAP, [ref]$null, [ref]$e); $e.Count"
-    done = subprocess.run([runtime, "-NoProfile", "-Command", command], env={**os.environ, "BOOTSTRAP": str(BOOTSTRAP)}, capture_output=True, text=True, timeout=TIMEOUT, check=False)
-    assert done.stdout.strip() == "0", done.stdout + done.stderr
+    done = PowerShellTrace(runtime, fence.home).run([runtime, "-NoProfile", "-Command", command], env={**os.environ, "BOOTSTRAP": str(BOOTSTRAP)}, timeout=TIMEOUT)
+    assert done.stdout.strip() == b"0", done.stdout + done.stderr
     shell = SHELL_BOOTSTRAP.read_text(encoding="utf-8")
     assert not re.search("pwsh|PowerShell", shell, re.IGNORECASE), "install.sh never mentions PowerShell"
     text = BOOTSTRAP.read_text(encoding="utf-8")
@@ -358,9 +357,10 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
 class Console:
     # A running bootstrap whose output is read as it arrives, so a prompt without a newline can be seen.
 
-    def __init__(self, process: subprocess.Popen[bytes], stages: Path) -> None:
+    def __init__(self, process: subprocess.Popen[bytes], stages: Path, trace: PowerShellTrace) -> None:
         self.process = process
         self.stages = stages
+        self.trace = trace
         self.chunks: queue.Queue[bytes] = queue.Queue()
         self.pending = b""
         self.errors = bytearray()
@@ -391,7 +391,8 @@ class Console:
             except OSError as error:
                 stages = f"(unavailable: {error.strerror})"
             raise AssertionError(
-                f"Timed out waiting for bootstrap output (exit {self.process.poll()}); got {self.pending!r}\nHarness stages:\n{stages or '(none recorded)'}\nChild stderr: {bytes(self.errors)!r}"
+                f"Timed out waiting for bootstrap output (exit {self.process.poll()}); got {self.pending!r}\n"
+                f"Harness stages:\n{stages or '(none recorded)'}\nChild stderr: {bytes(self.errors)!r}{self.trace.tails()}"
             ) from None
         self.pending += chunk
         return bool(chunk)
@@ -421,8 +422,10 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
     unicode_file = scratch.root / "utf8.txt"
     unicode_file.write_text(unicode_text + "\n", encoding="utf-8", newline="\n")
     env = {**os.environ, "PATH": str(scratch.bin) + os.pathsep + os.environ["PATH"], "FAKE_UV_UTF8": str(unicode_file)}
-    process = subprocess.Popen(scratch.command(runtime, "uv-call"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS)
-    console = Console(process, scratch.root / "live-stages.txt")
+    trace = PowerShellTrace(runtime, scratch.root)
+    command = trace.command(scratch.command(runtime, "uv-call"), BOOTSTRAP)
+    process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=not ON_WINDOWS)
+    console = Console(process, scratch.root / "live-stages.txt", trace)
     try:
         for expected in ("skip: uv (already done)", "Preparing legion (first run can take a minute)..."):
             assert console.read_line() == expected, f"Bootstrap progress before the prompt in {runtime}"
@@ -450,6 +453,10 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
         assert "lastExit=3" in lines, "The exit code reaches the PowerShell caller"
         assert "resultCount=0" in lines, "uv output bypasses the output pipeline"
         assert console.errors.decode("utf-8").strip() == "fake uv diagnostic", "uv stderr reaches the owner"
+    except subprocess.TimeoutExpired as error:
+        if trace.root is not None:
+            error.add_note(trace.tails())
+        raise
     finally:
         if process.poll() is None:
             kill_tree(process)

@@ -16,7 +16,7 @@ from typing import Any, Literal
 import pytest
 from fake_cli import write_shim
 from fake_log import append_json_line
-from powershell_env import WINDOWS_POWERSHELL_CACHE_PATH
+from powershell_trace import PowerShellTrace
 
 from legion.core import _validate
 
@@ -208,8 +208,10 @@ def main(state: Path, args: list[str]) -> int:
     home = state / "workers" / alias / "home"
     if words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"] and SYSTEM == "windows":
         env = sshd_environment(home, home.parent / "bin", (state / "system-temp").read_text(encoding="utf-8"))
-        env["PSModuleAnalysisCachePath"] = WINDOWS_POWERSHELL_CACHE_PATH
-        return run_line(words, home, env, drop_reply=False)
+        trace = PowerShellTrace(words[0], state)
+        assert trace.root is not None
+        env["PSModuleAnalysisCachePath"] = str(trace.root / "module-cache")
+        return run_line(trace.command(words), home, env, drop_reply=False)
     if len(words) < 3 or words[0] not in PROGRAMS or words[1] != "_remote" or not all(WORD.fullmatch(word) for word in [alias, *words[2:]]):
         return reject(state, "fake ssh: operand is not a plain word")
     verb = words[2]

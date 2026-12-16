@@ -14,9 +14,11 @@ from typing import IO
 
 import pytest
 from click.testing import CliRunner, Result
+from conftest import Fence
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
 from launcher_fakes import only_on_path
+from powershell_trace import PowerShellTrace
 from settings_fakes import save_settings
 
 from legion.cli import main
@@ -728,11 +730,11 @@ def test_streamed_worker_reply_obeys_the_limit_and_deadline(body: str, error: ty
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows PowerShell")
 @pytest.mark.parametrize("shell", ["powershell.exe", "pwsh.exe"], ids=["5.1", "7"])
-def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, fence: Fence, monkeypatch: pytest.MonkeyPatch) -> None:
     executable = shutil.which(shell)
     assert executable is not None
-    run = subprocess.run
     commands = []
+    bootstrap = PLUGIN_ROOT / "bootstrap/install.ps1"
 
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
 
@@ -748,7 +750,7 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
             frame = frame.replace(b"legion-payload end\n", b"")
         elif code == "bad header":
             frame = frame.replace(b" verify ", b" injected; ")
-        result = run([executable, *arguments], input=frame, capture_output=True, check=False, timeout=30, env=env)
+        result = PowerShellTrace(executable, fence.home).run([executable, *arguments], input=frame, timeout=30, env=env)
         output.write(result.stdout)
         return result.returncode, result.stderr
 
@@ -763,9 +765,11 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
         cut = _ssh.send_bootstrap("build-box", "windows", script, IDENTITY, "verify", ["codex"], "release")
         assert cut.code != 0
         assert cut.out == b""
-    bootstrap = PLUGIN_ROOT / "bootstrap/install.ps1"
     inspect_login = "[Console]::WriteLine($HOME); . $env:LEGION_TEST_BOOTSTRAP -NoRun; [Console]::WriteLine((Test-InstallAdministrator))"
-    login = run([executable, "-NoProfile", "-NonInteractive", "-Command", inspect_login], capture_output=True, check=True, timeout=30, env={**env, "LEGION_TEST_BOOTSTRAP": str(bootstrap)})
+    login = PowerShellTrace(executable, fence.home).run(
+        [executable, "-NoProfile", "-NonInteractive", "-Command", inspect_login], bootstrap, timeout=30, env={**env, "LEGION_TEST_BOOTSTRAP": str(bootstrap)}
+    )
+    login.check_returncode()
     known_home, administrator = os.fsdecode(login.stdout).splitlines()
     assert Path(known_home) == home
     assert administrator in ("True", "False")
