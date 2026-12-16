@@ -105,7 +105,7 @@ Contributors can follow [Adding a CLI](adding-a-cli.md) to add and verify a tool
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps.
 - `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
 - Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output. `--workflow stress.yml` reads only the stress runs and `--since <sha or YYYY-MM-DD>` counts only runs from that commit or date on; a clean scan says "zero failures".
-- Before a release, start the `stress` workflow (input `repeats`, default 5) on the release commit; it runs the process tests repeatedly on Windows, macOS and Linux with six workers. Done means zero failures.
+- When investigating a flaky failure, start the `stress` workflow on demand. It repeats the process tests on Windows, macOS and Linux with six workers per system (`repeats` defaults to 5). Run `uv run --no-project python tools/flaky.py --workflow stress.yml --since <sha>` to review failures and JUnit coverage for runs created on or after that commit’s date.
 
 ### Prerequisites and CLI guides
 
