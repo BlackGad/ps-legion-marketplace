@@ -33,6 +33,7 @@ from legion.core._run import is_member
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
+from legion.services.channels import _channel
 from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
 from legion.services.installation._update import stale_skills
@@ -72,7 +73,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if not same_path(launch.repo, resolve_directory(repo)):
         return {}
     pairing = environment.get(PAIRING, "")
-    if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.lease.tool == "claude":
+    if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.lease.tool == _channel._descriptor("telegram").pairing_tool:
         result = finish_pairing(pairing, home, launch.guardian)
         return {"systemMessage": result} if result else {}
     lease = read_lease(repo)

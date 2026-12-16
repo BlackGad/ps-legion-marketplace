@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ from lease_fakes import register_launch, write_lease
 from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
+from legion.core import _validate
 from legion.core._home import repo_key, settings_path
 from legion.services.channels._inbox import InboxMessage
 from legion.core._run import RunResult, _cmd_line
@@ -394,6 +396,19 @@ def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path
     assert output.err == "warning: inbox message saved; Codex nudge failed.\n"
     assert fake_wrapper.is_file()
     assert (inbox_path(inbox_home, repo) / "new" / output.out.strip()).is_file()
+
+
+@pytest.mark.usefixtures("fake_wrapper")
+def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    plugin = inbox_home / "plugin"
+    shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills", ignore=shutil.ignore_patterns("legion-telegram"))
+    shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    command = MagicMock(return_value=RunResult(exit_code=0, output="", error="", timed_out=False))
+    monkeypatch.setattr(_inbox, "run_command", command)
+    _inbox.send(repo, "repo-a", "private body", inbox_home.parent)
+    command.assert_called_once_with(str(fake_command(inbox_home.parent)), ["queue", "--thread", "fixture-thread", "--message", message("repo-a")], timeout=ANY, env=ANY)
 
 
 @pytest.mark.usefixtures("fake_wrapper")

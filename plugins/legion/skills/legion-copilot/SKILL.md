@@ -5,7 +5,7 @@ description: Use when the overseer dispatches Copilot CLI work or the owner asks
 
 # Copilot CLI tool
 
-Follow [owner notes](../legion-personalisation/references/fields.md) before choosing accounts, models or channels.
+Follow [owner notes](../legion-personalisation/references/fields.md) before choosing accounts or models.
 
 ## Identity and hard rules
 
@@ -31,5 +31,5 @@ Stop when the account or report path is missing, a resume would switch accounts,
 
 ## Launcher and plugins
 
-Use the [launcher guide](../legion-personalisation/references/launcher.md) to open an overseer session with the chosen account, channels and repository.
+Use the [launcher guide](../legion-personalisation/references/launcher.md) to open an overseer session with the chosen account and repository.
 Use [install.md](references/install.md) to install the CLI and legion in the selected account.

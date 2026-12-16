@@ -712,6 +712,12 @@
       },
       "type": "array"
     },
+    "inboxQueueArgs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "overseerNameArgs": {
       "$ref": "#/$defs/OverseerNameArgs"
     },

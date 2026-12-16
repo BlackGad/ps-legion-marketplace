@@ -316,7 +316,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion lease take\|status\|release` | Manage the repository's overseer lease. |
 | `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits (MCP `takeover_brief`). |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
-| `legion status` | Show accounts, channels, knowledge, repository and work. |
+| `legion status` | Show accounts, channels and their supported tools, knowledge, repository and work. |
 
 #### Set up or dismiss a repository
 
@@ -338,7 +338,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
 3. Close the session before moving its Guardian to another repository or selecting a different one here. To choose again, remove `.legion/guardian` after closing, then run `legion`.
 
-Bare launch connects the Guardian's current channels supported by the selected tool. `--channel` confirms an owned, supported channel. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
+Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion status` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
@@ -465,7 +465,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 | --- | --- |
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel using interactive Claude. `--kind` defaults to `telegram`. |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
-| `legion channel check --kind telegram --account <account>` | Show channel prerequisites without launching a tool |
+| `legion channel check --kind telegram --account <account>` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 
@@ -487,7 +487,7 @@ Run `legion status` to find bot token files in tool-default channel folders. A s
 - Codex waits five seconds before retrying a crashed bridge, with up to five restarts in any rolling ten minutes. The terminal warns once when retries run out.
 - Claude warns once in the terminal and connected Telegram chat if the receiver fails to start within 60 seconds or the session stays open three seconds after the receiver exits. Close and reopen the session to reconnect.
 
-Claude sessions can download incoming Telegram audio to a file. The Codex inbox receives text or captions only. Both the Claude plugin and Legion sender send audio as a document. [Telegram audio](../plugins/legion/skills/legion-telegram/references/send.md#audio-in-and-out)
+Claude sessions can download incoming Telegram audio to a file. The Codex inbox receives text or captions only. Both the Claude plugin and Legion sender send audio as a document. [Claude audio](../plugins/legion/skills/legion-telegram/references/tools/claude.md#receive-and-reply) and [Codex audio](../plugins/legion/skills/legion-telegram/references/tools/codex.md)
 
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). The overseer sets it up with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 

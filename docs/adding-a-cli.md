@@ -167,6 +167,7 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | Version `1`, the short ID, a bare executable name and the client's account-directory variable. The fixture uses `fixture`, `sample-cli` and `SAMPLE_HOME`. |
 | `signinArgs` | Required | Sign-in arguments such as `["connect"]`. An empty list starts the client directly. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | Only two keys: `ready` names a sign-in file, for example `{"ready": "session.json"}`; `link` names a file Legion checks for filesystem links before reopening a run, such as Copilot's `config.json`. |
+| `inboxQueueArgs` | Optional | Arguments for a repository inbox notification. Use whole arguments `{session}` and `{pointer}` for the active thread and the message pointer. Omit for clients without notifications. |
 | `foundry`, `overseerArgs` | Required | `foundry` is `null` without Foundry support. `overseerArgs` opens an interactive coordinating session, such as `["studio"]`; `[]` if the default invocation does. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | A check beginning with the executable basename, such as `["sample-cli", "--version"]`, an install hint, and a recipe per system. `install.windows` is `null` without an automatic recipe. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | Helper IDs, commands as argument arrays, and the install documentation. Empty command arrays can accompany manual instructions. |
@@ -250,6 +251,12 @@ description: Use when installing Quill CLI, signing in, checking quota, running 
 | `references/limits.md` | Quota check command; the windows, resets, and signed-out or unavailable results. |
 | `references/run.md` | Interactive and unattended invocations, where the report goes, and the same-account and checkout rules for resume. |
 | `references/plugins.md` | Native marketplace and plugin list, install, update and remove commands. Hook approval steps or a note that no approval is needed. |
+
+### Channels
+
+For each supported channel add one `references/tools/<cli>.md` in that channel's skill. Use the exact CLI ID as the filename stem. Follow the [channel reference format](design/channels.md) and explain how the session connects, receives messages and replies. Leave the file absent for an unsupported pair. Keep channel instructions out of the CLI skill.
+
+Test a request with and without the file. Verify that `legion status` lists the tool for the binding and that only an authorized Guardian can connect.
 
 ### Placement
 

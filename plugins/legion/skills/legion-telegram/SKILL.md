@@ -7,9 +7,11 @@ description: Use when the owner wants to talk using Telegram, add a Telegram des
 
 Read the [owner's notes](../legion-personalisation/references/fields.md) first. Reuse known answers.
 
+Read `references/tools/<cli>.md` for your CLI ID and use `legion status` to see which tools support the binding.
+
 Follow [sending](references/send.md) for every owner-facing Telegram update, including receipts, progress, decisions, completions, handoffs and spontaneous updates.
 
-For Telegram audio files, follow [audio in and out](references/send.md#audio-in-and-out). For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
+For transcription or spoken replies, use [legion-voice](../legion-voice/SKILL.md).
 
 Choose supported accounts. Check what is already ready. Preview missing work and wait for yes. Follow [installation](references/install.md).
 
@@ -19,7 +21,7 @@ Each Guardian can own one Telegram channel. Before the owner closes the Guardian
 
 Launch details are in [bot folder](references/bot-folder.md). Foundry sessions are console-only.
 
-Legion checks the bot's command menu when a Guardian starts with Telegram connected. The plugin answers `/start`, `/help` and `/status` itself.
+Legion checks the bot's command menu when a Guardian starts with Telegram connected.
 
 Check the tool’s readiness before guiding the owner through pairing. Keep unfinished work in the notes. Do not claim a failed connection is ready.
 

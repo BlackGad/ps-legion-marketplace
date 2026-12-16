@@ -5,7 +5,7 @@ description: Use when the overseer dispatches Codex CLI work or the owner asks a
 
 # Codex CLI tool
 
-Follow [owner notes](../legion-personalisation/references/fields.md) before choosing accounts, models or channels.
+Follow [owner notes](../legion-personalisation/references/fields.md) before choosing accounts or models.
 
 ## Identity and hard rules
 
@@ -30,5 +30,5 @@ Stop and report when the account is unconfigured, prompt/report path is missing,
 
 ## Launcher and plugins
 
-Use the [launcher guide](../legion-personalisation/references/launcher.md) to open an overseer session with the chosen account, channels and repository.
+Use the [launcher guide](../legion-personalisation/references/launcher.md) to open an overseer session with the chosen account and repository.
 Use [plugins.md](references/plugins.md) for plugin setup, hook trust and optional wiki help.
