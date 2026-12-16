@@ -40,11 +40,11 @@ The owner starts `legion` in a repository. The CLI picks an account, prepares th
 
 ### Skills
 
-Skills in `plugins/legion/skills/` hold every workflow: the overseer's loop, the member contract, setup conversations, reviews, channels and one skill per agent CLI. `SKILL.md` holds the flow and the conversation in plain words; commands and flags go in `references/`.
+Skills in `plugins/legion/skills/` hold every workflow: the overseer's loop, the member contract, setup conversations, reviews, channels and one skill per agent CLI. `SKILL.md` is the entry point and holds the flow and the conversation in plain words. Commands, flags and detailed guidance go in `references/`.
 
 Why: all three CLIs load the same skills, so one text serves every host, and an agent can follow a changed rule as soon as it is installed. The cost is that skills are instructions, not enforcement, so anything that must never go wrong is checked in code as well.
 
-What must stay true: one home for each rule, and every rule says why it exists. The repository tests check links, required phrases and that skills stop when a skill they need is missing.
+What must stay true: one home for each rule, and every rule says why it exists. Local links from packaged skills stay inside `plugins/legion/`. Use GitHub web links for repository documentation outside the plugin. The repository tests check local link targets and fragments, required phrases and that skills stop when a skill they need is missing.
 
 ### Python app and CLI
 

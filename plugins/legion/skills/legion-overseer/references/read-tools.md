@@ -6,7 +6,7 @@ At takeover, start with the [takeover brief](takeover.md). Use the status read w
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
-Use `dispatches` in JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](../../../../../AI.md#mcp-tools)
+Use `dispatches` in JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with the `dispatch` MCP tool while holding the repository lease. If the call disconnects, repeat it with the same ID and inputs. Collect the result with `legion wait <id>`, then call `dispatch_close` with its ID. [Dispatch inputs and results](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#mcp-tools)
 
 ## Placement and system
 
@@ -23,7 +23,7 @@ Include the plan once per pool when `plan` is available.
 
 For `unlimited` accounts, route based on the machine's load without a subscription quota constraint.
 
-Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check when you need a reading the brief or close result did not supply. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](../../../../../docs/reference.md#account-limits) · [JSON and MCP fields](../../../../../AI.md#cli)
+Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check when you need a reading the brief or close result did not supply. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
 
 ## Overseer account warnings
 
@@ -43,7 +43,7 @@ For changes, use `goals_write(action, item, repo?, why?, target?, intent?)` and 
 | --- | --- |
 | `add` | Send creation fields and the [owner's shaped words](#owner-intent) for a backlog item, goal or milestone. The tool commits the item and its quoted companion together and returns the item and `markdown` path. It assigns the ID (except for a task), revision and starting status. Tasks have no companion. |
 | `set` / backlog `move` | Send the full stored item with its read revision and the desired edit or status. Omit projected children, order and queue fields. `set` preserves status. For each milestone stage entry, set `item.stage` to the exact name in the [stage table](milestone-flow.md). |
-| Goals `move` | Read the current item before moving it. Capture milestone detail before dropping it. After reparenting a milestone, check its tasks and set its place in the new goal's order if needed. [Move payload](../../../../../AI.md#dispatch-and-strategy) |
+| Goals `move` | Read the current item before moving it. Capture milestone detail before dropping it. After reparenting a milestone, check its tasks and set its place in the new goal's order if needed. [Move payload](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#dispatch-and-strategy) |
 | `reorder` | Send the collection scope in `target` (`kind` and parent IDs) and the full replacement order as `target.order`. Use open sibling IDs and include every resident task when ordering tasks. |
 | `close` | Send the full stored item at its read revision with `why`. Goals, milestones and tasks must be `done` or `dropped`. For a goal or milestone, set `target.historyFile` to an existing file inside `state/history/`. For a task, use `target.kind: task` and keep its number and parent IDs in `item`. Closing a milestone records a receipt for every remaining dropped task before removing the folder. Each receipt uses the task's drop reason when recorded and falls back to the milestone's close reason. Check the receipt in history. |
 | `pick_up` | Use `backlog_write` with the full source item at its read revision, `target` for kind and parents, and the target creation fields. Check `fromBacklog`, source removal and the history receipt. If the target has a `markdown` companion, the tool carries over any parked text. |

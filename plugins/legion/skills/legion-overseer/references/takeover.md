@@ -50,7 +50,7 @@ At takeover, including after context compaction, recover unresolved promises, ev
 | Run force-stopped by `legion update` | Run `legion collect <id>` to settle it and collect its evidence; the worktree stays reserved until then. |
 | `stopped` otherwise | Collect the evidence first, as for `failed`. |
 | `lost` (exit 4) | Keep the dispatch ID and worktree reservation in the handoff and run `legion collect <id>`. A late result comes back as done or failed. |
-| Result still unsettled, including a `lost` or `stopped` run | Keep the dispatch ID and worktree reservation in the handoff. Use [remote collection](../../../../../docs/reference.md#collect-a-remote-result) before closure. Ask the owner before abandoning. |
+| Result still unsettled, including a `lost` or `stopped` run | Keep the dispatch ID and worktree reservation in the handoff. Use [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) before closure. Ask the owner before abandoning. |
 
 For every terminal result (`done`, `failed`, `stopped`, `lost`, open or already closed), leave the milestone’s stored stage untouched while reviewing reports. Set `Activity: reviewing reports` and `Next action: review task N report, then indexed gates` before running a gate or another task action; save the evidence (state, report or fallback path, commit, checks) and the next action to the handoff; then call `dispatch_close` with the ID and remove its running row. Close needs the lease of the row's repository, and repeating it is safe. Use `legion dispatch-close <id>` if the MCP tool is unavailable. Use the returned account limits for the next routing decision.
 

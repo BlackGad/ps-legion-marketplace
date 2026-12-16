@@ -1,22 +1,161 @@
 import re
 import shutil
 import subprocess
-from pathlib import Path
-from typing import get_args
+from collections.abc import Iterator
+from html import unescape
+from pathlib import Path, PureWindowsPath
+from typing import NamedTuple, get_args
+from urllib.parse import unquote, urlsplit
 
 import pytest
+from app_fakes import make_link
 from click.testing import CliRunner
 from conftest import REPO
 
 from legion.cli import main
+from legion.core._home import is_under, resolve_directory
 from legion.core._plugin import packaged_skills
 from legion.core._strategy_models import MilestoneStage
+from legion.core._text import markdown_headings, outside_fences
 
 SKILLS = REPO / "plugins/legion/skills"
+SKILL_MARKDOWN = sorted(SKILLS.rglob("*.md"))
+REPOSITORY_BLOB_URL = "https://github.com/BlackGad/ps-legion-marketplace/blob/main/"
+OWNED = (
+    "legion-personalisation/SKILL.md",
+    "legion-personalisation/references/create.md",
+    "legion-personalisation/references/fields.md",
+    "legion-personalisation/references/launcher.md",
+    "legion-claude/references/accounts.md",
+    "legion-codex/references/accounts.md",
+    "legion-copilot/references/accounts.md",
+    "legion-claude/SKILL.md",
+    "legion-codex/SKILL.md",
+    "legion-copilot/SKILL.md",
+    "legion-overseer/references/setup.md",
+    "legion-telegram/references/connect.md",
+    "legion-telegram/references/install.md",
+    "legion-overseer/references/communication.md",
+)
+
+# Recognize single-line inline links (including images), reference definitions and code spans.
+CODE_SPAN = r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)"
+DESTINATION = r"<([^>]+)>|((?:[^\s()<>]|\([^()\s]*\))+)"
+INLINE_LINK = re.compile(rf"{CODE_SPAN}|(?<!\\)\[[^\]]+\]\(\s*(?:{DESTINATION})(?:\s+[^)]*)?\s*\)")
+REFERENCE_LINK = re.compile(rf"^ {{0,3}}\[[^\]]+\]:[ \t]*(?:{DESTINATION})")
+HTML_ANCHOR = re.compile(r"""<(?:[a-z][\w-]*\b[^>]*?\sid|a\b[^>]*?\sname)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))""", re.IGNORECASE)
+
+
+class LocalLink(NamedTuple):
+    line: int
+    raw: str
+    path: str
+    fragment: str
+    repository_url: bool = False
+
+
+def local_links(source: Path, *, include_repository_urls: bool = False) -> Iterator[LocalLink]:
+    for index, line in outside_fences(source.read_text(encoding="utf-8").splitlines()).items():
+        reference = REFERENCE_LINK.match(line)
+        targets = [reference[1] or reference[2]] if reference else [match[2] or match[3] for match in INLINE_LINK.finditer(line) if not match[1]]
+        for raw in targets:
+            if include_repository_urls and raw.startswith(REPOSITORY_BLOB_URL):
+                url = urlsplit(raw.removeprefix(REPOSITORY_BLOB_URL))
+                yield LocalLink(index + 1, raw, unquote(url.path), unquote(url.fragment), repository_url=True)
+                continue
+            # urlsplit treats a Windows drive letter as a URL scheme.
+            drive = raw[:2] if re.match(r"^[a-z]:", raw, re.IGNORECASE) else ""
+            url = urlsplit(raw.removeprefix(drive))
+            if not drive and url.scheme != "file" and (url.scheme or url.netloc):
+                continue
+            yield LocalLink(index + 1, raw, drive + unquote(url.path), unquote(url.fragment))
+
+
+def markdown_anchors(target: Path) -> set[str]:
+    visible = outside_fences(target.read_text(encoding="utf-8").splitlines())
+    ids = {unescape(match[1] or match[2] or match[3]) for line in visible.values() for match in HTML_ANCHOR.finditer(re.sub(CODE_SPAN, "", line))}
+    headings: set[str] = set()
+    for _, title in markdown_headings(visible).values():
+        rendered = re.sub(rf"{CODE_SPAN}|\[([^\]]+)\]\([^)]*\)|<[^>]+>", lambda match: match[0] if match[1] else match[2] or "", title)
+        slug = re.sub(r"[^\w -]", "", unescape(rendered).lower()).replace(" ", "-")
+        anchor = slug
+        suffix = 1
+        while anchor in headings:
+            anchor = f"{slug}-{suffix}"
+            suffix += 1
+        headings.add(anchor)
+    return ids | headings
+
+
+def link_location(source: Path, link: LocalLink) -> str:
+    path = source.relative_to(REPO) if source.is_relative_to(REPO) else source
+    return f"{path.as_posix()}:{link.line}: {link.raw}"
+
+
+def assert_local_link_targets(source: Path) -> None:
+    for link in local_links(source, include_repository_urls=True):
+        location = link_location(source, link)
+        if link.repository_url:
+            target = REPO / link.path
+            assert is_under(target, REPO), f"{location}: target leaves checkout"
+            assert is_under(target.resolve(), REPO), f"{location}: target leaves checkout"
+        else:
+            target = source.parent / link.path if link.path else source
+        assert target.exists(), f"{location}: missing target"
+        if link.fragment:
+            assert target.is_file(), f"{location}: fragment requires a file"
+            assert target.suffix.lower() in (".md", ".html"), f"{location}: fragment requires Markdown or HTML"
+            assert link.fragment in markdown_anchors(target), f"{location}: missing fragment"
+
+
+def assert_packaged_skill_links(source: Path, plugin: Path) -> None:
+    root = resolve_directory(plugin)
+    for link in local_links(source):
+        location = link_location(source, link)
+        assert not PureWindowsPath(link.path).anchor, f"{location}: absolute filesystem link"
+        assert not link.raw.lower().startswith("file:"), f"{location}: absolute filesystem link"
+        target = source.parent / link.path if link.path else source
+        assert is_under(target, plugin, allow_equal=True), f"{location}: target leaves plugin"
+        # Resolve the original path so that a redirect followed by ".." stays visible.
+        assert is_under(target.resolve(), root, allow_equal=True), f"{location}: target leaves plugin"
 
 
 def read(relative: str) -> str:
     return (SKILLS / relative).read_text(encoding="utf-8")
+
+
+def test_personalisation_and_launcher_rules() -> None:
+    create = read("legion-personalisation/references/create.md")
+    assert "Preview `legion account add <tool> [<id>]`" in create
+    assert "Use `legion setup` for whole-home repairs" in create
+    assert "For `install failed` or `installed: open a new terminal`" not in create
+    assert not re.search(r"\birm\b", "\n".join(map(read, OWNED)), re.IGNORECASE)
+    personalisation = read("legion-personalisation/SKILL.md")
+    assert "[launcher guide](references/launcher.md)" in personalisation
+    assert personalisation.count("references/launcher.md") == 1
+    launcher = read("legion-personalisation/references/launcher.md")
+    assert "use `legion <verb>`" in launcher
+    assert "finish setup first" in launcher
+    for rule in (
+        "exactly one question per message",
+        "Save preferences, rulings and lessons that must persist in shared legion files",
+        "independent channels with the same priority",
+        "first acknowledge it there at once",
+    ):
+        assert rule in personalisation
+    overseer = read("legion-overseer/SKILL.md")
+    assert "will not respond for a while" in overseer
+    assert "Keep the main session responsive" in overseer
+    assert "Only the owner logs in" in read("legion-personalisation/references/fields.md")
+    for tool in ("claude", "codex", "copilot"):
+        assert "## Foundry agent" in read(f"legion-{tool}/references/accounts.md")
+
+
+def test_setup_request_routes_before_the_orchestrated_repo_guard() -> None:
+    overseer = read("legion-overseer/SKILL.md")
+    setup_route = overseer.index("goes straight to [setup.md](references/setup.md), in any repository")
+    assert setup_route < overseer.index("activate only on the owner's request in an orchestrated repo")
+    assert "Member mode disables this skill" in overseer
 
 
 def test_reference_lists_bundled_skills() -> None:
@@ -83,7 +222,7 @@ def test_judge_summary_and_body_require_matching_verdict() -> None:
 @pytest.mark.parametrize(
     "file",
     [
-        *sorted(SKILLS.rglob("*.md")),
+        *SKILL_MARKDOWN,
         REPO / "README.md",
         REPO / "DESIGN.md",
         REPO / "AI.md",
@@ -95,10 +234,96 @@ def test_judge_summary_and_body_require_matching_verdict() -> None:
     ids=lambda path: path.relative_to(REPO).as_posix(),
 )
 def test_local_markdown_links_resolve(file: Path) -> None:
-    for link in re.findall(r"\[[^\]]+\]\(([^)]+)\)", file.read_text(encoding="utf-8")):
-        target = link.split("#", 1)[0]
-        if target and not re.match(r"https?://", target, re.IGNORECASE):
-            assert (file.parent / target).exists(), target
+    assert_local_link_targets(file)
+
+
+def test_repository_web_link_requires_existing_fragment(tmp_path: Path) -> None:
+    source = tmp_path / "source.md"
+    url = "https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#no-such-heading"
+    source.write_text(f"[Guide]({url})\n", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match=re.escape(f"source.md:1: {url}: missing fragment")):
+        assert_local_link_targets(source)
+
+
+@pytest.mark.parametrize("file", SKILL_MARKDOWN, ids=lambda path: path.relative_to(SKILLS).as_posix())
+def test_packaged_skill_links_stay_in_plugin(file: Path) -> None:
+    assert_packaged_skill_links(file, SKILLS.parent)
+
+
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        pytest.param("../outside/guide.md", "target leaves plugin", id="traversal"),
+        pytest.param("%2e%2e%2foutside/guide.md", "target leaves plugin", id="encoded-traversal"),
+        pytest.param("{absolute}", "absolute filesystem link", id="absolute-in-plugin"),
+        pytest.param("{file_url}", "absolute filesystem link", id="file-url"),
+        pytest.param("redirect/guide.md", "target leaves plugin", id="redirect"),
+        pytest.param("schemas/setting.json", None, id="bundled-schema"),
+        pytest.param("#here", None, id="same-page"),
+        pytest.param("https://example.invalid/guide.md", None, id="web-link"),
+    ],
+)
+def test_packaged_link_targets(tmp_path: Path, target: str, error: str | None) -> None:
+    plugin = tmp_path / "legion"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    schema = plugin / "schemas/setting.json"
+    schema.parent.mkdir(parents=True)
+    schema.write_text("{}", encoding="utf-8")
+    if target == "redirect/guide.md":
+        make_link(plugin / "redirect", outside)
+    target = target.format(absolute=schema.as_posix(), file_url=schema.as_uri())
+    source = plugin / "source.md"
+    source.write_text(f"# Here\n[link](<{target}>)\n", encoding="utf-8")
+
+    if error is None:
+        assert_packaged_skill_links(source, plugin)
+    else:
+        with pytest.raises(AssertionError, match=re.escape(f"source.md:2: {target}: {error}")):
+            assert_packaged_skill_links(source, plugin)
+
+
+@pytest.mark.parametrize(
+    ("link", "error"),
+    [
+        pytest.param("[missing](missing.md)", "missing.md", id="missing-file"),
+        pytest.param("[missing](#absent)", "#absent", id="missing-same-page-fragment"),
+        pytest.param("[same page](#here)", None, id="same-page-fragment"),
+        pytest.param("[missing](target.md#absent)", "target.md#absent", id="missing-relative-fragment"),
+        pytest.param("[second](target.md#repeat-1)", None, id="duplicate-heading"),
+        pytest.param("[third](target.md#repeat-2)", None, id="duplicate-skips-existing-slug"),
+        pytest.param("[commands](target.md#run-legion-wait--collect)", None, id="heading-code-and-punctuation"),
+        pytest.param("[table row](target.md#reflect)", None, id="explicit-id"),
+        pytest.param("[named](target.md#legacy)", None, id="html-name"),
+        pytest.param("[encoded](space%20name.md#caf%C3%A9)", None, id="url-escapes"),
+        pytest.param("[fake](target.md#fake)", "target.md#fake", id="fenced-heading"),
+        pytest.param("[folder](folder/)", None, id="folder"),
+        pytest.param("[folder](folder/#missing)", "folder/#missing", id="folder-fragment"),
+        pytest.param("![missing](missing.png)", "missing.png", id="image"),
+        pytest.param('[reference]: <target.md#absent> "Title"', "target.md#absent", id="reference-definition"),
+        pytest.param("```md\n[example](missing.md)\n```", None, id="fenced-link"),
+        pytest.param("`[example](missing.md)`", None, id="inline-code-link"),
+        pytest.param("[web](https://example.invalid/missing#remote)", None, id="web-link"),
+        pytest.param("[web](//example.invalid/missing#remote)", None, id="network-path"),
+    ],
+)
+def test_local_link_targets(tmp_path: Path, link: str, error: str | None) -> None:
+    source = tmp_path / "source.md"
+    source.write_text(f"# Here\n{link}\n", encoding="utf-8")
+    (tmp_path / "target.md").write_text(
+        '# Repeat\n## Repeat-1\n### Repeat\n## Run `legion wait` & Collect!\n| Reflect | <a id="reflect"></a> |\n<a name="legacy"></a>\n```md\n# Fake\n```\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "space name.md").write_text("# Café\n", encoding="utf-8")
+    (tmp_path / "folder").mkdir()
+
+    if error is None:
+        assert_local_link_targets(source)
+    else:
+        with pytest.raises(AssertionError, match=re.escape(f"source.md:2: {error}")):
+            assert_local_link_targets(source)
 
 
 @pytest.mark.parametrize("skill", ["personalisation", "overseer", "knowledge", "member"])
