@@ -36,6 +36,8 @@ Suggest a goal once if a milestone needs several specs, parts that could ship se
 
 For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing; do not guess commands or capabilities. Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)); every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 
+For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before the orchestrated-repo guard and takeover.
+
 First, a request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. This planner owns the tracked workflow. For every other request, activate only on the owner's request in an orchestrated repo. Load `legion-personalisation` for how to use the owner's settings, notes and Guardian profile. Follow [takeover.md](references/takeover.md) to read the startup context. Use installed method skills for design, TDD, debugging, and review content when present. [Dispatch and collect](references/task-loop.md#dispatch). Members follow `legion-member` and its report format.
 
 Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs.

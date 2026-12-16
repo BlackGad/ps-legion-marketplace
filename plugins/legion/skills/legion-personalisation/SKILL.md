@@ -21,6 +21,7 @@ Read both the owner's settings and notes before applying another Legion skill. U
 - Use [legion-overseer](../legion-overseer/SKILL.md) for legion access consent before the first dispatch. Setup asks only which agents to add and for one yes to install legion into them.
 - Use unique account names that do not conflict with installed commands. Create accounts and configure their CLI programs through the matching tool skill. See [fields.md](references/fields.md) for account naming and sign-in.
 - Use [account commands](references/create.md) to add, rename or remove an account.
+- Use [account commands](references/create.md#retry-a-windows-cli-install) to retry a failed Windows CLI install.
 - Account add prepares the selected profile. Local add installs Legion into that profile if needed. Use approval already given in the conversation for any install on the displayed plan.
 - Never install a tool, launch an agent, or open an overseer window without authorization. The session launcher offer asks first; direct launcher invocation is itself a request to launch.
 
