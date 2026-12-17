@@ -264,7 +264,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, conversation=_request_meta(ctx)))
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, conversation=_request_meta(ctx), home=_resolve_home(home)))
         except StrategyError as error:
             raise ValueError(str(error)) from None
 

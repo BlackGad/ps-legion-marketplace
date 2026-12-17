@@ -36,6 +36,8 @@ from legion.services.repository._repository import (
     rules_files,
     write_text,
 )
+from legion.services.strategy._activity import clear_dismissed_pending
+from legion.services.strategy._read import StrategyError
 
 
 def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
@@ -133,7 +135,7 @@ def _step(line: str, target: str, path: Path, change: Callable[[], None], *, res
     return Step(line, target, path, run, stop_on_failure=True)
 
 
-def _steps(repo: Path) -> list[Step]:
+def _steps(repo: Path, guard_path: Path) -> list[Step]:
     steps: list[Step] = []
     edits = repository_edits(repo)
     ignore = repo / ".gitignore"
@@ -159,7 +161,16 @@ def _steps(repo: Path) -> list[Step]:
     for lane in _lane_worktrees(repo):
         steps.append(_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)))
     steps.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
-    steps.append(_step("Remove .legion/", "legion", repo / ".legion", partial(shutil.rmtree, repo / ".legion", onexc=_force_remove)))
+    legion = repo / ".legion"
+
+    def remove_legion() -> None:
+        try:
+            clear_dismissed_pending(guard_path)
+        except StrategyError as error:
+            raise RepositoryError(str(error)) from None
+        shutil.rmtree(legion, onexc=_force_remove)
+
+    steps.append(_step("Remove .legion/", "legion", legion, remove_legion))
     return steps
 
 
@@ -173,10 +184,10 @@ def dismiss(repo: Path, yes: bool) -> int:
         return 0
     if legion.is_symlink() or legion.is_junction() or not legion.is_dir():
         raise RepositoryError(".legion is a link or not a folder; remove it by hand")
-    with guard(repo):
+    with guard(repo) as guard_path:
         if holder := other_holder(repo):
             raise RepositoryError(f"dismiss requires the overseer lease (found {holder})")
         private = (legion / ".git").exists()
         notice = "Warning: this repository's legion history in .legion/ is deleted with it." if private else "The file changes stay uncommitted for you to review."
-        changes = Plan("dismiss", _steps(repo), [notice], summary="Dismissed: legion is released from this repository.")
+        changes = Plan("dismiss", _steps(repo, guard_path), [notice], summary="Dismissed: legion is released from this repository.")
         return apply(changes, yes=yes, errors=(RepositoryError, OSError)).exit_code

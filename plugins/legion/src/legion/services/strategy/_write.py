@@ -6,9 +6,9 @@
 #
 # Closed items leave one history row (the format is described in _read.py) and their files.
 
-import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -32,8 +32,8 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import is_reparse, resolve_directory, tree_has_reparse
-from legion.core._run import is_member, run_command
+from legion.core._home import is_reparse, legion_home, tree_has_reparse
+from legion.core._run import run_command
 from legion.core._strategy_models import (
     BacklogItem,
     Goal,
@@ -44,10 +44,9 @@ from legion.core._strategy_models import (
     Task,
 )
 from legion.services.repository import _lease
-from legion.services.repository._repository import code_root, repository_mode
+from legion.services.strategy import _activity
 from legion.services.strategy._read import StrategyError, _task_key
 
-LOCK_SECONDS = 5
 GIT_SECONDS = 20
 GoalAction = Literal["add", "set", "move", "reorder", "close"]
 BacklogAction = Literal[GoalAction, "pick_up"]
@@ -389,7 +388,9 @@ def _task_drop_reason(place: Place) -> str:
     if result.exit_code:
         raise StrategyError("task drop reason could not be read from Git")
     subject, _, body = result.output.partition("\n")
-    return body.strip() if subject.startswith('goals: drop "') else ""
+    if not subject.startswith('goals: drop "'):
+        return ""
+    return re.sub(rf"(?:\A|\n\n){_activity.TRAILER_LINE}\Z", "", body.strip()).strip()
 
 
 def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: str, change: Change) -> None:
@@ -700,7 +701,7 @@ class Files:
 class Snapshot:
     state: Path
     files: Files
-    hashes: dict[Path, Optional[bytes]]  # Absolute path to a BLAKE2b digest, or None for absent.
+    hashes: dict[Path, Optional[str]]  # Absolute path to a BLAKE2b digest, or None for absent.
 
 
 class _ChangedError(Exception):
@@ -711,15 +712,6 @@ class _ChangedError(Exception):
 
 def _name(state: Path, path: Path) -> str:
     return path.relative_to(state).as_posix()
-
-
-def _digest(state: Path, path: Path) -> Optional[bytes]:
-    try:
-        return hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise StrategyError(f"could not read {_name(state, path)}") from None
 
 
 def _walk(state: Path, folder: Path) -> list[Path]:
@@ -760,7 +752,7 @@ def take_snapshot(state: Path, change: Change) -> Snapshot:
     # Call right after planning, inside the guard: what is hashed here is what each later step must still find.
     files = change_files(state, change)
     _refuse_links(state, change, files)
-    hashes = {state / name: _digest(state, state / name) for name in files.rewritten | files.removed}
+    hashes = {state / name: _activity.file_digest(state, state / name) for name in files.rewritten | files.removed}
     for name in sorted(files.created):
         if os.path.lexists(state / name):
             raise StrategyError(f"{name.as_posix()} already exists; read it first")
@@ -817,7 +809,7 @@ def check_saved(state: Path, change: Change, files: Files) -> None:
 
 def _verifier(snapshot: Snapshot, path: Path) -> Callable[[], bool]:
     def check() -> bool:
-        if _digest(snapshot.state, path) != snapshot.hashes.get(path):
+        if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
             raise _ChangedError(path)
         return True
 
@@ -828,7 +820,7 @@ def _check_tree(snapshot: Snapshot, tree: Path) -> None:
     if tree_has_reparse(tree):
         raise _ChangedError(tree)
     expected = {path: digest for path, digest in snapshot.hashes.items() if path.is_relative_to(tree)}
-    found = {path: _digest(snapshot.state, path) for path in _walk(snapshot.state, tree)}
+    found = {path: _activity.file_digest(snapshot.state, path) for path in _walk(snapshot.state, tree)}
     if found != expected:
         raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
@@ -838,7 +830,7 @@ def _remove_path(snapshot: Snapshot, path: Path) -> None:
         _check_tree(snapshot, path)
         shutil.rmtree(path)
         return
-    if _digest(snapshot.state, path) != snapshot.hashes.get(path):
+    if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
         raise _ChangedError(path)
     path.unlink(missing_ok=True)
 
@@ -879,9 +871,9 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
         raise StrategyError(message) from None
 
 
-def _publish(state: Path, change: Change, subject: str, why: str) -> None:
+def _publish(state: Path, change: Change, subject: str, why: str, tag: str) -> None:
     names = [str(path) for path in change.paths]
-    message = ["-m", subject, *(["-m", why] if why else [])]
+    message = ["-m", subject, *(["-m", why] if why else []), "-m", f"{_activity.TRAILER}: {tag}"]
     for arguments in (["add", "-A", "--", *names], ["commit", "--quiet", *message, "--", *names]):
         if run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS).exit_code:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
@@ -936,35 +928,22 @@ def write(
     *,
     intent: Optional[str] = None,
     conversation: _lease.Conversation = None,
+    home: Path | None = None,
 ) -> dict[str, object]:
-    if is_member(os.environ):
-        raise StrategyError("Legion members cannot write strategy items")
-    try:
-        repo = code_root(resolve_directory(repo))
-        mode = repository_mode(repo)
-    except (OSError, RuntimeError):
-        mode = "none"
-    if mode == "none":
-        raise StrategyError("this repository is not orchestrated")
-    if _lease.linked_worktree(repo):
-        raise StrategyError("roadmap writes run only in the main checkout")
-    if group == "goals" and action == "pick_up":
-        raise StrategyError("pick_up is only used for backlog items")
-
-    state = repo / ".legion" / "state"
-    try:
-        with _lease.guard(repo, timeout=LOCK_SECONDS):
-            _lease.check_writer(repo, conversation)
-            outcome = plan_write(state, group, action, item, why, target, intent)
-            if outcome.subject:
-                snapshot = take_snapshot(state, outcome.change)
-                check_saved(state, outcome.change, snapshot.files)
-                apply_change(outcome.change, snapshot)
-                _publish(state, outcome.change, outcome.subject, outcome.why)
-            if outcome.change.companions:
-                outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
-            return outcome.result
-    except _lease.GuardBusyError:
-        raise StrategyError("strategy is busy; try again") from None
-    except _lease.LeaseError as error:
-        raise StrategyError(str(error)) from None
+    home = legion_home(home)
+    with _activity.session(repo, home, operation="write", conversation=conversation) as current:
+        if group == "goals" and action == "pick_up":
+            raise StrategyError("pick_up is only used for backlog items")
+        state = current.state
+        outcome = plan_write(state, group, action, item, why, target, intent)
+        change = outcome.change
+        if outcome.subject:
+            snapshot = take_snapshot(state, change)
+            check_saved(state, change, snapshot.files)
+            tag, hashes = current.begin_write(outcome.subject, change, snapshot)
+            apply_change(change, snapshot)
+            _publish(state, change, outcome.subject, outcome.why, tag)
+            current.record_write(hashes)
+        if change.companions:
+            outcome.result["markdown"] = str(next(iter(change.companions)))
+        return outcome.result
