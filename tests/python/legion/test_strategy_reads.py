@@ -18,6 +18,7 @@ from strategy_fixtures import (
     item,
     seed,
     write_json,
+    write_tasks,
 )
 
 
@@ -164,6 +165,20 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
         "    Reflect (done)",
         "    Close-out (current)",
     ]
+
+
+def test_list_marks_the_next_planned_task_of_the_active_milestone(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = seed(repo)
+    docs = state / f"goals/{GOAL}/milestones/{DOCS}"
+    write_tasks(docs, GOAL, DOCS, [("3", "Launch", "done", None), ("4", "Trial", "planned", None), ("5", "Later", "planned", None)])
+    write_json(docs / "milestone.json", item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Tasks"))
+
+    code, out, err = command(capsys, "goals", "list")
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[3:6] == ["    ✓ task 3 Launch", "    task 4 Trial (next)", "    task 5 Later (planned)"]
+    assert "    task 1 Read it (planned)" in lines
+    assert not any("(next)" in line for line in lines if "Read it" in line)
 
 
 def test_list_closing_progress_follows_the_current_pass(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

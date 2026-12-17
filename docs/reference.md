@@ -429,7 +429,7 @@ Goal and backlog reads accept `--json` and `--all`. Owner-ordered items come fir
 
 Task numbers stay fixed across reordering and parallel work. `goals list` and `goals show` mark open dropped tasks `(dropped)`. Goals, milestones and backlog items can show a tracker reference such as `github#142`.
 
-Plain `goals list` labels each item with its status. Each active or waiting milestone shows its recorded stage and marks the closing steps from Rethink through Close-out as done, current or ahead for that pass. The listing flags multiple current milestones once and calls out missing stages and read problems. It reports empty task lists for current milestones on clean reads.
+Plain `goals list` labels each item with its status. In an active milestone the first planned task shows `(next)` instead of `(planned)`. Each active or waiting milestone shows its recorded stage and marks the closing steps from Rethink through Close-out as done, current or ahead for that pass. The listing flags multiple current milestones once and calls out missing stages and read problems. It reports empty task lists for current milestones on clean reads.
 
 The MCP read tools `goals` and `backlog` return the same JSON as the corresponding commands. Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds archived summaries from the history indexes. For a closed task, find its receipt in `goals list --all`. For a closed goal, milestone or backlog item, use `show <id> --all`.
 

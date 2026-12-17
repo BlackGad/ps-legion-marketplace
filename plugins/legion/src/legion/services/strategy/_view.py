@@ -77,7 +77,10 @@ def goal_list_lines(report: GoalList) -> list[str]:
         for milestone in goal.milestones or []:
             lines.append("  " + _roadmap_label(milestone, milestone.title))
             tasks = milestone.tasks or []
-            lines.extend("    " + _roadmap_label(task, _task_name(task)) for task in tasks)
+            next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None
+            for task in tasks:
+                label = _roadmap_label(task, _task_name(task))
+                lines.append("    " + (label.removesuffix("(planned)") + "(next)" if task is next_task else label))
             if milestone.status in ("active", "waiting"):
                 current_milestones += 1
                 if not tasks and not report.problems:
