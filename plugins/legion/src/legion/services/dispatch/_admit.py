@@ -683,6 +683,11 @@ def _require_active_dispatch(home: Path, repo: Path, conversation: _lease.Conver
         raise _RefusalError("an update is running; try again after it")
 
 
+def _require_member_tool(agent: Agent) -> None:
+    if "member" not in get_tool(agent.tool).roles:
+        raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
+
+
 def _require_repository(repo: Path) -> None:
     if not (repo / ".git").exists():
         raise _RefusalError(f"{repo} is not a Git repository")
@@ -830,6 +835,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                 if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
                 agent, worker = selected
+                _require_member_tool(agent)
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 session, previous = _resume_record(home, request, worker, bound_account)

@@ -44,6 +44,7 @@ from legion.services.dispatch import (
     DispatchError,
     Receipt,
     Request,
+    _admit,
     _attachments,
     _exchange,
     _journal,
@@ -1335,6 +1336,26 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+@pytest.mark.parametrize("resume", [None, "earlier"])
+def test_a_tool_without_the_member_role_is_refused_before_any_preparation(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, resume: str | None) -> None:
+    get_tool = _admit.get_tool
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    with pytest.raises(DispatchError, match=re.escape("Tool claude cannot run as a member. Choose a member account.")):
+        dispatch.admit("fresh", resume=resume)
+    assert _journal.get(dispatch.home, "fresh") is None
+    assert not (dispatch.temp / "starts").exists()
+    assert not dispatch.private.exists()
+
+
+def test_a_member_only_tool_runs_and_its_repeat_receipt_ignores_the_role(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    get_tool = _admit.get_tool
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["member"]}))
+    assert not dispatch.admit("only").skip
+    assert dispatch.wait("only").returncode == 0
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    assert dispatch.admit("only").skip
 
 
 def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> None:
