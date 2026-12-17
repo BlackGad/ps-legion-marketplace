@@ -824,11 +824,11 @@ def _check_tree(snapshot: Snapshot, tree: Path) -> None:
         raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
 
-def _remove_tree(snapshot: Snapshot, tree: Path) -> None:
+def _remove_tree(snapshot: Snapshot, tree: Path, done: list[Path]) -> None:
     # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
     _check_tree(snapshot, tree)
     for path in _walk(snapshot.state, tree):
-        _remove_path(snapshot, path)
+        _remove_path(snapshot, path, done)
     for root, _, _ in os.walk(tree, topdown=False):
         try:
             Path(root).rmdir()
@@ -836,13 +836,14 @@ def _remove_tree(snapshot: Snapshot, tree: Path) -> None:
             raise _ChangedError(next(Path(root).iterdir(), Path(root))) from None
 
 
-def _remove_path(snapshot: Snapshot, path: Path) -> None:
+def _remove_path(snapshot: Snapshot, path: Path, done: list[Path]) -> None:
     if path.is_dir():
-        _remove_tree(snapshot, path)
+        _remove_tree(snapshot, path, done)
         return
     if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
         raise _ChangedError(path)
     path.unlink(missing_ok=True)
+    done.append(path)
 
 
 def apply_change(change: Change, snapshot: Snapshot) -> None:
@@ -866,8 +867,7 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
             atomic_write_bytes(path, data, verify=_verifier(snapshot, path))
             done.append(path)
         for path in change.removes:
-            _remove_path(snapshot, path)
-            done.append(path)
+            _remove_path(snapshot, path, done)
     except (_ChangedError, OSError) as error:
         if isinstance(error, _ChangedError):
             message = f"changed while Legion was writing: {_name(snapshot.state, error.path)}; nothing was committed"
@@ -881,11 +881,25 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
         raise StrategyError(message) from None
 
 
-def _publish(state: Path, change: Change, subject: str, why: str, tag: str) -> None:
-    names = [str(path) for path in change.paths]
+def _planned_files(state: Path, change: Change, snapshot: Snapshot) -> list[str]:
+    # Every file the change writes, creates, deletes or moves: never a folder, so a file saved meanwhile is not collected.
+    paths = {*change.writes, *change.companions, *(state / name for name in snapshot.files.removed)}
+    if change.move:
+        source, destination = change.move
+        paths.update(destination / path.relative_to(source) for path in list(paths) if path.is_relative_to(source))
+    return sorted(path.relative_to(state).as_posix() for path in paths)
+
+
+def _publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why: str, tag: str) -> None:
     message = ["-m", subject, *(["-m", why] if why else []), "-m", f"{_activity.TRAILER}: {tag}"]
-    for arguments in (["add", "-A", "--", *names], ["commit", "--quiet", *message, "--", *names]):
-        if run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS).exit_code:
+    names = _planned_files(state, change, snapshot)
+    # Git reads the file names from its input, one per line, so a large folder fits any command line.
+    for arguments in (["add", "-A"], ["commit", "--quiet", *message]):
+        with tempfile.TemporaryFile() as listing:
+            listing.write("\n".join(names).encode("utf-8"))
+            listing.seek(0)
+            result = run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments, "--pathspec-from-file=-"], timeout=GIT_SECONDS, stdin=listing)
+        if result.exit_code:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
@@ -1000,7 +1014,7 @@ def write(
             check_saved(state, change, snapshot.files)
             tag, hashes = current.begin_write(outcome.subject, change, snapshot)
             apply_change(change, snapshot)
-            _publish(state, change, outcome.subject, outcome.why, tag)
+            _publish(state, change, snapshot, outcome.subject, outcome.why, tag)
             current.record_write(hashes)
             outcome.result["tags"] = dict.fromkeys(hashes, tag)
         if change.companions:

@@ -1405,21 +1405,55 @@ def test_new_child_before_folder_removal_stops(shared_repo: Path, monkeypatch: p
 
 
 @pytest.mark.integration
-def test_file_created_after_the_folder_listing_survives_and_refuses_the_write(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    late = milestone_folder(shared_repo) / "late.md"
+def test_file_created_during_folder_removal_survives_and_the_refusal_names_what_was_removed(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = milestone_folder(shared_repo)
+    late = folder / "late.md"
     head = git(shared_repo, "rev-parse", "HEAD")
-    real = _write._check_tree
+    real = Path.unlink
+    removed: list[Path] = []
 
-    def check_then_create(snapshot: Any, tree: Path) -> None:
-        real(snapshot, tree)
-        late.write_text("owner text\n", encoding="utf-8")
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        real(self, missing_ok=missing_ok)
+        if self.is_relative_to(folder) and not removed:
+            removed.append(self)
+            late.write_text("owner text\n", encoding="utf-8")
 
-    monkeypatch.setattr(_write, "_check_tree", check_then_create)
+    monkeypatch.setattr(Path, "unlink", unlink)
 
-    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed", **review_move(shared_repo, "dropped"))
-
+    failed, message = call(shared_repo, "goals_write", review_move(shared_repo, "dropped"))
+    assert failed
+    gone = removed[0].relative_to(shared_repo / ".legion/state").as_posix()
+    assert f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed; already written: " in message
+    assert gone in message
     assert late.read_text(encoding="utf-8") == "owner text\n"
+    assert not removed[0].exists()
     assert git(shared_repo, "rev-parse", "HEAD") == head
+    mcp_refuse(shared_repo, "backlog_write", "an earlier write was interrupted:", **IDEA)
+
+
+@pytest.mark.integration
+def test_file_saved_into_a_moved_folder_stays_on_disk_uncommitted_and_is_logged_as_an_outside_edit(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_activity(shared_repo)
+    folder = milestone_folder(shared_repo)
+    real = Path.rename
+
+    def rename(self: Path, target: Any) -> Path:
+        if self == folder:
+            (folder / "note.md").write_text("owner note\n", encoding="utf-8")
+        return real(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", rename)
+        mcp_write(shared_repo, "goals_write", **review_move(shared_repo, "planned", goalId=SIDE))
+
+    state = shared_repo / ".legion/state"
+    [note] = state.glob("goals/**/note.md")
+    assert note.read_text(encoding="utf-8") == "owner note\n"
+    assert note.relative_to(state).as_posix() not in git(state, "show", "--name-only", "--format=", "HEAD")
+    assert note.relative_to(state).as_posix() in git(state, "status", "--porcelain", "--untracked-files=all")
+    goals_list(shared_repo)
+    last = json.loads((shared_repo / ".legion/temp/activity.json").read_text(encoding="utf-8"))["entries"][-1]
+    assert (last["what"], note.relative_to(state).as_posix() in last["files"]) == ("changed outside Legion", True)
 
 
 @pytest.mark.integration

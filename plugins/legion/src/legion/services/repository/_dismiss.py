@@ -164,11 +164,11 @@ def _steps(repo: Path, guard_path: Path) -> list[Step]:
     legion = repo / ".legion"
 
     def remove_legion() -> None:
+        shutil.rmtree(legion, onexc=_force_remove)
         try:
-            clear_dismissed_pending(guard_path)
+            clear_dismissed_pending(guard_path)  # Only once the state is gone: a failed removal keeps the interrupted-write mark.
         except StrategyError as error:
             raise RepositoryError(str(error)) from None
-        shutil.rmtree(legion, onexc=_force_remove)
 
     steps.append(_step("Remove .legion/", "legion", legion, remove_legion))
     return steps

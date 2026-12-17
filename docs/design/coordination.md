@@ -19,7 +19,7 @@ A tag is the number of microseconds since 1970 on the local clock, in lowercase 
 
 ## The repository guard
 
-One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file.
+One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion never deletes or commits a file it did not check: an editor save that lands during Legion's own write stays on disk and is noticed as an outside edit on the next call.
 
 ## Head, log and file table
 
@@ -88,7 +88,7 @@ Order of a write, all inside the guard:
 
 1. Issue the tag and save head with `pending`: the tag, who, what, and the listed files.
 2. Just before replacing or removing each file, hash it again. If it changed since the scan, stop. This leaves `pending`; see below.
-3. Write the files and commit them.
+3. Write the files and commit exactly the planned files, never a folder, so a file saved in a folder meanwhile is left uncommitted.
 4. Append the entry and set each changed file's tag and the hash **of the bytes Legion wrote**, computed from memory, not read back. An editor save after the write therefore shows up as an outside edit.
 5. Clear `pending` in head.
 
@@ -104,7 +104,7 @@ files: goals/20261217-093000-a1b2/milestones/20261217-094500-c3d4/milestone.json
 repair these files from the state Git history, then run legion repair
 ```
 
-Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` refuses while the state checkout has uncommitted changes, and then gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag.
+Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` refuses while the state checkout has uncommitted changes, and then gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag, but only after the state files are removed; a failed removal keeps the interrupted-write mark.
 
 A clean state checkout rebuilds a missing head automatically from the log, file table and `Legion-Tag` commit trailers. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. An unreadable head or a missing head with unreconciled state needs repair. Repair of a lost head or an interrupted write requires a clean state checkout and also considers the available head file modification time plus one second. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
