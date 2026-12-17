@@ -127,14 +127,14 @@ def _inbox_text(message: Message, sender: User) -> Optional[str]:
     return f"telegram chat_id={message.chat.id} message_id={message.message_id} user={name}\n{text}"
 
 
-def _deliver_updates(updates: list[Update], allowed: list[str], repo: Path, deliver: Callable[[Path, str, str], None]) -> None:
+def _deliver_updates(updates: list[Update], allowed: list[str], guardian: str, deliver: Callable[[str, str, str], None]) -> None:
     for item in updates:
         message = item.message
         if message is None or message.sender is None or message.chat.type != "private" or str(message.sender.id) not in allowed:
             continue
         text = _inbox_text(message, message.sender)
         if text:
-            deliver(repo, "telegram", text)
+            deliver(guardian, "telegram", text)
 
 
 def run(
@@ -143,7 +143,7 @@ def run(
     launch_id: str,
     *,
     post: Post | None = None,
-    deliver: Optional[Callable[[Path, str, str], None]] = None,
+    deliver: Optional[Callable[[str, str, str], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
     home: Optional[Path] = None,
 ) -> int:
@@ -165,7 +165,8 @@ def run(
         registration = _owned_registration(root, launch_id, repo, channel, refusal)
         folder = bot_folder(channel, root)
         filenames = _channel._descriptor("telegram").receiver_pid_files
-        pid_file = folder / filenames[registration[1]]
+        _, tool, guardian, _ = registration
+        pid_file = folder / filenames[tool]
         paths = [folder / name for name in filenames.values()]
         access = folder / "access.json"
         _require_real_file(access, root)
@@ -197,7 +198,7 @@ def run(
             require_owner()
             _require_real_file(access, root)
             backoff = 1
-            _deliver_updates(updates, _allow_from(access), repo, send)
+            _deliver_updates(updates, _allow_from(access), guardian, send)
             if updates:
                 offset = updates[-1].update_id + 1
     except KeyboardInterrupt:

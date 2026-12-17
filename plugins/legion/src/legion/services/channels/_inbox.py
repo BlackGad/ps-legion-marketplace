@@ -10,7 +10,6 @@ from datetime import (
     timedelta,
 )
 from pathlib import Path
-from typing import Optional
 
 from pydantic import (
     BaseModel,
@@ -24,10 +23,11 @@ from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease
 from legion.core import _settings_io
-from legion.core._home import inbox_root, legion_home, repo_key
+from legion.core._home import check_guardian_id, inbox_root, legion_home
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
+from legion.core._stop_event import awake_launches
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -42,20 +42,22 @@ class InboxMessage(BaseModel):
     at: str
 
 
-def _inbox_path(repo: Path, home: Optional[Path]) -> Path:
-    return inbox_root(legion_home(home)) / repo_key(repo)
+def _inbox_path(guardian: str, home: Path) -> Path:
+    check_guardian_id(guardian)
+    return inbox_root(home) / guardian
 
 
 def _pending_files(inbox: Path) -> Iterator[Path]:
     return (item for item in (inbox / "new").glob("*.json") if not item.name.startswith(".") and item.is_file())
 
 
-def has_pending(repo: Path, home: Path) -> bool:
-    return next(_pending_files(_inbox_path(repo, home)), None) is not None
+def has_pending(guardian: str, home: Path) -> bool:
+    return next(_pending_files(_inbox_path(guardian, home)), None) is not None
 
 
-def send(repo: Path, sender: str, text: str, home: Optional[Path] = None) -> None:
-    inbox = _inbox_path(repo, home)
+def send(recipient: str, sender: str, text: str, home: Path | None = None) -> None:
+    root = legion_home(home)
+    inbox = _inbox_path(recipient, root)
     new = inbox / "new"
     new.mkdir(parents=True, exist_ok=True)
     (inbox / "done").mkdir(exist_ok=True)
@@ -69,11 +71,11 @@ def send(repo: Path, sender: str, text: str, home: Optional[Path] = None) -> Non
     finally:
         temporary.unlink(missing_ok=True)
     print(name, flush=True)
-    _nudge(repo.resolve(), sender, legion_home(home))
+    _nudge(recipient, sender, root)
 
 
-def read(repo: Path, home: Optional[Path] = None) -> None:
-    inbox = _inbox_path(repo, home)
+def read(guardian: str, home: Path | None = None) -> None:
+    inbox = _inbox_path(guardian, legion_home(home))
     done = inbox / "done"
     cutoff = (datetime.now(UTC) - timedelta(days=7)).timestamp()
     for item in done.glob("*.json"):
@@ -96,21 +98,21 @@ def read(repo: Path, home: Optional[Path] = None) -> None:
         item.rename(done / item.name)
 
 
-# Reads the inbox of the repository this session's launch leased, and no other.
-def read_leased(home: Optional[Path] = None) -> None:
-    refusal = "inbox read needs this session's leased repository. Run it from the overseer session, or name the repository with `--repo <root>`."
-    launch = read_guardian_launch(legion_home(home), _lease.requesting_launch_id())
+def read_caller(home: Path | None = None) -> None:
+    root = legion_home(home)
+    launch = read_guardian_launch(root, _lease.requesting_launch_id())
     if launch is None:
-        raise _lease.LeaseError(refusal)
-    with _lease.guard(launch.repo):
-        if _lease.state(launch.repo).state != "yours":
-            raise _lease.LeaseError(refusal)
-        read(launch.repo, home)
+        raise _lease.LeaseError("inbox read needs a Guardian session. Run it from the overseer session, or name the repository with --repo <root>.")
+    read(launch.guardian, root)
 
 
-def _nudge(repo: Path, sender: str, home: Path) -> None:
-    lease = _lease.state(repo).lease
-    if lease is None or not lease.session:
+def _nudge(recipient: str, sender: str, home: Path) -> None:
+    target = next(((repo, launch_id) for guardian, repo, launch_id in awake_launches(home) if guardian == recipient), None)
+    if target is None:
+        return
+    repo, launch_id = target
+    lease = _lease.state(Path(repo)).lease
+    if lease is None or lease.launch_id != launch_id or not lease.session:
         return
     try:
         template = get_tool(lease.tool).inbox_queue_args

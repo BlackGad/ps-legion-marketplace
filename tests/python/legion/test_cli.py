@@ -266,13 +266,34 @@ def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.Capt
     home = tmp_path / "alternate home"
     repo = tmp_path / "repo"
     repo.mkdir()
+    profile = home / ".legion/guardians/keeper/profile.md"
+    profile.parent.mkdir(parents=True)
+    profile.touch()
+    assignment = repo / ".legion/guardian"
+    assignment.parent.mkdir()
+    assignment.write_text("keeper\n", encoding="utf-8")
     assert run(["--home", str(home), "inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     name = capsys.readouterr().out.strip()
-    assert list((home / ".legion" / "inbox").glob(f"*/new/{name}"))
+    assert (home / ".legion/inbox/keeper/new" / name).is_file()
     assert run(["--home", str(home), "inbox", "read", "--repo", str(repo)]) == 0
     output = capsys.readouterr().out
     assert "from: repo-a" in output
     assert "    hello" in output
+
+
+@pytest.mark.integration
+def test_inbox_read_cli_without_receipt_explains_repo(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "legion.cli", "--home", str(tmp_path), "inbox", "read"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "inbox read needs a Guardian session. Run it from the overseer session, or name the repository with --repo <root>.\n"
 
 
 @pytest.mark.integration

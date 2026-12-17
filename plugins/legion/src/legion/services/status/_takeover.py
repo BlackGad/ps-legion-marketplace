@@ -205,7 +205,7 @@ def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conv
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         handoff_peers=_handoff_peers(repo, own_handoff),
-        inbox_pending=has_pending(repo, home),
+        inbox_pending=has_pending(receipt.guardian, home),
         warnings=dispatch_warnings,
     )
     if _lease.state(repo, conversation=conversation) != current:
