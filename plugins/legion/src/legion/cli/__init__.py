@@ -654,6 +654,20 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
+@main.command("repair", help="Repair the strategy activity record after an interrupted write or a lost tag record")
+@_repo_option
+@click.pass_context
+def repair(context: click.Context, repo: Path | None) -> None:
+    from legion.services.strategy._activity import repair as repair_activity
+    from legion.services.strategy._read import StrategyError
+
+    try:
+        click.echo(repair_activity(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
+    except StrategyError as error:
+        click.echo(str(error), err=True)
+        context.exit(1)
+
+
 @main.group(help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass

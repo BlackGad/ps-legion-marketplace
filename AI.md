@@ -70,6 +70,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 | `legion lease status [--repo <path>]` | Prints `yours`, `free`, `unreadable`, or a message naming the other holder. If the lease's tool is missing from the packaged index, exits 1 and says to run `legion update`. Follow the [overseer lease checks](plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks). |
 | `legion lease take [--repo <path>]` | Prints the lease result, then a pointer to the rebuilt context pack or `context pack not built: <reason>`. A repeat from the holder skips the lease write and refreshes the pack. A new take requires a Guardian launch receipt for the target repository. |
 | `legion lease release [--repo <path>]` | Releases the calling session's lease. |
+| `legion repair [--repo <path>]` | Prints one repair or skip result. An unsuccessful repair exits 1 with a message. See [strategy recovery](docs/reference.md#write-move-or-close-work). |
 | `legion wait <id> [--timeout <seconds>]` | Reads the journaled result of a dispatch by ID, including after an overseer restart or closure. Reports its state, any recorded failure reason, evidence paths, and session ID when known. Use `--timeout 0` to poll. Exit codes are 0 done, 1 failed, 2 unknown ID or bad usage, 3 stopped, 4 lost, and 5 pending or overdue. |
 | `legion account remove <id> [--forget]` | Removes the account record and keeps the profile. On an unreachable worker it keeps the record unless `--forget` is given. |
 | `legion account rename <id> <new-id>` | Renames an eligible account and keeps the profile. |
@@ -270,10 +271,13 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | --- | --- |
 | `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
+| `activity log busy; try again` | A file in the activity store is busy. Retry shortly. |
+| `an earlier write was interrupted: …` or `Legion's tag record is missing or behind; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
 | `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
 | `commit or restore <path> first` or `commit or unstage <path> first` | A close, drop, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored, missing on disk, or staged. Ask the owner to save, restore or unstage it in Git, then retry. |
-| `<path> already exists; read it first` or `links are not followed` | A new file already exists, or the path or a folder to remove contains a link. Read the state, then retry or ask the owner. |
-| `changed while Legion was writing: <path>; nothing was committed` | A file changed during the write. Files named after `already written:` stay in place. Check the state folder in Git, re-read, and retry. For a move that stopped half way, keep the owner's edits, reconcile the move against the state Git history, then retry. |
+| `<path> already exists; read it first` or `links are not followed` | A new file already exists, or a link affects the activity store or a write path. Read the state, then retry or ask the owner. |
+| `<path> changed between scan and write; try again` | Re-read the named file before retrying. |
+| `changed while Legion was writing: <path>; nothing was committed` or `strategy change could not be committed; retry after checking Git` | Files named after `already written:` stay in place. Reconcile the affected state in Git and run `legion repair` before retrying. |
 | `this repository is not orchestrated` | Select an orchestrated repository or arrange setup with the owner. |
 | `Legion members cannot write strategy items` | Route the write to the overseer. |
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |

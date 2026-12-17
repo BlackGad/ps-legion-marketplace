@@ -1,4 +1,6 @@
+import json
 import shutil
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +12,7 @@ import test_repository
 from legion.cli import main
 from legion.core._run import run_command
 from legion.services.repository import _lease
+from legion.services.strategy._activity import session
 
 PLAN_LAST = "  Remove .legion/"
 DONE = "Dismissed: legion is released from this repository."
@@ -81,6 +84,25 @@ def test_question_and_closed_input(repo: Path, answer: str, removed: bool) -> No
     assert result.output.count("Apply? [y/N]") == 1
     assert (not (repo / ".legion").exists()) == removed
     assert (DONE in result.output) == removed
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("answer", ["y\n", "n\n"], ids=["confirmed", "cancelled"])
+def test_dismiss_clears_pending_only_when_confirmed(repo: Path, answer: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_up("private")
+    path = repo / ".git/legion/head.json"
+    path.parent.mkdir(exist_ok=True)
+    last = "hp5ydxf1da"
+    pending = {"tag": last, "by": "codex-a", "what": "backlog: add", "files": ["backlog/a.md"], "commit": "fixture-commit"}
+    path.write_text(json.dumps({"last": last, "pending": pending}), encoding="utf-8")
+    assert legion("dismiss", text=answer).exit_code == 0
+    assert json.loads(path.read_bytes()) == {"last": last, "pending": None if answer == "y\n" else pending}
+    if answer == "y\n":
+        set_up("private")
+        monkeypatch.setattr(time, "time_ns", lambda: 0)
+        with session(repo, repo.parent):
+            pass
+        assert json.loads(path.read_bytes())["last"] > last
 
 
 @pytest.mark.integration

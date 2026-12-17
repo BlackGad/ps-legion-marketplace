@@ -9,6 +9,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -32,8 +33,8 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import is_reparse, resolve_directory, tree_has_reparse
-from legion.core._run import is_member, run_command
+from legion.core._home import is_reparse, legion_home, tree_has_reparse
+from legion.core._run import run_command
 from legion.core._strategy_models import (
     BacklogItem,
     Goal,
@@ -44,10 +45,9 @@ from legion.core._strategy_models import (
     Task,
 )
 from legion.services.repository import _lease
-from legion.services.repository._repository import code_root, repository_mode
+from legion.services.strategy import _activity
 from legion.services.strategy._read import StrategyError, _task_key
 
-LOCK_SECONDS = 5
 GIT_SECONDS = 20
 GoalAction = Literal["add", "set", "move", "reorder", "close"]
 BacklogAction = Literal[GoalAction, "pick_up"]
@@ -389,7 +389,9 @@ def _task_drop_reason(place: Place) -> str:
     if result.exit_code:
         raise StrategyError("task drop reason could not be read from Git")
     subject, _, body = result.output.partition("\n")
-    return body.strip() if subject.startswith('goals: drop "') else ""
+    if not subject.startswith('goals: drop "'):
+        return ""
+    return re.sub(rf"(?:\A|\n\n){_activity.TRAILER_LINE}\Z", "", body.strip()).strip()
 
 
 def _archive(state: Path, place: Place, old: Any, outcome: str, why: str, link: str, change: Change) -> None:
@@ -879,9 +881,9 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
         raise StrategyError(message) from None
 
 
-def _publish(state: Path, change: Change, subject: str, why: str) -> None:
+def _publish(state: Path, change: Change, subject: str, why: str, tag: str) -> None:
     names = [str(path) for path in change.paths]
-    message = ["-m", subject, *(["-m", why] if why else [])]
+    message = ["-m", subject, *(["-m", why] if why else []), "-m", f"{_activity.TRAILER}: {tag}"]
     for arguments in (["add", "-A", "--", *names], ["commit", "--quiet", *message, "--", *names]):
         if run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS).exit_code:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
@@ -936,35 +938,39 @@ def write(
     *,
     intent: Optional[str] = None,
     conversation: _lease.Conversation = None,
+    home: Path | None = None,
 ) -> dict[str, object]:
-    if is_member(os.environ):
-        raise StrategyError("Legion members cannot write strategy items")
-    try:
-        repo = code_root(resolve_directory(repo))
-        mode = repository_mode(repo)
-    except (OSError, RuntimeError):
-        mode = "none"
-    if mode == "none":
-        raise StrategyError("this repository is not orchestrated")
-    if _lease.linked_worktree(repo):
-        raise StrategyError("roadmap writes run only in the main checkout")
-    if group == "goals" and action == "pick_up":
-        raise StrategyError("pick_up is only used for backlog items")
-
-    state = repo / ".legion" / "state"
-    try:
-        with _lease.guard(repo, timeout=LOCK_SECONDS):
-            _lease.check_writer(repo, conversation)
-            outcome = plan_write(state, group, action, item, why, target, intent)
-            if outcome.subject:
-                snapshot = take_snapshot(state, outcome.change)
-                check_saved(state, outcome.change, snapshot.files)
-                apply_change(outcome.change, snapshot)
-                _publish(state, outcome.change, outcome.subject, outcome.why)
-            if outcome.change.companions:
-                outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
-            return outcome.result
-    except _lease.GuardBusyError:
-        raise StrategyError("strategy is busy; try again") from None
-    except _lease.LeaseError as error:
-        raise StrategyError(str(error)) from None
+    home = legion_home(home)
+    with _activity.session(repo, home, operation="write", conversation=conversation) as current:
+        if group == "goals" and action == "pick_up":
+            raise StrategyError("pick_up is only used for backlog items")
+        state = current.state
+        outcome = plan_write(state, group, action, item, why, target, intent)
+        change = outcome.change
+        if outcome.subject:
+            snapshot = take_snapshot(state, change)
+            check_saved(state, change, snapshot.files)
+            assert current.activity is not None
+            names = snapshot.files
+            for path in sorted(names.rewritten | names.removed):
+                digest = snapshot.hashes[state / path]
+                row = current.activity.files.get(path.as_posix())
+                if (row.hash if row else None) != (_activity.digest_text(digest) if digest is not None else None):
+                    raise StrategyError(f"{path.as_posix()} changed between scan and write; try again")
+            hashes: dict[str, str] = {}
+            if change.move:
+                source, destination = change.move
+                for path in names.removed:
+                    absolute = state / path
+                    if absolute.is_relative_to(source) and (digest := snapshot.hashes[absolute]) is not None:
+                        hashes[_name(state, destination / absolute.relative_to(source))] = _activity.digest_text(digest)
+            for path, data in (change.companions | change.writes).items():
+                hashes[_name(state, path)] = _activity.digest_text(hashlib.blake2b(data, digest_size=16).digest())
+            listed = sorted(hashes.keys() | {path.as_posix() for path in names.removed})
+            tag = current.begin_write(outcome.subject, listed)
+            apply_change(change, snapshot)
+            _publish(state, change, outcome.subject, outcome.why, tag)
+            current.record_write(hashes)
+        if change.companions:
+            outcome.result["markdown"] = str(next(iter(change.companions)))
+        return outcome.result

@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: partly built.** Built: the single repository guard for strategy writes (no separate strategy lock) and safe destructive writes (listing, snapshot, saved-removal check, per-file recheck, main checkout only). Everything else on this page is planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives. Until then the current checks stay.
+**Status: partly built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of a write. Interrupted writes block further writes until `legion repair`. Tags in read results and write requests, the `activity` command and later rollout steps are planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives.
 
 Several overseers (Guardians) can work in one repository without a lease. They change state only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -35,13 +35,13 @@ One lock covers everything on this page: the existing repository guard in the Gi
 ```
 
 - `files` covers every file under `.legion/state` except `.git`, by POSIX path relative to it. `hash` is BLAKE2b (`hashlib.blake2b`, 16-byte digest) of the bytes. It only detects edits made outside Legion; the tag is the version.
-- `by` is the writer's Guardian ID, or empty for a change outside Legion. `what` is the commit subject.
+- `by` is the writer's Guardian ID from the launch receipt. It is empty when there is no receipt or the scan found the change. `what` is the commit subject for a strategy write.
 - The log keeps 1000 entries, a constant. The file table is never trimmed.
-- If the file is missing or not valid JSON, Legion renames it to `activity.json.bad`. It then gives every state file a new tag in one entry, "log started", so every tag a caller holds is stale. A busy file is retried a few times and then fails with "activity log busy; try again". It is never treated as corrupt.
+- When the file is missing, Legion gives every state file a new tag in one entry, "log started", so every tag a caller holds is stale. If the file cannot be parsed as an activity record, Legion moves it to `activity.json.bad` before starting the log. A busy file is retried a few times and then fails with "activity log busy; try again".
 
 ## Outside edits
 
-At the start of each strategy call, inside the guard, Legion hashes every state file and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, and `git pull`. One pull gives one entry.
+At the start of each strategy call, inside the guard, Legion hashes every state file and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, changes from `remember`, and `git pull`. One pull gives one entry.
 
 ## Reads
 
@@ -104,7 +104,9 @@ files: goals/20261217-093000-a1b2/milestones/20261217-094500-c3d4/milestone.json
 repair these files from the state Git history, then run legion repair
 ```
 
-Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` (planned) is the only step Legion adds. It gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. Reads keep working meanwhile but return no tags. Repair gives new tags only to the listed files, so tags read earlier for those files are stale. Other files keep their tags. Dismiss never waits for repair: it clears `pending` along with the state.
+Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag.
+
+If head is missing, unreadable or behind, repair requires a clean state checkout. It rebuilds the last tag from the available head file modification time plus one second, log, file table and `Legion-Tag` commit trailers. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
 ## Refusals
 

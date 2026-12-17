@@ -44,6 +44,7 @@ from legion.services.strategy import (
     goals_show,
 )
 from legion.services.strategy import _write
+from legion.services.strategy._activity import repair
 from legion.services.strategy._write import (
     Files,
     Outcome,
@@ -265,7 +266,7 @@ def test_strategy_mcp_falls_back_to_shell_conversation(tmp_path: Path, monkeypat
 
     def git_read(command: str, arguments: list[str], **_options: object) -> RunResult:
         assert command == "git"
-        assert "rev-parse" in arguments or "ls-files" in arguments
+        assert any(operation in arguments for operation in ("rev-parse", "ls-files", "log"))
         return RunResult(exit_code=0, output=f"{repo}\n" if "rev-parse" in arguments else "", error="", timed_out=False)
 
     monkeypatch.setattr(_repository.shutil, "which", lambda name: name if name == "git" else None)
@@ -986,7 +987,7 @@ def test_goal_with_an_open_sibling_milestone_cannot_close(plain: Path) -> None:
 
 
 @pytest.mark.integration
-def test_failed_commit_reports_one_plain_error(repo: Path, mode: Mode) -> None:
+def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: Mode) -> None:
     owner = owner_of(repo, mode)
     hook = Path(git(owner, "rev-parse", "--git-path", "hooks/pre-commit"))
     hook = hook if hook.is_absolute() else owner / hook
@@ -998,6 +999,9 @@ def test_failed_commit_reports_one_plain_error(repo: Path, mode: Mode) -> None:
     )
     assert git(owner, "rev-parse", "HEAD") == head
     hook.unlink()
+    mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
+    git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
+    assert repair(repo, repo.parent).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
     assert subject(owner) == 'backlog: add "Retried"'
 
@@ -1351,7 +1355,7 @@ def inject_once(monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
 
     def replace(self: Path, target: Any) -> Path:
         result = real(self, target)
-        if not done:
+        if not done and Path(target).name not in ("head.json", "activity.json"):
             done.append(True)
             action()
         return result
@@ -1360,7 +1364,7 @@ def inject_once(monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
 
 
 @pytest.mark.integration
-def test_edit_to_second_file_during_first_replace_stops(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_change_between_scan_and_write_stops_with_pending(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order = shared_repo / ".legion/state/goals" / GOAL / "milestones/order.json"
     head = git(shared_repo, "rev-parse", "HEAD")
     inject_once(monkeypatch, lambda: order.write_text('["owner"]\n', encoding="utf-8"))
@@ -1369,6 +1373,7 @@ def test_edit_to_second_file_during_first_replace_stops(shared_repo: Path, monke
 
     assert order.read_text(encoding="utf-8") == '["owner"]\n'
     assert git(shared_repo, "rev-parse", "HEAD") == head
+    mcp_refuse(shared_repo, "backlog_write", "an earlier write was interrupted:", **IDEA)
 
 
 @pytest.mark.integration
@@ -1482,9 +1487,10 @@ def test_move_stopped_by_an_io_error_tells_how_to_recover(shared_repo: Path, mon
     calls: list[int] = []
 
     def replace(self: Path, target: Any) -> Path:
-        calls.append(1)
-        if len(calls) == 2:
-            raise OSError("disk full")
+        if Path(target).name not in ("head.json", "activity.json"):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError("disk full")
         return real(self, target)
 
     monkeypatch.setattr(Path, "replace", replace)

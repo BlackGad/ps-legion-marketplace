@@ -1,8 +1,7 @@
 # The overseer lease names the session allowed to orchestrate a repository.
 
 import os
-import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -10,7 +9,7 @@ from typing import Literal
 
 from filelock import FileLock, Timeout
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._context import deliver_pack
 from legion.core._home import resolve_directory, same_path
 from legion.core._launch_record import (
@@ -111,7 +110,7 @@ def take(repo: Path, home: Path) -> str:
         if field and not thread:
             raise LeaseError(f"Start or resume this {launch.lease.tool.title()} conversation through Legion to take the lease.")
         data = replace(launch.lease, session=thread or None).to_json().encode("utf-8")
-        _write_change(lambda: atomic_write_bytes(path, data, keep_mode=False))
+        retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False), _lease_write_error)
         if current.lease is not None:
             result = f"lease taken, replacing {current.lease.tool} {current.lease.account}"
         elif current.state == "unreadable":
@@ -140,7 +139,7 @@ def release(repo: Path) -> str:
             return "skip: lease release (already done)"
         if current.state != "yours":
             raise LeaseError("lease belongs to another session; cannot release it")
-        _write_change(lambda: path.unlink(missing_ok=True))
+        retry_busy(lambda: path.unlink(missing_ok=True), _lease_write_error)
         if os.name == "posix":
             # FileLock rejects the unlinked inode if a contender already had it open.
             with suppress(OSError):
@@ -183,18 +182,8 @@ def guard(repo: Path, *, timeout: float = 0) -> Iterator[Path]:
         lock.release()
 
 
-# A Windows reader can briefly prevent replacement or removal.
-def _write_change(operation: Callable[[], None]) -> None:
-    for _ in range(4):
-        try:
-            operation()
-            return
-        except OSError:
-            time.sleep(0.025)
-    try:
-        operation()
-    except OSError as error:
-        raise LeaseError(f"could not change the overseer lease: {error}") from None
+def _lease_write_error(error: OSError) -> LeaseError:
+    return LeaseError(f"could not change the overseer lease: {error}")
 
 
 def other_holder(repo: Path) -> str | None:
