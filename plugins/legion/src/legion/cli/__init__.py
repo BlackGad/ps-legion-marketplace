@@ -418,7 +418,7 @@ def goals() -> None:
     pass
 
 
-@goals.command("list", help="List goals in order; the current goal and milestone are expanded")
+@goals.command("list", help="List all open goals, milestones and tasks in order")
 @_JSON
 @_ALL
 def goals_list(as_json: bool, all_items: bool) -> None:
