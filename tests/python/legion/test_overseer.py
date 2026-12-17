@@ -40,7 +40,7 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._settings_models import PersonalisationSettings
+from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.core._lease_record import Lease
 from legion.hook._hook import mode_text
 from waiting import eventually
@@ -124,10 +124,10 @@ AccountCall = tuple[str, list[str], Path, Path, dict[str, str], dict[str, Path]]
 def fake_account(monkeypatch: pytest.MonkeyPatch, code: int, fails: bool = False) -> list[AccountCall]:
     calls: list[AccountCall] = []
 
-    def account(account: str, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str], guardian: str, launch_id: str, channels: dict[str, Path], **_kwargs: object) -> int:
+    def account(account: str | Agent, arguments: list[str], home: Path, *, cwd: Path, environment: dict[str, str], guardian: str, launch_id: str, channels: dict[str, Path], **_kwargs: object) -> int:
         assert guardian
         assert len(launch_id) == 32
-        calls.append((account, arguments, home, cwd, environment, channels))
+        calls.append((account.id if isinstance(account, Agent) else account, arguments, home, cwd, environment, channels))
         if fails:
             raise OSError("fixture failed")
         return code
@@ -1809,12 +1809,12 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
             return SimpleNamespace(returncode=0)
         return real_run(command, **kwargs)
 
-    def account(account: str, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], guardian: str, launch_id: str, channels: dict[str, Path], **_kwargs: object) -> int:
+    def account(account: Any, arguments: list[str], home_folder: Path, *, cwd: Path, environment: dict[str, str], guardian: str, launch_id: str, channels: dict[str, Path], **_kwargs: object) -> int:
         assert guardian
         assert len(launch_id) == 32
         assert channels == {}
-        calls.append(account)
-        assert (account, arguments, home_folder, cwd) == (agent.id, launch.arguments, _home.full_path(home), repo)
+        calls.append(account.id if isinstance(account, Agent) else account)
+        assert (calls[-1], arguments, home_folder, cwd) == (agent.id, launch.arguments, _home.full_path(home), repo)
         with monkeypatch.context() as session:
             # Run the CLI under precisely the environment supplied to the agent.
             session.setattr(os, "environ", environment.copy())
@@ -2110,3 +2110,92 @@ def test_python_module_bridge_needs_no_uv(home: Path, repo: Path) -> None:
     assert result.returncode == 5
     assert "does not own channel 'main'" in result.stderr
     assert not (home / ".legion/channels").exists()
+
+
+def member_only(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
+    real = _overseer.get_tool
+    monkeypatch.setattr(_overseer, "get_tool", lambda tool: real(tool).model_copy(update={"roles": ["member"]}) if tool in tools else real(tool))
+
+
+REFUSAL = "Tool codex cannot oversee this repository. Choose an overseer account."
+
+
+@pytest.mark.integration
+def test_choices_offer_only_overseer_accounts(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    member_only(monkeypatch, "codex")
+    monkeypatch.setattr(_overseer, "interactive", lambda: True)
+    monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: 2)
+    assert _overseer.run(repo, home, pick=True) == 0
+    assert "codex" not in capsys.readouterr().out
+    assert launched[0][1].account == "copilot-a"
+    member_only(monkeypatch, "claude", "codex", "copilot")
+    with pytest.raises(_overseer.OverseerError, match="no account fits"):
+        _overseer.run(repo, home)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source", ["history", "lease", "remote"])
+def test_automatic_selection_skips_an_ineligible_saved_or_leased_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    if source == "remote":
+        saved = json.loads(_home.settings_path(home).read_text(encoding="utf-8"))
+        saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}]
+        saved["agents"] = [agent for agent in saved["agents"] if agent["tool"] != "codex"] + [{"id": "codex-a", "tool": "codex", "worker": "build-box"}]
+        save_settings(home, PersonalisationSettings.model_validate(saved))
+    else:
+        member_only(monkeypatch, "codex")
+    member_only(monkeypatch, "copilot")
+    if source == "lease":
+        path = _lease.lease_path(repo)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"tool": "codex", "account": "codex-a", "launchId": "a" * 32, "session": "thread"}), encoding="utf-8")
+    else:
+        _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", arguments=["--old"], session="thread"))
+    assert _overseer.run(repo, home) == 0
+    assert launched[0][1].account == "claude-a"
+    assert "--old" not in launched[0][1].arguments
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("account", "tool"), [("codex-a", None), (None, "codex")])
+def test_explicit_ineligible_tool_or_account_is_refused(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, account: str | None, tool: str | None) -> None:
+    member_only(monkeypatch, "codex")
+    with pytest.raises(_overseer.OverseerError) as refusal:
+        _overseer.run(repo, home, account=account, tool=tool)
+    assert str(refusal.value) == REFUSAL
+    assert not launched
+    assert not history(home).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("launched")
+@pytest.mark.parametrize("oversees", [True, False])
+def test_fast_start_offers_pairing_only_when_its_tool_can_oversee(home: Path, unassigned_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], oversees: bool) -> None:
+    save_settings(home, _settings_io.load(home).model_copy(update={"channels": []}))
+    if not oversees:
+        member_only(monkeypatch, "claude")
+    monkeypatch.setattr(_overseer, "interactive", lambda: True)
+    monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: 1)
+    assert _overseer.run(unassigned_repo, home) == 0
+    assert ("Console only" in capsys.readouterr().out) is oversees
+
+
+@pytest.mark.integration
+def test_explicit_pairing_tool_without_the_role_is_refused(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    member_only(monkeypatch, "claude")
+    monkeypatch.setattr(_overseer, "interactive", lambda: True)
+    with pytest.raises(_overseer.OverseerError, match="Tool claude cannot oversee this repository"):
+        _overseer.run(repo, home, pair="phone", tool="claude")
+    assert not launched
+
+
+@pytest.mark.integration
+def test_prepared_launch_checks_the_role_and_starts_the_admitted_account(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[object] = []
+    monkeypatch.setattr(_overseer, "run_account", lambda account, *_args, **_kwargs: started.append(account) or 0)
+    assert _overseer.start_launch(repo, _overseer.Launch(account="claude-a", tool="claude", home=str(home), guardian="fixture", arguments=[]), in_place=True) == 0
+    assert isinstance(started[0], Agent)
+    calls = fake_account(monkeypatch, 0)
+    member_only(monkeypatch, "codex")
+    with pytest.raises(_overseer.OverseerError, match="Tool codex cannot oversee this repository"):
+        _overseer.start_launch(repo, _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[]), in_place=True)
+    assert calls == []
