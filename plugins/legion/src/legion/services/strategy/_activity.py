@@ -69,8 +69,6 @@ def tag_time(tag: str) -> datetime:
 
 
 class Pending(ActivityEntry):
-    commit: str
-
     def message(self) -> str:
         by = f" {self.by}" if self.by else ""
         return f"an earlier write was interrupted: {self.tag}{by} {self.what}\nfiles: {', '.join(self.files)}\nrepair these files from the state Git history, then run legion repair"
@@ -273,10 +271,9 @@ class StrategySession:
                     hashes.setdefault(moved, digest)
         files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()
-        commit = git(self.state, "rev-parse", "HEAD", failure="could not read the state commit").strip()
         launch = read_guardian_launch(self.home, _lease.requesting_launch_id())
         by = launch.guardian if launch else ""
-        self.save_head(tag, Pending(tag=tag, by=by, what=what, files=files, commit=commit))
+        self.save_head(tag, Pending(tag=tag, by=by, what=what, files=files))
         return tag, hashes
 
     def record_write(self, hashes: dict[str, str]) -> None:
@@ -357,7 +354,7 @@ def session(
     repo: Path,
     home: Path,
     *,
-    operation: Literal["write", "repair", "read", "activity"] | None = None,
+    operation: Literal["write", "repair", "read", "activity"],
     conversation: _lease.Conversation = None,
     resolved: bool = False,
 ) -> Iterator[StrategySession]:
@@ -368,26 +365,27 @@ def session(
         return UntrackedError(message) if quiet else StrategyError(message)
 
     if is_member(os.environ):
-        raise refuse(f"Legion members cannot {MEMBER_REFUSAL.get(operation or 'write', '')}")
+        raise refuse(f"Legion members cannot {MEMBER_REFUSAL.get(operation, '')}")
+
+    def check_orchestrated() -> None:
+        if any(not (repo / ".legion" / name).is_file() for name in REQUIRED_FILES) or repository_mode(repo) == "none":
+            raise refuse("this repository is not orchestrated")
+
     try:
         repo = repo if resolved else code_root(resolve_directory(repo))
     except (OSError, RepositoryError, RuntimeError):
         raise refuse("this repository is not orchestrated") from None
     try:
         if _lease.linked_worktree(repo):
-            raise refuse(LINKED_REFUSAL.get(operation or "write", ""))
+            raise refuse(LINKED_REFUSAL.get(operation, ""))
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
-        if any(not (repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
-            raise refuse("this repository is not orchestrated")
-        if operation not in ("write", "repair") and repository_mode(repo) == "none":
-            raise refuse("this repository is not orchestrated")
+        check_orchestrated()
         with _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
             legion = repo / ".legion"
             state, temp = legion / "state", legion / "temp"
             _no_links(legion, state, temp)
+            check_orchestrated()  # Dismiss can remove the scaffold while this call waits for the guard.
             if operation in ("write", "repair"):
-                if repository_mode(repo) == "none":
-                    raise StrategyError("this repository is not orchestrated")
                 _lease.check_writer(repo, conversation)
             current = _load_session(state, home, guard, temp, repair=operation == "repair")
             if operation != "repair" and not current.interrupted:

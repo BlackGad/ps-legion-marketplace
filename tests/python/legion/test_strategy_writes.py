@@ -129,7 +129,7 @@ def owner_of(repo: Path, mode: Mode) -> Path:
 
 
 def initialize_activity(repo: Path) -> None:
-    with session(repo, repo.parent):
+    with session(repo, repo.parent, operation="read"):
         pass
 
 

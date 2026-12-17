@@ -2,8 +2,10 @@ import json
 import os
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from app_fakes import make_link
@@ -74,8 +76,7 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def scan(repo: Path) -> None:
-    with activity.session(repo, repo.parent):
-        pass
+    goals_list(repo)
 
 
 def store(repo: Path, name: str = LOG) -> dict:
@@ -97,7 +98,7 @@ def set_head(repo: Path, *, last: str = TAG, pending: dict | None = None) -> Non
 
 
 def pend(repo: Path, *, tag: str = LATER, what: str = "goals: update") -> None:
-    set_head(repo, last=tag, pending={"tag": tag, "by": "codex-a", "what": what, "files": ["a.md", "gone.md"], "commit": "fixture-commit"})
+    set_head(repo, last=tag, pending={"tag": tag, "by": "codex-a", "what": what, "files": ["a.md", "gone.md"]})
 
 
 def test_issue_tag_rises_when_clock_goes_back(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -785,6 +786,36 @@ def test_scaffold_files_that_git_does_not_track_never_enter_the_guard(busy: Path
     assert (report.tags, len(report.goals), report.interrupted) == ({}, 2, None)
     assert not (busy / HEAD).exists()
     assert not (busy / LOG).exists()
+
+
+@pytest.fixture
+def dismissed_while_waiting(local: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # Dismiss removes the scaffold after a caller passed the preflight and while it waits for the guard.
+    real_guard = _lease.guard
+
+    @contextmanager
+    def guard_then_dismiss(repo: Path, **options: Any) -> Iterator[Path]:
+        with real_guard(repo, **options) as held:
+            (repo / ".legion/configuration/project.json").unlink()
+            yield held
+
+    monkeypatch.setattr(_lease, "guard", guard_then_dismiss)
+    seed(local)
+    return local
+
+
+def test_read_that_waited_through_a_dismiss_stays_untagged_and_writes_nothing(dismissed_while_waiting: Path) -> None:
+    report = goals_list(dismissed_while_waiting)
+    assert (report.tags, len(report.goals), report.interrupted) == ({}, 2, None)
+    assert not (dismissed_while_waiting / HEAD).exists()
+    assert not (dismissed_while_waiting / LOG).exists()
+
+
+def test_activity_that_waited_through_a_dismiss_is_refused_and_writes_nothing(dismissed_while_waiting: Path) -> None:
+    with pytest.raises(StrategyError, match="this repository is not orchestrated"):
+        read_log(dismissed_while_waiting, TAG)
+    assert not (dismissed_while_waiting / HEAD).exists()
+    assert not (dismissed_while_waiting / LOG).exists()
 
 
 def test_empty_folders_keep_their_missing_record_diagnostics(local: Path) -> None:

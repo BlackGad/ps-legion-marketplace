@@ -100,7 +100,7 @@ def test_dismiss_clears_pending_only_when_confirmed(repo: Path, answer: str, mon
     if answer == "y\n":
         set_up("private")
         monkeypatch.setattr(time, "time_ns", lambda: 0)
-        with session(repo, repo.parent):
+        with session(repo, repo.parent, operation="read"):
             pass
         assert json.loads(path.read_bytes())["last"] > last
 

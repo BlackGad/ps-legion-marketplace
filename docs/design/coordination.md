@@ -86,7 +86,7 @@ Pickup into a goal or milestone copies the source Markdown into the new companio
 
 Order of a write, all inside the guard:
 
-1. Issue the tag and save head with `pending`: the tag, who, what, the listed files and the state repository's commit.
+1. Issue the tag and save head with `pending`: the tag, who, what, and the listed files.
 2. Just before replacing or removing each file, hash it again. If it changed since the scan, stop. This leaves `pending`; see below.
 3. Write the files and commit them.
 4. Append the entry and set each changed file's tag and the hash **of the bytes Legion wrote**, computed from memory, not read back. An editor save after the write therefore shows up as an outside edit.
