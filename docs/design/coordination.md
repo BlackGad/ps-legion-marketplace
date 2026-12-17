@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: partly built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of each strategy call, reads included. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, and `activity` reads the log from a tag. Tags in write requests and later rollout steps are planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives.
+**Status: Activity log built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of each strategy call, reads included. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, writes check any supplied tags, and `activity` reads the log from a tag. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) lists the planned steps.
 
 Several overseers (Guardians) can work in one repository without a lease. They change state only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -59,14 +59,14 @@ Members' reads skip the scan, return no tags and write nothing, so a frozen chec
 
 ## Writes
 
-`goals_write` and `backlog_write` take `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Then it checks:
+`goals_write` and `backlog_write` take optional `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Rules 1 and 2 apply when a tag map is supplied, including an empty map. Rules 3 and 4 apply to every write.
 
-1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed folder that the request does not name counts as changed.
-2. A file sent as `none` must still be absent. This covers the first reorder of a collection with no order file. A `none` can only come from a read made while no write was pending.
+1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
+2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Once the write has been planned, extra tags for untouched files are ignored.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
 4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
 
-Per-item `revision` stays as today.
+Per-item `revision` stays as today. If planning reports a stale revision, any supplied real tags that differ from the file table give the tag refusal. Otherwise the stale revision message applies.
 
 | Write | Tags needed |
 | --- | --- |
@@ -123,7 +123,7 @@ The overseer then:
 3. tells the owner in one line who did what;
 4. retries, drops its change, or asks the other overseer by a Guardian-to-Guardian message.
 
-If the tag is older than the log, it reads fresh. The overseer skill holds this workflow.
+The refusal uses the oldest real tag in the conflicting paths, or says `read fresh` when every conflict was `none` or unnamed. If the tag is older than the log, reread the affected items. The overseer skill holds this workflow.
 
 ## Worked example
 

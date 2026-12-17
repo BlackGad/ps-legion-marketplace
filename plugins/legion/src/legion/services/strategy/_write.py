@@ -918,6 +918,42 @@ def plan_write(
     return _pick_up(state, raw, why, target)
 
 
+def _tag_refusal(conflicts: dict[str, str | None]) -> StrategyError:
+    oldest = min((tag for tag in conflicts.values() if tag is not None and _activity.TAG_PATTERN.fullmatch(tag)), default=None)
+    lines = [f"{path} (you saw {tag if tag is not None else 'no tag'})" for path, tag in sorted(conflicts.items())]
+    hint = f"read the log from {oldest}" if oldest else "read fresh"
+    return StrategyError("\n".join(["changed since you read it:", *lines, hint]))
+
+
+def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: Change, tags: dict[str, str]) -> None:
+    files = snapshot.files
+    existing = {path for path in files.rewritten | files.removed if snapshot.hashes[current.state / path] is not None}
+    orders = {path for path in files.created | files.rewritten if path.name == "order.json"}
+    guarded = {path for path in existing | orders if not path.is_relative_to("history")}
+    current_tags = current.tags_for(path.as_posix() for path in guarded)
+    roots = _trees(change)
+    conflicts: dict[str, str | None] = {}
+    missing: list[str] = []
+    for path in sorted(guarded):
+        name = path.as_posix()
+        seen = tags.get(name)
+        if seen is None:
+            absolute = current.state / path
+            if any(root != absolute and absolute.is_relative_to(root) for root in roots):
+                conflicts[name] = None
+            else:
+                missing.append(name)
+        elif path in existing:
+            if seen == "none" or seen != current_tags[name]:
+                conflicts[name] = seen
+        elif seen != "none":
+            conflicts[name] = seen
+    if conflicts:
+        raise _tag_refusal(conflicts)
+    if missing:
+        raise StrategyError(f"read {missing[0]} first")
+
+
 def write(
     repo: Path,
     group: Literal["goals", "backlog"],
@@ -927,6 +963,7 @@ def write(
     target: Optional[Target] = None,
     *,
     intent: Optional[str] = None,
+    tags: dict[str, str] | None = None,
     conversation: _lease.Conversation = None,
     home: Path | None = None,
 ) -> dict[str, object]:
@@ -935,10 +972,21 @@ def write(
         if group == "goals" and action == "pick_up":
             raise StrategyError("pick_up is only used for backlog items")
         state = current.state
-        outcome = plan_write(state, group, action, item, why, target, intent)
+        try:
+            outcome = plan_write(state, group, action, item, why, target, intent)
+        except StrategyError as error:
+            if tags and str(error) == STALE:
+                # Planning stopped before there was a file list. Compare only supplied real tags.
+                latest = current.tags_for(tags)
+                conflicts: dict[str, str | None] = {path: tag for path, tag in tags.items() if _activity.TAG_PATTERN.fullmatch(tag) and tag != latest[path]}
+                if conflicts:
+                    raise _tag_refusal(conflicts) from None
+            raise
         change = outcome.change
         if outcome.subject:
             snapshot = take_snapshot(state, change)
+            if tags is not None:
+                _check_tags(current, snapshot, change, tags)
             check_saved(state, change, snapshot.files)
             tag, hashes = current.begin_write(outcome.subject, change, snapshot)
             apply_change(change, snapshot)

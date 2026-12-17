@@ -268,11 +268,12 @@ def build(home: Optional[Path] = None) -> FastMCP:
         target: Optional[Target],
         repo: Optional[str],
         intent: Optional[str],
+        tags: dict[str, str] | None,
         ctx: Context,
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, conversation=_request_meta(ctx), home=_resolve_home(home)))
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, tags=tags, conversation=_request_meta(ctx), home=_resolve_home(home)))
         except StrategyError as error:
             raise ValueError(str(error)) from None
 
@@ -283,7 +284,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
             "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
             "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
             "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
-            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn."
+            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn. "
+            "Pass tags from the reads you used to protect changed files, including order files."
         ),
         annotations=writes,
     )
@@ -295,14 +297,16 @@ def build(home: Optional[Path] = None) -> FastMCP:
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
+        tags: dict[str, str] | None = None,
     ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo, intent, ctx)
+        return await change_strategy("goals", action, item, why, target, repo, intent, tags, ctx)
 
     @server.tool(
         description=(
             "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
             "Adding an item requires intent (the owner's shaped words) along with item.reason. "
-            "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title."
+            "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title. "
+            "Pass tags from the reads you used to protect changed files, including order files."
         ),
         annotations=writes,
     )
@@ -314,8 +318,9 @@ def build(home: Optional[Path] = None) -> FastMCP:
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
+        tags: dict[str, str] | None = None,
     ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo, intent, ctx)
+        return await change_strategy("backlog", action, item, why, target, repo, intent, tags, ctx)
 
     return server
 
