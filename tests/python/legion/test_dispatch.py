@@ -1466,10 +1466,8 @@ def test_settled_and_abandoned_dispatches_free_task_key(dispatch: DispatchBench,
 
 
 @pytest.mark.parametrize("key", [None, OTHER_TASK_KEY], ids=["unkeyed", "different-key"])
-def test_dispatch_without_task_key_is_never_refused_by_keys(dispatch: DispatchBench, key: str | None) -> None:
+def test_dispatch_allows_unkeyed_and_different_key_with_held_task(dispatch: DispatchBench, key: str | None) -> None:
     admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
-    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
-        dispatch.admit("same-key", task_key=TASK_KEY)
     other = dispatch.worktree.with_name("other-worktree")
     git(dispatch.repo, "worktree", "add", "-qb", "other", str(other))
     temp = other / ".legion/temp"

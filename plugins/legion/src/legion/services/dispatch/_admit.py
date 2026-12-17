@@ -526,9 +526,9 @@ def guest_account(home: Path, agent: Agent, repo: Path, worktree: Path) -> Path:
     return _security.guest_folder(home, agent, _settings_io.load(home), (repo, worktree, common, worktree_common, git_dir))
 
 
-def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_account: list[str | None]) -> tuple[str | None, dict | None]:
+def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_account: list[str | None]) -> tuple[Request, str | None, dict | None]:
     if request.resume is None:
-        return None, None
+        return request, None, None
     prior = _journal.get(home, request.resume)
     if prior is not None:
         previous = json.loads(prior["launch"])
@@ -545,23 +545,15 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
             and matches_launch_account(previous, worker, bound_account)
             and original["account"] == request.account
         ):
-            return session, previous
+            prior_key = original.get("task_key")
+            if request.task_key is None:
+                request = request.model_copy(update={"task_key": prior_key})
+            elif prior_key is None:
+                raise _RefusalError(f"resume cannot add task key {request.task_key}; start a fresh dispatch")
+            elif request.task_key != prior_key:
+                raise _RefusalError(f"resume keeps task key {prior_key}")
+            return request, session, previous
     raise _RefusalError(f"cannot resume {request.resume}; use a settled dispatch with a session on the same account, worker and worktree")
-
-
-def _with_resume_task_key(home: Path, request: Request) -> Request:
-    if request.resume is None:
-        return request
-    prior = _journal.get(home, request.resume)
-    assert prior is not None
-    prior_key = json.loads(prior["request"]).get("task_key")
-    if request.task_key is None:
-        return request.model_copy(update={"task_key": prior_key})
-    if prior_key is None:
-        raise _RefusalError(f"resume cannot add task key {request.task_key}; start a fresh dispatch")
-    if request.task_key != prior_key:
-        raise _RefusalError(f"resume keeps task key {prior_key}")
-    return request
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
@@ -873,8 +865,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                     raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
-                session, previous = _resume_record(home, request, worker, bound_account)
-                request = _with_resume_task_key(home, request)
+                request, session, previous = _resume_record(home, request, worker, bound_account)
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
