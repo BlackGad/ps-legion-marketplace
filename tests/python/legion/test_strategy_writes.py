@@ -945,16 +945,16 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     milestone = stored(repo, f"{path}/milestone.json")
     task = stored(repo, f"{path}/tasks/2.json")
     before = commits(owner)
-    dropped = mcp_write(repo, "goals_write", action="move", item=move_item(task, "dropped"), why="covered elsewhere", target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)["item"]
+    result = mcp_write(repo, "goals_write", action="move", item=move_item(task, "dropped"), why="covered elsewhere", target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)
+    dropped = result["item"]
     assert commits(owner) == before + 1
     assert dropped == {**task, "status": "dropped", "revision": task["revision"] + 1}
     assert stored(repo, f"{path}/tasks/2.json") == dropped
-    mcp_write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)
+    mcp_write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"}, tags=result["tags"])
     without_reason = {**stored(repo, f"{path}/tasks/2.1.json"), "status": "dropped"}
     write_json(repo / ".legion/state" / path / "tasks/2.1.json", without_reason)
     git(owner, "add", "-A")
     git(owner, "commit", "--quiet", "-m", "Record a cut without a reason")
-    goals = [GOAL]
     if status == "done":
         goal = mcp_write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"}, intent="Extract the milestone.", tags={})["item"]
         before = commits(owner)
@@ -964,7 +964,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
             action="move",
             item=move_item(milestone, milestone["status"]),
             target={"kind": "milestone", "goalId": goal["id"]},
-            tags=goals_show(repo, GOAL).tags | goals_show(repo, goal["id"]).tags,
+            tags=goals_show(repo, GOAL).tags,
         )["item"]
         assert commits(owner) == before + 1
         assert moved == {**milestone, "goalId": goal["id"], "revision": milestone["revision"] + 1}
@@ -973,7 +973,6 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
         milestone = mcp_write(repo, "goals_write", action="move", item=move_item(moved, "done"), target={"kind": "milestone"}, tags=goals_show(repo, goal["id"]).tags)["item"]
         assert commits(owner) == before + 1
         assert milestone == {**moved, "status": "done", "revision": moved["revision"] + 1}
-        goals = [goal["id"]]
     else:
         milestone["status"] = "dropped"
         write_json(repo / ".legion/state" / path / "milestone.json", milestone)
@@ -983,7 +982,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     target = {"kind": "milestone", "historyFile": history_file}
     before = commits(owner)
 
-    receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=goals_show(repo, goals[-1]).tags)
+    receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=goals_show(repo, milestone["goalId"]).tags)
     mcp_refuse(repo, "goals_write", "changed since you read it; read it again", action="close", item=milestone, why="milestone settled", target=target, tags={})
 
     assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
@@ -1083,9 +1082,10 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path) -> None:
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
     hosts = [Connection(home), Connection(home)]
     # Closing and picking up the same revision race; exactly one write may succeed.
+    tags = backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags
     arguments = [
-        ("backlog_write", {"action": "close", "item": source, "why": "gone", "tags": backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, "repo": str(repo)}),
-        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal"}, "tags": backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, "repo": str(repo)}),
+        ("backlog_write", {"action": "close", "item": source, "why": "gone", "tags": tags, "repo": str(repo)}),
+        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal"}, "tags": tags, "repo": str(repo)}),
     ]
     try:
         for host in hosts:
