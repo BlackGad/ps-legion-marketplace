@@ -9,7 +9,6 @@
 import json
 import os
 import re
-import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
@@ -825,10 +824,21 @@ def _check_tree(snapshot: Snapshot, tree: Path) -> None:
         raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
 
+def _remove_tree(snapshot: Snapshot, tree: Path) -> None:
+    # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
+    _check_tree(snapshot, tree)
+    for path in _walk(snapshot.state, tree):
+        _remove_path(snapshot, path)
+    for root, _, _ in os.walk(tree, topdown=False):
+        try:
+            Path(root).rmdir()
+        except OSError:
+            raise _ChangedError(next(Path(root).iterdir(), Path(root))) from None
+
+
 def _remove_path(snapshot: Snapshot, path: Path) -> None:
     if path.is_dir():
-        _check_tree(snapshot, path)
-        shutil.rmtree(path)
+        _remove_tree(snapshot, path)
         return
     if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
         raise _ChangedError(path)

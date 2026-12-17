@@ -403,9 +403,10 @@ def session(
 
 def repair(repo: Path, home: Path) -> str:
     with session(repo, home, operation="repair") as current:
+        # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
+        if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
+            raise StrategyError(f"commit or restore {dirty} first")
         if current.interrupted == LOST:
-            if dirty := _dirty_path(current.state):
-                raise StrategyError(f"commit or restore {dirty} first")
             try:
                 date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
             except FileNotFoundError:

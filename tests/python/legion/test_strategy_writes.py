@@ -1010,6 +1010,9 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
     assert git(owner, "rev-parse", "HEAD") == head
     hook.unlink()
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
+    with pytest.raises(StrategyError, match=r"commit or restore .* first"):
+        repair(repo, repo.parent)
+    mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
     git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
     assert repair(repo, repo.parent).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
@@ -1394,6 +1397,24 @@ def test_new_child_before_folder_removal_stops(shared_repo: Path, monkeypatch: p
     late = milestone_folder(shared_repo) / "late.md"
     head = git(shared_repo, "rev-parse", "HEAD")
     inject_once(monkeypatch, lambda: late.write_text("owner text\n", encoding="utf-8"))
+
+    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed", **review_move(shared_repo, "dropped"))
+
+    assert late.read_text(encoding="utf-8") == "owner text\n"
+    assert git(shared_repo, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.integration
+def test_file_created_after_the_folder_listing_survives_and_refuses_the_write(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    late = milestone_folder(shared_repo) / "late.md"
+    head = git(shared_repo, "rev-parse", "HEAD")
+    real = _write._check_tree
+
+    def check_then_create(snapshot: Any, tree: Path) -> None:
+        real(snapshot, tree)
+        late.write_text("owner text\n", encoding="utf-8")
+
+    monkeypatch.setattr(_write, "_check_tree", check_then_create)
 
     mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed", **review_move(shared_repo, "dropped"))
 
