@@ -2110,3 +2110,76 @@ def test_python_module_bridge_needs_no_uv(home: Path, repo: Path) -> None:
     assert result.returncode == 5
     assert "does not own channel 'main'" in result.stderr
     assert not (home / ".legion/channels").exists()
+
+
+def member_only(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
+    real = _overseer.get_tool
+    monkeypatch.setattr(_overseer, "get_tool", lambda tool: real(tool).model_copy(update={"roles": ["member"]}) if tool in tools else real(tool))
+
+
+@pytest.mark.integration
+def test_choices_offer_only_overseer_accounts(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    member_only(monkeypatch, "codex")
+    monkeypatch.setattr(_overseer, "interactive", lambda: True)
+    monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: 2)
+    assert _overseer.run(repo, home, pick=True) == 0
+    output = capsys.readouterr().out
+    assert "1) claude-a (claude)" in output
+    assert "2) copilot-a (copilot)" in output
+    assert "codex" not in output
+    assert launched[0][1].account == "copilot-a"
+
+
+@pytest.mark.integration
+def test_no_overseer_account_leaves_nothing_to_choose(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    member_only(monkeypatch, "claude", "codex", "copilot")
+    with pytest.raises(_overseer.OverseerError, match="no account fits"):
+        _overseer.run(repo, home)
+    assert not launched
+    assert not history(home).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source", ["history", "lease"])
+def test_automatic_selection_skips_an_ineligible_saved_or_leased_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    member_only(monkeypatch, "codex", "copilot")
+    if source == "history":
+        _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", arguments=["--old"], session="thread"))
+    else:
+        path = _lease.lease_path(repo)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"tool": "codex", "account": "codex-a", "launchId": "a" * 32, "session": "thread"}), encoding="utf-8")
+    assert _overseer.run(repo, home) == 0
+    assert launched[0][1].account == "claude-a"
+    assert "--old" not in launched[0][1].arguments
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("account", "tool"), [("codex-a", None), (None, "codex"), ("codex-a", "codex")])
+def test_explicit_ineligible_tool_or_account_is_refused(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, account: str | None, tool: str | None) -> None:
+    member_only(monkeypatch, "codex")
+    with pytest.raises(_overseer.OverseerError) as refusal:
+        _overseer.run(repo, home, account=account, tool=tool)
+    assert str(refusal.value) == "Tool codex cannot oversee this repository. Choose an overseer account."
+    assert not launched
+    assert not history(home).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("account", "message"), [(None, "pairing requires a Claude subscription account"), ("claude-a", "Tool claude cannot oversee this repository")])
+def test_pairing_needs_an_overseer_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, account: str | None, message: str) -> None:
+    member_only(monkeypatch, "claude")
+    monkeypatch.setattr(_overseer, "interactive", lambda: True)
+    with pytest.raises(_overseer.OverseerError, match=message):
+        _overseer.run(repo, home, pair="phone", account=account)
+    assert not launched
+
+
+@pytest.mark.integration
+def test_prepared_launch_refuses_an_account_that_stopped_overseeing(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepared = _overseer.Launch(account="codex-a", tool="codex", home=str(home), guardian="fixture", arguments=[])
+    member_only(monkeypatch, "codex")
+    calls = fake_account(monkeypatch, 0)
+    with pytest.raises(_overseer.OverseerError, match="Tool codex cannot oversee this repository"):
+        _overseer.start_launch(repo, prepared, in_place=True)
+    assert calls == []

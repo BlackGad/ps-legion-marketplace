@@ -140,13 +140,25 @@ def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian:
     raise OverseerError(f"unknown channel '{channel_id}'")
 
 
+def _can_oversee(tool: str) -> bool:
+    return "overseer" in get_tool(tool).roles
+
+
+def _require_overseer(tool: str) -> None:
+    if not _can_oversee(tool):
+        raise OverseerError(f"Tool {tool} cannot oversee this repository. Choose an overseer account.")
+
+
 def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str], guardian: str) -> Agent:
     if account:
         selected = _channel.require_agent(settings, account)
         if tool and selected.tool != tool:
             raise OverseerError(f"account '{account}' is a {selected.tool} account, not {tool}")
+        _require_overseer(selected.tool)
         return selected
-    eligible = [agent for agent in settings.agents if resolve_worker(settings, agent.worker).kind == "local" and (not tool or agent.tool == tool)]
+    if tool:
+        _require_overseer(tool)
+    eligible = [agent for agent in settings.agents if resolve_worker(settings, agent.worker).kind == "local" and _can_oversee(agent.tool) and (not tool or agent.tool == tool)]
     for channel_id in channels:
         channel = _owned_channel(settings, channel_id, guardian)
         supported = _channel._descriptor(channel.kind).tools
@@ -490,6 +502,7 @@ def _check_pairing_agent(agent: Agent, required: str) -> None:
         raise OverseerError(f"pairing requires a {tool_label(required)} account")
     if agent.provider is not None:
         raise OverseerError(f"pairing requires a {tool_label(required)} subscription account")
+    _require_overseer(agent.tool)
 
 
 def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path, Path]:
@@ -583,6 +596,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                     if launch.channels:
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
+                _require_overseer(agent.tool)
                 folders = _admit_channels(settings, agent, launch, home)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
@@ -676,7 +690,7 @@ def _pairing_state(settings: PersonalisationSettings, pair: str, kind: str, home
 
 
 def _pairing_agents(settings: PersonalisationSettings, required: str | None) -> list[Agent]:
-    return [agent for agent in settings.agents if agent.tool == required and agent.provider is None and resolve_worker(settings, agent.worker).kind == "local"]
+    return [agent for agent in settings.agents if agent.tool == required and _can_oversee(agent.tool) and agent.provider is None and resolve_worker(settings, agent.worker).kind == "local"]
 
 
 def _check_pairing_account(settings: PersonalisationSettings, kind: str, account: str | None, tool: str | None) -> None:
@@ -870,7 +884,7 @@ def _select_launch(
     pick: bool,
 ) -> tuple[Launch, bool]:
     bare = not (account or tool or channels or arguments)
-    known = {agent.id for agent in settings.agents}
+    known = {agent.id for agent in settings.agents if _can_oversee(agent.tool)}
     last = load_last(repo, home)
     saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
     if bare and not pick:
