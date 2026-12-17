@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.49.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.2...v0.49.0) (2026-12-17)
+
+
+### Features
+
+* **dispatch:** refuse tools without the member role ([#385](https://github.com/BlackGad/ps-legion-marketplace/issues/385)) ([c0ae418](https://github.com/BlackGad/ps-legion-marketplace/commit/c0ae418df91280bdaa8fd926f84a62f0e88a1c77))
+* **launcher:** offer only accounts that can oversee ([#386](https://github.com/BlackGad/ps-legion-marketplace/issues/386)) ([6a5d295](https://github.com/BlackGad/ps-legion-marketplace/commit/6a5d2955e72da38aca1e26e7f87a9faa8e626174))
+* **strategy:** render the roadmap and closing progress in goals list ([#382](https://github.com/BlackGad/ps-legion-marketplace/issues/382)) ([b2f9c1d](https://github.com/BlackGad/ps-legion-marketplace/commit/b2f9c1d12bd24b954e7c336a1a32d5425d36c8c0))
+* **tools:** declare and validate tool roles ([#383](https://github.com/BlackGad/ps-legion-marketplace/issues/383)) ([9c29ce4](https://github.com/BlackGad/ps-legion-marketplace/commit/9c29ce4c014c5f4736130ddda52084d5c6d2d835))
+
+
+### Documentation
+
+* **overseer:** relay the recorded roadmap unchanged for where requests ([#381](https://github.com/BlackGad/ps-legion-marketplace/issues/381)) ([d5f6dbf](https://github.com/BlackGad/ps-legion-marketplace/commit/d5f6dbf4e932eb1f1287bf8228958ada1a288971))
+
 ## [0.48.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.1...v0.48.2) (2026-12-16)
 
 
