@@ -225,6 +225,8 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 `set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
 
+Planned, not built: strategy reads return a `stamp` and writes send it back as `seen`, so overseers sharing a repository without a lease are refused when they would overlap a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
+
 ## Configuration and guarantees
 
 - `<home>/.legion/configuration/personalisation.json` holds account, worker and channel settings, the knowledge choice and the `reread_hours` interval. The interval is a nonnegative integer with a default of 2. Zero disables periodic rereads. Each channel row names its owner in `channels[].guardian`. A Guardian can own one row per kind. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)

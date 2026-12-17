@@ -137,6 +137,8 @@ Why: agents are good at prose and bad at keeping structured files consistent. Ea
 
 What must stay true: members can list or show goals and backlog through MCP when those tools are exposed in the session. Otherwise, the overseer supplies the needed strategy evidence in the brief or read-only inbox. The strategy service refuses member writes, and the MCP server refuses member requests for account status and limits. The strategy service holds the repository's takeover guard through the write and commit. A free lease permits the write. An unreadable lease or a lease whose tool is absent from the packaged index blocks the write because ownership cannot be established.
 
+Planned: several overseers share one repository without a lease, coordinating strategy writes through a short activity window of recent changes. See [Coordination between overseers](docs/design/coordination.md); nothing there is built yet.
+
 ### Takeover brief
 
 After an explicit lease take, the overseer reads one brief through the CLI or MCP. The collector verifies the repository-matched launch receipt and strict lease state before reading context and rechecks the lease before returning. For a conversation-bound lease, MCP supplies identity from the request metadata named by the skill.
