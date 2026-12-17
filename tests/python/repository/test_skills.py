@@ -197,7 +197,7 @@ def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
     assert "Activity: reviewing reports" in task_loop
     assert "leave the milestone’s stored stage untouched" in task_loop
     assert "handoff-template.md" in takeover
-    assert "roadmap.md#report-status" in takeover
+    assert "roadmap.md#takeover-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")
     assert "item statuses" in roadmap.lower()
     assert "waitingOn" in roadmap

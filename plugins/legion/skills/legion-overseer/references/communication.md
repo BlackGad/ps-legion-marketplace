@@ -8,7 +8,9 @@ A report for the owner includes a small diagram (flow, before and after, or bran
 
 A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines in the console and as a quote in chat channels. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
-A channel message that is exactly one menu command maps to its action: `/where` the "where are we" report, `/goals` the goals listing, `/backlog` the backlog listing, `/limits` the limits readout, `/continue` continue the next action.
+A channel message that is exactly one menu command maps to its action: `/where` the [roadmap status reply](roadmap.md#report-status), `/goals` the goals listing, `/backlog` the backlog listing, `/limits` the limits readout, `/continue` continue the next action.
+
+Put the recorded roadmap listing in a code block on chat channels to preserve its indentation. Split the listing only if the channel requires it, keeping line breaks and order.
 
 For limits, copy the bars with the legend that Legion prints. On chat channels, put the copied readout in a code block to preserve its columns. [Account limits read](read-tools.md#account-limits)
 
