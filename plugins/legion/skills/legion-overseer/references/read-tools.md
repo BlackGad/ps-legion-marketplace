@@ -43,7 +43,7 @@ Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` wi
 
 Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable.
 
-To see what changed since a tag you hold, call `activity(since, repo?)` (CLI `legion activity <tag> [--json]`). It lists entries from that tag onward, oldest first, with `by` (empty for a hand edit), `what` and `files`. `read fresh` means the tag is older than the log, so read goals or backlog again instead. It runs only in the main checkout and is not available to members.
+To see what changed since a tag you hold, call `activity(since, repo?)` (CLI `legion activity <tag> [--json]`). It lists entries from that tag onward, oldest first, with `by`, `what` and `files`. Dispatch starts and closes and note saves have no files. An empty `by` means no Guardian was recorded, as with a hand edit. `read fresh` means the tag is older than the log, so read goals or backlog again instead. It runs only in the main checkout and is not available to members.
 
 For changes, use `goals_write(action, item, repo?, why?, target?, intent?, tags?)` and `backlog_write(action, item, repo?, why?, target?, intent?, tags?)`. Send the tags from the reads you used to prepare the change. For removals and reparenting, include the show tags for the folder or companion and the list tags for any parent order you change. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields. A title is at most 60 characters; the `goals_write` schema shows it as `item.properties.title.maxLength`.
 

@@ -601,6 +601,10 @@ def _limit_check_progress(account: str) -> None:
     click.echo(f"Checking limits for {account}...", err=True)
 
 
+def _activity_warning(message: str) -> None:
+    click.echo(f"warning: {' '.join(message.splitlines())}", err=True)
+
+
 @main.command(help="Save a durable owner choice or lesson for later sessions")
 @click.argument("text")
 @click.option("--scope", type=click.Choice(["repo", "global", "team", "knowledge"]), default="repo", show_default=True)
@@ -611,7 +615,7 @@ def _limit_check_progress(account: str) -> None:
 def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool) -> None:
     from legion.services.status._remember import remember as save
 
-    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override).model_dump_json())
+    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=_activity_warning).model_dump_json())
 
 
 # Prints the lease message, or its refusal on stderr with exit code 1.
@@ -1078,7 +1082,7 @@ def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:
     from legion.services.repository._lease import LeaseError
 
     try:
-        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, progress=_limit_check_progress)
+        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, progress=_limit_check_progress, warn=_activity_warning)
     except (DispatchError, LeaseError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(result)
