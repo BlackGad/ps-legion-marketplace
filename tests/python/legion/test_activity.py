@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,12 +18,14 @@ from strategy_fixtures import (
     REVIEW,
     SIDE,
     seed,
+    write_json,
     write_scaffold,
 )
 from test_strategy_writes import (
     IDEA,
     call,
     git,
+    init_repo,
     make_repo,
     mcp_write,
     review_move,
@@ -31,7 +34,7 @@ from test_strategy_writes import (
 from legion.core._launch_record import launch_path, publish_launch
 from legion.cli import main
 from legion.core._run import RunResult
-from legion.services.repository import _repository
+from legion.services.repository import _lease, _repository
 from legion.services.strategy import (
     StrategyError,
     Target,
@@ -690,3 +693,90 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path) -> None:
     failed, message = call(repo, "activity", {"since": "none"})
     assert failed
     assert "read fresh: none is no longer in the activity log" in message
+
+
+@pytest.fixture
+def busy(local: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    # Another process holds the repository guard; this call gives up quickly.
+    monkeypatch.setattr(activity, "LOCK_SECONDS", 0.05)
+    with _lease.guard(local):
+        yield local
+
+
+def test_busy_guard_gives_a_plain_cli_error_for_reads(busy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(busy)
+    for words in (["goals", "list"], ["backlog", "show", ITEM_ONE], ["activity", TAG]):
+        result = CliRunner().invoke(main, words)
+        assert (result.exit_code, result.output) == (1, "Error: strategy is busy; try again\n")
+        assert isinstance(result.exception, SystemExit)
+
+
+def test_ordinary_git_repository_never_waits_for_the_guard(busy: Path) -> None:
+    (busy / ".legion/configuration/project.json").unlink()
+    report = goals_list(busy)
+    assert (report.tags, report.interrupted) == ({}, None)
+
+
+def test_read_during_a_failed_save_pairs_each_tag_with_the_bytes_returned(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seeded(local)
+    first_tag = tag_of(local)
+    goal = local / STATE / f"goals/{GOAL}/goal.json"
+    original, saved = Path.read_bytes, []
+
+    def save_after_the_scan_reads(path: Path) -> bytes:
+        data = original(path)
+        if path == goal and not saved:
+            saved.append(True)
+            write_json(goal, {**json.loads(data), "title": "Edited by hand"})
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", save_after_the_scan_reads)
+        report = goals_list(local)
+    assert report.goals[0].title == "Build docs"
+    assert report.tags[f"goals/{GOAL}/goal.json"] == first_tag
+    later = goals_list(local)
+    assert later.goals[0].title == "Edited by hand"
+    assert later.tags[f"goals/{GOAL}/goal.json"] > first_tag
+    assert entries(local)[-1]["what"] == "changed outside Legion"
+
+
+def test_unborn_branch_is_not_a_failure(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    init_repo(repo)
+    write_scaffold(repo)
+    (repo / STATE).mkdir(parents=True, exist_ok=True)
+    git(repo, "add", "--", ".legion/configuration", ".legion/scripts")
+    report = goals_list(repo)
+    assert (report.tags, report.interrupted) == ({"goals/order.json": "none"}, None)
+    assert store(repo, HEAD) == {"last": entries(repo)[0]["tag"], "pending": None}
+    # Unsaved state files keep a lost head from being rebuilt, but the read still answers.
+    seed(repo)
+    (repo / HEAD).unlink()
+    answered = goals_list(repo)
+    assert (answered.tags, len(answered.goals)) == ({}, 2)
+    assert answered.interrupted == activity.LOST
+
+
+def test_broken_trailer_lookup_is_still_an_error(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_log(_command: str, arguments: list[str], **_options: object) -> RunResult:
+        failed = "log" in arguments
+        output = str(local) if "--show-toplevel" in arguments else ""
+        return RunResult(exit_code=128 if failed else 0, output=output, error="", timed_out=False)
+
+    monkeypatch.setattr(_repository, "run_command", broken_log)
+    with pytest.raises(StrategyError, match="could not read strategy tags from Git"):
+        goals_list(local)
+
+
+def test_activity_checks_the_cursor_before_looking_at_the_log(local: Path) -> None:
+    pend(local)
+    for since in ("Not-a-tag", "none"):
+        message = "since must be a tag or none" if since != "none" else "read fresh: none is no longer in the activity log"
+        with pytest.raises(StrategyError, match=message):
+            read_log(local, since)
+    # A valid tag with no log yet reports the interruption instead.
+    log = read_log(local, LATER)
+    assert log.entries == []
+    assert log.interrupted is not None
+    assert log.interrupted.startswith("an earlier write was interrupted")

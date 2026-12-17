@@ -130,7 +130,7 @@ Run `legion lease take` at every takeover, read the pack it points to in full, t
 - `repository` has `root` and `mode`. `launch` has `guardian`, `account`, `tool` and the admitted `channel`, which is empty for console-only or pairing. `settings` has the same state and path as status. `accounts` contains routing IDs and tools.
 - `limits` is an array of plain-text lines, one per configured local account in settings order. It includes every local account even when `accounts.items` is capped. With unavailable settings it is empty.
 - `files` contains `handoff`, `project` and `scripts`. Each entry has `path`, `state`, `text` and `truncated`. `text` is null for a missing or unreadable file. An oversized file includes its first 16 KiB up to a complete UTF-8 character and has `truncated: true`. Read its `path` for the full text. The context pack holds the owner notes, personal repository notes, Guardian profile and repository workflow and names the handoff and lesson candidates paths. When a hub is enabled and available, the pack names its folder and where to continue a partial index.
-- `dispatches` contains active and unclosed dispatches in the status row format. `strategy` has the status strategy summary plus `tags` (the union of the goals list and backlog list tags, read in one snapshot) and `interrupted`. `warnings` contains dispatch read errors when present.
+- `dispatches` contains active and unclosed dispatches in the status row format. `strategy` has the status strategy summary plus `tags` (the union of the goals list and backlog list tags, read in one snapshot) and `interrupted`. If the strategy store cannot be read (for example `strategy is busy; try again`), the brief still returns, with empty `tags` and the message in `interrupted`. `warnings` contains dispatch read errors when present.
 - Accounts and dispatches have `items`, `partial` and `full_read`. Strategy task IDs and waiting reasons use the same `partial` and `full_read` fields. Each of those lists returns up to 50 items. When partial, run `full_read` from the reported repository and use the session's explicit home if needed.
 - `inbox_pending` tells whether the reported repository's inbox has pending files. Use `legion inbox read` to collect them. Without `--repo` it reads only the inbox of the repository this launch leased and refuses unless this session holds the lease; `--repo <root>` is the owner-approved override. Git history, detailed strategy reads and dispatch reconciliation have their own commands. [Takeover workflow](plugins/legion/skills/legion-overseer/references/takeover.md)
 
@@ -230,7 +230,7 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 `set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
 
-Built: strategy reads and writes return `tags`, and `activity` reads the log from a tag. Planned: a write takes the tags it read and is refused when one of those files changed since, so overseers sharing a repository without a lease cannot overwrite a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
+Planned, not built: a write takes the tags it read and is refused when one of those files changed since, so overseers sharing a repository without a lease cannot overwrite a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
 
 ## Configuration and guarantees
 

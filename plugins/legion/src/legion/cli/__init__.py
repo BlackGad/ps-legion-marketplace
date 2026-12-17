@@ -475,8 +475,11 @@ def activity(since: str, as_json: bool) -> None:
     from legion.services.strategy._activity import tag_time
 
     def lines(log: Any) -> list[str]:
-        rows = [f"{entry.tag} {tag_time(entry.tag):%Y-%m-%d %H:%M:%S} {entry.by or 'outside'} {entry.what}" for entry in log.entries]
-        return [line for entry, row in zip(log.entries, rows, strict=True) for line in (row, *(f"  {name}" for name in entry.files))]
+        result: list[str] = []
+        for entry in log.entries:
+            result.append(f"{entry.tag} {tag_time(entry.tag):%Y-%m-%d %H:%M:%S} {entry.by or 'outside'} {entry.what}")
+            result.extend(f"  {name}" for name in entry.files)
+        return result
 
     _print_strategy(lambda: strategy.activity(Path.cwd(), since), lines, as_json)
 
@@ -614,10 +617,11 @@ def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path
 # Prints the lease message, or its refusal on stderr with exit code 1.
 def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
     from legion.services.repository._lease import LeaseError
+    from legion.services.strategy import StrategyError
 
     try:
         click.echo(change())
-    except LeaseError as error:
+    except (LeaseError, StrategyError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
 

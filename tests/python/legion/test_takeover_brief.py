@@ -21,7 +21,8 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
-from legion.services.strategy import backlog_list, goals_list
+from legion.services.repository import _lease
+from legion.services.strategy import _activity, backlog_list, goals_list
 
 pytest_plugins = ["status_parity"]
 
@@ -29,8 +30,6 @@ pytest_plugins = ["status_parity"]
 @pytest.fixture
 def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     repo, home = parity_home
-    # Strategy tags are read from the commit history, so the fixture repository needs one commit.
-    commit(repo)
     config = settings_path(home)
     settings = json.loads(config.read_bytes())
     # These tests use local accounts, which can override the agent command.
@@ -452,7 +451,6 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
         git(repo, "rm", "--cached", "-r", ".legion")
         git(repo / ".legion", "init", "--quiet")
         git(repo / ".legion", "add", "configuration", "scripts", "state")
-        commit(repo / ".legion")
     assert run(["lease", "take"]) == 0
     capsys.readouterr()
     (repo / ".legion/state/handoff.md").unlink()
@@ -619,3 +617,20 @@ def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], cap
     assert strategy["interrupted"] is None
     assert strategy["tags"] == {**goals_list(repo).tags, **backlog_list(repo).tags}
     assert len({tag for tag in strategy["tags"].values() if tag != "none"}) == 1
+
+
+@pytest.mark.integration
+def test_brief_survives_a_strategy_error_with_the_message(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    seed(repo)
+    git(repo, "add", "--", ".legion/state")
+    commit(repo)
+    capsys.readouterr()
+    monkeypatch.setattr(_activity, "LOCK_SECONDS", 0.05)
+
+    with _lease.guard(repo):
+        assert run(["takeover-brief", "--json"]) == 0
+    strategy = json.loads(capsys.readouterr().out)["strategy"]
+    assert (strategy["goal"], strategy["backlog"]) == ("Build docs", 2)
+    assert (strategy["tags"], strategy["interrupted"]) == ({}, "strategy is busy; try again")

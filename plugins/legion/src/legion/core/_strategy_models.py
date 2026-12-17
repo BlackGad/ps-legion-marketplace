@@ -38,7 +38,8 @@ Title = Annotated[str, Field(min_length=1, max_length=TITLE_LIMIT, pattern=r"^[^
 Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
 # A change tag: 10 base36 characters, the local time in microseconds.
-Tag = Annotated[str, Field(pattern=r"^[0-9a-z]{10}$")]
+TAG_REGEX = r"[0-9a-z]{10}"
+Tag = Annotated[str, Field(pattern=f"^{TAG_REGEX}$")]
 
 WorkStatus = Literal["planned", "active", "waiting", "paused", "done", "dropped"]
 MilestoneStage = Literal[
