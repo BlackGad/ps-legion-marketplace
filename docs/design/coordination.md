@@ -41,7 +41,7 @@ One lock covers everything on this page: the existing repository guard in the Gi
 
 ## Outside edits
 
-At the start of each strategy call, inside the guard, Legion hashes every state file and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, and `git pull`. One pull gives one entry.
+At the start of each strategy call and before appending an informational entry for dispatch start, dispatch close or `remember`, Legion hashes every state file inside the guard and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, and `git pull`. One pull gives one entry.
 
 ## Reads
 
