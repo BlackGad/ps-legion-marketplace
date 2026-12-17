@@ -117,7 +117,9 @@ With knowledge enabled, update reports a planning failure for each host account 
 
 For status, takeover, memory and strategy tools, `repo` defaults to the server's working directory. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
-The activity log includes `dispatch: started <id>`, `dispatch: closed <id>` and `notes: saved to <scope>`. Each entry carries the calling Guardian from the launch receipt when available and has an empty `files` list. A pending strategy write skips these entries. Logging is best-effort. If it fails, `dispatch-close` and `remember` print `warning: activity log not updated: <reason>` on stderr and still return the action's result.
+The activity log includes `dispatch: started <id>`, `dispatch: collected <id> <state>`, `dispatch: abandoned <id>`, `dispatch: closed <id>` and `notes: saved to <scope>`. Each entry has an empty `files` list and carries the calling Guardian from the launch receipt when available. Automatic collection leaves `by` empty. Collection uses the recorded terminal state and appends its entry when the outcome is recorded, before cleanup. Cleanup retries and repeat collection add no entry.
+
+A pending strategy write skips these entries. Logging is best-effort. If it fails, `collect`, `dispatch-close` and `remember` print `warning: activity log not updated: <reason>` on stderr and still return the action's result. Automatic collection writes the warning to the run log.
 
 Goal reads include the optional `stage` on each milestone. Use `goals_write` with action `set`, `target.kind: milestone` and the full item at its read revision to record a stage. Waiting and paused milestones retain it. Planned, done and dropped milestones have no stage. [Stage names](plugins/legion/skills/legion-overseer/references/milestone-flow.md)
 
