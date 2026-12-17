@@ -23,7 +23,7 @@ One lock covers everything on this page: the existing repository guard in the Gi
 
 ## Head, log and file table
 
-**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. In a linked worktree it is the main repository's Git directory, the only place roadmap writes run.
+**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. While `pending` is set, reads return no tags (see [Interrupted writes](#interrupted-writes)). In a linked worktree it is the main repository's Git directory, the only place roadmap writes run.
 
 **Log and file table**, `<code_root>/.legion/temp/activity.json`, are replaced together atomically:
 
@@ -51,6 +51,7 @@ Strategy reads (goals and backlog list and show, and the takeover brief) return 
 - Show of a backlog item covers the item file and its companion.
 - A list covers each listed item file and each shown collection's order file.
 - A file that does not exist is returned with tag `none`.
+- While a write is pending, `tags` is empty and the read carries the interruption message, so nothing read during an interruption can authorize a write.
 
 Members' reads skip the scan, return no tags and write nothing, so a frozen checkout stays unchanged.
 
@@ -61,7 +62,7 @@ Members' reads skip the scan, return no tags and write nothing, so a frozen chec
 `goals_write` and `backlog_write` take `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Then it checks:
 
 1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed folder that the request does not name counts as changed.
-2. A file sent as `none` must still be absent. This covers the first reorder of a collection with no order file.
+2. A file sent as `none` must still be absent. This covers the first reorder of a collection with no order file. A `none` can only come from a read made while no write was pending.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
 4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
 
@@ -73,10 +74,13 @@ Per-item `revision` stays as today.
 | Add task | The milestone's `tasks/order.json` (or `none`) |
 | Set, or move to another status | The item file |
 | Reorder | The order file (or `none`) |
-| Drop or close a goal or milestone | Every file under its folder, and the parent's order file |
-| Close a task or backlog item | The item file, the backlog companion and the parent's order file |
-| Move a milestone to another goal | Every file under its folder and both goals' `milestones/order.json` |
-| Pick up a backlog item | The item, its companion, `backlog/order.json` and the target's order file |
+| Drop or close a goal or milestone | Every file under its folder, and the parent's order file if it lists the item |
+| Close a task | The task file, and the milestone's `tasks/order.json` if it lists the task |
+| Close a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
+| Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
+| Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
+
+A companion's tag is needed only where the companion exists, and an order file's tag only where the write changes that order file.
 
 Pickup into a goal or milestone copies the source Markdown into the new companion. A task has no companion, so pickup into a task removes the source Markdown. Its committed text stays in the state Git history, and rule 4 refuses the pickup if that text has unsaved edits.
 
@@ -100,7 +104,7 @@ files: goals/20261217-093000-a1b2/milestones/20261217-094500-c3d4/milestone.json
 repair these files from the state Git history, then run legion repair
 ```
 
-Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` (planned) is the only step Legion adds. It gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. Reads keep working meanwhile, but every tag read before the repair is stale after it. Dismiss never waits for repair: it clears `pending` along with the state.
+Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` (planned) is the only step Legion adds. It gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. Reads keep working meanwhile but return no tags. Repair gives new tags only to the listed files, so tags read earlier for those files are stale. Other files keep their tags. Dismiss never waits for repair: it clears `pending` along with the state.
 
 ## Refusals
 
