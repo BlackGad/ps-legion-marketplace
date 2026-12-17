@@ -59,7 +59,7 @@ Members' reads skip the scan, return no tags and write nothing, so a frozen chec
 
 ## Writes
 
-`goals_write` and `backlog_write` take optional `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Rules 1 and 2 apply when a tag map is supplied, including an empty map. Rules 3 and 4 apply to every write.
+`goals_write` and `backlog_write` require `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Rules 1 to 4 apply to every write, and an empty map is valid when the write changes no existing file.
 
 1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
 2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Once the write has been planned, extra tags for untouched files are ignored.

@@ -268,7 +268,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         target: Optional[Target],
         repo: Optional[str],
         intent: Optional[str],
-        tags: dict[str, str] | None,
+        tags: dict[str, str],
         ctx: Context,
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
@@ -285,19 +285,19 @@ def build(home: Optional[Path] = None) -> FastMCP:
             "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
             "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
             "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn. "
-            "Pass tags from the reads you used to protect changed files, including order files."
+            "tags is required: pass the tags from the reads you used for every file the change touches, including order files; use {} only when nothing existing is changed."
         ),
         annotations=writes,
     )
     async def goals_write(
         action: GoalAction,
         ctx: Context,
+        tags: dict[str, str],
         item: Annotated[Optional[dict[str, object]], Field(json_schema_extra={"properties": {"title": {"maxLength": TITLE_LIMIT}}})] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
-        tags: dict[str, str] | None = None,
     ) -> dict[str, object]:
         return await change_strategy("goals", action, item, why, target, repo, intent, tags, ctx)
 
@@ -306,19 +306,19 @@ def build(home: Optional[Path] = None) -> FastMCP:
             "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
             "Adding an item requires intent (the owner's shaped words) along with item.reason. "
             "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title. "
-            "Pass tags from the reads you used to protect changed files, including order files."
+            "tags is required: pass the tags from the reads you used for every file the change touches, including order files; use {} only when nothing existing is changed."
         ),
         annotations=writes,
     )
     async def backlog_write(
         action: BacklogAction,
         ctx: Context,
+        tags: dict[str, str],
         item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
         intent: Optional[str] = None,
-        tags: dict[str, str] | None = None,
     ) -> dict[str, object]:
         return await change_strategy("backlog", action, item, why, target, repo, intent, tags, ctx)
 
