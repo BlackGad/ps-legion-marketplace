@@ -830,6 +830,9 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                 if selected is None:
                     raise _RefusalError(f"unknown account '{request.account}'")
                 agent, worker = selected
+                tool = get_tool(agent.tool)
+                if "member" not in tool.roles:
+                    raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 session, previous = _resume_record(home, request, worker, bound_account)
@@ -849,10 +852,8 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                             if not isinstance(root, str) or not isinstance(prior_token, str) or run_layout(type(layout.repo)(root), prior_token).repo != layout.repo:
                                 raise _RefusalError(f"cannot resume {request.resume}; the worker checkout path changed. Start a fresh dispatch with a new id.")
                     else:
-                        tool = get_tool(agent.tool)
                         program = target(agent, tool, home, worker=worker)
-                        if tool.minimum_member_version is not None:
-                            require_local_member_version(tool, program)
+                        require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
                 plan = _plan(agent, request, session, layout)
                 if destination == "container":
