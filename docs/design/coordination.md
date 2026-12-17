@@ -19,7 +19,7 @@ A tag is the number of microseconds since 1970 on the local clock, in lowercase 
 
 ## The repository guard
 
-One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion never deletes or commits a file it did not check: an editor save that lands during Legion's own write stays on disk and is noticed as an outside edit on the next call.
+One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion detects hand edits made between its calls and commits only the files it checked. A save that lands in the very instant Legion writes that same file is not protected: it may be overwritten or carried into Legion's commit.
 
 ## Head, log and file table
 
@@ -88,7 +88,7 @@ Order of a write, all inside the guard:
 
 1. Issue the tag and save head with `pending`: the tag, who, what, and the listed files.
 2. Just before replacing or removing each file, hash it again. If it changed since the scan, stop. This leaves `pending`; see below.
-3. Write the files and commit exactly the planned files, never a folder, so a file saved in a folder meanwhile is left uncommitted.
+3. Write the files and commit exactly the planned files, never a folder, so a new file saved in a folder meanwhile is not swept in by the folder name.
 4. Append the entry and set each changed file's tag and the hash **of the bytes Legion wrote**, computed from memory, not read back. An editor save after the write therefore shows up as an outside edit.
 5. Clear `pending` in head.
 
