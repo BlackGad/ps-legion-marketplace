@@ -2,8 +2,9 @@
 
 import hashlib
 import os
+import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,9 +14,17 @@ from typing import Annotated, Literal, TYPE_CHECKING
 from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
-from legion.core._home import is_reparse, resolve_directory
+from legion.core._home import is_reparse, legion_home, resolve_directory
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import is_member
+from legion.core._strategy_models import (
+    ActivityEntry,
+    ActivityLog,
+    BacklogList,
+    GoalList,
+    GoalShow,
+    Tag,
+)
 from legion.services.repository import _lease
 from legion.services.repository._repository import (
     RepositoryError,
@@ -23,7 +32,8 @@ from legion.services.repository._repository import (
     git,
     repository_mode,
 )
-from legion.services.strategy._read import StrategyError
+from legion.services.strategy import _read
+from legion.services.strategy._read import StrategyError, StrategySummary
 
 if TYPE_CHECKING:
     from legion.services.strategy._write import Change, Snapshot
@@ -33,11 +43,11 @@ LOCK_SECONDS = 5
 LOST = "Legion's tag record is missing or unreadable; run legion repair"
 NO_EVIDENCE = "no usable tag evidence; restore head.json or an intact activity.json, or remove damaged activity.json and activity.json.bad"
 BUSY = "activity log busy; try again"
+TAG_OR_NONE = re.compile(r"[0-9a-z]{10}|none")
 TRAILER = "Legion-Tag"
 TRAILER_LINE = rf"{TRAILER}: [0-9a-z]{{10}}"
 TRAILER_FORMAT = f"--format=%(trailers:key={TRAILER},valueonly)"
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
-Tag = Annotated[str, Field(pattern=r"^[0-9a-z]{10}$")]
 
 
 def issue_tag(last: str) -> str:
@@ -56,14 +66,7 @@ def tag_time(tag: str) -> datetime:
     return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=int(tag, 36))).astimezone()
 
 
-class Entry(BaseModel):
-    tag: Tag
-    by: str
-    what: str
-    files: list[str]
-
-
-class Pending(Entry):
+class Pending(ActivityEntry):
     commit: str
 
     def message(self) -> str:
@@ -83,12 +86,12 @@ class FileRow(BaseModel):
 
 class Activity(BaseModel):
     files: dict[str, FileRow]
-    entries: list[Entry]
+    entries: list[ActivityEntry]
 
     def newest(self) -> str:
         return self.entries[-1].tag if self.entries else ""
 
-    def append(self, entry: Entry, hashes: dict[str, str]) -> None:
+    def append(self, entry: ActivityEntry, hashes: dict[str, str]) -> None:
         for name in entry.files:
             if name in hashes:
                 self.files[name] = FileRow(tag=entry.tag, hash=hashes[name])
@@ -207,6 +210,23 @@ class StrategySession:
         logged = self.activity.newest() if self.activity is not None else ""
         return issue_tag(max(self.head.last, trailer, logged))
 
+    def tags_for(self, names: Iterable[str]) -> dict[str, str]:
+        # An interrupted write blocks every tag; a file the table does not know has no tag yet.
+        if self.interrupted:
+            return {}
+        rows = self.activity.files if self.activity is not None else {}
+        return {name: rows[name].tag if name in rows else "none" for name in names}
+
+    def entries_from(self, since: str) -> list[ActivityEntry]:
+        entries = self.activity.entries if self.activity is not None else []
+        if self.interrupted and not entries:
+            return []
+        if not TAG_OR_NONE.fullmatch(since):
+            raise StrategyError("since must be a tag or none")
+        if since == "none" or not entries or since < entries[0].tag:
+            raise StrategyError(f"read fresh: {since} is no longer in the activity log")
+        return [entry for entry in entries if entry.tag >= since]
+
     def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> tuple[str, dict[str, str]]:
         assert self.activity is not None
         hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
@@ -233,10 +253,10 @@ class StrategySession:
 
     def record_write(self, hashes: dict[str, str]) -> None:
         assert self.head.pending is not None
-        self.append(Entry.model_validate(self.head.pending.model_dump()), hashes)
+        self.append(ActivityEntry.model_validate(self.head.pending.model_dump()), hashes)
         self.save_head(self.head.last)
 
-    def append(self, entry: Entry, hashes: dict[str, str]) -> None:
+    def append(self, entry: ActivityEntry, hashes: dict[str, str]) -> None:
         if self.activity is None:
             self.activity = Activity(files={}, entries=[])
         self.activity.append(entry, hashes)
@@ -257,7 +277,7 @@ class StrategySession:
             retry_busy(lambda: self.log_path.rename(bad), _busy_error)
             self.corrupt_log = False
         self.save_head(tag, self.head.pending)
-        self.append(Entry(tag=tag, by="", what="log started" if missing else "changed outside Legion", files=changed), hashes)
+        self.append(ActivityEntry(tag=tag, by="", what="log started" if missing else "changed outside Legion", files=changed), hashes)
 
 
 def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: bool) -> StrategySession:
@@ -290,32 +310,48 @@ def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: b
     return current
 
 
+class UntrackedError(StrategyError):
+    # A read outside a tracked main checkout: it stays untagged and unguarded.
+    pass
+
+
+MEMBER_REFUSAL = {"write": "write strategy items", "repair": "repair", "activity": "read the activity log"}
+LINKED_REFUSAL = {
+    "write": "roadmap writes run only in the main checkout",
+    "repair": "repair runs only in the main checkout",
+    "activity": "activity runs only in the main checkout",
+}
+
+
 @contextmanager
 def session(
     repo: Path,
     home: Path,
     *,
-    operation: Literal["write", "repair"] | None = None,
+    operation: Literal["write", "repair", "read", "activity"] | None = None,
     conversation: _lease.Conversation = None,
 ) -> Iterator[StrategySession]:
+    quiet = operation == "read"
+
+    def refuse(message: str) -> StrategyError:
+        return UntrackedError(message) if quiet else StrategyError(message)
+
     if is_member(os.environ):
-        action = "repair" if operation == "repair" else "write strategy items"
-        raise StrategyError(f"Legion members cannot {action}")
+        raise refuse(f"Legion members cannot {MEMBER_REFUSAL.get(operation or 'write', '')}")
     try:
         repo = code_root(resolve_directory(repo))
     except (OSError, RepositoryError, RuntimeError):
-        raise StrategyError("this repository is not orchestrated") from None
+        raise refuse("this repository is not orchestrated") from None
     try:
         if _lease.linked_worktree(repo):
-            message = "repair runs only in the main checkout" if operation == "repair" else "roadmap writes run only in the main checkout"
-            raise StrategyError(message)
+            raise refuse(LINKED_REFUSAL.get(operation or "write", ""))
         with _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
             legion = repo / ".legion"
             state, temp = legion / "state", legion / "temp"
             _no_links(legion, state, temp)
             if repository_mode(repo) == "none":
-                raise StrategyError("this repository is not orchestrated")
-            if operation:
+                raise refuse("this repository is not orchestrated")
+            if operation in ("write", "repair"):
                 _lease.check_writer(repo, conversation)
             current = _load_session(state, home, guard, temp, repair=operation == "repair")
             if operation != "repair" and not current.interrupted:
@@ -325,6 +361,8 @@ def session(
             yield current
     except _lease.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
+    except UntrackedError:
+        raise
     except (OSError, RepositoryError, _lease.LeaseError) as error:
         raise StrategyError(str(error)) from None
 
@@ -360,9 +398,99 @@ def repair(repo: Path, home: Path) -> str:
         else:
             tag = current.next_tag()
             current.save_head(tag, pending)
-            current.append(Entry(tag=tag, by="", what="repaired by hand", files=pending.files), _hashes(current.state))
+            current.append(ActivityEntry(tag=tag, by="", what="repaired by hand", files=pending.files), _hashes(current.state))
             count = len(pending.files)
         current.save_head(current.head.last)
         if not restart_log:
             current.scan()
         return f"repaired: {count} files retagged"
+
+
+# Reads. The reader and its tags come from one session, so the tags are the versions of exactly the files read.
+@contextmanager
+def _read_session(repo: Path) -> Iterator[StrategySession | None]:
+    # None: members, linked worktrees and unorchestrated folders read as before, with no guard and no tags.
+    try:
+        with session(repo, legion_home(None), operation="read") as current:
+            yield current
+    except UntrackedError:
+        yield None
+
+
+def _tagged[Tagged: (GoalList, GoalShow, BacklogList)](report: Tagged, current: StrategySession | None, files: Iterable[str]) -> Tagged:
+    if current is None:
+        return report
+    return report.model_copy(update={"tags": current.tags_for(files), "interrupted": current.interrupted or None})
+
+
+def _repo_of(repo: Path, current: StrategySession | None) -> Path:
+    return current.state.parents[1] if current is not None else repo
+
+
+def goals_list_files(report: GoalList) -> list[str]:
+    files = ["goals/order.json"]
+    for goal in report.goals:
+        base = f"goals/{goal.id}"
+        files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
+        for milestone in goal.milestones or []:
+            folder = f"{base}/milestones/{milestone.id}"
+            files += [f"{folder}/milestone.json", f"{folder}/tasks/order.json"]
+            files += [f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or []]
+    return files
+
+
+def backlog_list_files(report: BacklogList) -> list[str]:
+    return ["backlog/order.json", *(f"backlog/{item.id}.json" for item in report.items)]
+
+
+def goal_show_files(state: Path, report: GoalShow) -> list[str]:
+    # Every file under the goal, including tasks the output hides, plus the order files a write would need.
+    if report.goal is None:
+        return []
+    base = f"goals/{report.goal.id}"
+    files = [path.relative_to(state).as_posix() for path in sorted((state / base).rglob("*")) if path.is_file()]
+    files.append(f"{base}/milestones/order.json")
+    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
+    return files
+
+
+def goals_list(repo: Path, all_items: bool = False) -> GoalList:
+    with _read_session(repo) as current:
+        report = _read.goals_list(_repo_of(repo, current), all_items)
+        return _tagged(report, current, goals_list_files(report))
+
+
+def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
+    with _read_session(repo) as current:
+        report = _read.goals_show(_repo_of(repo, current), reference, all_items)
+        return _tagged(report, current, goal_show_files(current.state, report) if current else [])
+
+
+def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
+    with _read_session(repo) as current:
+        report = _read.backlog_list(_repo_of(repo, current), all_items)
+        return _tagged(report, current, backlog_list_files(report))
+
+
+def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> BacklogList:
+    with _read_session(repo) as current:
+        report = _read.backlog_show(_repo_of(repo, current), identifier, all_items)
+        companion = f"backlog/{identifier}.md"
+        known = current is not None and current.activity is not None and companion in current.activity.files
+        return _tagged(report, current, [f"backlog/{item.id}.json" for item in report.items] + ([companion] if known and report.items else []))
+
+
+def strategy_brief(repo: Path) -> tuple[StrategySummary, dict[str, str], str | None]:
+    # The brief's summary and the union of the list tags, from one snapshot.
+    with _read_session(repo) as current:
+        root = _repo_of(repo, current)
+        goals, backlog = _read.goals_list(root), _read.backlog_list(root)
+        summary = _read.summarize(goals.goals, len(backlog.items))
+        if current is None:
+            return summary, {}, None
+        return summary, current.tags_for([*goals_list_files(goals), *backlog_list_files(backlog)]), current.interrupted or None
+
+
+def activity(repo: Path, since: str) -> ActivityLog:
+    with session(repo, legion_home(None), operation="activity") as current:
+        return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

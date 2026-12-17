@@ -407,6 +407,8 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
         return
     for line in lines(report):
         click.echo(line)
+    if getattr(report, "interrupted", None):
+        click.echo(report.interrupted)
 
 
 _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed result as JSON.")
@@ -463,6 +465,20 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     from legion.services.strategy import _view
 
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
+
+
+@main.command("activity", help="List the roadmap changes made since a tag, oldest first")
+@click.argument("since")
+@_JSON
+def activity(since: str, as_json: bool) -> None:
+    from legion.services import strategy
+    from legion.services.strategy._activity import tag_time
+
+    def lines(log: Any) -> list[str]:
+        rows = [f"{entry.tag} {tag_time(entry.tag):%Y-%m-%d %H:%M:%S} {entry.by or 'outside'} {entry.what}" for entry in log.entries]
+        return [line for entry, row in zip(log.entries, rows, strict=True) for line in (row, *(f"  {name}" for name in entry.files))]
+
+    _print_strategy(lambda: strategy.activity(Path.cwd(), since), lines, as_json)
 
 
 @main.group(help="Send or read repository overseer messages")

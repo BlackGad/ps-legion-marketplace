@@ -944,6 +944,7 @@ def write(
             apply_change(change, snapshot)
             _publish(state, change, outcome.subject, outcome.why, tag)
             current.record_write(hashes)
+            outcome.result["tags"] = dict.fromkeys(hashes, tag)
         if change.companions:
             outcome.result["markdown"] = str(next(iter(change.companions)))
         return outcome.result

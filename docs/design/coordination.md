@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: partly built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of a write. Interrupted writes block further writes until `legion repair`. Tags in read results and write requests, the `activity` command and later rollout steps are planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives.
+**Status: partly built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of a write. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, and `activity` reads the log from a tag. Tags in write requests and later rollout steps are planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives.
 
 Several overseers (Guardians) can work in one repository without a lease. They change state only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -55,7 +55,7 @@ Strategy reads (goals and backlog list and show, and the takeover brief) return 
 
 Members' reads skip the scan, return no tags and write nothing, so a frozen checkout stays unchanged.
 
-`activity` (planned name, MCP and CLI) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
+`activity` (CLI `legion activity <tag>` and MCP `activity`) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
 
 ## Writes
 

@@ -34,7 +34,7 @@ from legion.services.status import (
     dispatch_status,
     read_settings_state,
 )
-from legion.services.strategy import StrategySummary, summary
+from legion.services.strategy import StrategySummary, _activity
 
 FILE_BYTES = 16 * 1024
 MAX_ITEMS = 50
@@ -75,6 +75,8 @@ class BriefCollection[Item](BaseModel):
 class BriefStrategy(StrategySummary):
     partial: bool
     full_read: str | None
+    tags: dict[str, str]
+    interrupted: str | None
 
 
 class TakeoverBrief(BaseModel):
@@ -112,7 +114,7 @@ def _collection[T](items: list[T], *, read_failed: bool = False) -> BriefCollect
 
 
 def _strategy(repo: Path) -> BriefStrategy:
-    current = summary(repo)
+    current, tags, interrupted = _activity.strategy_brief(repo)
     partial = max(len(current.tasks), len(current.waiting)) > MAX_ITEMS
     return BriefStrategy(
         goal=current.goal,
@@ -122,6 +124,8 @@ def _strategy(repo: Path) -> BriefStrategy:
         backlog=current.backlog,
         partial=partial,
         full_read=FULL_STATUS if partial else None,
+        tags=tags,
+        interrupted=interrupted,
     )
 
 

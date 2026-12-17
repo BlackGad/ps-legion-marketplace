@@ -1,4 +1,5 @@
 # Reads goals, milestones, tasks, the backlog and their history from .legion/state without changing anything.
+# These readers carry no tags; the guarded reads in _activity add them from the same snapshot.
 # A damaged record becomes a finding in `problems`; the rest of the read stays usable.
 #
 # History rows are Markdown table lines in history/backlog-<year>.md and history/goals-<year>.md, cells separated by
@@ -224,7 +225,7 @@ def goals_list(repo: Path, all_items: bool = False) -> GoalList:
     milestones = [milestone for goal in goals for milestone in goal.milestones or []]
     counts = {"goal": len(goals), "milestone": len(milestones), "task": sum(len(_loaded(milestone)) for milestone in milestones)}
     closed = reader.closed("goals") if all_items else []
-    return GoalList(goals=goals, goal_order=order, counts=counts, closed=closed, problems=reader.problems)
+    return GoalList(tags={}, interrupted=None, goals=goals, goal_order=order, counts=counts, closed=closed, problems=reader.problems)
 
 
 def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
@@ -255,14 +256,14 @@ def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
     if len(wanted) > 1:
         raise StrategyError("title matches several goals; use an id")
     if not wanted:
-        return GoalShow(goal=None, closed=_closed_match(reader, "goals", reference, all_items), counts={}, problems=reader.problems)
+        return GoalShow(tags={}, interrupted=None, goal=None, closed=_closed_match(reader, "goals", reference, all_items), counts={}, problems=reader.problems)
     goal = reader.with_children(wanted[0])
     milestones = goal.milestones or []
     now = current(milestones)
     queues = _queues(milestones, goal.milestone_order or [])
     shown = [milestone.model_copy(update={"queue": queues[milestone.id], **({} if milestone is now else {"tasks": None, "task_order": None})}) for milestone in milestones]
     counts = {"milestone": len(shown), "task": sum(len(_loaded(milestone)) for milestone in shown)}
-    return GoalShow(goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
+    return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
 
 
 def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool) -> ClosedItem:
@@ -277,7 +278,7 @@ def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
     reader = _Reader(repo)
     items, order = reader.backlog()
     closed = reader.closed("backlog") if all_items else []
-    return BacklogList(items=items, order=order, counts={"backlog": len(items)}, closed=closed, problems=reader.problems)
+    return BacklogList(tags={}, interrupted=None, items=items, order=order, counts={"backlog": len(items)}, closed=closed, problems=reader.problems)
 
 
 def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> BacklogList:
@@ -285,18 +286,22 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> Backlo
     items, order = reader.backlog()
     found = [item for item in items if item.id == identifier]
     closed = [] if found else [_closed_match(reader, "backlog", identifier, all_items)]
-    return BacklogList(items=found, order=order, counts={"backlog": len(found)}, closed=closed, problems=reader.problems)
+    return BacklogList(tags={}, interrupted=None, items=found, order=order, counts={"backlog": len(found)}, closed=closed, problems=reader.problems)
+
+
+def summarize(goals: list[Goal], backlog: int) -> StrategySummary:
+    # `goals` holds the milestones and tasks of at least the current goal.
+    head = current(goals)
+    if head is None:
+        return StrategySummary(backlog=backlog)
+    milestone = current(head.milestones or [])
+    tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
+    waiting = [item.waiting_on for item in [head, milestone, *tasks] if item is not None and item.waiting_on]
+    return StrategySummary(goal=head.title, milestone=milestone.title if milestone else None, tasks=[task.id for task in tasks], waiting=list(dict.fromkeys(waiting)), backlog=backlog)
 
 
 def summary(repo: Path) -> StrategySummary:
     reader = _Reader(repo)
     heads, _ = reader.goals()
-    backlog = len(reader.backlog()[0])
     head = current(heads)
-    if head is None:
-        return StrategySummary(backlog=backlog)
-    goal = reader.with_children(head)
-    milestone = current(goal.milestones or [])
-    tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
-    waiting = [item.waiting_on for item in [goal, milestone, *tasks] if item is not None and item.waiting_on]
-    return StrategySummary(goal=goal.title, milestone=milestone.title if milestone else None, tasks=[task.id for task in tasks], waiting=list(dict.fromkeys(waiting)), backlog=backlog)
+    return summarize([reader.with_children(head)] if head else [], len(reader.backlog()[0]))

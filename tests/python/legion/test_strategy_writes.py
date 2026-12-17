@@ -948,7 +948,8 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target)
     mcp_refuse(repo, "goals_write", "changed since you read it; read it again", action="close", item=milestone, why="milestone settled", target=target)
 
-    assert receipt == {"id": DOCS, "outcome": status}
+    assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
+    assert f"history/{history_file}" in receipt["tags"]
     assert not (repo / ".legion/state" / path).exists()
     assert commits(owner) == before + 1
     closed = mcp_write(repo, "goals", action="list", all=True)["closed"]

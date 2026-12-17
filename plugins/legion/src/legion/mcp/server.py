@@ -26,7 +26,7 @@ from legion.cli import _resolve_home
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
-from legion.core._strategy_models import TITLE_LIMIT
+from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -238,18 +238,26 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return json.loads(await _run_cli(arguments, home, Path(repo) if repo is not None else None))
 
     @server.tool(
-        description="List goals, or show one by id or unique title part, in the same JSON as legion goals. all=true adds closed items from history.",
+        description="List goals, or show one by id or unique title part, in the same JSON as legion goals, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
         return await read_strategy("goals", action, id, all, repo)
 
     @server.tool(
-        description="List the backlog, or show one item by id, in the same JSON as legion backlog. all=true adds closed items from history.",
+        description="List the backlog, or show one item by id, in the same JSON as legion backlog, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
         return await read_strategy("backlog", action, id, all, repo)
+
+    @server.tool(
+        description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def activity(since: str, repo: Optional[str] = None) -> ActivityLog:
+        _refuse_member("Legion members cannot read the activity log")
+        return ActivityLog.model_validate_json(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(
