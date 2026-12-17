@@ -84,3 +84,15 @@ def test_takeover_brief_advertises_when_to_take_the_lease(tmp_path: Path) -> Non
             assert "after context compaction" in brief.description
 
     anyio.run(check)
+
+
+def test_activity_tool_schema_is_the_published_activity_log(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            activity = next(tool for tool in (await session.list_tools()).tools if tool.name == "activity")
+            assert activity.inputSchema["required"] == ["since"]
+            assert set(activity.inputSchema["properties"]) == {"since", "repo"}
+            assert activity.outputSchema is not None
+            assert set(activity.outputSchema["properties"]) == {"entries", "interrupted"}
+
+    anyio.run(check)

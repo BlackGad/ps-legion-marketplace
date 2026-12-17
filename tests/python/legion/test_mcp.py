@@ -17,7 +17,7 @@ from launcher_fakes import only_on_path, write_executable
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp_protocol_fake import Connection
+from mcp_protocol_fake import TOOLS, Connection
 from strategy_fixtures import (
     ITEM_ONE,
     history,
@@ -76,7 +76,7 @@ def assert_dead(pid: int) -> None:
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == {"status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close", "progress"}
+    assert {tool["name"] for tool in tools} == TOOLS
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -120,6 +120,11 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         reads = next(tool for tool in tools if tool["name"] == name)
         assert reads["inputSchema"]["required"] == ["action"]
         assert reads["annotations"]["readOnlyHint"] is True
+    log = next(tool for tool in tools if tool["name"] == "activity")
+    assert log["inputSchema"]["required"] == ["since"]
+    assert log["annotations"]["readOnlyHint"] is True
+    for name in ("goals", "backlog"):
+        assert "without changing anything" not in next(tool for tool in tools if tool["name"] == name)["description"]
     for name in ("goals_write", "backlog_write"):
         changes = next(tool for tool in tools if tool["name"] == name)
         assert changes["inputSchema"]["required"] == ["action"]
@@ -152,7 +157,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "dispatch", "dispatch_close", "progress"],
+            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -443,6 +448,7 @@ def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.Mon
     state = seed(repo)
     history(state)
     monkeypatch.chdir(repo)
+    monkeypatch.setenv("LEGION_TASK", "task.md")
     cases = [
         ("goals", {"action": "list"}, ["goals", "list"]),
         ("goals", {"action": "list", "all": True}, ["goals", "list", "--all"]),
@@ -455,7 +461,6 @@ def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.Mon
         assert run(["--home", str(home), *words, "--json"]) == 0
         expected.append(json.loads(capsys.readouterr().out))
     before = {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
-    monkeypatch.setenv("LEGION_TASK", "task.md")
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
