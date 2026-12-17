@@ -419,7 +419,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 
 | Command | What it does |
 | --- | --- |
-| `legion goals list` / `legion goals show <id-or-title-part>` | Show the current goal and milestone, or one goal with milestones and queue. |
+| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap, or look up one goal with its milestones and queue. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
 | `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
 
@@ -428,6 +428,8 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 Goal and backlog reads accept `--json` and `--all`. Owner-ordered items come first. The overseer follows the approved order. When the queue runs out, it records what is waiting and asks which item to take next.
 
 Task numbers stay fixed across reordering and parallel work. `goals list` and `goals show` mark open dropped tasks `(dropped)`. Goals, milestones and backlog items can show a tracker reference such as `github#142`.
+
+Plain `goals list` labels each item with its status. In an active milestone the first planned task shows `(next)` instead of `(planned)`. Each active or waiting milestone shows its recorded stage and marks the closing steps from Rethink through Close-out as done, current or ahead for that pass. The listing flags multiple current milestones once and calls out missing stages and read problems. It reports empty task lists for current milestones on clean reads.
 
 The MCP read tools `goals` and `backlog` return the same JSON as the corresponding commands. Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds archived summaries from the history indexes. For a closed task, find its receipt in `goals list --all`. For a closed goal, milestone or backlog item, use `show <id> --all`.
 

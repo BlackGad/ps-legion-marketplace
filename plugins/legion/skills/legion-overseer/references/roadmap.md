@@ -47,4 +47,8 @@ Before switching, settle running legion rows and save the task context, evidence
 
 ## Report status
 
-For “where are we,” list strategy items and show the current goal for milestone status and queue. Use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include any **Small requests** task in flight. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work, report that you're between requests.
+For “where are we,” roadmap status or `/where`, use the [recorded roadmap](read-tools.md#recorded-roadmap) and relay its lines unchanged. If the owner also asks about activity or the next action, answer that separately after the listing using the handoff.
+
+### Takeover status
+
+After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include any **Small requests** task in flight. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work, report that you're between requests.
