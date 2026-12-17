@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -634,3 +635,33 @@ def test_brief_survives_a_strategy_error_with_the_message(launched: tuple[Path, 
     strategy = json.loads(capsys.readouterr().out)["strategy"]
     assert (strategy["goal"], strategy["backlog"]) == ("Build docs", 2)
     assert (strategy["tags"], strategy["interrupted"]) == ({}, "strategy is busy; try again")
+
+
+@pytest.mark.integration
+def test_brief_keeps_the_readable_summary_when_state_cannot_be_read(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, _ = launched
+    assert run(["lease", "take"]) == 0
+    seed(repo)
+    git(repo, "add", "--", ".legion/state")
+    commit(repo)
+    capsys.readouterr()
+    original_bytes, original_iterdir = Path.read_bytes, Path.iterdir
+
+    def unreadable_file(path: Path) -> bytes:
+        if path.name == "order.json":
+            raise PermissionError("denied")
+        return original_bytes(path)
+
+    def unreadable_folder(path: Path) -> Iterator[Path]:
+        if path.name == "backlog":
+            raise PermissionError("denied")
+        return original_iterdir(path)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable_file)
+    monkeypatch.setattr(Path, "iterdir", unreadable_folder)
+    assert run(["takeover-brief", "--json"]) == 0
+    strategy = json.loads(capsys.readouterr().out)["strategy"]
+    assert strategy["goal"] == "Build docs"
+    assert strategy["backlog"] == 0
+    assert strategy["tags"] == {}
+    assert "could not read" in strategy["interrupted"]

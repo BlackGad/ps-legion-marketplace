@@ -45,7 +45,7 @@ from legion.services.strategy import (
     goals_show,
     write,
 )
-from legion.services.strategy import _activity as activity, _write
+from legion.services.strategy import _activity as activity, _read, _write
 
 TAG = "hp5ydxf1da"
 LATER = "hp5ydxf1db"
@@ -758,15 +758,44 @@ def test_unborn_branch_is_not_a_failure(tmp_path: Path) -> None:
     assert answered.interrupted == activity.LOST
 
 
-def test_broken_trailer_lookup_is_still_an_error(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken_log(_command: str, arguments: list[str], **_options: object) -> RunResult:
-        failed = "log" in arguments
-        output = str(local) if "--show-toplevel" in arguments else ""
-        return RunResult(exit_code=128 if failed else 0, output=output, error="", timed_out=False)
+@pytest.mark.parametrize(("ref_exit", "fails"), [(1, False), (128, True), (0, True)])
+def test_only_a_confirmed_missing_branch_ref_means_no_trailers(local: Path, monkeypatch: pytest.MonkeyPatch, ref_exit: int, fails: bool) -> None:
+    def git_that_cannot_log(_command: str, arguments: list[str], **_options: object) -> RunResult:
+        outputs = {"--show-toplevel": str(local), "symbolic-ref": "refs/heads/main"}
+        output = next((text for word, text in outputs.items() if word in arguments), "")
+        exit_code = 128 if "log" in arguments else ref_exit if "show-ref" in arguments else 0
+        return RunResult(exit_code=exit_code, output=output, error="", timed_out=False)
 
-    monkeypatch.setattr(_repository, "run_command", broken_log)
-    with pytest.raises(StrategyError, match="could not read strategy tags from Git"):
-        goals_list(local)
+    monkeypatch.setattr(_repository, "run_command", git_that_cannot_log)
+    if fails:
+        with pytest.raises(StrategyError, match="could not read strategy tags from Git"):
+            goals_list(local)
+    else:
+        assert goals_list(local).tags == {"goals/order.json": "none"}
+
+
+def test_scaffold_files_that_git_does_not_track_never_enter_the_guard(busy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def untracked(_command: str, arguments: list[str], **_options: object) -> RunResult:
+        output = str(busy) if "--show-toplevel" in arguments else ""
+        return RunResult(exit_code=1 if "ls-files" in arguments else 0, output=output, error="", timed_out=False)
+
+    monkeypatch.setattr(_repository, "run_command", untracked)
+    seed(busy)
+    report = goals_list(busy)
+    assert (report.tags, len(report.goals), report.interrupted) == ({}, 2, None)
+    assert not (busy / HEAD).exists()
+    assert not (busy / LOG).exists()
+
+
+def test_empty_folders_keep_their_missing_record_diagnostics(local: Path) -> None:
+    seed(local)
+    (local / STATE / "goals/20261101-100900-e001").mkdir()
+    (local / STATE / f"goals/{GOAL}/milestones/20261101-100900-e002").mkdir()
+    tracked = goals_list(local)
+    assert tracked.interrupted is None
+    assert "goals/20261101-100900-e001/goal.json: the file is missing" in tracked.problems
+    # The same folders read straight from disk, as members and unorchestrated folders do.
+    assert tracked.problems == _read.goals_list(local).problems
 
 
 def test_activity_checks_the_cursor_before_looking_at_the_log(local: Path) -> None:

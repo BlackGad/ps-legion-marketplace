@@ -8,6 +8,7 @@
 #   goals:   | id | kind | title | parent | date | outcome | why | link |
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional, TypeVar
@@ -83,86 +84,73 @@ def _cells(line: str) -> list[str]:
     return cells
 
 
-class DiskSource:
-    # Reads the state files straight from disk.
-    def is_symlink(self, path: Path) -> bool:
-        return path.is_symlink()
-
-    def is_file(self, path: Path) -> bool:
-        return path.is_file()
-
-    def is_dir(self, path: Path) -> bool:
-        return path.is_dir()
-
-    def names(self, folder: Path) -> list[str]:
-        return sorted(child.name for child in folder.iterdir()) if folder.is_dir() else []
-
-    def read_text(self, path: Path) -> str:
-        return path.read_text(encoding="utf-8")
-
-
-class SnapshotSource:
-    # Reads the exact bytes a scan hashed, so a tag is never paired with bytes the reader did not get.
-    def __init__(self, root: Path, files: dict[str, bytes]) -> None:
-        self.root = root
-        self.files = files
-        self.children: dict[str, set[str]] = {}  # A folder's name to the names directly inside it.
-        for name in files:
-            folder = ""
-            for part in name.split("/"):
-                self.children.setdefault(folder, set()).add(part)
-                folder = f"{folder}/{part}" if folder else part
-
-    def _name(self, path: Path) -> str:
-        return path.relative_to(self.root).as_posix()
-
-    def is_symlink(self, path: Path) -> bool:
-        return False  # The scan skips links, so they are simply absent.
-
-    def is_file(self, path: Path) -> bool:
-        return self._name(path) in self.files
-
-    def is_dir(self, path: Path) -> bool:
-        return self._name(path) in self.children
-
-    def names(self, folder: Path) -> list[str]:
-        return sorted(self.children.get(self._name(folder), ()))
-
-    def read_text(self, path: Path) -> str:
-        return self.files[self._name(path)].decode("utf-8")
-
-
-Source = DiskSource | SnapshotSource
+# What a scan read: every state file's bytes by relative POSIX path, and every folder (empty ones too).
+StateFiles = tuple[dict[str, bytes], set[str]]
 
 
 class _Reader:
-    def __init__(self, repo: Path, source: Source | None = None) -> None:
+    # With `state`, reads exactly those bytes, so a tag is never paired with bytes the reader did not get.
+    # Without it, reads from disk.
+    def __init__(self, repo: Path, state: StateFiles | None = None) -> None:
         self.root = state_folder(repo)
-        self.source = source or DiskSource()
         self.problems: list[str] = []
+        self.snapshot = state is not None
+        self.dirs: set[str] = set()
+        self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
+        files, folders = state or ({}, set())
+        self.data = {os.path.normcase(name): data for name, data in files.items()}
+        for name, folder in [*((name, False) for name in files), *((name, True) for name in folders)]:
+            parent = ""
+            parts = name.split("/")
+            for position, part in enumerate(parts):
+                self.children.setdefault(os.path.normcase(parent), set()).add(part)
+                parent = f"{parent}/{part}" if parent else part
+                if folder or position < len(parts) - 1:
+                    self.dirs.add(os.path.normcase(parent))
+
+    def _key(self, path: Path) -> str:
+        return os.path.normcase(path.relative_to(self.root).as_posix())
+
+    def _is_file(self, path: Path) -> bool:
+        return self._key(path) in self.data if self.snapshot else path.is_file()
+
+    def _is_dir(self, path: Path) -> bool:
+        return self._key(path) in self.dirs if self.snapshot else path.is_dir()
+
+    def _names(self, folder: Path) -> list[str]:
+        if self.snapshot:
+            return sorted(self.children.get(self._key(folder), ()))
+        try:
+            return sorted(child.name for child in folder.iterdir()) if folder.is_dir() else []
+        except OSError as error:
+            self._problem(folder, _first_line(error))
+            return []
+
+    def _text(self, path: Path) -> str:
+        return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
 
     def _problem(self, path: Path, text: str) -> None:
         self.problems.append(f"{path.relative_to(self.root).as_posix()}: {text}")
 
     def _load(self, path: Path, model: type[Item]) -> Optional[Item]:
         try:
-            if self.source.is_symlink(path):
+            if not self.snapshot and path.is_symlink():
                 raise ValueError("links are not followed")
-            if not self.source.is_file(path):
+            if not self._is_file(path):
                 raise ValueError("the file is missing")
-            return model.model_validate_json(self.source.read_text(path))
+            return model.model_validate_json(self._text(path))
         except (OSError, ValueError) as error:
             self._problem(path, _first_line(error))
             return None
 
     def _files(self, folder: Path, start: str, end: str) -> list[Path]:
-        return [folder / name for name in self.source.names(folder) if name.startswith(start) and name.endswith(end) and self.source.is_file(folder / name)]
+        return [folder / name for name in self._names(folder) if name.startswith(start) and name.endswith(end) and self._is_file(folder / name)]
 
     def _order(self, path: Path) -> list[str]:
-        if not self.source.is_file(path):
+        if not self._is_file(path):
             return []
         try:
-            value = json.loads(self.source.read_text(path))
+            value = json.loads(self._text(path))
         except (OSError, ValueError) as error:
             self._problem(path, _first_line(error))
             return []
@@ -179,15 +167,15 @@ class _Reader:
             if identifier not in items:
                 self._problem(order_file, f"the order names {identifier}, which is not an open item")
         tail = sorted((identifier for identifier in items if identifier not in known), key=key)
-        if complete and tail and self.source.is_file(order_file):
+        if complete and tail and self._is_file(order_file):
             self._problem(order_file, f"the order does not list {', '.join(tail)}")
         return [items[identifier] for identifier in [*known, *tail]], known
 
     def _folders(self, folder: Path, filename: str, model: type[Item]) -> dict[str, Item]:
         found: dict[str, Item] = {}
-        for name in self.source.names(folder):
+        for name in self._names(folder):
             child = folder / name
-            if not self.source.is_dir(child):
+            if not self._is_dir(child):
                 continue
             item = self._load(child / filename, model)
             if item is None:
@@ -249,7 +237,7 @@ class _Reader:
         folder = self.root / "history"
         for path in self._files(folder, f"{prefix}-", ".md"):
             try:
-                lines = self.source.read_text(path).splitlines()
+                lines = self._text(path).splitlines()
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
@@ -275,8 +263,8 @@ def _loaded(milestone: Milestone) -> list[Task]:
     return milestone.tasks or []
 
 
-def goals_list(repo: Path, all_items: bool = False, source: Source | None = None) -> GoalList:
-    reader = _Reader(repo, source)
+def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
+    reader = _Reader(repo, state)
     heads, order = reader.goals()
     goals = [reader.with_children(goal) for goal in heads]
     milestones = [milestone for goal in goals for milestone in goal.milestones or []]
@@ -304,8 +292,8 @@ def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
     return queues
 
 
-def goals_show(repo: Path, reference: str, all_items: bool = False, source: Source | None = None) -> GoalShow:
-    reader = _Reader(repo, source)
+def goals_show(repo: Path, reference: str, all_items: bool = False, state: StateFiles | None = None) -> GoalShow:
+    reader = _Reader(repo, state)
     heads, _ = reader.goals()
     wanted = [goal for goal in heads if goal.id == reference]
     if not wanted:
@@ -331,15 +319,15 @@ def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool)
     raise StrategyError(f"item {reference} not found" + ("" if all_items else "; try --all"))
 
 
-def backlog_list(repo: Path, all_items: bool = False, source: Source | None = None) -> BacklogList:
-    reader = _Reader(repo, source)
+def backlog_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> BacklogList:
+    reader = _Reader(repo, state)
     items, order = reader.backlog()
     closed = reader.closed("backlog") if all_items else []
     return BacklogList(tags={}, interrupted=None, items=items, order=order, counts={"backlog": len(items)}, closed=closed, problems=reader.problems)
 
 
-def backlog_show(repo: Path, identifier: str, all_items: bool = False, source: Source | None = None) -> BacklogList:
-    reader = _Reader(repo, source)
+def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: StateFiles | None = None) -> BacklogList:
+    reader = _Reader(repo, state)
     items, order = reader.backlog()
     found = [item for item in items if item.id == identifier]
     closed = [] if found else [_closed_match(reader, "backlog", identifier, all_items)]
