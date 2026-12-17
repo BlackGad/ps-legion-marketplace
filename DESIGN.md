@@ -457,7 +457,7 @@ Legion validates executable basenames in packaged commands. A skill's `versionBa
 | --- | --- | --- |
 | Workflows in skills, not code | One text for three CLIs; rules change without code | Skills guide, they do not enforce; critical rules need a code check too |
 | Small Python app through uv | Same behavior everywhere; uv brings Python | uv is required on every machine |
-| One lease per repository | One planner, one handoff, no conflicting edits | No parallel overseers in one repository |
+| One lease per repository | One planner at a time, no conflicting edits | Only the lease holder dispatches and writes (strategy writes also while the lease is free); each Guardian keeps its own handoff and inbox |
 | JSON by code, Markdown by agents | Structured state stays valid; prose stays free | Two files per item to keep together |
 | Each strategy write is its own Git commit | Concurrent writers cannot lose work; history is in Git | Many small commits in the state repository |
 | Private `.legion` Git repository by default | Notes and history stay out of the code repository | A second history; dismissing removes it |
