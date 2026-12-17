@@ -285,7 +285,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
             "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
             "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn. "
-            "tags is required: pass the tags from the reads you used for every file the change touches, including order files; use {} only when nothing existing is changed."
+            "Send the required tags from your reads."
         ),
         annotations=writes,
     )
@@ -306,7 +306,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
             "Adding an item requires intent (the owner's shaped words) along with item.reason. "
             "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title. "
-            "tags is required: pass the tags from the reads you used for every file the change touches, including order files; use {} only when nothing existing is changed."
+            "Send the required tags from your reads."
         ),
         annotations=writes,
     )

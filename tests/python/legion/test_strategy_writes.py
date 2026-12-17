@@ -150,16 +150,6 @@ def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = Fa
     return result["value"]
 
 
-def roadmap_tags(repo: Path, *, goals: tuple[str, ...] = (), items: tuple[str, ...] = ()) -> dict[str, str]:
-    # The tags an overseer holds after reading both lists and showing the named goals and backlog items.
-    tags = goals_list(repo).tags | backlog_list(repo).tags
-    for goal in goals:
-        tags |= goals_show(repo, goal).tags
-    for identifier in items:
-        tags |= backlog_show(repo, identifier).tags
-    return tags
-
-
 def mcp_write(repo: Path, tool: str, **arguments: Any) -> dict[str, Any]:
     failed, value = call(repo, tool, arguments)
     assert not failed, value
@@ -303,14 +293,22 @@ def test_strategy_mcp_falls_back_to_shell_conversation(tmp_path: Path, monkeypat
     mcp_refuse(repo, "goals_write", "lease belongs to another session", **arguments)
 
 
+ADDS_BY_TOOL = {
+    "goals_write": {"action": "add", "item": {"title": "Park it"}, "target": {"kind": "goal"}, "intent": "Park the request."},
+    "backlog_write": {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "intent": "Park the request."},
+}
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
 def test_write_without_tags_is_refused_through_mcp(shared_repo: Path, tool: str) -> None:
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
-    failed, value = call(shared_repo, tool, {"action": "add", "item": {"title": "Park it"}, "intent": "Park the request."})
+    failed, value = call(shared_repo, tool, ADDS_BY_TOOL[tool])
     assert failed
-    assert "tags" in value
+    assert "'tags' is a required property" in value
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
+    # The same request is valid once it carries the empty map.
+    assert not call(shared_repo, tool, {**ADDS_BY_TOOL[tool], "tags": {}})[0]
 
 
 @pytest.mark.integration
@@ -366,23 +364,23 @@ def test_each_action_publishes_one_commit(repo: Path, mode: Mode) -> None:
 
     entry = mcp_write(repo, "backlog_write", action="add", item={"title": "Idea", "origin": "owner", "reason": "later"}, intent="Park this idea.", tags={})["item"]
     assert subject(owner) == 'backlog: add "Idea"'
-    entry = mcp_write(repo, "backlog_write", action="set", item={**entry, "reason": "sooner"}, tags=roadmap_tags(repo, items=(entry["id"],)))["item"]
+    entry = mcp_write(repo, "backlog_write", action="set", item={**entry, "reason": "sooner"}, tags=backlog_show(repo, entry["id"]).tags)["item"]
     before = commits(owner)
-    assert mcp_write(repo, "backlog_write", action="set", item={**entry}, tags=roadmap_tags(repo, items=(entry["id"],)))["skip"] == "already done"
+    assert mcp_write(repo, "backlog_write", action="set", item={**entry}, tags=backlog_show(repo, entry["id"]).tags)["skip"] == "already done"
     assert commits(owner) == before
-    entry = mcp_write(repo, "backlog_write", action="move", item={**entry, "status": "planned"}, tags=roadmap_tags(repo, items=(entry["id"],)))["item"]
-    mcp_write(repo, "backlog_write", action="reorder", target={"order": [entry["id"], ITEM_TWO]}, tags=roadmap_tags(repo))
+    entry = mcp_write(repo, "backlog_write", action="move", item={**entry, "status": "planned"}, tags=backlog_show(repo, entry["id"]).tags)["item"]
+    mcp_write(repo, "backlog_write", action="reorder", target={"order": [entry["id"], ITEM_TWO]}, tags=backlog_list(repo).tags)
     assert subject(owner) == 'backlog: reorder "Backlog"'
 
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
     before = commits(owner)
-    mcp_write(repo, "backlog_write", action="pick_up", item=source, target={"kind": "goal"}, why="the owner chose it", tags=roadmap_tags(repo, items=(ITEM_ONE,)))
+    mcp_write(repo, "backlog_write", action="pick_up", item=source, target={"kind": "goal"}, why="the owner chose it", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags)
     assert commits(owner) == before + 1
     files = changed("HEAD")
     assert f"backlog/{ITEM_ONE}.json" in files
     assert "history/backlog-" in files
 
-    mcp_write(repo, "backlog_write", action="close", item=entry, why="done", tags=roadmap_tags(repo, items=(entry["id"],)))
+    mcp_write(repo, "backlog_write", action="close", item=entry, why="done", tags=backlog_show(repo, entry["id"]).tags | backlog_list(repo).tags)
     assert subject(owner) == 'backlog: close "Idea"'
     assert "history/backlog-" in changed("HEAD")
     assert git(owner, "status", "--porcelain") == ""
@@ -947,11 +945,11 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     milestone = stored(repo, f"{path}/milestone.json")
     task = stored(repo, f"{path}/tasks/2.json")
     before = commits(owner)
-    dropped = mcp_write(repo, "goals_write", action="move", item=move_item(task, "dropped"), why="covered elsewhere", target={"kind": "task"}, tags=roadmap_tags(repo, goals=(GOAL,)))["item"]
+    dropped = mcp_write(repo, "goals_write", action="move", item=move_item(task, "dropped"), why="covered elsewhere", target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)["item"]
     assert commits(owner) == before + 1
     assert dropped == {**task, "status": "dropped", "revision": task["revision"] + 1}
     assert stored(repo, f"{path}/tasks/2.json") == dropped
-    mcp_write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"}, tags=roadmap_tags(repo, goals=(GOAL,)))
+    mcp_write(repo, "goals_write", action="set", item={**dropped, "title": "Cut from the plan"}, target={"kind": "task"}, tags=goals_show(repo, GOAL).tags)
     without_reason = {**stored(repo, f"{path}/tasks/2.1.json"), "status": "dropped"}
     write_json(repo / ".legion/state" / path / "tasks/2.1.json", without_reason)
     git(owner, "add", "-A")
@@ -961,13 +959,18 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
         goal = mcp_write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"}, intent="Extract the milestone.", tags={})["item"]
         before = commits(owner)
         moved = mcp_write(
-            repo, "goals_write", action="move", item=move_item(milestone, milestone["status"]), target={"kind": "milestone", "goalId": goal["id"]}, tags=roadmap_tags(repo, goals=(GOAL, goal["id"]))
+            repo,
+            "goals_write",
+            action="move",
+            item=move_item(milestone, milestone["status"]),
+            target={"kind": "milestone", "goalId": goal["id"]},
+            tags=goals_show(repo, GOAL).tags | goals_show(repo, goal["id"]).tags,
         )["item"]
         assert commits(owner) == before + 1
         assert moved == {**milestone, "goalId": goal["id"], "revision": milestone["revision"] + 1}
         path = f"goals/{goal['id']}/milestones/{DOCS}"
         before = commits(owner)
-        milestone = mcp_write(repo, "goals_write", action="move", item=move_item(moved, "done"), target={"kind": "milestone"}, tags=roadmap_tags(repo, goals=(goal["id"],)))["item"]
+        milestone = mcp_write(repo, "goals_write", action="move", item=move_item(moved, "done"), target={"kind": "milestone"}, tags=goals_show(repo, goal["id"]).tags)["item"]
         assert commits(owner) == before + 1
         assert milestone == {**moved, "status": "done", "revision": moved["revision"] + 1}
         goals = [goal["id"]]
@@ -980,7 +983,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     target = {"kind": "milestone", "historyFile": history_file}
     before = commits(owner)
 
-    receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=roadmap_tags(repo, goals=tuple(goals)))
+    receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=goals_show(repo, goals[-1]).tags)
     mcp_refuse(repo, "goals_write", "changed since you read it; read it again", action="close", item=milestone, why="milestone settled", target=target, tags={})
 
     assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
@@ -1081,8 +1084,8 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path) -> None:
     hosts = [Connection(home), Connection(home)]
     # Closing and picking up the same revision race; exactly one write may succeed.
     arguments = [
-        ("backlog_write", {"action": "close", "item": source, "why": "gone", "tags": roadmap_tags(repo, items=(ITEM_ONE,)), "repo": str(repo)}),
-        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal"}, "tags": roadmap_tags(repo, items=(ITEM_ONE,)), "repo": str(repo)}),
+        ("backlog_write", {"action": "close", "item": source, "why": "gone", "tags": backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, "repo": str(repo)}),
+        ("backlog_write", {"action": "pick_up", "item": source, "target": {"kind": "goal"}, "tags": backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, "repo": str(repo)}),
     ]
     try:
         for host in hosts:
@@ -1327,7 +1330,7 @@ def test_close_refuses_unsaved_companion(repo: Path, mode: Mode, how: str) -> No
         action="close",
         item=stored(repo, f"backlog/{created['id']}.json"),
         why="done",
-        tags=roadmap_tags(repo, items=(created["id"],)),
+        tags=backlog_show(repo, created["id"]).tags | backlog_list(repo).tags,
     )
 
     assert snapshot(repo) == before
@@ -1348,7 +1351,7 @@ def test_pickup_into_task_refuses_unsaved_source_markdown(repo: Path, mode: Mode
         item=stored(repo, f"backlog/{created['id']}.json"),
         target=target,
         why="chosen",
-        tags=roadmap_tags(repo, items=(created["id"],)),
+        tags=backlog_show(repo, created["id"]).tags | backlog_list(repo).tags | goals_list(repo).tags,
     )
 
     assert snapshot(repo) == before
@@ -1360,7 +1363,7 @@ def milestone_folder(repo: Path) -> Path:
 
 def review_move(repo: Path, status: str, **target: str) -> dict[str, Any]:
     current = stored(repo, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
-    return {"action": "move", "item": move_item(current, status), "why": "gone", "target": {"kind": "milestone", **target}, "tags": roadmap_tags(repo, goals=(GOAL,))}
+    return {"action": "move", "item": move_item(current, status), "why": "gone", "target": {"kind": "milestone", **target}, "tags": goals_show(repo, GOAL).tags}
 
 
 @pytest.mark.integration
@@ -1573,7 +1576,7 @@ def test_close_refuses_an_edit_hidden_by_assume_unchanged(shared_repo: Path) -> 
         action="close",
         item=stored(shared_repo, f"backlog/{created['id']}.json"),
         why="done",
-        tags=roadmap_tags(shared_repo, items=(created["id"],)),
+        tags=backlog_show(shared_repo, created["id"]).tags | backlog_list(shared_repo).tags,
     )
 
     assert note.read_text(encoding="utf-8") == "owner edit\n"
@@ -1649,7 +1652,7 @@ def test_close_refuses_a_staged_edit_that_the_working_copy_no_longer_shows(share
         action="close",
         item=stored(shared_repo, f"backlog/{created['id']}.json"),
         why="done",
-        tags=roadmap_tags(shared_repo, items=(created["id"],)),
+        tags=backlog_show(shared_repo, created["id"]).tags | backlog_list(shared_repo).tags,
     )
 
     assert "staged edit" in git(shared_repo, "diff", "--cached")
@@ -1832,7 +1835,9 @@ def test_first_task_add_needs_explicit_none_for_order_file(shared_repo: Path) ->
     with pytest.raises(StrategyError, match=rf"^read {re.escape(REVIEW_ORDER)} first$"):
         write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={}, home=repo.parent)
     assert not order_file.exists()
-    assert write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={REVIEW_ORDER: "none"}, home=repo.parent)["tags"]
+    first_order_tag = goals_list(repo).tags[REVIEW_ORDER]
+    assert first_order_tag == "none"
+    assert write_strategy(repo, "goals", "add", {"title": "New"}, target=task, tags={REVIEW_ORDER: first_order_tag}, home=repo.parent)["tags"]
 
 
 def test_stale_tag_is_refused_with_paths_and_log_tag(tagged_repo: Path) -> None:

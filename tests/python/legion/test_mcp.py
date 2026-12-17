@@ -34,13 +34,14 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
-from test_strategy_writes import call, make_repo, roadmap_tags
+from test_strategy_writes import call, make_repo
 
 from legion.core._process import process_started_at
 from legion.core._run import run_command
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from legion.services.strategy import backlog_list, goals_list
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]
@@ -551,7 +552,7 @@ def test_strategy_write_mcp_applies_tags(tmp_path: Path, tool: str, path: str, t
     failed, refusal = call(repo, tool, {**request, "tags": {path: "none"}})
     assert failed
     assert f"changed since you read it:\n{path} (you saw none)\nread fresh" in refusal
-    old = roadmap_tags(repo)
+    old = goals_list(repo).tags if tool == "goals_write" else backlog_list(repo).tags
     failed, result = call(repo, tool, {**request, "tags": {path: old[path]}})
     assert not failed, result
     assert result["order"] == order
