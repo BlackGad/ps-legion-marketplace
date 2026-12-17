@@ -19,7 +19,7 @@ A tag is the number of microseconds since 1970 on the local clock, in lowercase 
 
 ## The repository guard
 
-One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes.
+One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file.
 
 ## Head, log and file table
 

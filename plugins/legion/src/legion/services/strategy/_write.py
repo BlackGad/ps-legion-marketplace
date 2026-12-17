@@ -794,8 +794,15 @@ def check_saved(state: Path, change: Change, files: Files) -> None:
             meta, _, name = entry.partition("\t")
             tracked[name] = meta.split()[2]
     names = sorted(path.as_posix() for path in files.removed)
+    # The file list goes to Git one name per line. Legion never creates a name with a line break.
+    if any("\n" in name or "\r" in name for name in names):
+        raise StrategyError("a file name under the state folder contains a line break; rename it first")
     for name in sorted(set(names) ^ set(tracked)):
         raise StrategyError(f"commit or restore {name} first")
+    staged = _git(state, ["diff", "--cached", "--relative", "--name-only", "-z", "--", *roots]).split("\0")
+    for name in staged:
+        if name:
+            raise StrategyError(f"commit or unstage {name} first")
     with tempfile.TemporaryFile() as listing:
         # Git reads these names from the repository root, so they are absolute.
         listing.write("\n".join(str(state / name) for name in names).encode("utf-8"))
@@ -859,13 +866,17 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
         for path in change.removes:
             _remove_path(snapshot, path)
             done.append(path)
-    except _ChangedError as error:
-        message = f"changed while Legion was writing: {_name(snapshot.state, error.path)}; nothing was committed"
+    except (_ChangedError, OSError) as error:
+        if isinstance(error, _ChangedError):
+            message = f"changed while Legion was writing: {_name(snapshot.state, error.path)}; nothing was committed"
+        else:
+            message = f"strategy change could not be written: {error}"
         if done:
             message += f"; already written: {', '.join(_name(snapshot.state, path) for path in done)}"
+        if change.move is not None and change.move[1] in done:
+            source, destination = (_name(snapshot.state, path) for path in change.move)
+            message += f"; the move from {source} to {destination} stopped half way. Keep your edits, reconcile the move against the state Git history, then retry"
         raise StrategyError(message) from None
-    except OSError as error:
-        raise StrategyError(f"strategy change could not be written: {error}") from None
 
 
 def _publish(state: Path, change: Change, subject: str, why: str) -> None:

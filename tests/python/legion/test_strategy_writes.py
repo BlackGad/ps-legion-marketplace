@@ -43,9 +43,12 @@ from legion.services.strategy import (
     goals_list,
     goals_show,
 )
+from legion.services.strategy import _write
 from legion.services.strategy._write import (
+    Files,
     Outcome,
     apply_change,
+    check_saved,
     plan_write,
     take_snapshot,
 )
@@ -1261,7 +1264,8 @@ def test_close_refuses_unsaved_companion(repo: Path, mode: Mode, how: str) -> No
     make_unsaved(owner_of(repo, mode), note, how)
     before = snapshot(repo)
 
-    mcp_refuse(repo, "backlog_write", f"commit or restore backlog/{created['id']}.md first", action="close", item=stored(repo, f"backlog/{created['id']}.json"), why="done")
+    advice = "commit or unstage" if how == "staged" else "commit or restore"
+    mcp_refuse(repo, "backlog_write", f"{advice} backlog/{created['id']}.md first", action="close", item=stored(repo, f"backlog/{created['id']}.json"), why="done")
 
     assert snapshot(repo) == before
 
@@ -1357,13 +1361,13 @@ def inject_once(monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
 
 @pytest.mark.integration
 def test_edit_to_second_file_during_first_replace_stops(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    order = shared_repo / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks/order.json"
+    order = shared_repo / ".legion/state/goals" / GOAL / "milestones/order.json"
     head = git(shared_repo, "rev-parse", "HEAD")
-    inject_once(monkeypatch, lambda: order.write_text('["1", "owner"]\n', encoding="utf-8"))
+    inject_once(monkeypatch, lambda: order.write_text('["owner"]\n', encoding="utf-8"))
 
-    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/tasks/order.json; nothing was committed", **NEW_TASK)
+    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/order.json; nothing was committed", **review_move(shared_repo, "dropped"))
 
-    assert order.read_text(encoding="utf-8") == '["1", "owner"]\n'
+    assert order.read_text(encoding="utf-8") == '["owner"]\n'
     assert git(shared_repo, "rev-parse", "HEAD") == head
 
 
@@ -1419,7 +1423,9 @@ def test_move_stops_without_rewriting_files_already_changed(shared_repo: Path, m
     inject_once(monkeypatch, edit_both)
 
     moved = f"goals/{SIDE}/milestones/{REVIEW}"
-    message = f"changed while Legion was writing: {moved}/milestone.json; nothing was committed; already written: {moved}"
+    message = f"changed while Legion was writing: {moved}/milestone.json; nothing was committed; already written: {moved}, {moved}/tasks/1.json, goals/{GOAL}/milestones/order.json"
+    recovery = "the move from {0} to {1} stopped half way. Keep your edits, reconcile the move against the state Git history, then retry"
+    message += "; " + recovery.format(f"goals/{GOAL}/milestones/{REVIEW}", moved)
     mcp_refuse(shared_repo, "goals_write", message, **review_move(shared_repo, "planned", goalId=SIDE))
 
     assert (destination / "tasks/1.json").read_text(encoding="utf-8") == '{"owner": "edit"}\n'
@@ -1468,3 +1474,43 @@ def test_drop_of_a_large_saved_folder_succeeds(shared_repo: Path) -> None:
 
     assert mcp_write(shared_repo, "goals_write", **review_move(shared_repo, "dropped"))["outcome"] == "dropped"
     assert not milestone_folder(shared_repo).exists()
+
+
+@pytest.mark.integration
+def test_move_stopped_by_an_io_error_tells_how_to_recover(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = Path.replace
+    calls: list[int] = []
+
+    def replace(self: Path, target: Any) -> Path:
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    moved = f"goals/{SIDE}/milestones/{REVIEW}"
+
+    message = f"disk full; already written: {moved}, {moved}/tasks/1.json; the move from goals/{GOAL}/milestones/{REVIEW} to {moved} stopped half way. Keep your edits, reconcile"
+    mcp_refuse(shared_repo, "goals_write", message, **review_move(shared_repo, "planned", goalId=SIDE))
+
+
+@pytest.mark.integration
+def test_close_refuses_a_staged_edit_that_the_working_copy_no_longer_shows(shared_repo: Path) -> None:
+    created = add_idea(shared_repo)
+    note = shared_repo / f".legion/state/backlog/{created['id']}.md"
+    saved = note.read_bytes()
+    note.write_text("staged edit\n", encoding="utf-8")
+    git(shared_repo, "add", str(note))
+    note.write_bytes(saved)
+
+    mcp_refuse(shared_repo, "backlog_write", f"commit or unstage backlog/{created['id']}.md first", action="close", item=stored(shared_repo, f"backlog/{created['id']}.json"), why="done")
+
+    assert "staged edit" in git(shared_repo, "diff", "--cached")
+
+
+def test_a_name_with_a_line_break_is_refused(tmp_path: Path) -> None:
+    change = _write.Change(removes=[tmp_path / "folder"])
+    files = Files(created=set(), rewritten=set(), removed={Path("folder/odd\nname.md")})
+
+    with pytest.raises(StrategyError, match="contains a line break; rename it first"):
+        check_saved(tmp_path, change, files)
