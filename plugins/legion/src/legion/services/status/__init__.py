@@ -320,7 +320,8 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             guardian = read_guardian(repo, home) if guardians else None
         except (OSError, RepositoryError) as error:
             warnings.append(str(error))
-        repository = repository.model_copy(update={"guardian": guardian, "handoff": guardian is not None and handoff_path(repo, guardian).is_file()})
+        own = handoff_path(repo, guardian) if guardian is not None else None
+        repository = repository.model_copy(update={"guardian": guardian, "handoff": own is not None and owner_path_safe(own, repo) and own.is_file()})
     awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
     guardian_status = []
     for guardian in guardians:

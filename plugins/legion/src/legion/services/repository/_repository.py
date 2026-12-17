@@ -350,7 +350,7 @@ def _check_file_destinations(repo: Path, paths: list[Path]) -> None:
 
 
 def _check_templates() -> None:
-    for name in ("project-template.json", "workflow-template.md", "scripts-index-template.md", "handoff-template.md", "rules-file-lines.md"):
+    for name in ("project-template.json", "workflow-template.md", "scripts-index-template.md", "rules-file-lines.md"):
         reference(name)
     _index(False, None)
 

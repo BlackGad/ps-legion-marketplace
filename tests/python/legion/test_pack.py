@@ -142,6 +142,11 @@ def test_pack_names_guardians_handoff(sources: tuple[Path, Path, Path, Path, Pat
     assert "handoff.md" not in text
 
 
+def test_pack_without_guardian_omits_handoff_line(sources: tuple[Path, Path, Path, Path, Path]) -> None:
+    home, repo, *_ = sources
+    assert "Handoff:" not in build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex").text
+
+
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, workflow, _ = sources
     notes.write_bytes(b"\xff")

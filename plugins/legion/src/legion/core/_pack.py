@@ -218,7 +218,7 @@ def build_pack(
     _require_packaged_tool(tool)
 
     personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
-    handoff = handoff_path(sources.repo, sources.guardian) if sources.guardian else sources.repo / ".legion/state/handoff"
+    handoff_line = f"Handoff: {handoff_path(sources.repo, sources.guardian)}\n" if sources.guardian else ""
     candidates = sources.home / KNOWLEDGE_CANDIDATES
     sections = [
         _HEADER,
@@ -232,7 +232,7 @@ def build_pack(
             workflow.source.display(workflow.body) if sources.shared else "",
             _rules_reference(workflow.body if sources.shared else workflow.source.text),
         ),
-        _section("State", f"Handoff: {handoff}\nUse the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
+        _section("State", f"{handoff_line}Use the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
         _section("Skills", _skills(tool, channel, stale_skills)),
     ]
 

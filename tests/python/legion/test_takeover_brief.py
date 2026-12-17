@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -441,8 +442,41 @@ def test_peers_skip_absent_folder_invalid_stem_md_directory_and_linked_peer(laun
     outside = repo.parent / "outside"
     outside.mkdir()
     make_link(folder / "linked.md", outside)
+    target = folder / "target.txt"
+    target.write_text("peer", encoding="utf-8")
+    with contextlib.suppress(OSError):  # Without file-symlink rights the directory link above still runs.
+        (folder / "filelink.md").symlink_to(target)
     assert run(["takeover-brief", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["handoff_peers"] == [".legion/state/handoff/good.md"]
+
+
+@pytest.mark.integration
+def test_unlistable_handoff_folder_gives_no_peers(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, _ = launched
+    folder = repo / ".legion/state/handoff"
+    original = Path.iterdir
+
+    def refuse(self: Path) -> Iterator[Path]:
+        if self == folder:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    assert take_brief(capsys)["handoff_peers"] == []
+
+
+@pytest.mark.integration
+def test_linked_own_handoff_is_refused_everywhere(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    folder = repo / ".legion/state/handoff"
+    shutil.rmtree(folder)
+    outside = repo.parent / "outside"
+    outside.mkdir()
+    (outside / "keeper.md").write_text("peer", encoding="utf-8")
+    make_link(folder, outside)
+    assert take_brief(capsys)["files"]["handoff"]["state"] == "unreadable"
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["repository"]["handoff"] is False
 
 
 @pytest.mark.integration

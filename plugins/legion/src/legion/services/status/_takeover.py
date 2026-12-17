@@ -117,8 +117,12 @@ def _handoff_peers(repo: Path, own: Path) -> list[str]:
     folder = own.parent
     if not folder.is_dir() or not owner_path_safe(folder, repo):
         return []
+    try:
+        paths = sorted(folder.iterdir())
+    except OSError:
+        return []
     peers = []
-    for path in sorted(folder.iterdir()):
+    for path in paths:
         if path.suffix != ".md" or path == own or is_reparse(path) or not path.is_file():
             continue
         try:

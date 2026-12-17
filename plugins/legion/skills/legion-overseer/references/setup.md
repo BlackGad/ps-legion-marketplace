@@ -32,7 +32,7 @@ It creates `project.json`, `workflow.md` with the rules block (Private) or the r
 
 Setup checks the packaged tools' rules files and import syntax offline. With several known files, it uses the one all others import directly. Imports in prose and list items count. Pass `--rules-file` when the choice is ambiguous or the repository uses a different file.
 
-Setup creates the empty `state/handoff/` folder; each Guardian creates its own `<guardian>.md` from the [handoff template](handoff-template.md) at its first takeover. The Design choice in `workflow.md` gives the home for product specs, and the plan path gives the home for local plans. Add strategy items through the [overseer's work cycle](roadmap.md). New scratch output belongs in `.legion/temp/`. Follow [takeover.md](takeover.md) for later state commits.
+Each Guardian creates its own `<guardian>.md` from the [handoff template](handoff-template.md) at its first takeover. The Design choice in `workflow.md` gives the home for product specs, and the plan path gives the home for local plans. Add strategy items through the [overseer's work cycle](roadmap.md). New scratch output belongs in `.legion/temp/`. Follow [takeover.md](takeover.md) for later state commits.
 
 For container members that need custom repository tools, follow the [container environment setup and qualification guide](contained.md).
 

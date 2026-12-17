@@ -674,7 +674,7 @@ def test_uppercase_private_root_finds_code_repository(repo: Path) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", ["handoff-template.md", "scripts-index-template.md"])
+@pytest.mark.parametrize("name", ["scripts-index-template.md"])
 def test_missing_required_template_refuses_before_writes(repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> None:
     references = tmp_path / "skills/legion-overseer/references"
     references.mkdir(parents=True)
