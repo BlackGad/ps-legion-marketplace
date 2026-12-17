@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.49.0...v0.49.1) (2026-12-17)
+
+
+### Fixes
+
+* **install:** lock cryptography with a Windows ARM64 wheel ([#388](https://github.com/BlackGad/ps-legion-marketplace/issues/388)) ([11acfdf](https://github.com/BlackGad/ps-legion-marketplace/commit/11acfdf9e5249d46eb208942e87631b4223ff019))
+
 ## [0.49.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.48.2...v0.49.0) (2026-12-17)
 
 
