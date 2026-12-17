@@ -225,7 +225,7 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 `set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
 
-Planned, not built: strategy reads return a `stamp` and writes send it back as `seen`, so overseers sharing a repository without a lease are refused when they would overlap a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
+Planned, not built: strategy reads return a `tags` map with the tag of each state file read, and writes send back the tags for the files they touch. A write is refused when one of those files changed since, so overseers sharing a repository without a lease cannot overwrite a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
 
 ## Configuration and guarantees
 
