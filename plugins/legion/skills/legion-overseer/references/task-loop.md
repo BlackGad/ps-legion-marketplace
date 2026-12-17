@@ -67,6 +67,8 @@ For a Foundry agent, match the requested tier against deployment names or models
 
 ## Dispatch
 
+If dispatch says a tool cannot run as a member, choose a member account for that work.
+
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
 
 For container runs, choose a dedicated container account. Runs on separate targets can share the account in separate containers. Submit host paths. Legion starts a fresh container with a one-commit checkout, confirms it stopped before opening its result, publishes the evidence to the reserved paths and removes the container. Follow [settlement](#settle-and-close) before closing a lost or stopped run or reusing its target. Review the imported diff before running the worktree on the host. The dedicated account folder persists across runs. Use [legion-member](../../legion-member/SKILL.md) for private checkout inputs and outputs.
