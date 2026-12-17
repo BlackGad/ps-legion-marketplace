@@ -788,19 +788,26 @@ def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
     outside.mkdir()
     (outside / "keep.txt").write_text("keep", encoding="utf-8")
     milestone_folder = state / "goals" / GOAL / "milestones" / REVIEW
-    try:
-        (milestone_folder / "tasks" / "link").symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("this account cannot create symbolic links")
     note = state / "history" / "review-note.md"
     note.write_text("Shipped: review.\n", encoding="utf-8")
+    target = {"kind": "milestone", "historyFile": "review-note.md"}
     milestone = stored(plain, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
-    refuse(plain, "goals_write", "cannot move milestone from planned to closed", action="close", item=milestone, why="done", target={"kind": "milestone", "historyFile": "review-note.md"})
+    refuse(plain, "goals_write", "cannot move milestone from planned to closed", action="close", item=milestone, why="done", target=target)
     done = finish(plain, milestone, {"kind": "milestone"})
-    refuse(plain, "goals_write", "a reason is required", action="close", item=done, target={"kind": "milestone", "historyFile": "review-note.md"})
+    refuse(plain, "goals_write", "a reason is required", action="close", item=done, target=target)
     refuse(plain, "goals_write", "history file", action="close", item=done, why="shipped", target={"kind": "milestone", "historyFile": "missing.md"})
     refuse(plain, "goals_write", "history file", action="close", item=done, why="shipped", target={"kind": "milestone", "historyFile": "../outside.md"})
-    closing = act(plain, "goals_write", action="close", item=done, why="shipped", target={"kind": "milestone", "historyFile": "review-note.md"})
+
+    link = milestone_folder / "tasks" / "link"
+    make_link(link, outside)
+    before = snapshot(plain)
+    with pytest.raises(StrategyError, match="links are not followed"):
+        act(plain, "goals_write", action="close", item=done, why="shipped", target=target)
+    assert snapshot(plain) == before
+    assert link.exists()
+    link.unlink()
+
+    closing = act(plain, "goals_write", action="close", item=done, why="shipped", target=target)
     assert data(closing) == {"id": REVIEW, "outcome": "done"}
     assert not milestone_folder.exists()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
