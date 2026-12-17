@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: planned.** Nothing on this page is built. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives. Until then the current checks stay.
+**Status: partly built.** Built: the single repository guard for strategy writes (no separate strategy lock) and safe destructive writes (listing, snapshot, saved-removal check, per-file recheck, main checkout only). Everything else on this page is planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives. Until then the current checks stay.
 
 Several overseers (Guardians) can work in one repository without a lease. They change state only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 

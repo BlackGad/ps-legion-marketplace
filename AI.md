@@ -271,7 +271,7 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
 | `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
-| `commit or restore <path> first` | A close, drop, move or pick-up would delete a file that is edited, staged, untracked, ignored or missing from the last commit. Ask the owner to save or restore it in Git, then retry. |
+| `commit or restore <path> first` | A close, drop, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored or missing on disk. Ask the owner to save or restore it in Git, then retry. |
 | `<path> already exists; read it first` or `links are not followed` | A new file already exists, or the path or a folder to remove contains a link. Read the state, then retry or ask the owner. |
 | `changed while Legion was writing: <path>; nothing was committed` | A file changed during the write. Files named after `already written:` stay in place. Check the state folder in Git, re-read, and retry. |
 | `this repository is not orchestrated` | Select an orchestrated repository or arrange setup with the owner. |
