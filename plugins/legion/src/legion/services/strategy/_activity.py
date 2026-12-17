@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TYPE_CHECKING
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -25,9 +25,13 @@ from legion.services.repository._repository import (
 )
 from legion.services.strategy._read import StrategyError
 
+if TYPE_CHECKING:
+    from legion.services.strategy._write import Change, Snapshot
+
 LOG_SIZE = 1000
 LOCK_SECONDS = 5
-LOST = "Legion's tag record is missing or behind; run legion repair"
+LOST = "Legion's tag record is missing or unreadable; run legion repair"
+NO_EVIDENCE = "no usable tag evidence; restore head.json or an intact activity.json, or remove damaged activity.json and activity.json.bad"
 BUSY = "activity log busy; try again"
 TRAILER = "Legion-Tag"
 TRAILER_LINE = rf"{TRAILER}: [0-9a-z]{{10}}"
@@ -82,7 +86,7 @@ class Activity(BaseModel):
     entries: list[Entry]
 
     def newest(self) -> str:
-        return max(max((row.tag for row in self.files.values()), default=""), max((entry.tag for entry in self.entries), default=""))
+        return self.entries[-1].tag if self.entries else ""
 
     def append(self, entry: Entry, hashes: dict[str, str]) -> None:
         for name in entry.files:
@@ -93,8 +97,17 @@ class Activity(BaseModel):
         self.entries = [*self.entries[-(LOG_SIZE - 1) :], entry]
 
 
-def digest_text(digest: bytes) -> str:
-    return f"b2:{digest.hex()}"
+def bytes_digest(data: bytes) -> str:
+    return f"b2:{hashlib.blake2b(data, digest_size=16).hexdigest()}"
+
+
+def file_digest(state: Path, path: Path) -> str | None:
+    try:
+        return bytes_digest(path.read_bytes())
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise StrategyError(f"could not read {path.relative_to(state).as_posix()}") from None
 
 
 def _hashes(state: Path) -> dict[str, str]:
@@ -110,12 +123,8 @@ def _hashes(state: Path) -> dict[str, str]:
             path = folder / name
             if name == ".git" or is_reparse(path):
                 continue
-            try:
-                hashes[path.relative_to(state).as_posix()] = digest_text(hashlib.blake2b(path.read_bytes(), digest_size=16).digest())
-            except FileNotFoundError:
-                continue
-            except OSError as error:
-                unreadable(error)
+            if (digest := file_digest(state, path)) is not None:
+                hashes[path.relative_to(state).as_posix()] = digest
     return hashes
 
 
@@ -132,7 +141,7 @@ def _head_path(guard: Path) -> Path:
 
 def _read_head(path: Path) -> Head | None:
     try:
-        return Head.model_validate_json(path.read_bytes())
+        return Head.model_validate_json(retry_busy(path.read_bytes, _busy_error))
     except FileNotFoundError:
         return None
 
@@ -165,6 +174,11 @@ def _trailer_tags(state: Path, *, latest: bool = False) -> Iterator[str]:
     return (line for line in output.split() if len(line) == 10 and all(digit in DIGITS for digit in line))
 
 
+def _dirty_path(state: Path) -> str:
+    status = git(state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
+    return status[3:].partition("\0")[0]
+
+
 @dataclass
 class StrategySession:
     state: Path
@@ -175,30 +189,47 @@ class StrategySession:
     activity: Activity | None
     interrupted: str = ""
     corrupt_log: bool = False
-    trailer: str | None = None
 
     def save_head(self, last: str, pending: Pending | None = None) -> None:
         head = Head(last=last, pending=pending)
         _save(self.head_path, head)
         self.head = head
 
-    def trailer_ahead(self) -> bool:
-        if self.trailer is None:
-            self.trailer = max(_trailer_tags(self.state, latest=True), default="")
-        return self.trailer > self.head.last
+    def recovery_floor(self) -> str:
+        trailer = max(_trailer_tags(self.state), default="")
+        if self.activity is None:
+            return trailer
+        row_tag = max((row.tag for row in self.activity.files.values()), default="")
+        return max(trailer, self.activity.newest(), row_tag)
 
     def next_tag(self) -> str:
-        if self.trailer_ahead():
-            raise StrategyError(LOST)
-        return issue_tag(self.head.last)
+        trailer = max(_trailer_tags(self.state, latest=True), default="")
+        logged = self.activity.newest() if self.activity is not None else ""
+        return issue_tag(max(self.head.last, trailer, logged))
 
-    def begin_write(self, what: str, files: list[str]) -> str:
+    def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> tuple[str, dict[str, str]]:
+        assert self.activity is not None
+        hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
+        removed = snapshot.files.removed
+        for path in sorted(snapshot.files.rewritten | removed):
+            name = path.as_posix()
+            digest = snapshot.hashes[self.state / path]
+            row = self.activity.files.get(name)
+            if digest != (row.hash if row else None):
+                raise StrategyError(f"{name} changed between scan and write; try again")
+            if change.move and path in removed and digest is not None:
+                source, destination = change.move
+                absolute = self.state / path
+                if absolute.is_relative_to(source):
+                    moved = (destination / absolute.relative_to(source)).relative_to(self.state).as_posix()
+                    hashes.setdefault(moved, digest)
+        files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()
         commit = git(self.state, "rev-parse", "HEAD", failure="could not read the state commit").strip()
         launch = read_guardian_launch(self.home, _lease.requesting_launch_id())
         by = launch.guardian if launch else ""
         self.save_head(tag, Pending(tag=tag, by=by, what=what, files=files, commit=commit))
-        return tag
+        return tag, hashes
 
     def record_write(self, hashes: dict[str, str]) -> None:
         assert self.head.pending is not None
@@ -218,10 +249,7 @@ class StrategySession:
         changed = sorted(name for name in hashes.keys() | rows.keys() if name not in rows or hashes.get(name) != rows[name].hash)
         if not (missing or changed):
             return
-        if self.trailer_ahead():
-            self.interrupted = LOST
-            return
-        tag = issue_tag(self.head.last)
+        tag = self.next_tag()
         if self.corrupt_log:
             bad = self.log_path.with_suffix(".json.bad")
             # Windows rename requires an absent destination.
@@ -238,7 +266,7 @@ def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: b
     try:
         head = _read_head(head_path)
         unreadable = False
-    except (OSError, ValidationError):
+    except ValidationError:
         head, unreadable = None, True
     activity, corrupt = None, False
     try:
@@ -248,15 +276,17 @@ def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: b
     except ValidationError:
         corrupt = True
     current = StrategySession(state, home, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)
-    log_evidence = activity is not None or corrupt or os.path.lexists(log_path.with_suffix(".json.bad"))
-    if repair or (head is None and not unreadable and not log_evidence):
-        current.trailer = max(_trailer_tags(state, latest=True), default="")
-    if unreadable or (head is None and log_evidence) or (current.trailer or "") > current.head.last or (activity is not None and activity.newest() > current.head.last):
+    if unreadable:
         current.interrupted = LOST
     elif current.head.pending is not None:
         current.interrupted = current.head.pending.message()
-    elif head is None and not repair:
-        current.save_head("")
+    elif head is None:
+        last = current.recovery_floor()
+        damaged_log = corrupt or os.path.lexists(log_path.with_suffix(".json.bad"))
+        if _dirty_path(state) or (not last and damaged_log) or (repair and last):
+            current.interrupted = LOST
+        elif not repair:
+            current.save_head(last)
     return current
 
 
@@ -302,22 +332,17 @@ def session(
 def repair(repo: Path, home: Path) -> str:
     with session(repo, home, operation="repair") as current:
         if current.interrupted == LOST:
-            status = git(current.state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
-            if status:
-                raise StrategyError(f"commit or restore {status[3:].split(chr(0), 1)[0]} first")
+            if dirty := _dirty_path(current.state):
+                raise StrategyError(f"commit or restore {dirty} first")
             try:
                 date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
             except FileNotFoundError:
                 date = 0
-            last = max(_trailer_tags(current.state), default="")
-            if current.activity is not None:
-                last = max(last, current.activity.newest())
-            last = max(last, current.head.last)
+            last = current.recovery_floor()
             if date > 0:
                 last = max(last, _encode_tag(date))
             if not last:
-                raise StrategyError(LOST)
-            current.trailer = last
+                raise StrategyError(NO_EVIDENCE)
             current.save_head(last)
             current.scan()
             return "repaired: rebuilt the tag record"
@@ -328,7 +353,8 @@ def repair(repo: Path, home: Path) -> str:
         if current.activity is not None and current.activity.entries and current.activity.entries[-1].tag == pending.tag:
             current.save_head(current.head.last)
             return f"repaired: write {pending.tag} was already complete"
-        if current.activity is None:
+        restart_log = current.activity is None
+        if restart_log:
             current.scan()
             count = len(current.activity.files) if current.activity is not None else 0
         else:
@@ -337,5 +363,6 @@ def repair(repo: Path, home: Path) -> str:
             current.append(Entry(tag=tag, by="", what="repaired by hand", files=pending.files), _hashes(current.state))
             count = len(pending.files)
         current.save_head(current.head.last)
-        current.scan()
+        if not restart_log:
+            current.scan()
         return f"repaired: {count} files retagged"

@@ -279,11 +279,46 @@ def test_repair_cli_reports_one_result(local: Path) -> None:
     assert (result.exit_code, result.output) == (0, "skip: repair (already done)\n")
 
 
-def test_head_behind_log_is_lost(local: Path) -> None:
+def test_readable_head_behind_log_still_allows_a_new_tag(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scan(local)
+    tag = entries(local)[-1]["tag"]
     set_head(local, last="")
-    with pytest.raises(StrategyError, match="tag record is missing or behind; run legion repair"):
-        write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
+    monkeypatch.setattr(time, "time_ns", lambda: 0)
+    write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
+    assert entries(local)[-1]["tag"] > tag
+
+
+@pytest.mark.parametrize("releases", [False, True])
+def test_busy_head_reads_are_retried(local: Path, monkeypatch: pytest.MonkeyPatch, releases: bool) -> None:
+    scan(local)
+    original = Path.read_bytes
+    attempts = 0
+
+    def held(path: Path) -> bytes:
+        nonlocal attempts
+        if path == local / HEAD:
+            attempts += 1
+            if attempts == 1 or not releases:
+                raise PermissionError("held")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", held)
+    if releases:
+        scan(local)
+    else:
+        with pytest.raises(StrategyError, match="activity log busy; try again"):
+            scan(local)
+    assert attempts > 1
+
+
+def test_repair_explains_which_evidence_to_restore_or_remove(local: Path) -> None:
+    scan(local)
+    (local / HEAD).unlink()
+    (local / LOG).write_bytes(b"{")
+    with pytest.raises(StrategyError, match=r"restore head\.json.*remove.*activity\.json"):
+        activity.repair(local, local.parent)
+    assert not (local / HEAD).exists()
+    assert (local / LOG).read_bytes() == b"{"
 
 
 def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,7 +328,7 @@ def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, mo
     date = 1797499800000000000
     os.utime(head, ns=(date, date))
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    with pytest.raises(StrategyError, match="tag record is missing or behind; run legion repair"):
+    with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
         write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
     activity.repair(local, local.parent)
     assert int(store(local, HEAD)["last"], 36) > 1797499801000000
@@ -380,7 +415,7 @@ def test_snapshot_mismatch_stops_before_pending(tmp_path: Path, monkeypatch: pyt
 
 @pytest.mark.integration
 @pytest.mark.parametrize("log_lost", [False, True])
-def test_lost_head_refuses_writes_until_repair_rebuilds_from_trailers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, log_lost: bool) -> None:
+def test_missing_head_rebuilds_from_clean_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, log_lost: bool) -> None:
     repo = make_repo(tmp_path, "shared")
     mcp_write(repo, "backlog_write", **IDEA)
     tag = store(repo, HEAD)["last"]
@@ -389,11 +424,35 @@ def test_lost_head_refuses_writes_until_repair_rebuilds_from_trailers(tmp_path: 
     if log_lost:
         (repo / LOG).unlink()
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    with pytest.raises(StrategyError, match="tag record is missing or behind; run legion repair"):
-        write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=tmp_path)
-    activity.repair(repo, tmp_path)
     assert write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=tmp_path)["item"]
     assert store(repo, HEAD)["last"] > tag
+
+
+@pytest.mark.integration
+def test_pulled_trailer_is_a_floor_in_existing_and_fresh_clones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared")
+    other, fresh = tmp_path / "other", tmp_path / "fresh"
+    git(tmp_path, "clone", "--quiet", str(repo), str(other))
+    monkeypatch.setattr(time, "time_ns", lambda: 1797499800000000000)
+    scan(other)
+    old_tag = store(other, HEAD)["last"]
+
+    monkeypatch.setattr(time, "time_ns", lambda: 1797499801000000000)
+    mcp_write(repo, "backlog_write", **IDEA)
+    incoming = git(repo, "log", "-1", "--format=%(trailers:key=Legion-Tag,valueonly)")
+    assert incoming > old_tag
+    git(other, "pull", "--ff-only")
+    git(tmp_path, "clone", "--quiet", str(repo), str(fresh))
+    monkeypatch.setattr(time, "time_ns", lambda: 0)
+
+    for clone, scan_reason in ((other, "changed outside Legion"), (fresh, "log started")):
+        git(clone, "config", "user.name", "Fixture Owner")
+        git(clone, "config", "user.email", "fixture@example.invalid")
+        mcp_write(clone, "backlog_write", **IDEA)
+        observed, written = entries(clone)[-2:]
+        assert observed["what"] == scan_reason
+        assert incoming < observed["tag"] < written["tag"]
+        assert git(clone, "log", "-1", "--format=%(trailers:key=Legion-Tag,valueonly)") == written["tag"]
 
 
 @pytest.mark.integration
@@ -402,6 +461,8 @@ def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path) -> Non
     mcp_write(repo, "backlog_write", **IDEA)
     (repo / HEAD).unlink()
     (repo / STATE / "owner.md").write_text("owner text", encoding="utf-8")
+    with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
+        write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=tmp_path)
     with pytest.raises(StrategyError, match=r"commit or restore .*owner\.md first"):
         activity.repair(repo, tmp_path)
     assert not (repo / HEAD).exists()

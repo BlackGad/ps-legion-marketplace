@@ -6,7 +6,6 @@
 #
 # Closed items leave one history row (the format is described in _read.py) and their files.
 
-import hashlib
 import json
 import os
 import re
@@ -702,7 +701,7 @@ class Files:
 class Snapshot:
     state: Path
     files: Files
-    hashes: dict[Path, Optional[bytes]]  # Absolute path to a BLAKE2b digest, or None for absent.
+    hashes: dict[Path, Optional[str]]  # Absolute path to a BLAKE2b digest, or None for absent.
 
 
 class _ChangedError(Exception):
@@ -713,15 +712,6 @@ class _ChangedError(Exception):
 
 def _name(state: Path, path: Path) -> str:
     return path.relative_to(state).as_posix()
-
-
-def _digest(state: Path, path: Path) -> Optional[bytes]:
-    try:
-        return hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise StrategyError(f"could not read {_name(state, path)}") from None
 
 
 def _walk(state: Path, folder: Path) -> list[Path]:
@@ -762,7 +752,7 @@ def take_snapshot(state: Path, change: Change) -> Snapshot:
     # Call right after planning, inside the guard: what is hashed here is what each later step must still find.
     files = change_files(state, change)
     _refuse_links(state, change, files)
-    hashes = {state / name: _digest(state, state / name) for name in files.rewritten | files.removed}
+    hashes = {state / name: _activity.file_digest(state, state / name) for name in files.rewritten | files.removed}
     for name in sorted(files.created):
         if os.path.lexists(state / name):
             raise StrategyError(f"{name.as_posix()} already exists; read it first")
@@ -819,7 +809,7 @@ def check_saved(state: Path, change: Change, files: Files) -> None:
 
 def _verifier(snapshot: Snapshot, path: Path) -> Callable[[], bool]:
     def check() -> bool:
-        if _digest(snapshot.state, path) != snapshot.hashes.get(path):
+        if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
             raise _ChangedError(path)
         return True
 
@@ -830,7 +820,7 @@ def _check_tree(snapshot: Snapshot, tree: Path) -> None:
     if tree_has_reparse(tree):
         raise _ChangedError(tree)
     expected = {path: digest for path, digest in snapshot.hashes.items() if path.is_relative_to(tree)}
-    found = {path: _digest(snapshot.state, path) for path in _walk(snapshot.state, tree)}
+    found = {path: _activity.file_digest(snapshot.state, path) for path in _walk(snapshot.state, tree)}
     if found != expected:
         raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
@@ -840,7 +830,7 @@ def _remove_path(snapshot: Snapshot, path: Path) -> None:
         _check_tree(snapshot, path)
         shutil.rmtree(path)
         return
-    if _digest(snapshot.state, path) != snapshot.hashes.get(path):
+    if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
         raise _ChangedError(path)
     path.unlink(missing_ok=True)
 
@@ -950,24 +940,7 @@ def write(
         if outcome.subject:
             snapshot = take_snapshot(state, change)
             check_saved(state, change, snapshot.files)
-            assert current.activity is not None
-            names = snapshot.files
-            for path in sorted(names.rewritten | names.removed):
-                digest = snapshot.hashes[state / path]
-                row = current.activity.files.get(path.as_posix())
-                if (row.hash if row else None) != (_activity.digest_text(digest) if digest is not None else None):
-                    raise StrategyError(f"{path.as_posix()} changed between scan and write; try again")
-            hashes: dict[str, str] = {}
-            if change.move:
-                source, destination = change.move
-                for path in names.removed:
-                    absolute = state / path
-                    if absolute.is_relative_to(source) and (digest := snapshot.hashes[absolute]) is not None:
-                        hashes[_name(state, destination / absolute.relative_to(source))] = _activity.digest_text(digest)
-            for path, data in (change.companions | change.writes).items():
-                hashes[_name(state, path)] = _activity.digest_text(hashlib.blake2b(data, digest_size=16).digest())
-            listed = sorted(hashes.keys() | {path.as_posix() for path in names.removed})
-            tag = current.begin_write(outcome.subject, listed)
+            tag, hashes = current.begin_write(outcome.subject, change, snapshot)
             apply_change(change, snapshot)
             _publish(state, change, outcome.subject, outcome.why, tag)
             current.record_write(hashes)

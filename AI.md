@@ -272,7 +272,11 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
 | `activity log busy; try again` | A file in the activity store is busy. Retry shortly. |
-| `an earlier write was interrupted: …` or `Legion's tag record is missing or behind; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
+| `an earlier write was interrupted: …` or `Legion's tag record is missing or unreadable; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
+| `no usable tag evidence; restore head.json …` | Show the owner the message. Restore a valid record or follow the owner's decision about removing the damaged log. |
+| `could not read strategy tags from Git` | Check that Git can read the state repository's history, then retry. |
+| `could not access the activity store: …` | Check access to the named file, then retry. |
+| `repair runs only in the main checkout` | Run `legion repair` from the main checkout. |
 | `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
 | `commit or restore <path> first` or `commit or unstage <path> first` | A close, drop, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored, missing on disk, or staged. Ask the owner to save, restore or unstage it in Git, then retry. |
 | `<path> already exists; read it first` or `links are not followed` | A new file already exists, or a link affects the activity store or a write path. Read the state, then retry or ask the owner. |

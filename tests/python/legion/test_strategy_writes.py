@@ -44,7 +44,7 @@ from legion.services.strategy import (
     goals_show,
 )
 from legion.services.strategy import _write
-from legion.services.strategy._activity import repair
+from legion.services.strategy._activity import repair, session
 from legion.services.strategy._write import (
     Files,
     Outcome,
@@ -122,6 +122,11 @@ def shared_repo(tmp_path: Path) -> Path:
 
 def owner_of(repo: Path, mode: Mode) -> Path:
     return repo if mode == "shared" else repo / ".legion"
+
+
+def initialize_activity(repo: Path) -> None:
+    with session(repo, repo.parent):
+        pass
 
 
 def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False, meta: dict[str, Any] | None = None) -> tuple[bool, Any]:
@@ -266,7 +271,7 @@ def test_strategy_mcp_falls_back_to_shell_conversation(tmp_path: Path, monkeypat
 
     def git_read(command: str, arguments: list[str], **_options: object) -> RunResult:
         assert command == "git"
-        assert any(operation in arguments for operation in ("rev-parse", "ls-files", "log"))
+        assert any(operation in arguments for operation in ("rev-parse", "ls-files", "log", "status"))
         return RunResult(exit_code=0, output=f"{repo}\n" if "rev-parse" in arguments else "", error="", timed_out=False)
 
     monkeypatch.setattr(_repository.shutil, "which", lambda name: name if name == "git" else None)
@@ -1008,6 +1013,7 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
 
 @pytest.mark.integration
 def test_state_commit_preserves_staged_work(repo: Path, mode: Mode) -> None:
+    initialize_activity(repo)
     owner = owner_of(repo, mode)
     unrelated = owner / "notes.txt"
     unrelated.write_text("staged", encoding="utf-8")
@@ -1297,6 +1303,7 @@ def review_move(repo: Path, status: str, **target: str) -> dict[str, Any]:
 
 @pytest.mark.integration
 def test_drop_refuses_untracked_child_in_folder(repo: Path) -> None:
+    initialize_activity(repo)
     (milestone_folder(repo) / "notes.md").write_text("owner notes\n", encoding="utf-8")
     before = snapshot(repo)
 
@@ -1307,6 +1314,7 @@ def test_drop_refuses_untracked_child_in_folder(repo: Path) -> None:
 
 @pytest.mark.integration
 def test_move_refuses_unsaved_file_in_source(repo: Path) -> None:
+    initialize_activity(repo)
     (milestone_folder(repo) / "notes.md").write_text("owner notes\n", encoding="utf-8")
     before = snapshot(repo)
 
@@ -1390,6 +1398,7 @@ def test_new_child_before_folder_removal_stops(shared_repo: Path, monkeypatch: p
 
 @pytest.mark.integration
 def test_nested_link_in_removed_tree_is_refused(shared_repo: Path, tmp_path: Path) -> None:
+    initialize_activity(shared_repo)
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep.md").write_text("outside\n", encoding="utf-8")
@@ -1450,6 +1459,7 @@ def test_close_refuses_an_edit_hidden_by_assume_unchanged(shared_repo: Path) -> 
 
 @pytest.mark.integration
 def test_drop_refuses_a_tracked_file_deleted_on_disk(shared_repo: Path) -> None:
+    initialize_activity(shared_repo)
     (milestone_folder(shared_repo) / "tasks/1.json").unlink()
 
     mcp_refuse(shared_repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/tasks/1.json first", **review_move(shared_repo, "dropped"))
@@ -1463,6 +1473,7 @@ def test_drop_names_the_dirty_file_among_same_named_neighbours(shared_repo: Path
         path.write_text("saved\n", encoding="utf-8")
     git(shared_repo, "add", "-A")
     git(shared_repo, "commit", "--quiet", "-m", "Add notes")
+    initialize_activity(shared_repo)
     nested.write_text("owner edit\n", encoding="utf-8")
 
     mcp_refuse(shared_repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/z/notes.md first", **review_move(shared_repo, "dropped"))

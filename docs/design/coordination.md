@@ -106,7 +106,7 @@ repair these files from the state Git history, then run legion repair
 
 Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag.
 
-If head is missing, unreadable or behind, repair requires a clean state checkout. It rebuilds the last tag from the available head file modification time plus one second, log, file table and `Legion-Tag` commit trailers. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
+A clean state checkout rebuilds a missing head automatically from the log, file table and `Legion-Tag` commit trailers. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. An unreadable head or a missing head with unreconciled state needs repair. Repair requires a clean state checkout and also considers the available head file modification time plus one second. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
 ## Refusals
 
