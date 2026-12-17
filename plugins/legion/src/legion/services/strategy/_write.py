@@ -9,7 +9,6 @@
 import json
 import os
 import re
-import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
@@ -825,14 +824,26 @@ def _check_tree(snapshot: Snapshot, tree: Path) -> None:
         raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
 
-def _remove_path(snapshot: Snapshot, path: Path) -> None:
+def _remove_tree(snapshot: Snapshot, tree: Path, done: list[Path]) -> None:
+    # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
+    _check_tree(snapshot, tree)
+    for path in _walk(snapshot.state, tree):
+        _remove_path(snapshot, path, done)
+    for root, _, _ in os.walk(tree, topdown=False):
+        try:
+            Path(root).rmdir()
+        except OSError:
+            raise _ChangedError(next(Path(root).iterdir(), Path(root))) from None
+
+
+def _remove_path(snapshot: Snapshot, path: Path, done: list[Path]) -> None:
     if path.is_dir():
-        _check_tree(snapshot, path)
-        shutil.rmtree(path)
+        _remove_tree(snapshot, path, done)
         return
     if _activity.file_digest(snapshot.state, path) != snapshot.hashes.get(path):
         raise _ChangedError(path)
     path.unlink(missing_ok=True)
+    done.append(path)
 
 
 def apply_change(change: Change, snapshot: Snapshot) -> None:
@@ -856,8 +867,7 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
             atomic_write_bytes(path, data, verify=_verifier(snapshot, path))
             done.append(path)
         for path in change.removes:
-            _remove_path(snapshot, path)
-            done.append(path)
+            _remove_path(snapshot, path, done)
     except (_ChangedError, OSError) as error:
         if isinstance(error, _ChangedError):
             message = f"changed while Legion was writing: {_name(snapshot.state, error.path)}; nothing was committed"
@@ -871,11 +881,25 @@ def apply_change(change: Change, snapshot: Snapshot) -> None:
         raise StrategyError(message) from None
 
 
-def _publish(state: Path, change: Change, subject: str, why: str, tag: str) -> None:
-    names = [str(path) for path in change.paths]
+def _planned_files(state: Path, change: Change, snapshot: Snapshot) -> list[str]:
+    # Every file the change writes, creates, deletes or moves: never a folder, so a file saved meanwhile is not collected.
+    paths = {*change.writes, *change.companions, *(state / name for name in snapshot.files.removed)}
+    if change.move:
+        source, destination = change.move
+        paths.update(destination / path.relative_to(source) for path in list(paths) if path.is_relative_to(source))
+    return sorted(path.relative_to(state).as_posix() for path in paths)
+
+
+def _publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why: str, tag: str) -> None:
     message = ["-m", subject, *(["-m", why] if why else []), "-m", f"{_activity.TRAILER}: {tag}"]
-    for arguments in (["add", "-A", "--", *names], ["commit", "--quiet", *message, "--", *names]):
-        if run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS).exit_code:
+    names = _planned_files(state, change, snapshot)
+    # Git reads the file names from its input, one per line, so a large folder fits any command line.
+    for arguments in (["add", "-A"], ["commit", "--quiet", *message]):
+        with tempfile.TemporaryFile() as listing:
+            listing.write("\n".join(names).encode("utf-8"))
+            listing.seek(0)
+            result = run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments, "--pathspec-from-file=-"], timeout=GIT_SECONDS, stdin=listing)
+        if result.exit_code:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
@@ -918,6 +942,42 @@ def plan_write(
     return _pick_up(state, raw, why, target)
 
 
+def _tag_refusal(conflicts: dict[str, str | None]) -> StrategyError:
+    oldest = min((tag for tag in conflicts.values() if tag is not None and _activity.TAG_PATTERN.fullmatch(tag)), default=None)
+    lines = [f"{path} (you saw {tag if tag is not None else 'no tag'})" for path, tag in sorted(conflicts.items())]
+    hint = f"read the log from {oldest}" if oldest else "read fresh"
+    return StrategyError("\n".join(["changed since you read it:", *lines, hint]))
+
+
+def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: Change, tags: dict[str, str]) -> None:
+    files = snapshot.files
+    existing = {path for path in files.rewritten | files.removed if snapshot.hashes[current.state / path] is not None}
+    orders = {path for path in files.created | files.rewritten if path.name == "order.json"}
+    guarded = {path for path in existing | orders if not path.is_relative_to("history")}
+    current_tags = current.tags_for(path.as_posix() for path in guarded)
+    roots = _trees(change)
+    conflicts: dict[str, str | None] = {}
+    missing: list[str] = []
+    for path in sorted(guarded):
+        name = path.as_posix()
+        seen = tags.get(name)
+        if seen is None:
+            absolute = current.state / path
+            if any(root != absolute and absolute.is_relative_to(root) for root in roots):
+                conflicts[name] = None
+            else:
+                missing.append(name)
+        elif path in existing:
+            if seen == "none" or seen != current_tags[name]:
+                conflicts[name] = seen
+        elif seen != "none":
+            conflicts[name] = seen
+    if conflicts:
+        raise _tag_refusal(conflicts)
+    if missing:
+        raise StrategyError(f"read {missing[0]} first")
+
+
 def write(
     repo: Path,
     group: Literal["goals", "backlog"],
@@ -927,6 +987,7 @@ def write(
     target: Optional[Target] = None,
     *,
     intent: Optional[str] = None,
+    tags: dict[str, str] | None = None,
     conversation: _lease.Conversation = None,
     home: Path | None = None,
 ) -> dict[str, object]:
@@ -935,14 +996,25 @@ def write(
         if group == "goals" and action == "pick_up":
             raise StrategyError("pick_up is only used for backlog items")
         state = current.state
-        outcome = plan_write(state, group, action, item, why, target, intent)
+        try:
+            outcome = plan_write(state, group, action, item, why, target, intent)
+        except StrategyError as error:
+            if tags and str(error) == STALE:
+                # Planning stopped before there was a file list. Compare only supplied real tags.
+                latest = current.tags_for(tags)
+                conflicts: dict[str, str | None] = {path: tag for path, tag in tags.items() if _activity.TAG_PATTERN.fullmatch(tag) and tag != latest[path]}
+                if conflicts:
+                    raise _tag_refusal(conflicts) from None
+            raise
         change = outcome.change
         if outcome.subject:
             snapshot = take_snapshot(state, change)
+            if tags is not None:
+                _check_tags(current, snapshot, change, tags)
             check_saved(state, change, snapshot.files)
             tag, hashes = current.begin_write(outcome.subject, change, snapshot)
             apply_change(change, snapshot)
-            _publish(state, change, outcome.subject, outcome.why, tag)
+            _publish(state, change, snapshot, outcome.subject, outcome.why, tag)
             current.record_write(hashes)
             outcome.result["tags"] = dict.fromkeys(hashes, tag)
         if change.companions:

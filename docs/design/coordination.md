@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: partly built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of each strategy call, reads included. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, and `activity` reads the log from a tag. Tags in write requests and later rollout steps are planned. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) says when each part arrives.
+**Status: Activity log built.** Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of each strategy call, reads included. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, writes check any supplied tags, and `activity` reads the log from a tag. Today one overseer holds the repository lease. Other sessions are refused, except that strategy writes are allowed while the lease is free (see [Lease and handoff](../../DESIGN.md#lease-and-handoff)). [Rollout](#rollout) lists the planned steps.
 
 Several overseers (Guardians) can work in one repository without a lease. They change state only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -19,7 +19,7 @@ A tag is the number of microseconds since 1970 on the local clock, in lowercase 
 
 ## The repository guard
 
-One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file.
+One lock covers everything on this page: the existing repository guard in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section. Account probes and waits stay outside it. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion detects hand edits made between its calls and commits only the files it checked. A save that lands in the very instant Legion writes that same file is not protected: it may be overwritten or carried into Legion's commit.
 
 ## Head, log and file table
 
@@ -59,14 +59,14 @@ Members' reads skip the scan, return no tags and write nothing, so a frozen chec
 
 ## Writes
 
-`goals_write` and `backlog_write` take `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Then it checks:
+`goals_write` and `backlog_write` take optional `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Rules 1 and 2 apply when a tag map is supplied, including an empty map. Rules 3 and 4 apply to every write.
 
-1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed folder that the request does not name counts as changed.
-2. A file sent as `none` must still be absent. This covers the first reorder of a collection with no order file. A `none` can only come from a read made while no write was pending.
+1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
+2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Once the write has been planned, extra tags for untouched files are ignored.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
 4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
 
-Per-item `revision` stays as today.
+Per-item `revision` stays as today. If planning reports a stale revision, any supplied real tags that differ from the file table give the tag refusal. Otherwise the stale revision message applies.
 
 | Write | Tags needed |
 | --- | --- |
@@ -86,9 +86,9 @@ Pickup into a goal or milestone copies the source Markdown into the new companio
 
 Order of a write, all inside the guard:
 
-1. Issue the tag and save head with `pending`: the tag, who, what, the listed files and the state repository's commit.
+1. Issue the tag and save head with `pending`: the tag, who, what, and the listed files.
 2. Just before replacing or removing each file, hash it again. If it changed since the scan, stop. This leaves `pending`; see below.
-3. Write the files and commit them.
+3. Write the files and commit exactly the planned files, never a folder, so a new file saved in a folder meanwhile is not swept in by the folder name.
 4. Append the entry and set each changed file's tag and the hash **of the bytes Legion wrote**, computed from memory, not read back. An editor save after the write therefore shows up as an outside edit.
 5. Clear `pending` in head.
 
@@ -104,9 +104,9 @@ files: goals/20261217-093000-a1b2/milestones/20261217-094500-c3d4/milestone.json
 repair these files from the state Git history, then run legion repair
 ```
 
-Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag.
+Legion does not roll back. The overseer shows the message to the owner. The listed files are then put right by hand, or with the owner, from the state Git history: committing or restoring them. `legion repair` refuses while the state checkout has uncommitted changes, and then gives the listed files new tags and hashes in one entry, "repaired by hand", and clears `pending`. If the log already recorded the write, repair clears `pending`. If the log needs to start again, every file gets a new tag. Dismiss clears `pending` and keeps the last issued tag, but only after the state files are removed; a failed removal keeps the interrupted-write mark.
 
-A clean state checkout rebuilds a missing head automatically from the log, file table and `Legion-Tag` commit trailers. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. An unreadable head or a missing head with unreconciled state needs repair. Repair requires a clean state checkout and also considers the available head file modification time plus one second. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
+A clean state checkout rebuilds a missing head automatically from the log, file table and `Legion-Tag` commit trailers. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. An unreadable head or a missing head with unreconciled state needs repair. Repair of a lost head or an interrupted write requires a clean state checkout and also considers the available head file modification time plus one second. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
 ## Refusals
 
@@ -123,7 +123,7 @@ The overseer then:
 3. tells the owner in one line who did what;
 4. retries, drops its change, or asks the other overseer by a Guardian-to-Guardian message.
 
-If the tag is older than the log, it reads fresh. The overseer skill holds this workflow.
+The refusal uses the oldest real tag in the conflicting paths, or says `read fresh` when every conflict was `none` or unnamed. If the tag is older than the log, reread the affected items. The overseer skill holds this workflow.
 
 ## Worked example
 

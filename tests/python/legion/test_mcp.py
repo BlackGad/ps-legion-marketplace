@@ -20,6 +20,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
 from strategy_fixtures import (
     ITEM_ONE,
+    ITEM_TWO,
+    SIDE,
     history,
     seed,
     write_scaffold,
@@ -32,6 +34,7 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
+from test_strategy_writes import call, make_repo
 
 from legion.core._process import process_started_at
 from legion.core._run import run_command
@@ -539,3 +542,16 @@ def test_mcp_command_without_extra_says_run_setup(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(builtins, "__import__", missing)
     assert run(["mcp"]) == 1
     assert capsys.readouterr().err == "MCP dependencies are missing; run legion setup.\n"
+
+
+@pytest.mark.parametrize(("tool", "path", "target"), [("goals_write", "goals/order.json", {"kind": "goal"}), ("backlog_write", "backlog/order.json", {})])
+def test_strategy_write_mcp_applies_tags(tmp_path: Path, tool: str, path: str, target: dict[str, str]) -> None:
+    repo = make_repo(tmp_path, "shared")
+    order = [SIDE] if tool == "goals_write" else [ITEM_TWO, ITEM_ONE]
+    request = {"action": "reorder", "target": {**target, "order": order}}
+    failed, refusal = call(repo, tool, {**request, "tags": {path: "none"}})
+    assert failed
+    assert f"changed since you read it:\n{path} (you saw none)\nread fresh" in refusal
+    failed, result = call(repo, tool, request)
+    assert not failed, result
+    assert result["order"] == order

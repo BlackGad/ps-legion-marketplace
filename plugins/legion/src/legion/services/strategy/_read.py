@@ -95,18 +95,13 @@ class _Reader:
         self.root = state_folder(repo)
         self.problems: list[str] = []
         self.snapshot = state is not None
-        self.dirs: set[str] = set()
         self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
         files, folders = state or ({}, set())
         self.data = {os.path.normcase(name): data for name, data in files.items()}
-        for name, folder in [*((name, False) for name in files), *((name, True) for name in folders)]:
-            parent = ""
-            parts = name.split("/")
-            for position, part in enumerate(parts):
-                self.children.setdefault(os.path.normcase(parent), set()).add(part)
-                parent = f"{parent}/{part}" if parent else part
-                if folder or position < len(parts) - 1:
-                    self.dirs.add(os.path.normcase(parent))
+        self.dirs = {os.path.normcase(name) for name in folders}  # The scan lists every folder, empty ones too.
+        for name in [*files, *folders]:
+            parent, _, child = name.rpartition("/")
+            self.children.setdefault(os.path.normcase(parent), set()).add(child)
 
     def _key(self, path: Path) -> str:
         return os.path.normcase(path.relative_to(self.root).as_posix())

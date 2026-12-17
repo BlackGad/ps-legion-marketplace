@@ -21,6 +21,7 @@ from strategy_fixtures import (
     GOAL,
     ITEM_ONE,
     ITEM_TWO,
+    POLISH,
     REVIEW,
     SIDE,
     history,
@@ -31,6 +32,7 @@ from strategy_fixtures import (
 )
 from waiting import eventually
 
+from legion.core._launch_record import launch_path, publish_launch
 from legion.core._run import RunResult, run_command
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
@@ -38,10 +40,12 @@ from legion.services.repository import _repository
 from legion.services.strategy import (
     StrategyError,
     Target,
+    activity as read_activity,
     backlog_list,
     backlog_show,
     goals_list,
     goals_show,
+    write as write_strategy,
 )
 from legion.services.strategy import _write
 from legion.services.strategy._activity import repair, session
@@ -125,7 +129,7 @@ def owner_of(repo: Path, mode: Mode) -> Path:
 
 
 def initialize_activity(repo: Path) -> None:
-    with session(repo, repo.parent):
+    with session(repo, repo.parent, operation="read"):
         pass
 
 
@@ -1013,6 +1017,9 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
     assert git(owner, "rev-parse", "HEAD") == head
     hook.unlink()
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
+    with pytest.raises(StrategyError, match=r"commit or restore .* first"):
+        repair(repo, repo.parent)
+    mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
     git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
     assert repair(repo, repo.parent).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.")
@@ -1405,6 +1412,58 @@ def test_new_child_before_folder_removal_stops(shared_repo: Path, monkeypatch: p
 
 
 @pytest.mark.integration
+def test_file_created_during_folder_removal_survives_and_the_refusal_names_what_was_removed(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = milestone_folder(shared_repo)
+    late = folder / "late.md"
+    head = git(shared_repo, "rev-parse", "HEAD")
+    real = Path.unlink
+    removed: list[Path] = []
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        real(self, missing_ok=missing_ok)
+        if self.is_relative_to(folder) and not removed:
+            removed.append(self)
+            late.write_text("owner text\n", encoding="utf-8")
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    failed, message = call(shared_repo, "goals_write", review_move(shared_repo, "dropped"))
+    assert failed
+    gone = removed[0].relative_to(shared_repo / ".legion/state").as_posix()
+    assert f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed; already written: " in message
+    assert gone in message
+    assert late.read_text(encoding="utf-8") == "owner text\n"
+    assert not removed[0].exists()
+    assert git(shared_repo, "rev-parse", "HEAD") == head
+    mcp_refuse(shared_repo, "backlog_write", "an earlier write was interrupted:", **IDEA)
+
+
+@pytest.mark.integration
+def test_file_saved_into_a_moved_folder_stays_on_disk_uncommitted_and_is_logged_as_an_outside_edit(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_activity(shared_repo)
+    folder = milestone_folder(shared_repo)
+    real = Path.rename
+
+    def rename(self: Path, target: Any) -> Path:
+        if self == folder:
+            (folder / "note.md").write_text("owner note\n", encoding="utf-8")
+        return real(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", rename)
+        mcp_write(shared_repo, "goals_write", **review_move(shared_repo, "planned", goalId=SIDE))
+
+    state = shared_repo / ".legion/state"
+    [note] = state.glob("goals/**/note.md")
+    assert note.read_text(encoding="utf-8") == "owner note\n"
+    assert note.relative_to(state).as_posix() not in git(state, "show", "--name-only", "--format=", "HEAD")
+    assert note.relative_to(state).as_posix() in git(state, "status", "--porcelain", "--untracked-files=all")
+    goals_list(shared_repo)
+    last = json.loads((shared_repo / ".legion/temp/activity.json").read_text(encoding="utf-8"))["entries"][-1]
+    assert (last["what"], note.relative_to(state).as_posix() in last["files"]) == ("changed outside Legion", True)
+
+
+@pytest.mark.integration
 def test_nested_link_in_removed_tree_is_refused(shared_repo: Path, tmp_path: Path) -> None:
     initialize_activity(shared_repo)
     outside = tmp_path / "outside"
@@ -1539,3 +1598,319 @@ def test_a_name_with_a_line_break_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(StrategyError, match="contains a line break; rename it first"):
         check_saved(tmp_path, change, files)
+
+
+# Exercise tag checks through the guarded public write, including the first creation of an order file.
+BACKLOG_ORDER = "backlog/order.json"
+BACKLOG_ITEM = f"backlog/{ITEM_TWO}.json"
+BACKLOG_NOTE = f"backlog/{ITEM_TWO}.md"
+MILESTONES = f"goals/{GOAL}/milestones"
+MILESTONE_ORDER = f"{MILESTONES}/order.json"
+REVIEW_ORDER = f"{MILESTONES}/{REVIEW}/tasks/order.json"
+TASKS = f"{MILESTONES}/{DOCS}/tasks"
+GOAL_FILE = f"goals/{NEW_GOAL}/goal.json"
+GOAL_NOTE = f"goals/{NEW_GOAL}/goal.md"
+GOAL_TARGET = {"kind": "goal"}
+REVIEW_TARGET = {"kind": "milestone"}
+ORDER_TARGET = {"kind": "milestone", "goalId": GOAL}
+TASK_TARGET = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}
+
+
+@pytest.fixture
+def tagged_repo(plain: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # Git is the external boundary. The guard, file table, scan and on-disk writes stay real.
+    (plain / ".git").mkdir()
+
+    def git_boundary(command: str, arguments: list[str], **_options: object) -> RunResult:
+        assert Path(command).stem == "git"
+        operation = arguments[3 if arguments[0] == "--literal-pathspecs" else 2]
+        assert operation in ("rev-parse", "ls-files", "log", "status", "add", "commit")
+        output = str(plain) if "--show-toplevel" in arguments else "fixture-commit" if operation == "rev-parse" else ""
+        return RunResult(exit_code=0, output=output, error="", timed_out=False)
+
+    monkeypatch.setattr(_repository, "run_command", git_boundary)
+    monkeypatch.setattr(_write, "run_command", git_boundary)
+    return plain
+
+
+@pytest.fixture
+def closing_repo(shared_repo: Path) -> Path:
+    state = shared_repo / ".legion/state"
+    write_json(state / GOAL_FILE, item(NEW_GOAL, "Finished work", "done"))
+    (state / GOAL_NOTE).write_text("Goal details\n", encoding="utf-8")
+    write_json(state / "goals/order.json", [GOAL, NEW_GOAL])
+    write_json(state / f"{MILESTONES}/{POLISH}/milestone.json", item(POLISH, "Polish", "done", goalId=GOAL))
+    write_json(state / MILESTONE_ORDER, [DOCS, REVIEW, POLISH])
+    (state / BACKLOG_NOTE).write_text("Backlog details\n", encoding="utf-8")
+    git(shared_repo, "add", "-A")
+    git(shared_repo, "commit", "--quiet", "-m", "Fixture for closing items")
+    return shared_repo
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("group", "action", "source", "fields", "target", "needed"),
+    [
+        pytest.param("goals", "add", None, {"title": "New"}, GOAL_TARGET, (), id="add-goal"),
+        pytest.param("goals", "add", None, {"title": "New"}, ORDER_TARGET, (), id="add-milestone"),
+        pytest.param("backlog", "add", None, IDEA["item"], {}, (), id="add-backlog"),
+        pytest.param("goals", "add", None, {"title": "New"}, TASK_TARGET, (REVIEW_ORDER,), id="add-task"),
+        pytest.param("goals", "set", f"goals/{GOAL}/goal.json", {"title": "Edited"}, GOAL_TARGET, (f"goals/{GOAL}/goal.json",), id="set"),
+        pytest.param("backlog", "move", BACKLOG_ITEM, {"status": "open"}, {}, (BACKLOG_ITEM,), id="move-status"),
+        pytest.param("goals", "reorder", None, {}, {**ORDER_TARGET, "order": [REVIEW, DOCS]}, (MILESTONE_ORDER,), id="reorder"),
+        pytest.param("goals", "move", GOAL_FILE, {"status": "dropped"}, GOAL_TARGET, (GOAL_FILE, GOAL_NOTE, "goals/order.json"), id="drop-goal"),
+        pytest.param("goals", "close", GOAL_FILE, {}, {**GOAL_TARGET, "historyFile": "goals-2026.md"}, (GOAL_FILE, GOAL_NOTE, "goals/order.json"), id="close-goal"),
+        pytest.param(
+            "goals",
+            "move",
+            f"{MILESTONES}/{REVIEW}/milestone.json",
+            {"status": "dropped"},
+            REVIEW_TARGET,
+            (f"{MILESTONES}/{REVIEW}/milestone.json", REVIEW_ORDER, f"{MILESTONES}/{REVIEW}/tasks/1.json", MILESTONE_ORDER),
+            id="drop-milestone",
+        ),
+        pytest.param(
+            "goals",
+            "close",
+            f"{MILESTONES}/{POLISH}/milestone.json",
+            {},
+            {**REVIEW_TARGET, "historyFile": "goals-2026.md"},
+            (f"{MILESTONES}/{POLISH}/milestone.json", MILESTONE_ORDER),
+            id="close-milestone",
+        ),
+        pytest.param("goals", "close", f"{TASKS}/1.json", {}, {"kind": "task"}, (f"{TASKS}/1.json", f"{TASKS}/order.json"), id="close-task"),
+        pytest.param("backlog", "close", BACKLOG_ITEM, {}, {}, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER), id="close-backlog"),
+        pytest.param(
+            "goals",
+            "move",
+            f"{MILESTONES}/{REVIEW}/milestone.json",
+            {"status": "planned"},
+            {**REVIEW_TARGET, "goalId": SIDE},
+            (f"{MILESTONES}/{REVIEW}/milestone.json", REVIEW_ORDER, f"{MILESTONES}/{REVIEW}/tasks/1.json", MILESTONE_ORDER),
+            id="move-milestone",
+        ),
+        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, GOAL_TARGET, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER), id="pick-up-goal"),
+        pytest.param("backlog", "pick_up", BACKLOG_ITEM, {}, TASK_TARGET, (BACKLOG_ITEM, BACKLOG_NOTE, BACKLOG_ORDER, REVIEW_ORDER), id="pick-up-task"),
+    ],
+)
+def test_tags_needed_per_write(
+    closing_repo: Path,
+    group: Literal["goals", "backlog"],
+    action: Any,
+    source: str | None,
+    fields: dict[str, Any],
+    target: dict[str, Any],
+    needed: tuple[str, ...],
+) -> None:
+    repo = closing_repo
+    payload = {**stored(repo, source), **fields} if source else fields
+    if action == "move" and group == "goals":
+        payload = {name: value for name, value in payload.items() if name in {"id", "revision", "status", "goalId", "milestoneId"}}
+    if action == "move" and source == GOAL_FILE:
+        # The same fixture serves close and drop. Only a goal that is still open can drop.
+        write_json(repo / ".legion/state" / GOAL_FILE, {**stored(repo, GOAL_FILE), "status": "planned"})
+        git(repo, "commit", "--quiet", "-am", "Keep the goal open for dropping")
+    read_tags = goals_show(repo, GOAL).tags | goals_show(repo, NEW_GOAL).tags | goals_list(repo).tags | backlog_list(repo).tags | backlog_show(repo, ITEM_TWO).tags
+    tags = {path: read_tags[path] for path in needed}
+    why = "Owner chose it" if action in ("close", "pick_up") or fields.get("status") == "dropped" else None
+    intent = "Owner wants this." if action == "add" and target.get("kind") != "task" else None
+
+    def run(tags: dict[str, str]) -> dict[str, object]:
+        return write_strategy(repo, group, action, None if action == "reorder" else payload, why, Target.model_validate(target), intent=intent, tags=tags, home=repo.parent)
+
+    for path in needed:
+        with pytest.raises(StrategyError, match=re.escape(path)):
+            run({name: tag for name, tag in tags.items() if name != path})
+    assert run(tags)["tags"]
+
+
+def reorder_backlog(repo: Path, order: list[str], tags: dict[str, str] | None = None) -> dict[str, Any]:
+    return write_strategy(repo, "backlog", "reorder", target=Target(order=order), tags=tags, home=repo.parent)
+
+
+def set_reason(repo: Path, entry: dict[str, Any], reason: str, tags: dict[str, str] | None = None) -> dict[str, Any]:
+    return write_strategy(repo, "backlog", "set", {**entry, "reason": reason}, tags=tags, home=repo.parent)
+
+
+def test_omitted_vs_empty_vs_none_order_tags(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    order_file = repo / ".legion/state" / BACKLOG_ORDER
+    order_file.unlink()
+    with pytest.raises(StrategyError, match=r"^read backlog/order\.json first$"):
+        reorder_backlog(repo, [ITEM_ONE], {})
+    assert not order_file.exists()
+    assert reorder_backlog(repo, [ITEM_ONE], {BACKLOG_ORDER: "none"})["order"] == [ITEM_ONE]
+    order_file.unlink()
+    assert write_strategy(repo, "backlog", "reorder", target=Target(order=[ITEM_ONE]), home=repo.parent)["order"] == [ITEM_ONE]
+
+
+def test_stale_tag_is_refused_with_paths_and_log_tag(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    old = backlog_list(repo).tags[BACKLOG_ORDER]
+    reorder_backlog(repo, [ITEM_ONE])
+    with pytest.raises(StrategyError) as failure:
+        reorder_backlog(repo, [ITEM_TWO], {BACKLOG_ORDER: old})
+    assert str(failure.value) == f"changed since you read it:\n{BACKLOG_ORDER} (you saw {old})\nread the log from {old}"
+    assert stored(repo, BACKLOG_ORDER) == [ITEM_ONE]
+
+
+def test_missing_tag_asks_to_read_first(tagged_repo: Path) -> None:
+    with pytest.raises(StrategyError, match=r"^read backlog/.+\.json first$"):
+        set_reason(tagged_repo, stored(tagged_repo, BACKLOG_ITEM), "changed", {})
+
+
+def test_none_for_existing_file_is_refused(tagged_repo: Path) -> None:
+    with pytest.raises(StrategyError, match=rf"{BACKLOG_ITEM} \(you saw none\)"):
+        set_reason(tagged_repo, stored(tagged_repo, BACKLOG_ITEM), "changed", {BACKLOG_ITEM: "none"})
+
+
+def test_seen_order_that_disappeared_is_refused(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    seen = backlog_list(repo).tags
+    order_file = repo / ".legion/state" / BACKLOG_ORDER
+    order_file.unlink()
+    with pytest.raises(StrategyError, match=rf"{BACKLOG_ORDER} \(you saw {seen[BACKLOG_ORDER]}\)"):
+        reorder_backlog(repo, [ITEM_ONE], seen)
+    assert not order_file.exists()
+
+
+@pytest.mark.integration
+def test_unnamed_file_under_removed_folder_is_refused(closing_repo: Path) -> None:
+    repo = closing_repo
+    tags = goals_show(repo, NEW_GOAL).tags | goals_list(repo).tags
+    note = f"goals/{NEW_GOAL}/late.md"
+    (repo / ".legion/state" / note).write_text("Someone added a file\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "Add a file inside the goal")
+    before = commits(repo)
+    with pytest.raises(StrategyError) as failure:
+        write_strategy(repo, "goals", "close", stored(repo, GOAL_FILE), "Done", Target(kind="goal", history_file="goals-2026.md"), tags=tags, home=repo.parent)
+    assert str(failure.value).splitlines() == ["changed since you read it:", f"{note} (you saw no tag)", "read fresh"]
+    assert (repo / ".legion/state" / note).is_file()
+    assert commits(repo) == before
+
+
+def test_unrelated_extra_tags_are_ignored(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    tags = backlog_list(repo).tags
+    reorder_backlog(repo, [ITEM_ONE])
+    assert set_reason(repo, stored(repo, BACKLOG_ITEM), "changed", tags)["item"]["reason"] == "changed"
+
+
+@pytest.mark.integration
+def test_close_with_merged_list_and_show_tags_succeeds(closing_repo: Path) -> None:
+    repo = closing_repo
+    shown = backlog_show(repo, ITEM_TWO)
+    result = write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=backlog_list(repo).tags | shown.tags, home=repo.parent)
+    assert result["outcome"] == "removed"
+    assert not (repo / ".legion/state" / BACKLOG_NOTE).exists()
+    assert stored(repo, BACKLOG_ORDER) == []
+
+
+@pytest.mark.integration
+def test_refusal_lists_all_conflicts_and_uses_the_oldest_seen_tag(closing_repo: Path) -> None:
+    repo = closing_repo
+    old_order = backlog_list(repo).tags[BACKLOG_ORDER]
+    note = repo / ".legion/state" / BACKLOG_NOTE
+    note.write_text("Updated details\n", encoding="utf-8")
+    tags = backlog_show(repo, ITEM_TWO).tags | {BACKLOG_ORDER: old_order, BACKLOG_ITEM: "none"}
+    assert tags[BACKLOG_NOTE] > old_order
+    reorder_backlog(repo, [ITEM_TWO, ITEM_ONE])
+    note.write_text("More details\n", encoding="utf-8")
+    git(repo, "commit", "--quiet", "-am", "Save new details")
+    with pytest.raises(StrategyError) as failure:
+        write_strategy(repo, "backlog", "close", stored(repo, BACKLOG_ITEM), "Done", tags=tags, home=repo.parent)
+    assert str(failure.value).splitlines() == [
+        "changed since you read it:",
+        f"{BACKLOG_ITEM} (you saw none)",
+        f"{BACKLOG_NOTE} (you saw {tags[BACKLOG_NOTE]})",
+        f"{BACKLOG_ORDER} (you saw {old_order})",
+        f"read the log from {old_order}",
+    ]
+
+
+def test_two_writes_from_one_read_second_is_refused_with_tag(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    seen = backlog_list(repo).tags
+    entry = stored(repo, BACKLOG_ITEM)
+    set_reason(repo, entry, "first edit", seen)
+    with pytest.raises(StrategyError) as failure:
+        set_reason(repo, entry, "second edit", seen)
+    old = seen[BACKLOG_ITEM]
+    assert str(failure.value) == f"changed since you read it:\n{BACKLOG_ITEM} (you saw {old})\nread the log from {old}"
+
+
+@pytest.mark.parametrize("extra", [{}, {BACKLOG_ITEM: "none"}])
+def test_revision_only_mismatch_keeps_generic_stale(tagged_repo: Path, extra: dict[str, str]) -> None:
+    repo = tagged_repo
+    entry = stored(repo, BACKLOG_ITEM)
+    set_reason(repo, entry, "new", backlog_list(repo).tags)
+    tags = backlog_list(repo).tags | extra
+    with pytest.raises(StrategyError, match=r"^changed since you read it; read it again$"):
+        set_reason(repo, entry, "changed", tags)
+
+
+def test_refusal_without_real_tag_says_read_fresh(tagged_repo: Path) -> None:
+    with pytest.raises(StrategyError) as failure:
+        reorder_backlog(tagged_repo, [ITEM_ONE], {BACKLOG_ORDER: "none"})
+    assert str(failure.value).endswith("\nread fresh")
+
+
+def use_roadmap_guardian(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str) -> None:
+    launch_id = letter * 32
+    publish_launch(launch_path(repo.parent, launch_id), "codex", f"codex-{letter}", guardian=f"guardian-{letter}", repo=repo, channel="")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+
+
+def test_worked_example_reorder_refused_then_adjusted_retry_accepted(tagged_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tagged_repo
+    target = {**ORDER_TARGET, "order": [REVIEW, DOCS]}
+    use_roadmap_guardian(repo, monkeypatch, "a")
+    tag = goals_show(repo, GOAL).tags[MILESTONE_ORDER]
+    use_roadmap_guardian(repo, monkeypatch, "b")
+    write_strategy(repo, "goals", "reorder", target=Target.model_validate(target), tags={MILESTONE_ORDER: tag}, home=repo.parent)
+    use_roadmap_guardian(repo, monkeypatch, "a")
+    adjusted = Target.model_validate({**target, "order": [POLISH, REVIEW, DOCS]})
+    with pytest.raises(StrategyError, match=f"read the log from {tag}$"):
+        write_strategy(repo, "goals", "reorder", target=adjusted, tags={MILESTONE_ORDER: tag}, home=repo.parent)
+    entries = read_activity(repo, tag).entries
+    assert entries[0].tag == tag
+    assert entries[-1].by == "guardian-b"
+    assert entries[-1].what == 'goals: reorder "Build docs"'
+    assert entries[-1].files == [MILESTONE_ORDER]
+    fresh = goals_show(repo, GOAL).tags
+    assert write_strategy(repo, "goals", "reorder", target=adjusted, tags=fresh, home=repo.parent)["order"] == [POLISH, REVIEW, DOCS]
+
+
+def test_backlog_add_by_other_does_not_refuse(tagged_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tagged_repo
+    use_roadmap_guardian(repo, monkeypatch, "a")
+    tags = goals_show(repo, GOAL).tags
+    use_roadmap_guardian(repo, monkeypatch, "b")
+    write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=repo.parent)
+    use_roadmap_guardian(repo, monkeypatch, "a")
+    target = Target.model_validate({**ORDER_TARGET, "order": [REVIEW, DOCS]})
+    assert write_strategy(repo, "goals", "reorder", target=target, tags=tags, home=repo.parent)["order"] == [REVIEW, DOCS]
+
+
+@pytest.mark.integration
+def test_write_without_tags_keeps_safety_checks(closing_repo: Path) -> None:
+    repo = closing_repo
+    note = repo / ".legion/state" / BACKLOG_NOTE
+    assert backlog_list(repo).tags
+    note.write_text("Unsaved owner edit\n", encoding="utf-8")
+    entry = stored(repo, BACKLOG_ITEM)
+    tags = backlog_list(repo).tags | backlog_show(repo, ITEM_TWO).tags
+    for guarded_tags in (None, tags):
+        with pytest.raises(StrategyError, match=f"commit or restore {BACKLOG_NOTE} first"):
+            write_strategy(repo, "backlog", "close", entry, "Done", tags=guarded_tags, home=repo.parent)
+    assert note.read_text(encoding="utf-8") == "Unsaved owner edit\n"
+
+
+def test_returned_tags_allow_follow_up_write(tagged_repo: Path) -> None:
+    repo = tagged_repo
+    seen = backlog_list(repo).tags
+    first = set_reason(repo, stored(repo, BACKLOG_ITEM), "first edit", seen)
+    second = set_reason(repo, first["item"], "second edit", first["tags"])
+    assert second["item"]["reason"] == "second edit"
+    assert second["tags"][BACKLOG_ITEM] != first["tags"][BACKLOG_ITEM]
