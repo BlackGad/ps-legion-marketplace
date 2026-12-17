@@ -276,6 +276,7 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
 | `read <path> first` | Read the affected item or order and include its tag. |
 | `changed since you read it:` followed by paths and seen tags | Follow the log hint and reread the affected items. [Refusal workflow](plugins/legion/skills/legion-overseer/references/read-tools.md#strategy) |
+| `invalid order`, `already exists` or `not found` after a write with tags | Another overseer may have changed a file. Reread the affected work before correcting the request. |
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
 | `activity log busy; try again` | A file in the activity store is busy. Retry shortly. |
 | `an earlier write was interrupted: …` or `Legion's tag record is missing or unreadable; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
