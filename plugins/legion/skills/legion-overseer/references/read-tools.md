@@ -33,6 +33,10 @@ For each current window under 30% left, or under the owner's threshold in notes 
 
 If no current usage is available, say so in the takeover report.
 
+## Recorded roadmap
+
+Run `legion goals list` in the target repository for the [roadmap status reply](roadmap.md#report-status). Use standard output for the listing, including any read diagnostics. If the command fails, report the failure.
+
 ## Strategy
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The JSON matches `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. `all=true` includes the history index, which holds archived summaries.
