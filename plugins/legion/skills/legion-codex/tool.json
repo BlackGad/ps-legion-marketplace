@@ -4,6 +4,7 @@
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
+  "roles": ["overseer", "member"],
   "overseerArgs": [],
   "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
   "identityEnvironment": {

@@ -619,7 +619,8 @@ class ToolDescriptor(ToolModel):
     signin_args: list[str]
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
-    overseer_args: list[str]
+    roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
+    overseer_args: list[str] = Field(default_factory=list)
     inbox_queue_args: list[str] = Field(default_factory=list)
     overseer_name_args: Optional[OverseerNameArgs] = None
     member_resume: Optional[MemberResume] = None
@@ -632,6 +633,12 @@ class ToolDescriptor(ToolModel):
     plugin: Plugin
     hooks: Hooks
     install: Install
+
+    @model_validator(mode="after")
+    def _overseer_needs_arguments(self) -> Self:
+        if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
+            raise ValueError("a tool with the overseer role needs overseerArgs")
+        return self
 
     @property
     def presence_only(self) -> bool:
