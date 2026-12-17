@@ -713,6 +713,19 @@
         }
       ]
     },
+    "roles": {
+      "description": "Roles the tool supports. The overseer role also needs overseerArgs.",
+      "items": {
+        "enum": [
+          "overseer",
+          "member"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
     "overseerArgs": {
       "items": {
         "type": "string"
@@ -784,7 +797,7 @@
     "signinArgs",
     "loginFiles",
     "foundry",
-    "overseerArgs",
+    "roles",
     "plugin",
     "hooks",
     "install"

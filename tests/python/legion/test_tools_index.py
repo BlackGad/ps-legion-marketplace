@@ -268,6 +268,36 @@ def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, v
         generator.render_tools_index(plugin / "skills")
 
 
+@pytest.mark.parametrize(
+    ("roles", "overseer_args", "message"),
+    [
+        (["overseer"], [], None),
+        (["member"], None, None),
+        (["member"], ["--flag"], None),
+        (["overseer", "member"], ["--flag"], None),
+        (None, [], "roles"),
+        ([], [], "roles"),
+        (["owner"], [], "roles"),
+        (["member", "member"], [], "roles"),
+        (["overseer"], None, "overseerArgs"),
+        (["overseer", "member"], None, "overseerArgs"),
+    ],
+)
+def test_tool_roles_and_overseer_arguments(generator: ModuleType, plugin: Path, roles: list[str] | None, overseer_args: list[str] | None, message: str | None) -> None:
+    descriptor = plugin / "skills" / "legion-codex" / "tool.json"
+    data = json.loads(descriptor.read_bytes())
+    for key, value in (("roles", roles), ("overseerArgs", overseer_args)):
+        data.pop(key, None)
+        if value is not None:
+            data[key] = value
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    if message is None:
+        generator.render_tools_index(plugin / "skills")
+    else:
+        with pytest.raises(ValueError, match=message):
+            generator.render_tools_index(plugin / "skills")
+
+
 def test_rejects_invalid_tool_download_pattern(generator: ModuleType, plugin: Path) -> None:
     edit_json(plugin / "skills" / "legion-copilot" / "tool.json", "install.windows.download.zip.assetPattern", "[")
     with pytest.raises(ValueError, match="regular expression"):

@@ -11,7 +11,7 @@ To Legion, a CLI is one skill folder, `plugins/legion/skills/legion-<id>/`, with
 | Descriptor | `tool.json` | Static facts: executable, profile variable, sign-in, install recipe, native plugin commands, hook events. |
 | Launch plan | `plan.py` | The arguments for an unattended run or a resume, plus allowed launch modes and optional profile edits. |
 | Quota reader | `limits.py` | How to ask the client for its quota and turn the reply into rows. |
-| Hook template | `hooks/<name>.json` | The client's native startup and turn-end hooks, pointing at Legion. |
+| Hook template | `hooks/<name>.json` | Optional native startup and turn-end hooks that point at Legion. |
 | Instructions | `SKILL.md`, `references/` | Plain-words operations for the agent, with commands kept in the references. |
 
 Legion core handles the catalog, account folders, installation, plugin lifecycle, worktree runs, conversation records, quota checks, startup context, turn-end reminders and repository rules.
@@ -121,6 +121,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 
 - [ ] **Identity and naming.** One ID in the folder name, `tool.json` and the `name` in `SKILL.md`: lowercase letters, digits and hyphens, starting with a letter. Generation rejects duplicates and [helper recipe](../plugins/legion/helpers.json) IDs; check `command` and `configEnv` for case-insensitive duplicates in the [catalog](../plugins/legion/tools.json).
   *Test:* `test_catalog`, `test_eligibility`.
+- [ ] **Tool roles.** Declare `roles` in `tool.json` and verify each declared role against the [feature tables in DESIGN.md](../DESIGN.md#tool-roles).
 - [ ] **Install and version check.** Set `install` and any needed version fields.
   *Test:* `test_version_probe_uses_the_skills_defaults`, `test_eligibility`.
 - [ ] **Launch modes.** In `plan.py` export `INTERACTIVE_MODES` (allowed first arguments or aliases) and `NONINTERACTIVE_MODES` (exact tokens checked before `--`). A bare invocation qualifies; either may be empty (`()` or `set()`). If `run --print` alone is unattended, put `run` in the tuple and `--print` in the set.
@@ -137,7 +138,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
   *Test:* `test_profile`, `test_refuses_unknown_profile_scope`.
 - [ ] **Plugin install and discovery.** Fill `plugin`. For layouts the descriptor cannot express, export `installed_manifests` from `plan.py`.
   *Test:* `test_discovery`, `test_stale_skills_use_descriptor_root_and_manifest`.
-- [ ] **Startup hook.** Follow "Hook template" below and set `hooks.hint`.
+- [ ] **Startup hook (optional).** If the tool supplies a startup hook, follow "Hook template" below and set `hooks.hint` to any required first-run approval step.
   *Test:* `test_fixture_generation_round_trip`, `test_conversation`, plus the process test `test_hook_commands.py`.
 - [ ] **Turn-end hook.** Set `hooks.turnEnd`. Pipe the event to `legion _turn-end` and return `{}` if the command fails.
   *Test:* `test_conversation`, plus the process test `test_turn_end_hook.py`.
@@ -165,10 +166,12 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | Field | Need | Meaning |
 | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | Version `1`, the short ID, a bare executable name and the client's account-directory variable. The fixture uses `fixture`, `sample-cli` and `SAMPLE_HOME`. |
+| `roles` | Required | A nonempty list of distinct roles, such as `["overseer", "member"]`. See the [role contract and feature tables](../DESIGN.md#tool-roles). |
 | `signinArgs` | Required | Sign-in arguments such as `["connect"]`. An empty list starts the client directly. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | Only two keys: `ready` names a sign-in file, for example `{"ready": "session.json"}`; `link` names a file Legion checks for filesystem links before reopening a run, such as Copilot's `config.json`. |
 | `inboxQueueArgs` | Optional | Arguments for a repository inbox notification. Use whole arguments `{session}` and `{pointer}` for the active thread and the message pointer. Omit for clients without notifications. |
-| `foundry`, `overseerArgs` | Required | `foundry` is `null` without Foundry support. `overseerArgs` opens an interactive coordinating session, such as `["studio"]`; `[]` if the default invocation does. |
+| `foundry` | Required | Use `null` without Foundry support. |
+| `overseerArgs` | Required for `overseer` | Arguments for an interactive coordinating session, such as `["studio"]`. Use `[]` if the default invocation opens that session. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | A check beginning with the executable basename, such as `["sample-cli", "--version"]`, an install hint, and a recipe per system. `install.windows` is `null` without an automatic recipe. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | Helper IDs, commands as argument arrays, and the install documentation. Empty command arrays can accompany manual instructions. |
 | `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | The client's native marketplace arguments. The add commands use `{source}`; the pinned form also uses `{ref}`. |

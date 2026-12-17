@@ -4,6 +4,7 @@
   "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredToken": "sonnet"},
+  "roles": ["overseer", "member"],
   "overseerArgs": [],
   "overseerNameArgs": {"arguments": ["--name", "{name}"], "onResume": true},
   "allowRules": ["Bash(LEGION_ROLE=member *)"],
