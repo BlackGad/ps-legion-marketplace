@@ -8,7 +8,7 @@ from typing import Any, Optional
 import pytest
 from cli_runner import run as cli
 
-from legion.core._home import run_folder
+from legion.core._home import repo_key, run_folder
 from legion.core._launch_record import launch_path, publish_launch
 from legion.services.channels import _bridge, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
@@ -20,7 +20,7 @@ LAUNCH_ID = "a" * 32
 def write_registration(home: Path, repo: Path, pid: int, tool: str = "codex", guardian: str = "fixture") -> Path:
     path = run_folder(home) / f"{pid}.pid"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join((str(pid), tool, "account-a", LAUNCH_ID, guardian, str(repo))), encoding="utf-8")
+    path.write_text("\n".join((str(pid), tool, "account-a", LAUNCH_ID, guardian, repo_key(repo))), encoding="utf-8")
     return path
 
 

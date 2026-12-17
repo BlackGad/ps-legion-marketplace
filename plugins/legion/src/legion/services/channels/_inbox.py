@@ -24,7 +24,7 @@ from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease
 from legion.core import _settings_io
 from legion.core._home import check_guardian_id, inbox_root, legion_home
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
 from legion.core._stop_event import awake_launches
@@ -107,11 +107,14 @@ def read_caller(home: Path | None = None) -> None:
 
 
 def _nudge(recipient: str, sender: str, home: Path) -> None:
-    target = next(((repo, launch_id) for guardian, repo, launch_id in awake_launches(home) if guardian == recipient), None)
+    target = next(((key, launch_id) for guardian, key, launch_id in awake_launches(home) if guardian == recipient), None)
     if target is None:
         return
-    repo, launch_id = target
-    lease = _lease.state(Path(repo)).lease
+    key, launch_id = target
+    receipt = read_registered_guardian_launch(home, launch_id, recipient, key)
+    if receipt is None:
+        return
+    lease = _lease.state(receipt.repo).lease
     if lease is None or lease.launch_id != launch_id or not lease.session:
         return
     try:

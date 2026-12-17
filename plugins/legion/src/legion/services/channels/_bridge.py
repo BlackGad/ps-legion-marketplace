@@ -18,7 +18,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._launch_record import launch_path, read_guardian_launch
+from legion.core._launch_record import read_registered_guardian_launch
 from legion.services.channels import _channel, _inbox, _telegram
 from legion.services.channels._telegram import (
     Access,
@@ -83,12 +83,12 @@ def _owned_registration(home: Path, launch_id: str, repo: Path, channel: str, re
     registration = _stop_event.guardian_registration(home, launch_id)
     if registration is None:
         raise TelegramError(refusal)
-    _, tool, guardian, registered_repo = registration
+    _, tool, guardian, key = registration
     ref = _channel._descriptor("telegram").tools.get(tool)
-    if not ref or not ref.bridge or not same_path(Path(registered_repo), repo):
+    if not ref or not ref.bridge:
         raise TelegramError(refusal)
-    receipt = read_guardian_launch(home, launch_id) if owner_path_safe(launch_path(home, launch_id), home) else None
-    if receipt is None or receipt.channel != channel or receipt.guardian != guardian or receipt.lease.tool != tool or not same_path(receipt.repo, repo):
+    receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
+    if receipt is None or receipt.channel != channel or receipt.lease.tool != tool or not same_path(receipt.repo, repo):
         raise TelegramError(refusal)
     settings = _settings_io.load(home)
     if not any(row.id == channel and row.kind == "telegram" and row.guardian == guardian for row in settings.channels):

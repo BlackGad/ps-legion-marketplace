@@ -292,7 +292,7 @@ def test_send_uses_one_session_home(inbox_home: Path, repo: Path, fake_wrapper: 
     write_lease(repo, account="codex-a", launchId=launch, session="selected-thread")
     options = ["--home", str(home)] if explicit else []
     address = ["--guardian", "recipient"] if by_guardian else ["--to", str(repo)]
-    with registered(home, account=("codex", "codex-a"), launch_id=launch, guardian="recipient", repo=str(repo)):
+    with registered(home, account=("codex", "codex-a"), launch_id=launch, guardian="recipient", repo=repo_key(repo)):
         assert run([*options, "inbox", "send", *address, "--text", "hello"]) == 0
     output = capsys.readouterr()
     saved = inbox_path(home / ".legion", "recipient") / "new" / output.out.strip()
@@ -318,7 +318,7 @@ def test_message_waits_when_live_launch_does_not_hold_lease(inbox_home: Path, re
     live = register_launch(home, "codex", "codex-a", repo=repo)
     other = register_launch(home, "codex", "codex-a", repo=repo, guardian="other")
     write_lease(repo, account="codex-a", launchId=other, session="other-thread")
-    with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=str(repo)):
+    with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo)):
         assert run(["inbox", "send", "--to", str(repo), "--text", "hello"]) == 0
     output = capsys.readouterr()
     assert output.err == ""
@@ -334,7 +334,7 @@ def take_lease(repo: Path, tool: str, monkeypatch: pytest.MonkeyPatch, session: 
     assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "lease taken"
     pid = os.getpid()
-    (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, "codex-a", launch, RECIPIENT, str(repo))), encoding="utf-8")
+    (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, "codex-a", launch, RECIPIENT, repo_key(repo))), encoding="utf-8")
     monkeypatch.delenv("LEGION_LAUNCH_ID")
 
 
