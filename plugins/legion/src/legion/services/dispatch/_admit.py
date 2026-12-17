@@ -49,6 +49,7 @@ from legion.core._settings_models import (
     container_name,
     resolve_worker,
 )
+from legion.core._strategy_models import TaskKey
 from legion.core._validate import placement_refusal
 from legion.services import workers
 from legion.services.accounts._accounts import AccountError, get_tool
@@ -103,6 +104,7 @@ class Request(BaseModel):
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
     task: TaskTitle | None = None
+    task_key: TaskKey | None = None
     attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
 
     @model_validator(mode="after")
@@ -327,6 +329,10 @@ def _check_worktree_identity(request: Request) -> None:
 def _check_worktree(home: Path, request: Request, key: str, *, contained: bool, pinned_commit: str | None) -> str | None:
     _check_worktree_identity(request)
     _journal.reconcile(home, recover_contained=contained)
+    if request.task_key is not None:
+        holding = _journal.task_dispatch(home, request.repo, request.task_key, skip=request.resume)
+        if holding is not None:
+            raise _RefusalError(f"active dispatch for this task: {holding}")
     if conflict := _journal.worktree_conflict(home, key):
         id, _ = conflict
         raise _RefusalError(f"{request.worktree} has unsettled dispatch {id}")
@@ -452,7 +458,10 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     previous["resume"] = launch.get("resume")
     if "review_git_dir" in launch:
         previous["worktree"] = None
-    for key, value in request.model_dump(exclude={"id", "attachments"}).items():
+    inputs = request.model_dump(exclude={"id", "attachments"})
+    if previous["resume"] is not None and request.task_key is None:
+        inputs["task_key"] = previous.get("task_key")
+    for key, value in inputs.items():
         stored = previous.get(key)
         if isinstance(value, Path) and isinstance(stored, str) and _home.same_path(value, Path(stored)):
             continue
@@ -538,6 +547,21 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
         ):
             return session, previous
     raise _RefusalError(f"cannot resume {request.resume}; use a settled dispatch with a session on the same account, worker and worktree")
+
+
+def _with_resume_task_key(home: Path, request: Request) -> Request:
+    if request.resume is None:
+        return request
+    prior = _journal.get(home, request.resume)
+    assert prior is not None
+    prior_key = json.loads(prior["request"]).get("task_key")
+    if request.task_key is None:
+        return request.model_copy(update={"task_key": prior_key})
+    if prior_key is None:
+        raise _RefusalError(f"resume cannot add task key {request.task_key}; start a fresh dispatch")
+    if request.task_key != prior_key:
+        raise _RefusalError(f"resume keeps task key {prior_key}")
+    return request
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
@@ -633,6 +657,7 @@ def _reserve_and_spawn(
             worktree_key=key,
             brief=str(request.brief),
             task=request.task,
+            task_key=request.task_key,
             intent=request.intent,
             report=str(report),
             stdout=str(stdout),
@@ -849,6 +874,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 session, previous = _resume_record(home, request, worker, bound_account)
+                request = _with_resume_task_key(home, request)
                 if destination == "container":
                     layout = guest_layout(token)
                 else:
@@ -924,7 +950,8 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                         commit,
                         git_dir,
                     )
-                    _activity.note(request.repo, home, guard, f"dispatch: started {request.id}", launch.guardian if launch else "")
+                    suffix = f" for {request.task_key}" if request.task_key is not None else ""
+                    _activity.note(request.repo, home, guard, f"dispatch: started {request.id}{suffix}", launch.guardian if launch else "")
                     return request, receipt
     except (
         _RefusalError,

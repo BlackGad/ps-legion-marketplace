@@ -72,6 +72,8 @@ pytestmark = pytest.mark.integration
 SESSION = "13131313-1313-1313-1313-131313131313"
 BRIEF_TEXT = "private brief contents — test sentinel"
 TASK = "Task 5 · Dispatch"
+TASK_KEY = "20261217-094500-c3d4/2"
+OTHER_TASK_KEY = "20261217-094500-c3d4/3"
 INTENT = "The dashboard needs a run summary. Record the reason for each dispatch."
 # Starting a container member runs Git and two detached Python processes.
 MEMBER_START_TIMEOUT = 75
@@ -384,6 +386,13 @@ def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert row is not None
     assert row["state"] == "failed"
     assert log.read_bytes() == before
+
+
+def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
+    bench = orchestrated_repo
+    assert not bench.admit("run-1", task_key=TASK_KEY).skip
+    log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
+    assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
 
 
 def test_close_logs_entry(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1393,6 +1402,143 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
+
+
+def admit_without_running(dispatch: DispatchBench, id: str, **options: Any) -> Receipt:
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        return dispatch.admit(id, **options)
+
+
+def finish_for_resume(dispatch: DispatchBench, *, cleanup: bool, key: str | None = TASK_KEY) -> None:
+    admit_without_running(dispatch, "run-1", task_key=key)
+    pid = os.getpid()
+    assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+    assert _journal.finish(dispatch.home, "run-1", pid, "done", exit_code=0, session_id=SESSION, settlement_cleanup=True)
+    if not cleanup:
+        assert _journal.clear_cleanup(dispatch.home, "run-1")
+
+
+def test_dispatch_refuses_task_key_held_by_active_dispatch(dispatch: DispatchBench) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
+        dispatch.admit("run-2", task_key=TASK_KEY)
+    assert _journal.get(dispatch.home, "run-2") is None
+
+
+@pytest.mark.parametrize("state", ["lost", "done"])
+def test_unsettled_dispatch_holds_task_key(dispatch: DispatchBench, state: str) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    pid = os.getpid()
+    assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+    assert _journal.finish(dispatch.home, "run-1", pid, state, exit_code=None, settlement_cleanup=state == "done")
+    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
+        dispatch.admit("run-2", task_key=TASK_KEY)
+
+
+def test_expired_starting_row_frees_task_key(dispatch: DispatchBench) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
+        dispatch.admit("run-2", task_key=TASK_KEY)
+    with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
+        db.execute("UPDATE dispatches SET claim_by = 0 WHERE id = 'run-1'")
+    assert not admit_without_running(dispatch, "run-2", task_key=TASK_KEY).skip
+    expired = _journal.get(dispatch.home, "run-1")
+    assert expired is not None
+    assert expired["state"] == "failed"
+
+
+@pytest.mark.parametrize("abandon", [False, True], ids=["settled", "abandoned"])
+def test_settled_and_abandoned_dispatches_free_task_key(dispatch: DispatchBench, abandon: bool) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    pid = os.getpid()
+    assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+    if abandon:
+        assert _journal.finish(dispatch.home, "run-1", pid, "lost", exit_code=None)
+    else:
+        assert _journal.finish(dispatch.home, "run-1", pid, "done", exit_code=0, settlement_cleanup=True)
+    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
+        dispatch.admit("run-2", task_key=TASK_KEY)
+    if abandon:
+        assert _journal.abandon_result(dispatch.home, "run-1", "abandoned by fixture")
+    else:
+        assert _journal.clear_cleanup(dispatch.home, "run-1")
+    assert not admit_without_running(dispatch, "run-2", task_key=TASK_KEY).skip
+
+
+@pytest.mark.parametrize("key", [None, OTHER_TASK_KEY], ids=["unkeyed", "different-key"])
+def test_dispatch_without_task_key_is_never_refused_by_keys(dispatch: DispatchBench, key: str | None) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
+        dispatch.admit("same-key", task_key=TASK_KEY)
+    other = dispatch.worktree.with_name("other-worktree")
+    git(dispatch.repo, "worktree", "add", "-qb", "other", str(other))
+    temp = other / ".legion/temp"
+    temp.mkdir(parents=True)
+    (temp / "brief-é.md").write_text(BRIEF_TEXT, encoding="utf-8")
+    assert not admit_without_running(dispatch, "run-2", worktree=other, task_key=key).skip
+
+
+def test_resume_keeps_task_key_after_cleanup_clears(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=True)
+    with pytest.raises(DispatchError, match=r"has unsettled dispatch run-1$"):
+        dispatch.admit("run-2", resume="run-1")
+    assert _journal.clear_cleanup(dispatch.home, "run-1")
+    assert not admit_without_running(dispatch, "run-2", resume="run-1").skip
+    resumed = _journal.get(dispatch.home, "run-2")
+    assert resumed is not None
+    assert json.loads(resumed["request"]).get("task_key") == TASK_KEY
+
+
+def test_identical_retry_of_keyed_resume_without_key_replays(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    assert not admit_without_running(dispatch, "run-2", resume="run-1").skip
+    assert dispatch.admit("run-2", resume="run-1").skip
+    assert dispatch.admit("run-2", resume="run-1", task_key=TASK_KEY).skip
+    with pytest.raises(DispatchError, match=r"^dispatch run-2 exists with other inputs; choose a new id$"):
+        dispatch.admit("run-2", resume="run-1", task_key=OTHER_TASK_KEY)
+
+
+def test_resume_with_other_task_key_is_refused(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    with pytest.raises(DispatchError, match=f"^resume keeps task key {TASK_KEY}$"):
+        admit_without_running(dispatch, "run-2", resume="run-1", task_key=OTHER_TASK_KEY)
+
+
+def test_resume_of_unkeyed_run_cannot_add_task_key(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False, key=None)
+    with pytest.raises(DispatchError, match=f"^resume cannot add task key {TASK_KEY}; start a fresh dispatch$"):
+        admit_without_running(dispatch, "run-2", resume="run-1", task_key=TASK_KEY)
+
+
+def test_third_run_refused_by_inherited_key(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    admit_without_running(dispatch, "run-2", resume="run-1")
+    assert _journal.claim(dispatch.home, "run-2", os.getpid(), psutil.Process().create_time())
+    try:
+        with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-2$"):
+            dispatch.admit("run-3", task_key=TASK_KEY)
+    finally:
+        assert _journal.finish(dispatch.home, "run-2", os.getpid(), "done", exit_code=0, clear_pending=True)
+
+
+def test_repeat_with_other_task_key_reports_other_inputs(dispatch: DispatchBench) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    with pytest.raises(DispatchError, match=r"^dispatch run-1 exists with other inputs; choose a new id$"):
+        dispatch.admit("run-1", task_key=OTHER_TASK_KEY)
+
+
+def test_preflight_and_authority_failures_come_before_key_refusal(dispatch: DispatchBench) -> None:
+    admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    with dispatch.connect() as connection:
+        dispatch.refuse("run-2", "unknown account 'missing'", account="missing", task_key=TASK_KEY, connection=connection)
+        dispatch.refuse("run-2", "dispatch requires the overseer lease", thread="other-thread", task_key=TASK_KEY, connection=connection)
+        dispatch.refuse("run-2", "active dispatch for this task: run-1", task_key=TASK_KEY, connection=connection)
+
+
+def test_second_dispatch_for_same_task_is_refused_through_mcp(dispatch: DispatchBench) -> None:
+    with dispatch.connect(dispatch.fake_server("spawner", f"started {os.getpid()}")) as connection:
+        assert not dispatch.start("run-1", task_key=TASK_KEY, connection=connection)["skip"]
+        dispatch.refuse("run-2", "active dispatch for this task: run-1", task_key=TASK_KEY, connection=connection)
 
 
 @pytest.mark.parametrize("resume", [None, "earlier"])
