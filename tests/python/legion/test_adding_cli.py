@@ -806,7 +806,9 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     (repo / ".legion/state").mkdir(parents=True)
-    (repo / ".legion/state/handoff.md").touch()
+    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
+        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / ".legion" / name).touch()
     launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
     event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
     hooks = json.loads((packaged_fixture / "plugins/legion/hooks/sample-hooks.json").read_bytes())

@@ -535,7 +535,7 @@ If the lease names a tool absent from the packaged index, run `legion update` an
 
 Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. Recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
-- **Context.** Repository mode, launch and routing, project file, scripts index and handoff. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
+- **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
 - **Messages.** If the brief reports pending messages, run `legion inbox read`. It reads only the inbox of the repository your session leased and refuses unless your session holds the lease; `--repo <root>` names a repository explicitly.
 
@@ -838,10 +838,10 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | --- | --- |
 | Workflow settings | `<repo>/.legion/configuration/` (`project.json`, `workflow.md`) |
 | Repository scripts and index | `<repo>/.legion/scripts/`, `index.md` |
-| Overseer handoff | `<repo>/.legion/state/handoff.md` |
+| Overseer handoff, one per Guardian | `<repo>/.legion/state/handoff/<guardian>.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-Setup seeds the handoff with LF endings. It records branch and base, current activity, running workers, next action, decisions and evidence.
+Setup creates the `handoff/` folder; each Guardian creates its own file from the template. A handoff records branch and base, current activity, running workers, next action, decisions and evidence.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

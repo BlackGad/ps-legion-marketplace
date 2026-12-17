@@ -755,7 +755,7 @@ def test_private_repeat_needs_exact_skip(tmp_path: Path) -> None:
     instance = make_runner(tmp_path)
     repo = instance.work / "repo-a"
     repo.mkdir()
-    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff.md"):
+    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff/.gitkeep"):
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()

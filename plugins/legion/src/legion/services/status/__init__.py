@@ -26,6 +26,7 @@ from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE, PackagedToolsError
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
+    handoff_path,
     legion_home,
     owner_path_safe,
     same_path,
@@ -154,7 +155,7 @@ def repository_status(repo: Path) -> RepositoryStatus:
     mode = repository_mode(repo)
     if mode == "none":
         return RepositoryStatus()
-    return RepositoryStatus(mode=mode, lease=_lease.state(repo).state, handoff=(repo / ".legion/state/handoff.md").is_file())
+    return RepositoryStatus(mode=mode, lease=_lease.state(repo).state)
 
 
 def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
@@ -313,11 +314,13 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     except (OSError, ValueError) as error:
         guardians = []
         warnings.append(str(error))
-    if guardians and repository.mode != "none":
+    if repository.mode != "none":
+        guardian = None
         try:
-            repository = repository.model_copy(update={"guardian": read_guardian(repo, home)})
+            guardian = read_guardian(repo, home) if guardians else None
         except (OSError, RepositoryError) as error:
             warnings.append(str(error))
+        repository = repository.model_copy(update={"guardian": guardian, "handoff": guardian is not None and handoff_path(repo, guardian).is_file()})
     awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
     guardian_status = []
     for guardian in guardians:

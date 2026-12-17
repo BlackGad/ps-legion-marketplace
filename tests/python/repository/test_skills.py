@@ -1,6 +1,4 @@
 import re
-import shutil
-import subprocess
 from collections.abc import Iterator
 from html import unescape
 from pathlib import Path, PureWindowsPath
@@ -9,10 +7,8 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 from app_fakes import make_link
-from click.testing import CliRunner
 from conftest import REPO
 
-from legion.cli import main
 from legion.core._home import is_under, resolve_directory, same_path
 from legion.core._plugin import packaged_skills
 from legion.core._strategy_models import MilestoneStage
@@ -175,19 +171,8 @@ def test_milestone_flow_matches_model_stages() -> None:
     assert stages == set(get_args(MilestoneStage))
 
 
-def test_strategy_handoff_has_one_position_source(tmp_path: Path) -> None:
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "--quiet", str(tmp_path)], check=True)
-    for key, value in (("user.name", "Fixture Owner"), ("user.email", "fixture@example.invalid")):
-        subprocess.run([git, "-C", str(tmp_path), "config", key, value], check=True)
-    (tmp_path / "AGENTS.md").write_text("# Fixture rules\n", encoding="utf-8")
-    subprocess.run([git, "-C", str(tmp_path), "add", "AGENTS.md"], check=True)
-    subprocess.run([git, "-C", str(tmp_path), "commit", "--quiet", "-m", "Seed rules"], check=True)
-    result = CliRunner().invoke(main, ["repository", "setup", "--repo", str(tmp_path), "--mode", "shared"])
-    assert result.exit_code == 0, result.output
-
-    handoff = (tmp_path / ".legion/state/handoff.md").read_text(encoding="utf-8")
+def test_strategy_handoff_has_one_position_source() -> None:
+    handoff = read("legion-overseer/references/handoff-template.md")
     assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
     assert "## State\nActivity: none\n" in handoff
     assert "Milestone stage:" not in handoff

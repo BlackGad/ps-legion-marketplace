@@ -1071,9 +1071,9 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
         before_start(environment)
         if scenario == "pairing":
-            handoff = repo / ".legion/state/handoff.md"
-            handoff.parent.mkdir(parents=True, exist_ok=True)
-            handoff.touch()
+            for name in ("configuration/workflow.md", "scripts/index.md"):
+                (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / ".legion" / name).touch()
             assert "Pairing channel main. Use legion-telegram to finish pairing." in mode_text(repo, environment).splitlines()
         events.append("started account")
         return 0

@@ -14,7 +14,12 @@ from typing import Annotated, Literal, TYPE_CHECKING
 from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
-from legion.core._home import is_reparse, legion_home, resolve_directory
+from legion.core._home import (
+    REQUIRED_FILES,
+    is_reparse,
+    legion_home,
+    resolve_directory,
+)
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult, is_member
 from legion.core._strategy_models import (
@@ -28,7 +33,6 @@ from legion.core._strategy_models import (
 )
 from legion.services.repository import _lease, _repository
 from legion.services.repository._repository import (
-    REQUIRED_FILES,
     RepositoryError,
     code_root,
     git,

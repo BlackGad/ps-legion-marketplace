@@ -9,7 +9,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from legion.core._home import (
+    check_guardian_id,
     find_repo_root,
+    handoff_path,
+    is_reparse,
     legion_home,
     owner_path_safe,
     resolve_directory,
@@ -88,6 +91,7 @@ class TakeoverBrief(BaseModel):
     files: dict[str, BriefFile]
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
+    handoff_peers: list[str]
     inbox_pending: bool
     warnings: list[str]
 
@@ -106,6 +110,23 @@ def _read_file(path: Path, root: Path) -> BriefFile:
         return BriefFile(path=str(path), state="missing")
     except (OSError, UnicodeError):
         return BriefFile(path=str(path), state="unreadable")
+
+
+# Other Guardians' handoffs: regular files named <guardian>.md, read only to learn their work.
+def _handoff_peers(repo: Path, own: Path) -> list[str]:
+    folder = own.parent
+    if not folder.is_dir() or not owner_path_safe(folder, repo):
+        return []
+    peers = []
+    for path in sorted(folder.iterdir()):
+        if path.suffix != ".md" or path == own or is_reparse(path) or not path.is_file():
+            continue
+        try:
+            check_guardian_id(path.stem)
+        except ValueError:
+            continue
+        peers.append(path.relative_to(repo).as_posix())
+    return peers
 
 
 def _collection[T](items: list[T], *, read_failed: bool = False) -> BriefCollection[T]:
@@ -161,12 +182,13 @@ def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conv
     if local_accounts:
         with ThreadPoolExecutor(max_workers=len(local_accounts)) as executor:
             limits = list(executor.map(lambda account: limit_summary(home, *account, progress=progress), local_accounts))
+    own_handoff = handoff_path(repo, receipt.guardian)
     repo_files = {
-        "project": PROJECT_FILE,
-        "scripts": Path(".legion/scripts/index.md"),
-        "handoff": Path(".legion/state/handoff.md"),
+        "project": repo / PROJECT_FILE,
+        "scripts": repo / ".legion/scripts/index.md",
+        "handoff": own_handoff,
     }
-    files = {key: _read_file(repo / path, repo) for key, path in repo_files.items()}
+    files = {key: _read_file(path, repo) for key, path in repo_files.items()}
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
     brief = TakeoverBrief(
@@ -178,6 +200,7 @@ def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conv
         files=files,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
+        handoff_peers=_handoff_peers(repo, own_handoff),
         inbox_pending=has_pending(repo, home),
         warnings=dispatch_warnings,
     )

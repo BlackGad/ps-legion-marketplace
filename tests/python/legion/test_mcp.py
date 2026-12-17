@@ -187,7 +187,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     expected = json.loads(capsys.readouterr().out)
     assert expected["repository"]["mode"] == "Shared"
     assert expected["repository"]["lease"] == "free"
-    assert expected["repository"]["handoff"] is True
+    assert expected["repository"]["handoff"] is False
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
