@@ -23,7 +23,7 @@ from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease
 from legion.core import _settings_io
-from legion.core._home import check_guardian_id, inbox_root, legion_home
+from legion.core._home import check_guardian_id, inbox_root
 from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
@@ -55,9 +55,8 @@ def has_pending(guardian: str, home: Path) -> bool:
     return next(_pending_files(_inbox_path(guardian, home)), None) is not None
 
 
-def send(recipient: str, sender: str, text: str, home: Path | None = None) -> None:
-    root = legion_home(home)
-    inbox = _inbox_path(recipient, root)
+def send(recipient: str, sender: str, text: str, home: Path) -> None:
+    inbox = _inbox_path(recipient, home)
     new = inbox / "new"
     new.mkdir(parents=True, exist_ok=True)
     (inbox / "done").mkdir(exist_ok=True)
@@ -71,11 +70,11 @@ def send(recipient: str, sender: str, text: str, home: Path | None = None) -> No
     finally:
         temporary.unlink(missing_ok=True)
     print(name, flush=True)
-    _nudge(recipient, sender, root)
+    _nudge(recipient, sender, home)
 
 
-def read(guardian: str, home: Path | None = None) -> None:
-    inbox = _inbox_path(guardian, legion_home(home))
+def read(guardian: str, home: Path) -> None:
+    inbox = _inbox_path(guardian, home)
     done = inbox / "done"
     cutoff = (datetime.now(UTC) - timedelta(days=7)).timestamp()
     for item in done.glob("*.json"):
@@ -98,12 +97,11 @@ def read(guardian: str, home: Path | None = None) -> None:
         item.rename(done / item.name)
 
 
-def read_caller(home: Path | None = None) -> None:
-    root = legion_home(home)
-    launch = read_guardian_launch(root, _lease.requesting_launch_id())
+def read_caller(home: Path) -> None:
+    launch = read_guardian_launch(home, _lease.requesting_launch_id())
     if launch is None:
         raise _lease.LeaseError("inbox read needs a Guardian session. Run it from the overseer session, or name the repository with --repo <root>.")
-    read(launch.guardian, root)
+    read(launch.guardian, home)
 
 
 def _nudge(recipient: str, sender: str, home: Path) -> None:
