@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 
 import anyio
 import pytest
+from app_fakes import make_link
 from lease_fakes import write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
@@ -39,7 +40,14 @@ from legion.services.strategy import (
     goals_list,
     goals_show,
 )
-from legion.services.strategy._write import Outcome, apply_change, plan_write
+from legion.services.repository import _lease
+from legion.services.strategy import _write
+from legion.services.strategy._write import (
+    Outcome,
+    apply_change,
+    plan_write,
+    take_snapshot,
+)
 
 Mode = Literal["private", "shared"]
 
@@ -921,6 +929,8 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     else:
         milestone["status"] = "dropped"
         write_json(repo / ".legion/state" / path / "milestone.json", milestone)
+        git(owner, "add", "-A")
+        git(owner, "commit", "--quiet", "-m", "Record the drop")
     history_file = f"goals-{datetime.now(UTC).year}.md"
     target = {"kind": "milestone", "historyFile": history_file}
     before = commits(owner)
@@ -1144,3 +1154,208 @@ def test_planned_goal_refuses_a_file_where_milestones_belong(plain: Path) -> Non
     write_json(plain / ".legion/state/goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", "planned"))
     (plain / ".legion/state/goals" / NEW_GOAL / "milestones").write_text("not a folder", encoding="utf-8")
     refuse(plain, "goals_write", "milestones is not a folder", action="move", item=move_item(item(NEW_GOAL, "Moves", "planned"), "done"), target={"kind": "goal"})
+
+
+# Safe roadmap writes: one guard, links refused, unsaved files kept, files checked again before each change.
+
+
+IDEA = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea."}
+NEW_TASK = {"action": "add", "item": {"title": "New"}, "target": {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}}
+
+
+def add_idea(repo: Path) -> dict[str, Any]:
+    return mcp_write(repo, "backlog_write", **IDEA)["item"]
+
+
+@pytest.mark.integration
+def test_write_takes_guard_once_and_succeeds(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A second guard taken inside the write would wait for the first and fail.
+    write_lease(shared_repo, tool="claude", account="claude-a", launchId="a" * 32)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
+    assert add_idea(shared_repo)["title"] == "Idea"
+
+
+@pytest.mark.integration
+def test_strategy_busy_when_guard_held(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_write, "LOCK_SECONDS", 0.05)
+    with _lease.guard(shared_repo):
+        mcp_refuse(shared_repo, "backlog_write", "strategy is busy; try again", **IDEA)
+    assert add_idea(shared_repo)["title"] == "Idea"
+
+
+@pytest.mark.integration
+def test_other_lease_holder_keeps_its_message(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_lease(shared_repo, tool="claude", account="claude-a", launchId="a" * 32)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
+    mcp_refuse(shared_repo, "backlog_write", "lease belongs to another session: claude claude-a. Stop overseer work.", **IDEA)
+
+
+@pytest.mark.integration
+def test_unreadable_lease_keeps_its_message(shared_repo: Path) -> None:
+    write_lease(shared_repo).write_bytes(b"invalid lease")
+    mcp_refuse(shared_repo, "backlog_write", "overseer lease is unreadable. Run `legion lease take`.", **IDEA)
+
+
+@pytest.mark.integration
+def test_free_lease_allows_write(shared_repo: Path) -> None:
+    assert add_idea(shared_repo)["status"] == "open"
+
+
+@pytest.mark.integration
+def test_write_from_linked_worktree_is_refused_before_any_io(shared_repo: Path, tmp_path: Path) -> None:
+    linked = tmp_path / "linked"
+    git(shared_repo, "worktree", "add", "--quiet", str(linked))
+    assert (linked / ".legion/state").is_dir()
+
+    mcp_refuse(linked, "backlog_write", "roadmap writes run only in the main checkout", **IDEA)
+
+    assert not (linked / ".legion/temp").exists()
+
+
+UNSAVED = ["edited", "staged", "untracked", "ignored"]
+
+
+def make_unsaved(owner: Path, path: Path, how: str) -> None:
+    if how in ("edited", "staged"):
+        path.write_text(path.read_text(encoding="utf-8") + "\nowner edit\n", encoding="utf-8")
+    if how == "staged":
+        git(owner, "add", str(path))
+    if how in ("untracked", "ignored"):
+        if how == "ignored":
+            with (owner / ".gitignore").open("a", encoding="utf-8") as ignore:
+                ignore.write(f"{path.name}\n")
+            git(owner, "add", ".gitignore")
+        git(owner, "rm", "--cached", "--quiet", str(path))
+        git(owner, "commit", "--quiet", "-m", "Untrack the note")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("how", UNSAVED)
+def test_close_refuses_unsaved_companion(repo: Path, mode: Mode, how: str) -> None:
+    created = add_idea(repo)
+    note = repo / f".legion/state/backlog/{created['id']}.md"
+    make_unsaved(owner_of(repo, mode), note, how)
+    before = snapshot(repo)
+
+    mcp_refuse(repo, "backlog_write", f"commit or restore backlog/{created['id']}.md first", action="close", item=stored(repo, f"backlog/{created['id']}.json"), why="done")
+
+    assert snapshot(repo) == before
+
+
+@pytest.mark.integration
+def test_pickup_into_task_refuses_unsaved_source_markdown(repo: Path, mode: Mode) -> None:
+    created = add_idea(repo)
+    make_unsaved(owner_of(repo, mode), repo / f".legion/state/backlog/{created['id']}.md", "edited")
+    before = snapshot(repo)
+    target = {"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "2"}
+
+    mcp_refuse(repo, "backlog_write", f"commit or restore backlog/{created['id']}.md first", action="pick_up", item=stored(repo, f"backlog/{created['id']}.json"), target=target, why="chosen")
+
+    assert snapshot(repo) == before
+
+
+def milestone_folder(repo: Path) -> Path:
+    return repo / ".legion/state/goals" / GOAL / "milestones" / REVIEW
+
+
+def review_move(repo: Path, status: str, **target: str) -> dict[str, Any]:
+    current = stored(repo, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
+    return {"action": "move", "item": move_item(current, status), "why": "gone", "target": {"kind": "milestone", **target}}
+
+
+@pytest.mark.integration
+def test_drop_refuses_untracked_child_in_folder(repo: Path) -> None:
+    (milestone_folder(repo) / "notes.md").write_text("owner notes\n", encoding="utf-8")
+    before = snapshot(repo)
+
+    mcp_refuse(repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/notes.md first", **review_move(repo, "dropped"))
+
+    assert snapshot(repo) == before
+
+
+@pytest.mark.integration
+def test_move_refuses_unsaved_file_in_source(repo: Path) -> None:
+    (milestone_folder(repo) / "notes.md").write_text("owner notes\n", encoding="utf-8")
+    before = snapshot(repo)
+
+    mcp_refuse(repo, "goals_write", f"commit or restore goals/{GOAL}/milestones/{REVIEW}/notes.md first", **review_move(repo, "planned", goalId=SIDE))
+
+    assert snapshot(repo) == before
+
+
+def test_created_path_that_appeared_is_refused(plain: Path) -> None:
+    outcome = plan(plain, "backlog_write", **IDEA)
+    companion = next(iter(outcome.change.companions))
+    companion.write_text("owner text\n", encoding="utf-8")
+
+    with pytest.raises(StrategyError, match=re.escape(f"backlog/{companion.name} already exists; read it first")):
+        take_snapshot(plain / ".legion/state", outcome.change)
+    assert companion.read_text(encoding="utf-8") == "owner text\n"
+
+
+def inject_once(monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
+    # Runs `action` right after the first file replace, as an editor saving at that moment would.
+    real = Path.replace
+    done: list[bool] = []
+
+    def replace(self: Path, target: Any) -> Path:
+        result = real(self, target)
+        if not done:
+            done.append(True)
+            action()
+        return result
+
+    monkeypatch.setattr(Path, "replace", replace)
+
+
+@pytest.mark.integration
+def test_edit_to_second_file_during_first_replace_stops(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order = shared_repo / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks/order.json"
+    head = git(shared_repo, "rev-parse", "HEAD")
+    inject_once(monkeypatch, lambda: order.write_text('["1", "owner"]\n', encoding="utf-8"))
+
+    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/tasks/order.json; nothing was committed", **NEW_TASK)
+
+    assert order.read_text(encoding="utf-8") == '["1", "owner"]\n'
+    assert git(shared_repo, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.integration
+def test_new_child_before_folder_removal_stops(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    late = milestone_folder(shared_repo) / "late.md"
+    head = git(shared_repo, "rev-parse", "HEAD")
+    inject_once(monkeypatch, lambda: late.write_text("owner text\n", encoding="utf-8"))
+
+    mcp_refuse(shared_repo, "goals_write", f"changed while Legion was writing: goals/{GOAL}/milestones/{REVIEW}/late.md; nothing was committed", **review_move(shared_repo, "dropped"))
+
+    assert late.read_text(encoding="utf-8") == "owner text\n"
+    assert git(shared_repo, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.integration
+def test_nested_link_in_removed_tree_is_refused(shared_repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.md").write_text("outside\n", encoding="utf-8")
+    make_link(milestone_folder(shared_repo) / "linked", outside)
+
+    mcp_refuse(shared_repo, "goals_write", "links are not followed", **review_move(shared_repo, "dropped"))
+
+    assert (outside / "keep.md").read_text(encoding="utf-8") == "outside\n"
+
+
+@pytest.mark.integration
+def test_unreadable_subtree_is_refused(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = os.walk
+
+    def walk(top: Any, topdown: bool = True, onerror: Any = None, followlinks: bool = False) -> Any:
+        if Path(top).name == REVIEW and onerror is not None:
+            onerror(OSError("access denied"))
+        return real(top, topdown, onerror, followlinks)
+
+    monkeypatch.setattr(os, "walk", walk)
+    before = snapshot(shared_repo)
+
+    mcp_refuse(shared_repo, "goals_write", f"could not read goals/{GOAL}/milestones/{REVIEW}", **review_move(shared_repo, "dropped"))
+
+    assert snapshot(shared_repo) == before

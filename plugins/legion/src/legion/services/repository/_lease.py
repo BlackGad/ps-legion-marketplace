@@ -40,6 +40,10 @@ class LeaseError(Exception):
     pass
 
 
+class GuardBusyError(LeaseError):
+    pass
+
+
 @dataclass(frozen=True)
 class LeaseState:
     state: State
@@ -77,17 +81,13 @@ def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool 
     return LeaseState("yours" if yours else "other", lease)
 
 
-@contextmanager
-def guard_write(repo: Path, *, conversation: Conversation = None) -> Iterator[None]:
-    # Keep takeover out until the strategy write and its Git commit have finished.
-    with guard(repo):
-        current = state(repo, conversation=conversation, allow_missing=True)
-        if current.state == "unreadable":
-            raise LeaseError("overseer lease is unreadable. Run `legion lease take`.")
-        if current.state == "other" and current.lease is not None:
-            holder = " ".join(f"{current.lease.tool} {current.lease.account}".split())
-            raise LeaseError(f"lease belongs to another session: {holder}. Stop overseer work.")
-        yield
+def check_writer(repo: Path, conversation: Conversation = None) -> None:
+    current = state(repo, conversation=conversation, allow_missing=True)
+    if current.state == "unreadable":
+        raise LeaseError("overseer lease is unreadable. Run `legion lease take`.")
+    if current.state == "other" and current.lease is not None:
+        holder = " ".join(f"{current.lease.tool} {current.lease.account}".split())
+        raise LeaseError(f"lease belongs to another session: {holder}. Stop overseer work.")
 
 
 def take(repo: Path, home: Path) -> str:
@@ -148,20 +148,34 @@ def release(repo: Path) -> str:
         return "lease released"
 
 
+def _gitdir_target(repo: Path) -> Path | None:
+    # A linked worktree or submodule has a `.git` file that names its Git directory.
+    marker_file = repo / ".git"
+    if marker_file.is_file():
+        marker = marker_file.read_text(encoding="utf-8").strip()
+        if marker.startswith("gitdir: "):
+            return resolve_directory(repo / marker.removeprefix("gitdir: "))
+    return None
+
+
+def linked_worktree(repo: Path) -> bool:
+    # A submodule's Git directory has no `commondir`, so it counts as a main checkout.
+    target = _gitdir_target(repo)
+    return target is not None and (target / "commondir").exists()
+
+
 @contextmanager
 def guard(repo: Path, *, timeout: float = 0) -> Iterator[Path]:
     # Git keeps the guard available while dismiss removes .legion, including in a linked worktree.
-    git_dir = repo / ".git"
-    if git_dir.is_file():
-        marker = git_dir.read_text(encoding="utf-8").strip()
-        if marker.startswith("gitdir: "):
-            git_dir = resolve_directory(repo / marker.removeprefix("gitdir: "))
+    git_dir = _gitdir_target(repo) or repo / ".git"
     guard_path = (git_dir if git_dir.is_dir() else lease_path(repo).parent) / "overseer.lock.takeover"
     lock = FileLock(guard_path, timeout=timeout)
     try:
         guard_path.parent.mkdir(parents=True, exist_ok=True)
         lock.acquire()
-    except (Timeout, OSError):
+    except Timeout:
+        raise GuardBusyError("lease change in progress in another session; retry") from None
+    except OSError:
         raise LeaseError("lease change in progress in another session; retry") from None
     try:
         yield guard_path

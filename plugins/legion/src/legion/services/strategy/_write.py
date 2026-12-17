@@ -1,21 +1,22 @@
 # Changes goals, milestones, tasks and the backlog under .legion/state and commits each change in the Git repository
-# that owns the state. One lock covers a whole write: reread, revision check, write, commit.
+# that owns the state. The repository guard covers a whole write: reread, revision check, safety checks, write, commit.
 # A stale revision is refused and Git holds the last good state; a failed commit leaves the written files in place.
+# Before it touches a file, a write lists them, refuses links and unsaved removals, and checks each file again
+# right before its own change.
 #
 # Closed items leave one history row (the format is described in _read.py) and their files.
 
+import hashlib
 import json
 import os
 import shutil
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from filelock import FileLock, Timeout
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -25,7 +26,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import resolve_directory
+from legion.core._home import is_reparse, resolve_directory, tree_has_reparse
 from legion.core._run import is_member, run_command
 from legion.core._strategy_models import (
     BacklogItem,
@@ -674,56 +675,196 @@ def _check_arguments(group: str, action: str, item: Optional[dict[str, object]],
         raise StrategyError(f"why is not used by {action}")
 
 
-@contextmanager
-def _locked(repo: Path, conversation: _lease.Conversation) -> Iterator[None]:
-    folder = repo / ".legion" / "temp" / "locks"
-    folder.mkdir(parents=True, exist_ok=True)
-    lock = FileLock(str(folder / "strategy.lock"), timeout=LOCK_SECONDS)
-    try:
-        lock.acquire()
-    except Timeout:
-        raise StrategyError("strategy is busy; try again") from None
-    try:
-        with _lease.guard_write(repo, conversation=conversation):
-            yield
-    except _lease.LeaseError as error:
-        raise StrategyError(str(error)) from None
-    finally:
-        lock.release()
+@dataclass
+class Files:
+    # State-relative paths a change touches.
+    created: set[Path]
+    rewritten: set[Path]
+    removed: set[Path]
 
 
-def apply_change(change: Change) -> None:
+@dataclass
+class Snapshot:
+    state: Path
+    files: Files
+    hashes: dict[Path, Optional[bytes]]  # Absolute path to a BLAKE2b digest, or None for absent.
+
+
+class _ChangedError(Exception):
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+
+
+def _digest(state: Path, path: Path) -> Optional[bytes]:
+    try:
+        return hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise StrategyError(f"could not read {path.relative_to(state).as_posix()}") from None
+
+
+def _walk(state: Path, folder: Path) -> list[Path]:
+    failed = False
+
+    def on_error(_error: OSError) -> None:
+        nonlocal failed
+        failed = True
+
+    found = [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=on_error) for name in names]
+    if failed:
+        raise StrategyError(f"could not read {folder.relative_to(state).as_posix()}")
+    return found
+
+
+def _trees(change: Change) -> list[Path]:
+    return [*change.removes, *([change.move[0]] if change.move else [])]
+
+
+def change_files(state: Path, change: Change) -> Files:
+    destination = change.move[1] if change.move else None
+    created = {*change.companions, *([destination] if destination else [])}
+    rewritten: set[Path] = set()
+    removed: set[Path] = set()
+    for path in change.writes:
+        # Files under a move destination are checked against their source file.
+        if destination is None or not path.is_relative_to(destination):
+            (rewritten if os.path.lexists(path) else created).add(path)
+    for tree in _trees(change):
+        removed.update(_walk(state, tree) if tree.is_dir() else [tree])
+    return Files(*({path.relative_to(state) for path in paths} for paths in (created, rewritten, removed)))
+
+
+def _refuse_links(state: Path, change: Change, files: Files) -> None:
+    trees = _trees(change)
+    for path in [*(state / name for names in (files.created, files.rewritten, files.removed) for name in names), *trees]:
+        for current in (path, *path.parents):
+            if is_reparse(current):
+                raise StrategyError("links are not followed")
+            if current == state:
+                break
+    if any(tree.is_dir() and tree_has_reparse(tree) for tree in trees):
+        raise StrategyError("links are not followed")
+
+
+def take_snapshot(state: Path, change: Change) -> Snapshot:
+    # Call right after planning, inside the guard: what is hashed here is what each later step must still find.
+    files = change_files(state, change)
+    _refuse_links(state, change, files)
+    hashes = {state / name: _digest(state, state / name) for name in files.rewritten | files.removed}
+    for name in sorted(files.created):
+        if os.path.lexists(state / name):
+            raise StrategyError(f"{name.as_posix()} already exists; read it first")
+    if change.move:
+        source, destination = change.move
+        for path in change.writes:
+            if path.is_relative_to(destination):
+                hashes[path] = hashes.get(source / path.relative_to(destination))
+    return Snapshot(state, files, hashes)
+
+
+def _git_names(state: Path, arguments: list[str]) -> list[str]:
+    result = run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments], timeout=GIT_SECONDS)
+    if result.exit_code:
+        raise StrategyError("strategy files could not be checked in Git; retry after checking Git")
+    return [name for name in result.output.split("\0") if name]
+
+
+def check_saved(state: Path, files: Files) -> None:
+    # A file Legion deletes must be in the last commit, without edits, so Git can bring it back.
+    names = sorted(path.as_posix() for path in files.removed)
+    if not names:
+        return
+    tracked = set(_git_names(state, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", *names]))
+    for name in names:
+        if name not in tracked:
+            raise StrategyError(f"commit or restore {name} first")
+    # Status names are relative to the repository root, the pathspecs to the state folder.
+    unsaved = [entry[3:] for entry in _git_names(state, ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all", "--", *names])]
+    if unsaved:
+        raise StrategyError(f"commit or restore {next((name for name in names if unsaved[0].endswith(name)), names[0])} first")
+
+
+def _verifier(snapshot: Optional[Snapshot], path: Path) -> Optional[Callable[[], bool]]:
+    if snapshot is None:
+        return None
+
+    def check() -> bool:
+        if _digest(snapshot.state, path) != snapshot.hashes.get(path):
+            raise _ChangedError(path)
+        return True
+
+    return check
+
+
+def _check_tree(snapshot: Snapshot, tree: Path) -> None:
+    if tree_has_reparse(tree):
+        raise _ChangedError(tree)
+    expected = {path: digest for path, digest in snapshot.hashes.items() if path.is_relative_to(tree)}
+    found = {path: _digest(snapshot.state, path) for path in _walk(snapshot.state, tree)}
+    if found != expected:
+        raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
+
+
+def _remove_path(snapshot: Optional[Snapshot], path: Path) -> None:
+    if path.is_dir():
+        if snapshot is not None:
+            _check_tree(snapshot, path)
+        shutil.rmtree(path)
+        return
+    if snapshot is not None and _digest(snapshot.state, path) != snapshot.hashes.get(path):
+        raise _ChangedError(path)
+    path.unlink(missing_ok=True)
+
+
+def _apply_move(change: Change, snapshot: Optional[Snapshot], source: Path, destination: Path) -> None:
+    if snapshot is not None:
+        _check_tree(snapshot, source)
+        if os.path.lexists(destination):
+            raise _ChangedError(destination)
+    original: dict[Path, bytes] = {}
+    for path in change.writes:
+        old_path = source / path.relative_to(destination) if path.is_relative_to(destination) else path
+        original[path] = old_path.read_bytes()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(destination)
+    written: list[Path] = []
+    try:
+        for path, data in change.writes.items():
+            atomic_write_bytes(path, data, verify=_verifier(snapshot, path))
+            written.append(path)
+    except (OSError, _ChangedError):
+        for path in reversed(written):
+            atomic_write_bytes(path, original[path])
+        destination.rename(source)
+        raise
+
+
+def apply_change(change: Change, snapshot: Optional[Snapshot] = None) -> None:
+    # With a snapshot, each file is checked again right before its own change. Files already changed stay in place.
+    done: list[Path] = []
     try:
         if change.move is not None:
-            source, destination = change.move
-            original: dict[Path, bytes] = {}
-            for path in change.writes:
-                old_path = source / path.relative_to(destination) if path.is_relative_to(destination) else path
-                original[path] = old_path.read_bytes()
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            source.rename(destination)
-            written: list[Path] = []
-            try:
-                for path, data in change.writes.items():
-                    atomic_write_bytes(path, data)
-                    written.append(path)
-            except OSError:
-                for path in reversed(written):
-                    atomic_write_bytes(path, original[path])
-                destination.rename(source)
-                raise
+            _apply_move(change, snapshot, *change.move)
             return
         for path, data in change.companions.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as file:
                 file.write(data)
+            done.append(path)
         for path, data in change.writes.items():
-            atomic_write_bytes(path, data)
+            atomic_write_bytes(path, data, verify=_verifier(snapshot, path))
+            done.append(path)
         for path in change.removes:
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
+            _remove_path(snapshot, path)
+            done.append(path)
+    except _ChangedError as error:
+        assert snapshot is not None
+        message = f"changed while Legion was writing: {error.path.relative_to(snapshot.state).as_posix()}; nothing was committed"
+        if done:
+            message += f"; already written: {', '.join(path.relative_to(snapshot.state).as_posix() for path in done)}"
+        raise StrategyError(message) from None
     except OSError as error:
         raise StrategyError(f"strategy change could not be written: {error}") from None
 
@@ -795,15 +936,25 @@ def write(
         mode = "none"
     if mode == "none":
         raise StrategyError("this repository is not orchestrated")
+    if _lease.linked_worktree(repo):
+        raise StrategyError("roadmap writes run only in the main checkout")
     if group == "goals" and action == "pick_up":
         raise StrategyError("pick_up is only used for backlog items")
 
     state = repo / ".legion" / "state"
-    with _locked(repo, conversation):
-        outcome = plan_write(state, group, action, item, why, target, intent)
-        if outcome.subject:
-            apply_change(outcome.change)
-            _publish(state, outcome.change, outcome.subject, outcome.why)
-        if outcome.change.companions:
-            outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
-        return outcome.result
+    try:
+        with _lease.guard(repo, timeout=LOCK_SECONDS):
+            _lease.check_writer(repo, conversation)
+            outcome = plan_write(state, group, action, item, why, target, intent)
+            if outcome.subject:
+                snapshot = take_snapshot(state, outcome.change)
+                check_saved(state, snapshot.files)
+                apply_change(outcome.change, snapshot)
+                _publish(state, outcome.change, outcome.subject, outcome.why)
+            if outcome.change.companions:
+                outcome.result["markdown"] = str(next(iter(outcome.change.companions)))
+            return outcome.result
+    except _lease.GuardBusyError:
+        raise StrategyError("strategy is busy; try again") from None
+    except _lease.LeaseError as error:
+        raise StrategyError(str(error)) from None
