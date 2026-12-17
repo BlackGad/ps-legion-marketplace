@@ -312,10 +312,7 @@ def _settle(
     row: _journal.Row,
     placement: Placement,
     *,
-    repo: Path,
-    guard: Path,
-    by: str,
-    warn: Callable[[str], None] | None,
+    note: Callable[[str], None],
     runner_pid: int | None = None,
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
@@ -327,7 +324,7 @@ def _settle(
         details = ". ".join(part for part in (quota, outcome.failure_reason) if part)
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
         if runner_pid is None:
-            recorded = _journal.finish_late(
+            state = _journal.finish_late(
                 home,
                 id,
                 row["state"],
@@ -336,9 +333,8 @@ def _settle(
                 reason=details,
                 checkout=checkout,
             )
-            if not recorded:
+            if state is None:
                 return False
-            state = "stopped" if row["state"] == "stopped" else ("done" if outcome.succeeded else "failed")
         else:
             state = "stopped" if stopped or outcome.stopped else ("done" if outcome.succeeded else "failed")
             cause = UPDATE_STOP if stopped else ("stop requested" if state == "stopped" else None)
@@ -359,7 +355,7 @@ def _settle(
                 result_collected=True,
             ):
                 return False
-        _settlement_note(home, repo, guard, f"dispatch: collected {id} {state}", by, warn)
+        note(f"dispatch: collected {id} {state}")
         return True
 
     return _exchange.settle(home, id, directory, row, receive=placement.result, record=record, discard=placement.discard, stop_requested=stop_requested)
@@ -369,16 +365,7 @@ def _repo(row: _journal.Row) -> Path:
     return _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
 
 
-def _settlement_note(home: Path, repo: Path, guard: Path, what: str, by: str, warn: Callable[[str], None] | None) -> None:
-    warning = _activity.note(repo, home, guard, what, by)
-    if warning and warn is not None:
-        warn(warning)
-
-
 def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int, stop_requested: Callable[[], bool] = lambda: False) -> str:
-    def run_log(message: str) -> None:
-        print(f"warning: {' '.join(message.splitlines())}", file=sys.stderr, flush=True)
-
     with _exchange.settlement_lock(home, id) as directory:
         repo = _repo(_row(home, id))
         with _lease.guard(repo, timeout=30) as guard:
@@ -386,10 +373,16 @@ def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int
             phase = json.loads(row["launch"]).get("remote")
             if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
                 raise DispatchError(f"dispatch {id} changed during collection")
-            return _settle(home, id, directory, row, placement, repo=repo, guard=guard, by="", warn=run_log, runner_pid=runner_pid, stop_requested=stop_requested)
+
+            def note(what: str) -> None:
+                warning = _activity.note(repo, home, guard, what, "")
+                if warning:
+                    print(f"warning: {' '.join(warning.splitlines())}", file=sys.stderr, flush=True)
+
+            return _settle(home, id, directory, row, placement, note=note, runner_pid=runner_pid, stop_requested=stop_requested)
 
 
-def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, repo: Path, guard: Path, by: str, warn: Callable[[str], None] | None) -> str:
+def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, note: Callable[[str], None]) -> str:
     try:
         stopped = placement.stop()
     except CollectError:
@@ -400,7 +393,7 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, re
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
     if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
         raise DispatchError(f"dispatch {id} changed during abandonment")
-    _settlement_note(home, repo, guard, f"dispatch: abandoned {id}", by, warn)
+    note(f"dispatch: abandoned {id}")
     if stopped is not None:
         try:
             placement.discard()
@@ -443,6 +436,12 @@ def collect(home: Path, id: str, *, abandon: bool = False, conversation: _lease.
             _require_lease(repo, conversation, "collect")
             caller = read_guardian_launch(home, _lease.requesting_launch_id())
             by = caller.guardian if caller else ""
+
+            def note(what: str) -> None:
+                warning = _activity.note(repo, home, guard, what, by)
+                if warning and warn is not None:
+                    warn(warning)
+
             if phase == "pending" and abandon:
-                return _abandon(home, id, placement, row, repo=repo, guard=guard, by=by, warn=warn)
-            return _settle(home, id, directory, row, placement, repo=repo, guard=guard, by=by, warn=warn)
+                return _abandon(home, id, placement, row, note=note)
+            return _settle(home, id, directory, row, placement, note=note)
