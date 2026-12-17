@@ -225,6 +225,8 @@ The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, 
 
 `set`, `move`, `close` and `pick_up` check the read `revision`. Every effective write creates one Git commit scoped to its own paths in the repository that owns state.
 
+Planned, not built: strategy reads return a `tags` map with the tag of each state file read, and writes send back the tags for the files they touch. A write is refused when one of those files changed since, so overseers sharing a repository without a lease cannot overwrite a change they have not read. See [Coordination between overseers](docs/design/coordination.md).
+
 ## Configuration and guarantees
 
 - `<home>/.legion/configuration/personalisation.json` holds account, worker and channel settings, the knowledge choice and the `reread_hours` interval. The interval is a nonnegative integer with a default of 2. Zero disables periodic rereads. Each channel row names its owner in `channels[].guardian`. A Guardian can own one row per kind. `notes.md` in the same folder holds owner preferences in plain words. The default home is the login home. [Personalisation schema](plugins/legion/schemas/personalisation.schema.json)
@@ -267,6 +269,11 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | Exact message or result | Handling |
 | --- | --- |
 | `changed since you read it; read it again` | Re-read the item and retry against the fresh revision if the change still applies. |
+| `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
+| `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
+| `commit or restore <path> first` or `commit or unstage <path> first` | A close, drop, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored, missing on disk, or staged. Ask the owner to save, restore or unstage it in Git, then retry. |
+| `<path> already exists; read it first` or `links are not followed` | A new file already exists, or the path or a folder to remove contains a link. Read the state, then retry or ask the owner. |
+| `changed while Legion was writing: <path>; nothing was committed` | A file changed during the write. Files named after `already written:` stay in place. Check the state folder in Git, re-read, and retry. For a move that stopped half way, keep the owner's edits, reconcile the move against the state Git history, then retry. |
 | `this repository is not orchestrated` | Select an orchestrated repository or arrange setup with the owner. |
 | `Legion members cannot write strategy items` | Route the write to the overseer. |
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
