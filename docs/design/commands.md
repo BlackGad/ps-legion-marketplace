@@ -1,7 +1,8 @@
 # Commands and answers
 
-**Status: built.** The answer shape, the shell bridge and JSON for the three
-owner reads are in place; [AI.md](../../AI.md) holds the contracts.
+**Status: partly built.** The answer format, shell bridge and JSON reads
+are available. [AI.md](../../AI.md) holds their contracts. The design
+also covers [tools by noun](#tools-by-noun), channels and command forms.
 
 ## Why one shape
 
@@ -33,32 +34,32 @@ error and exits 2, so scripts can detect usage errors even without JSON.
   "warnings": [],
   "error": {
     "code": "refused",
-    "message": "Legion members can only read goals and backlog"
+    "message": "The Legion bridge refuses member sessions"
   }
 }
 ```
 
-- Read `ok` first. It says whether the operation succeeded.
+- `ok` says whether the operation succeeded, so a reader checks it first.
 - `data` holds the result. An empty list `[]`, empty object `{}` or empty
-  string `""` is a value. Use `null` when there is no result, including
-  on failure.
+  string `""` is a value. `data` is `null` when there is no result,
+  including on failure.
 - `warnings` lists messages about the call. It is `[]` when there are none.
   A warning alone leaves `ok` true. For example, saving a note can succeed
   even if Legion warns about recording the activity.
-- `error` is `null` on success. On failure, use `code` to decide what to
-  do and show the caller the plain words in `message`.
+- `error` is `null` on success. On failure, `code` is for scripts to act
+  on and `message` holds plain words for the person.
 
 | Exit | Error code | Meaning |
 | --- | --- | --- |
 | 0 | None | The operation succeeded. |
-| 1 | `refused` | The bridge blocked a member from calling the tool. |
+| 1 | `refused` | The bridge refused a member session. |
 | 1 | `failed` | Any other failure, including a tool error or missing MCP dependencies. |
 | 2 | `usage` | The caller needs to correct the command, tool name or arguments. |
 
 A refusal inside a command or tool, such as a missing Guardian launch,
 arrives as `failed` with the original refusal message.
 
-Two commands keep their own exit codes so scripts can act on the state of
+Two commands use distinct exit codes so scripts can act on the state of
 a dispatch. Neither takes `--json`.
 
 - `wait` returns 0 for done, 1 for failed, 2 for an unknown ID or bad usage,
@@ -83,25 +84,26 @@ put the same goal list in `data`. Field names keep their spelling and case.
 Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
-For an object result, use MCP's `structuredContent` directly. When the MCP
-library wraps a non-object result in `structuredContent.result`, use the
-value inside. That gives `limits` an array and gives `progress` and
-`dispatch_close` strings. A tool that calls a CLI command in turn reads
-`data` on success and reports `error.message` on failure. The caller gets
-only one answer.
+`data` is the tool's own result, never a protocol wrapper around it, so
+`limits` gives an array and `progress` and `dispatch_close` give strings.
+When a tool runs a CLI command in turn, the caller still gets only one
+answer: the command's `data` on success or its `error.message` on
+failure.
 
 ## Reaching tools from a shell
 
-```text
-Shell ----> legion mcp <tool> bridge ---+
-                                       +---> Legion tool
-MCP client ----------------------------+
+```mermaid
+flowchart LR
+    Shell -->|legion mcp tool| Bridge["Shell bridge"]
+    Bridge --> Server["Legion MCP server"]
+    Client["MCP client"] --> Server
+    Server --> Tool["Legion tool"]
 ```
 
-The bridge opens an in-memory session with the same MCP server. It asks
-the server for tool names and input schemas. Each call gets the usual
-validation, request context and time limits. Dispatch progress goes to
-standard error.
+The bridge runs the same MCP server in memory and learns the tool names
+and input schemas from it, so each call gets the usual validation,
+request context and time limits. Dispatch progress goes to standard
+error.
 
 ```text
 legion mcp
@@ -179,14 +181,83 @@ receipt for the target repository. A separate terminal without that launch
 cannot write, even from the same directory. Setting `--home` before `mcp`
 selects a home and grants no permission.
 
-Either `LEGION_ROLE=member` or a set `LEGION_TASK` identifies a member.
-Members can call only `goals` and `backlog`, with `list` or `show`. They can
-read every tool's help. The bridge refuses other calls before running the
-tool, including `legion mcp status`. Members retain access to the separate
-`legion status` command.
+The bridge allows members to list and show goals and backlog.
+The [member boundary](members.md) describes the access rules and their enforcement.
 
-## Later steps
+## Tools by noun
 
-Group tools by noun and use an action to choose what to do.
-Give all channels one tool that finds the Guardian's channel from the launch.
-Shorten the commands owners type and update the skills to use the same forms.
+**Not built.** Each tool is named after the thing it works with. `view`
+selects a status report and `action` selects what to do. `context`,
+`limits` and `activity` take no action because each has one job.
+
+| Tool | Actions and inputs |
+| --- | --- |
+| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. |
+| `limits` | `accounts` lists the accounts to check. |
+| `context` | Takes no action and returns the overseer's merged context. |
+| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
+| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
+| `activity` | `since` gives the starting tag, with optional `repo`. |
+| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
+
+Client permissions work by tool name, so a noun's reads and its writes
+are separate tools: `context` and `context_write`, `goals` and
+`goals_write`, `backlog` and `backlog_write`. An owner can approve the
+reads automatically and keep the writes on ask. `context` runs at every
+session start and reread, while `context_write` changes the owner's
+notes. `dispatch` is the one exception: its actions, including the
+progress read, belong to one decision, whether the overseer may run
+members. Approving `dispatch` automatically covers all four of its
+actions.
+
+The error codes are `usage`, `refused` and `failed`. On a successful
+`collect` call, `data` holds the state (`settled`, `abandoned`,
+`unreachable` or `active`). Legion gives `collect` more time than an
+ordinary call so Legion can contact the worker and recover the result.
+
+### Context
+
+**Not built.** The overseer reads its context with `context` at
+session start and whenever the turn-end hook asks for a reread. The answer
+follows the
+[context precedence rules](../../DESIGN.md#context-pack).
+Fixed boundaries come first, then personal Overrides, Safety defaults,
+Owner notes, Guardian profile, Repository rules, State and Skills.
+Repository notes and Overrides outrank their global counterparts.
+The Guardian profile decides tone and message format.
+
+The server records the tag and time of each launch's last complete read.
+The turn-end hook refuses to end the turn while that read is stale.
+It requests a reread if the record is missing or invalid, the tag has
+changed or the `reread_hours` interval has elapsed. Zero disables only
+the timer.
+
+### Paged reads
+
+**Not built.** `context`, `goals`, `backlog`, `activity` and `status`
+page their answers by the [paged answers](paged-answers.md) rule. MCP
+calls default to 20,000 tokens per page; `legion mcp` defaults to the whole
+answer; an explicit `max_tokens` wins in both.
+
+### Shell commands
+
+Owners use `status`, `limits`, `goals`, `backlog`, `wait` and the bootstrap
+commands. Only the owner can run `forget-container` at the terminal.
+It has no MCP action because only someone at the machine can confirm
+that the engine is gone.
+
+**Not built.** Takeover briefs, saved notes, dispatch progress, closure
+and collection, activity and context reads are tool calls only. If the MCP server is
+unreachable, use `legion mcp <tool>` to run the same tool in memory.
+Printed recovery hints show how to collect a result, for example:
+
+```sh
+legion mcp context
+legion mcp dispatch -p action collect -p id <id>
+```
+
+## Channels and command forms
+
+**Not built.** One tool finds the Guardian's channel from the launch for
+all channel kinds. Owners and skills use the same short commands.

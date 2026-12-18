@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: Lease removed.** Several Guardians can oversee one repository at the same time. Strategy writes use one repository guard, check destructive changes, run from the main checkout, and maintain the head, log and file table. Outside edits are logged at the start of each strategy call, reads included. Interrupted writes block further writes until `legion repair`. Strategy reads and write results return tags, every strategy write requires the tags its caller saw, and `activity` reads the log from a tag. Dispatch start, collection, abandonment and close, and saved notes add informational entries to the log. A dispatch with a `task_key` is refused while another unsettled dispatch in the same repository holds that key. Each Guardian has its own handoff file and inbox. Strategy writes, `legion repair`, dispatch admission and manual settlement require a Guardian launch receipt for the repository. Context refresh, the takeover brief and saved notes also require that receipt, and members keep list and show. [Rollout](#rollout) lists the completed steps.
+**Status: built.** Guardians share a repository guard and activity log. Each Guardian has its own handoff and inbox.
 
 Several overseers (Guardians) can work in one repository at the same time, and every change needs a Guardian launch receipt. State changes only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -21,7 +21,7 @@ A tag is the number of microseconds since 1970 on the local clock, in lowercase 
 
 The repository guard lives in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `remember` and `dismiss` hold it for their short critical section, and interactive callers wait up to 5 seconds to acquire it, including for dispatch admission, collect and close. Background settlement waits up to 60 seconds. Dismiss attempts the guard without waiting. A timeout reports that the repository is busy. I/O failures report their own error. Admission holds the home dispatch lock while waiting for the repository guard and recording the start, so a busy repository can delay admissions for other repositories in the same home.
 
-Account probes and waits stay outside the guard. Inside the guard, a call first checks that the repository is still orchestrated. The separate strategy lock goes. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion detects hand edits made between its calls and commits only the files it checked. A save that lands in the very instant Legion writes that same file is not protected: it may be overwritten or carried into Legion's commit.
+Account probes and waits stay outside the guard. Inside the guard, a call first checks that the repository is still orchestrated. Strategy calls use only the repository guard. Known limit: a new file is checked absent immediately before its atomic replace, so an editor that creates the same name in the microseconds between that check and the replace can still lose its file. Legion detects hand edits made between its calls and commits only the files it checked. A save that lands in the very instant Legion writes that same file is not protected: it may be overwritten or carried into Legion's commit.
 
 ## Head, log and file table
 
@@ -55,7 +55,7 @@ Strategy reads (goals and backlog list and show, and the takeover brief) return 
 - A file that does not exist is returned with tag `none`.
 - While a write is pending, `tags` is empty and the read carries the interruption message, so nothing read during an interruption can authorize a write.
 
-Members' reads skip the scan, return no tags and write nothing, so a frozen checkout stays unchanged.
+Members can list and show goals and backlog. These reads skip the scan, return no tags and write nothing, so a frozen checkout stays unchanged.
 
 `activity` (CLI `legion activity <tag>` and MCP `activity`) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
 
@@ -68,7 +68,7 @@ Members' reads skip the scan, return no tags and write nothing, so a frozen chec
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
 4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
 
-Per-item `revision` stays as today. If planning reports a stale revision, any supplied real tags that differ from the file table give the tag refusal. Otherwise the stale revision message applies.
+Legion checks the item's `revision` as well as file tags. If planning reports a stale revision, any supplied real tags that differ from the file table give the tag refusal. Otherwise the stale revision message applies.
 
 | Write | Tags needed |
 | --- | --- |
@@ -144,7 +144,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - **Collect, abandon and close:** start, collect, abandon and close add informational log entries and need no tags. Any Guardian of the run's repository can collect, abandon or close it. A plain owner shell is refused. The runner can settle after the starting Guardian exits.
 - **Handoff:** each Guardian has `.legion/state/handoff/<guardian>.md` and only it edits that file, with file tools. Changes show as outside edits. The takeover brief previews the caller's handoff and lists the peers' paths.
 - **Inbox:** each Guardian has its own inbox under `<home>/.legion/inbox/<guardian>/`. A send names the recipient Guardian, or only a repository to reach its assigned Guardian. The sender comes from the launch receipt. Messages wait for a sleeping recipient. The nudge goes only to the recipient's live session, when its tool supports nudges and its thread is known. `inbox read` and `inbox_pending` use the caller's Guardian. The owner's `--repo` override reads the repository's assigned Guardian's inbox.
-- **Notes:** `remember` keeps its locked merge and skip, takes no tags, and logs `notes: saved to <scope>` under the saving Guardian with an empty file list.
+- **Notes:** `remember` merges or skips notes under a lock, takes no tags, and logs `notes: saved to <scope>` under the saving Guardian with an empty file list.
 
 ## Launch and dismiss
 
@@ -153,12 +153,10 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - Dismiss refuses while another Guardian is awake in the repository and names it. Close that session and retry. The caller's own Guardian launch is exempt. The owner's own shell can dismiss when no Guardian is awake. Dismiss refuses member and task sessions. A launch marker requires a valid Guardian receipt for this repository.
 - Dismiss checks live registrations before prompting. After approval, it takes the registration lock, then the repository guard, and checks again before removing files. It holds both locks through removal. It rebuilds its steps after the approval and runs the rebuilt steps, so a change made during the prompt can change what is removed, including forced lane removals, without a second preview. This is the documented limit; dismiss compares nothing and takes no extra lock.
 
-## Rollout
+## Guardian access
 
-| Step | Ships | Authority |
-| --- | --- | --- |
-| Activity log | One guard; head, log and file table; outside-edit entries; `tags` in reads; `tags` on strategy writes (optional) with refusals; `activity`; interrupted-write refusal and `legion repair`; roadmap writes only from the main checkout | A Guardian launch receipt for the repository |
-| Shared work | `task_key` and its refusal; per-Guardian handoff and inbox; informational dispatch and notes entries; `tags` **required** on every strategy write | A Guardian launch receipt for the repository, including for dispatch and manual settlement |
-| Lease removed | Receipt-based access, simultaneous Guardian sessions per repository, the dismiss rules above, context pack refresh and status with the newest tag and awake Guardians | Strategy writes, `legion repair`, agent writes, brief, pack refresh, dispatch, collect, abandon, close and `remember` need a Guardian receipt for the repository (for collect and close, the run's repository). Generic launches and members are refused; members still list and show. Turn-end attention and the pack go to every Guardian launch whose receipt matches the repository. The unconnected Telegram pairing launch still finishes pairing first. Resume history is keyed by repository and Guardian. The first matching session hook event records the launch's thread for tools that declare thread evidence. |
+Strategy writes, `legion repair`, agent writes, the takeover brief, context pack refresh, dispatch and `remember` require a Guardian launch receipt for the repository. Collect, abandon and close require one for the run's repository. Generic launches and members cannot perform these operations.
+
+Status reports the newest tag and awake Guardians. Turn-end attention and the context pack go to every Guardian launch whose receipt matches the repository. An unconnected Telegram launch finishes pairing first. Resume history is keyed by repository and Guardian. The first matching session hook event records the launch's thread for tools that declare thread evidence.
 
 The owner's own shell commands can run alongside awake Guardians, subject to the dismissal rule above.
