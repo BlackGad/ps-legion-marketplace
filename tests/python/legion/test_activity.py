@@ -698,7 +698,7 @@ def test_read_during_pending_returns_no_tags_and_message(local: Path, monkeypatc
     result = CliRunner().invoke(main, ["goals", "list"])
     assert result.exit_code == 0
     assert result.output.endswith(f"{report.interrupted}\n")
-    assert json.loads(CliRunner().invoke(main, ["backlog", "list", "--json"]).output)["tags"] == {}
+    assert json.loads(CliRunner().invoke(main, ["backlog", "list", "--json"]).stdout)["data"]["tags"] == {}
 
 
 def test_member_read_writes_nothing(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -767,11 +767,23 @@ def test_activity_cli_prints_tag_time_author_and_files(local: Path, monkeypatch:
     monkeypatch.chdir(local)
     result = CliRunner().invoke(main, ["activity", tag])
     assert (result.exit_code, result.output) == (0, f"{tag} {activity.tag_time(tag):%Y-%m-%d %H:%M:%S} outside log started\n  a.md\n")
-    assert json.loads(CliRunner().invoke(main, ["activity", tag, "--json"]).output) == {"entries": entries(local), "interrupted": None}
+    result = CliRunner().invoke(main, ["activity", tag, "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"ok": True, "data": {"entries": entries(local), "interrupted": None}, "warnings": [], "error": None}
+    assert result.stderr == ""
     pend(local)
     result = CliRunner().invoke(main, ["activity", tag])
     assert result.output.endswith("then run legion repair\n")
     assert CliRunner().invoke(main, ["activity", "none"]).exit_code == 1
+    result = CliRunner().invoke(main, ["activity", "none", "--json"])
+    assert result.exit_code == 1
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "ok": False,
+        "data": None,
+        "warnings": [],
+        "error": {"code": "failed", "message": "read fresh: none is no longer in the activity log"},
+    }
 
 
 @pytest.mark.integration
@@ -811,6 +823,9 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path, monkeypatch: 
     failed, message = call(repo, "activity", {"since": "none"})
     assert failed
     assert "read fresh: none is no longer in the activity log" in message
+    failed, message = call(repo, "activity", {"since": "--unknown"})
+    assert failed
+    assert "No such option '--unknown'." in message
 
 
 @pytest.fixture

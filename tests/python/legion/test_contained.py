@@ -1020,7 +1020,7 @@ def assert_guest_check_unavailable(dispatch: DispatchBench, containers: Containe
     calls = containers.calls()
     result = CliRunner().invoke(main, ["--home", str(dispatch.home), "limits", "--id", account, "--json"])
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.output)
+    (reading,) = json.loads(result.output)["data"]
     assert reading["reason"] == "container check unavailable"
     assert containers.calls() == calls
     assert not (dispatch.home.parent / "probe/calls").exists()

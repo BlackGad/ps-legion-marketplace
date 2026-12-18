@@ -149,7 +149,17 @@ def test_limits_rejects_duplicate_configured_ids_without_probes(bench: Bench, in
         if interface == "json":
             words.append("--json")
         assert run(["--home", str(bench.home), "limits", *words]) == 1
-        assert "duplicate account id 'claude-a'" in capsys.readouterr().err
+        result = capsys.readouterr()
+        if interface == "json":
+            assert json.loads(result.out) == {
+                "ok": False,
+                "data": None,
+                "warnings": [],
+                "error": {"code": "failed", "message": "duplicate account id 'claude-a' in legion settings"},
+            }
+            assert result.err == ""
+        else:
+            assert "duplicate account id 'claude-a'" in result.err
     assert not list(bench.logs.iterdir())
 
 
@@ -196,7 +206,7 @@ def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixtu
     write_settings(bench.home, ACCOUNTS)
     expected = limits(bench.home, ["copilot-a", "claude-a"])
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == [item.model_dump(mode="json") for item in expected]
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": [item.model_dump(mode="json") for item in expected], "warnings": [], "error": None}
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 2, 0]
 
 
@@ -204,9 +214,19 @@ def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixtu
 def test_cli_repeated_account_gets_one_check(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-a", "--json"]) == 0
-    first, second = json.loads(capsys.readouterr().out)
+    first, second = json.loads(capsys.readouterr().out)["data"]
     assert first == second
     assert len(bench.calls("codex")) == 1
+
+
+def test_cli_limits_json_wraps_account_snapshots(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    report = AccountLimits(account="codex-a", tool="codex", running=2, state="unknown", rows=[LimitRow()], reason="not signed in")
+    bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
+
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--json"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"ok": True, "data": [report.model_dump(mode="json")], "warnings": [], "error": None}
+    assert output.err == ""
 
 
 def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[str]) -> None:
@@ -534,7 +554,7 @@ def copilot_replies(quotas: list[dict[str, object]], **snapshots: object) -> dic
 def explicit_limits(bench: Bench, capsys: pytest.CaptureFixture[str], account: str) -> dict[str, Any]:
     assert run(["--home", str(bench.home), "limits", "--id", account, "--json"]) == 0
     output = capsys.readouterr()
-    [result] = json.loads(output.out)
+    [result] = json.loads(output.out)["data"]
     assert "member@example.test" not in output.out + output.err
     assert "sample-user" not in output.out + output.err
     assert "private diagnostic" not in output.out + output.err
@@ -682,7 +702,7 @@ def test_successful_limits_rows_keep_private_diagnostics_out_of_output(bench: Be
     json_output = capsys.readouterr()
     for diagnostic in private:
         assert diagnostic not in text_output.out + text_output.err + json_output.out + json_output.err
-    [result] = json.loads(json_output.out)
+    [result] = json.loads(json_output.out)["data"]
     assert result["state"] == "current"
     assert [row["left"] for row in result["rows"]] == ["80%"] * (4 if tool == "codex" else 1) + ["unknown"]
 
@@ -995,7 +1015,7 @@ def test_failed_limits_check_is_unknown_without_private_diagnostics(bench: Bench
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr().out
     assert "private diagnostic" not in output
-    [result] = json.loads(output)
+    [result] = json.loads(output)["data"]
     assert result["reason"] == "unreadable reply"
     assert (result["state"], result["observed_at"], result["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert not (bench.home / ".legion/temp/limits").exists()
@@ -1113,7 +1133,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
             assert run(["--home", str(home), "limits"]) == 0
             assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith("⚫ a ")).endswith("▶2")
             assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0
-            assert json.loads(capsys.readouterr().out)[0]["running"] == 2
+            assert json.loads(capsys.readouterr().out)["data"][0]["running"] == 2
         finally:
             release.touch()
             for wrapper in wrappers:
@@ -1295,7 +1315,7 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     codex_pool_reply(bench)
     command = ["--home", str(bench.home), "limits"]
     assert run([*command, "--id", "codex-mate", "--id", "codex-a", "--json"]) == 0
-    reports = json.loads(capsys.readouterr().out)
+    reports = json.loads(capsys.readouterr().out)["data"]
     assert [row["account"] for row in reports] == ["codex-mate", "codex-a"]
     assert [row["pool"] for row in reports] == [["codex-a", "codex-mate"]] * 2
     assert [row["plan"] for row in reports] == ["plus", "plus"]

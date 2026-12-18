@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import test_activity
+from click.testing import CliRunner
 from cli_runner import run
 from container_fakes import Containers
 from dispatch_fakes import reserve
@@ -16,6 +17,7 @@ from launch_fakes import authorize
 from test_accounts import memory_authority
 from test_dispatch_failures import TOKEN, _seal
 
+from legion.cli import main
 from legion.core import _home, _plugin
 from legion.core._home import settings_path
 from legion.services import status as status_service
@@ -62,7 +64,7 @@ def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypat
 
 
 @pytest.mark.parametrize("pending", [False, True])
-def test_cli_remember_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_remember_returns_receipt_and_warnings(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = memory_authority(local, monkeypatch)
     if pending:
         recorded = test_activity.entries(local)[-1]
@@ -70,8 +72,61 @@ def test_cli_remember_prints_one_warning_line(local: Path, pending: bool, monkey
     hold_activity_log(local, monkeypatch)
     assert run(["--home", str(home), "remember", "Use short summaries", "--json", "--scope", "team", "--repo", str(local)]) == 0
     output = capsys.readouterr()
-    assert json.loads(output.out) == {"status": "saved", "scope": "team", "path": str(local / ".legion/configuration/workflow.md")}
-    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
+    assert json.loads(output.out) == {
+        "ok": True,
+        "data": {"status": "saved", "scope": "team", "path": str(local / ".legion/configuration/workflow.md")},
+        "warnings": [] if pending else ["activity log not updated: activity log busy; try again"],
+        "error": None,
+    }
+    assert output.err == ""
+
+
+@pytest.mark.parametrize("selected_by", ["flag", "environment"])
+def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str) -> None:
+    selected = tmp_path / ".legion"
+    (selected / "configuration").mkdir(parents=True)
+    args = ["status", "--json"]
+    if selected_by == "flag":
+        args[:0] = ["--home", str(selected)]
+        source = "--home"
+    else:
+        monkeypatch.setenv("LEGION_HOME", str(selected))
+        source = "LEGION_HOME"
+    result = CliRunner().invoke(main, args)
+
+    assert result.exit_code == 1
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "ok": False,
+        "data": None,
+        "warnings": [],
+        "error": {"code": "failed", "message": f'{source} points to the .legion folder "{selected}". Use its parent "{tmp_path}" instead.'},
+    }
+
+
+def test_cli_json_usage_error_precedes_invalid_home(tmp_path: Path) -> None:
+    selected = tmp_path / ".legion"
+    (selected / "configuration").mkdir(parents=True)
+    result = CliRunner().invoke(main, ["--home", str(selected), "goals", "show", "--json"])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Missing argument 'GOAL'" in result.stderr
+
+
+@pytest.mark.parametrize("words", [("takeover-brief",), ("remember", "Keep the agreed rule")])
+def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...]) -> None:
+    monkeypatch.delenv("LEGION_LAUNCH_ID")
+    result = CliRunner().invoke(main, [*words, "--json", "--repo", str(local)])
+
+    assert result.exit_code == 1
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "ok": False,
+        "data": None,
+        "warnings": [],
+        "error": {"code": "failed", "message": f"open this repository through Legion: no Guardian launch for {local}"},
+    }
 
 
 @pytest.fixture
@@ -176,7 +231,7 @@ def test_cli_status_json_is_model_dump(parity_home: tuple[Path, Path], capsys: p
     repo, home = parity_home
     expected = status(repo, home).model_dump(mode="json")
     assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == expected
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": expected, "warnings": [], "error": None}
 
 
 @pytest.fixture

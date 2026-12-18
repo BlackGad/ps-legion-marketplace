@@ -190,7 +190,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
-    expected = json.loads(capsys.readouterr().out)
+    expected = json.loads(capsys.readouterr().out)["data"]
     assert expected["repository"]["mode"] == "Shared"
     assert expected["repository"]["newest_tag"] == "0abcdefghi"
     assert expected["repository"]["handoff"] is False
@@ -227,7 +227,7 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
     )
     bench.metadata("copilot", copilot_replies([quota]))
     assert run(["--home", str(bench.home), "limits", "--id", "copilot-a", "--id", "claude-a", "--json"]) == 0
-    expected = json.loads(capsys.readouterr().out)
+    expected = json.loads(capsys.readouterr().out)["data"]
     assert [account["rows"][0]["left"] for account in expected] == ["80%", "unknown"]
 
     async def check() -> None:
@@ -248,6 +248,22 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
     anyio.run(check)
     assert len(bench.calls("copilot")) == 2
     assert bench.calls("claude") == []
+
+
+@pytest.mark.parametrize(
+    ("tool", "service", "text"),
+    [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("dispatch_close", "close_dispatch", "closed: dispatch run-1")],
+)
+def test_mcp_string_results_keep_sdk_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, service: str, text: str) -> None:
+    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda _home, _id: text)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            result = await session.call_tool(tool, {"id": "run-1"})
+            assert not result.isError
+            assert result.structuredContent == {"result": text}
+
+    anyio.run(check)
 
 
 @pytest.mark.parametrize(
@@ -464,7 +480,7 @@ def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.Mon
     expected = []
     for _tool, _arguments, words in cases:
         assert run(["--home", str(home), *words, "--json"]) == 0
-        expected.append(json.loads(capsys.readouterr().out))
+        expected.append(json.loads(capsys.readouterr().out)["data"])
     before = {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
 
     async def check() -> None:
