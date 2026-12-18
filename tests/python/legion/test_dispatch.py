@@ -26,7 +26,7 @@ from launch_fakes import authorize
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
-from strategy_fixtures import write_json, write_scaffold
+from strategy_fixtures import write_orchestrated_scaffold
 
 from legion.cli import main
 from legion.core import (
@@ -229,8 +229,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
     checkout = getattr(request, "param", None)
     git(repo, "init", "--quiet", *(["--object-format=sha256"] if checkout == "sha256" else []))
     (repo / ".gitignore").write_text("/.legion/temp/\n", encoding="utf-8")
-    write_scaffold(repo)
-    write_json(repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+    write_orchestrated_scaffold(repo)
     git(repo, "add", ".gitignore", ".legion")
     git(repo, "config", "user.name", "Fixture")
     git(repo, "config", "user.email", "fixture@example.invalid")
