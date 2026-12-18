@@ -19,6 +19,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
+from legion.services.repository import _guard
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -182,13 +183,16 @@ def test_all_hosts_register_same_installed_command() -> None:
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     assert reserve(home, "pending", repo=repo)
+    head = _guard.guard_path(repo).parent / "legion/head.json"
+    head.parent.mkdir(parents=True)
+    head.write_text('{"last":"0abcdefghi","pending":null}', encoding="utf-8")
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)
     assert expected["repository"]["mode"] == "Shared"
-    assert expected["repository"]["newest_tag"] is None
+    assert expected["repository"]["newest_tag"] == "0abcdefghi"
     assert expected["repository"]["handoff"] is False
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}

@@ -434,16 +434,17 @@ def test_strategy_playground_requires_owner_decisions_and_receipts() -> None:
         assert receipt in intent
 
 
-def run_usage_stage(tmp_path: Path, stage: str) -> subprocess.CompletedProcess[str]:
+def run_usage_stage(tmp_path: Path, stage: str, **extra: str) -> subprocess.CompletedProcess[str]:
     script = (PLAY.parent / "usage-loop.sh").read_text(encoding="utf-8")
     write(tmp_path, "usage-loop.sh", script.replace("/work/", f"{tmp_path}/").replace("/opt/usage/", f"{tmp_path}/tools/"))
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(tmp_path)}
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(tmp_path), **extra}
     return subprocess.run(["/bin/sh", str(tmp_path / "usage-loop.sh"), stage], env=env, capture_output=True, text=True, check=False)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
 @pytest.mark.parametrize("bad_turn", ["", "dissent", "park", "larger"])
-def test_claude_oversee_captures_streamed_tool_calls_and_output(tmp_path: Path, bad_turn: str) -> None:
+def test_synthetic_oversee_flow_handles_recorded_logs(tmp_path: Path, bad_turn: str) -> None:
+    # Synthetic: a fake legion replays canned events. This proves only the script's log handling, not that unattended oversight works.
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "claude-token").touch(mode=0o700)
     local_bin = tmp_path / ".local" / "bin"
@@ -503,7 +504,7 @@ JSONL
     subprocess.run([git, "-C", str(demo), "config", "user.email", "fixture@example.invalid"], check=True)
     subprocess.run([git, "-C", str(demo), "commit", "-qm", "Initial state", "--allow-empty"], check=True)
 
-    result = run_usage_stage(tmp_path, "oversee")
+    result = run_usage_stage(tmp_path, "oversee", USAGE_SYNTHETIC="1")
     evidence_dir = tmp_path / "usage-evidence"
     if bad_turn:
         assert result.returncode == 1
@@ -543,6 +544,27 @@ JSONL
         else:
             assert "\n\nContinue this owner-approved run" in message
         assert next_flag == "--model"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")
+@pytest.mark.parametrize("refused", [True, False])
+def test_unattended_oversight_is_unsupported_and_only_probes_the_refusal(tmp_path: Path, refused: bool) -> None:
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "claude-token").touch(mode=0o700)
+    (tmp_path / "demo").mkdir()
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    probe = "echo 'open this repository through Legion: no Guardian launch for /work/demo' >&2; exit 1" if refused else "echo built"
+    write(local_bin, "legion", f'#!/bin/sh\nprintf \'%s\\n\' "$*" >>"$HOME/legion-calls"\n{probe}\n')
+    (local_bin / "legion").chmod(0o700)
+    result = run_usage_stage(tmp_path, "oversee")
+    assert (tmp_path / "legion-calls").read_text(encoding="utf-8") == "context refresh\n"
+    if refused:
+        assert result.returncode == 2
+        assert result.stdout == "oversee: unsupported (unattended oversight gets no Guardian launch); refusal probe ok\n"
+    else:
+        assert result.returncode == 1
+        assert "a plain shell received a Guardian context pack" in result.stderr
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

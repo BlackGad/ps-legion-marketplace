@@ -262,6 +262,20 @@ ping)
 oversee)
     step='enter the demo repository'
     cd "$demo"
+    # Unattended oversight is unsupported: a one-shot client (exec, -p) gets no Guardian launch receipt, so
+    # legion context refresh and every repository change refuse it. Only the refusal is probed. USAGE_SYNTHETIC=1
+    # runs the flow below against recorded logs for the script tests; it is not a supported run.
+    if [ "${USAGE_SYNTHETIC:-}" != 1 ]; then
+        step='probe the Guardian refusal'
+        log="$logs/oversee-refusal.log"
+        if legion context refresh >"$log" 2>&1 </dev/null; then
+            fail 'a plain shell received a Guardian context pack'
+        fi
+        grep -q 'no Guardian launch for' "$log" || fail 'the refusal did not name the missing Guardian launch'
+        printf '%s\n' 'oversee: unsupported (unattended oversight gets no Guardian launch); refusal probe ok'
+        trap - 0
+        exit 2
+    fi
     step='build the overseer request'
     report=.legion/temp/task-slugify.report.md
     member_log=.legion/temp/task-slugify.jsonl

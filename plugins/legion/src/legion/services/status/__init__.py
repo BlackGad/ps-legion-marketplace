@@ -166,7 +166,9 @@ def _newest_tag(repo: Path, warnings: list[str]) -> Optional[str]:
         return newest_tag(repo)
     except (OSError, StrategyError) as error:
         warnings.append(str(error))
-        return None
+    except UnicodeDecodeError:
+        warnings.append("The newest tag is unavailable: the .git marker file is not readable text.")
+    return None
 
 
 def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
