@@ -24,6 +24,10 @@ _NATIVE_HEADERS = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", 
 _CACHE: dict[tuple[str, Path], tuple[os.stat_result, str]] = {}
 
 
+class VersionProbeTimeoutError(SecurityError):
+    pass
+
+
 def _identity(program: Path) -> os.stat_result | None:
     info = program.stat()
     # Small executables, scripts, hardlinked multicall programs and known shim directories can outlive the tool they launch.
@@ -89,6 +93,8 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
             environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
             environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
+        if result.timed_out:
+            raise VersionProbeTimeoutError(refusal)
         if (version := reported_version(descriptor, result)) is None:
             raise SecurityError(refusal)
         if identity is not None:
@@ -98,7 +104,9 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
                 raise SecurityError(refusal)
             _CACHE[key] = identity, version
         return version
-    except (OSError, ValueError, CommandTimeoutError):
+    except CommandTimeoutError:
+        raise VersionProbeTimeoutError(refusal) from None
+    except (OSError, ValueError):
         raise SecurityError(refusal) from None
 
 

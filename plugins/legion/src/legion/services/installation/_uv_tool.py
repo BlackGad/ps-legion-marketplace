@@ -262,21 +262,21 @@ def _has_bootstrap_path() -> bool:
     return sys.platform != "win32" and "LEGION_BOOTSTRAP_PATH" in os.environ
 
 
-def _reachable() -> bool:
+def reachable() -> bool:
     if _has_bootstrap_path():
         return shutil.which(TOOL, path=_saved_path()) is not None
     return shutil.which(TOOL, path=launch_environment().get("PATH", "")) is not None or (sys.platform == "win32" and shutil.which(TOOL, path=_saved_path()) is not None)
 
 
 def path_repair_needed(uv: str) -> bool:
-    return not _reachable() and path_missing(uv)
+    return not reachable() and path_missing(uv)
 
 
 def _path_result(uv: str, *, update_shell: bool) -> str | None:
     if update_shell and path_missing(uv):
         env = os.environ | {"PATH": _saved_path()} if _has_bootstrap_path() else None
         run_command(uv, ["tool", "update-shell"], env=env)
-    if _reachable():
+    if reachable():
         return None
     folder = bin_directory(uv)
     return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
