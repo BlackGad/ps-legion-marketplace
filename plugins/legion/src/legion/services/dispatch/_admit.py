@@ -694,6 +694,11 @@ def _require_repository(repo: Path) -> None:
         raise _RefusalError(f"{repo} is not a Git repository")
 
 
+def _require_orchestrated(repo: Path) -> None:
+    if _repository.repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
+        raise _RefusalError("this repository is not orchestrated")
+
+
 def close_dispatch(
     home: Path,
     id: str,
@@ -904,6 +909,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                 assert layout is not None
                 _require_repository(request.repo)
                 with _guard.guard(request.repo) as guard, ExitStack() as preparing:
+                    _require_orchestrated(request.repo)
                     guardian = _repository.require_guardian(request.repo, home)
                     _require_no_update(home)
                     if worker.kind == "local":

@@ -229,7 +229,9 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
     checkout = getattr(request, "param", None)
     git(repo, "init", "--quiet", *(["--object-format=sha256"] if checkout == "sha256" else []))
     (repo / ".gitignore").write_text("/.legion/temp/\n", encoding="utf-8")
-    git(repo, "add", ".gitignore")
+    write_scaffold(repo)
+    write_json(repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+    git(repo, "add", ".gitignore", ".legion")
     git(repo, "config", "user.name", "Fixture")
     git(repo, "config", "user.email", "fixture@example.invalid")
     git(repo, "commit", "-qm", "initial")
@@ -268,7 +270,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         f"{MEMBER_INBOX_RECORD}"
         'if (temp / "history").exists():\n'
         '    record["history"] = subprocess.run(["git", "rev-list", "--count", "HEAD"], capture_output=True, text=True).stdout.strip()\n'
-        '    record["legion_folder"] = Path(".legion").exists()\n'
+        '    record["legion_folder"] = Path(".legion/temp").exists()\n'
         'if (temp / "read-launch").exists():\n'
         '    record["launch_plan"] = json.loads((Path.cwd().parent / "launch.json").read_text(encoding="utf-8"))\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
@@ -356,11 +358,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
 
 @pytest.fixture
 def orchestrated_repo(dispatch: DispatchBench) -> DispatchBench:
-    write_scaffold(dispatch.repo)
-    write_json(dispatch.repo / ".legion/configuration/project.json", {"schemaVersion": 1})
     (dispatch.repo / ".legion/state").mkdir()
-    git(dispatch.repo, "add", ".legion")
-    git(dispatch.repo, "commit", "-qm", "Track orchestration scaffold")
     goals_list(dispatch.repo)
     return dispatch
 
@@ -1726,6 +1724,25 @@ def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispat
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert not list(temp.glob("review-*"))
     assert not git(repo, "status", "--porcelain")
+
+
+def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: DispatchBench) -> None:
+    repo = dispatch.repo
+    commit = git(repo, "rev-parse", "HEAD")
+    temp = repo / ".legion/temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    brief = temp / "review.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    inputs = dispatch.arguments("automatic", mode="review", commit=commit, brief=str(brief), report=str(temp / "result.md"))
+    del inputs["worktree"]
+    request = Request.model_validate(inputs)
+    before = git(repo, "worktree", "list", "--porcelain")
+    shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
+    with pytest.raises(DispatchError, match="not orchestrated"):
+        start(dispatch.home, request)
+    assert git(repo, "worktree", "list", "--porcelain") == before
+    assert _journal.get(dispatch.home, "automatic") is None
+    assert not (repo / ".legion").exists()
 
 
 def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench) -> None:

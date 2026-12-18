@@ -151,7 +151,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian has at most one live launch.
 - Under the Guardian registration lock (`guardians.lock`), admission rechecks the scaffold and assignment. A prepared launch that selected the default or started first-time setup is refused if a different Guardian is now assigned. When several launches were prepared without an assignment, the first to write it sets the default.
 - Dismiss refuses while another Guardian is awake in the repository and names it. Close that session and retry. The caller's own Guardian launch is exempt. The owner's own shell can dismiss when no Guardian is awake. Dismiss refuses member and task sessions. A launch marker requires a valid Guardian receipt for this repository.
-- Dismiss checks live registrations before prompting. After approval, it takes the registration lock, then the repository guard, and checks again before removing files. It holds both locks through removal.
+- Dismiss checks live registrations before prompting. After approval, it takes the registration lock, then the repository guard, and checks again before removing files. It holds both locks through removal. It rebuilds its steps after the approval and runs the rebuilt steps, so a change made during the prompt can change what is removed, including forced lane removals, without a second preview. This is the documented limit; dismiss compares nothing and takes no extra lock.
 
 ## Rollout
 
