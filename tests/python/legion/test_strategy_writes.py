@@ -913,7 +913,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     assert f"history/{history_file}" in receipt["tags"]
     assert not (repo / ".legion/state" / path).exists()
     assert commits(owner) == before + 1
-    closed = mcp_write(repo, "goals", action="list", all=True)["closed"]
+    closed = mcp_write(repo, "goals", action="list", all=True)["result"]["closed"]
     assert sorted((row["id"], row["title"], row["outcome"], row["why"]) for row in closed if row["kind"] == "task") == [
         ("2", "Cut from the plan", "dropped", "covered elsewhere"),
         ("2.1", "Fix links", "dropped", "milestone settled"),
