@@ -70,8 +70,8 @@ sequenceDiagram
 
 Page 1 needs no tag and is the default when the reader omits `page`.
 The reader follows `next` with the same tag, arguments and budget until the last page.
-If Legion no longer has the rendered answer, it tells the reader to
-read again from page 1.
+If the budget changes or the saved answer is unavailable, Legion tells
+the reader to read again from page 1.
 
 A tool that records a completed read does so when the reader reaches
 the last page under one tag.

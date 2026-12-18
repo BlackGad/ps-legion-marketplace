@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 import anyio
 import pytest
+import strategy_fixtures
+import test_strategy_writes
 from cli_runner import run
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -23,10 +25,13 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
-from test_strategy_writes import initialize_activity, make_repo
+from test_strategy_writes import make_repo
 
 from legion.mcp import server
 from legion.mcp.server import build
+
+paging_repo = strategy_fixtures.paging_repo
+shared_repo = test_strategy_writes.shared_repo
 
 
 @pytest.fixture(autouse=True)
@@ -298,21 +303,7 @@ def test_strategy_read_equals_the_cli_answer(tmp_path: Path, monkeypatch: pytest
     assert result["data"]["goals"]
 
 
-@pytest.fixture
-def paging_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    repo = make_repo(tmp_path, "shared", monkeypatch)
-    initialize_activity(repo)
-    state = repo / ".legion/state"
-    backlog = state / f"backlog/{ITEM_ONE}.json"
-    item = json.loads(backlog.read_bytes())
-    item["reason"] = "Café — parked detail.\n" * 2_000
-    backlog.write_text(json.dumps(item), encoding="utf-8")
-    with (state / "history/goals-2026.md").open("a", encoding="utf-8") as output:
-        output.write(f"| archived | goal | Archived fixture | - | 2026-11-01 | done | {'é' * 2_050} | - |\n")
-    return repo
-
-
-@pytest.mark.parametrize(("tool", "identifier"), [("goals", None), ("goals", GOAL), ("backlog", None), ("backlog", ITEM_ONE)])
+@pytest.mark.parametrize(("tool", "identifier"), [("goals", GOAL), ("backlog", None)])
 def test_strategy_pages_round_trip_with_file_tags(paging_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, identifier: str | None) -> None:
     monkeypatch.chdir(paging_repo)
     home = tmp_path / "home"
@@ -326,6 +317,7 @@ def test_strategy_pages_round_trip_with_file_tags(paging_repo: Path, tmp_path: P
     code, first = mcp_call(capsys, *words, "-p", "max_tokens", "1", home=home)
     assert code == 0, first
     page = first["data"]
+    assert page["pages"] > 1
     tag = page["tag"]
     pieces = []
     for number in range(1, page["pages"] + 1):

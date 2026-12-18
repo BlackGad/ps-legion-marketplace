@@ -45,7 +45,7 @@ from legion.mcp._paging import (
     Page,
     PageBudget,
     PageNumber,
-    page_answer,
+    paged,
 )
 from legion.services.dispatch import (
     Receipt,
@@ -216,18 +216,13 @@ async def _read_strategy(
     if (action == "show") != (identifier is not None):
         raise ValueError("id is required for show and not allowed for list")
     folder = Path(repo) if repo is not None else Path.cwd()
-    page_home = legion_home(_resolve_home(home))
     scope = json.dumps([action, identifier, all_items, os.path.normcase(str(resolve_directory(folder)))])
-    if tag is not None or page != 1:
-        saved = page_answer(group, None, home=page_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
-        assert saved is not None
-        return saved
-    arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
-    data = TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
-    if max_tokens == 0:
-        return data
-    rendered = json.dumps(data, ensure_ascii=False, indent=2)
-    return page_answer(group, rendered, home=page_home, scope=scope, page=page, tag=None, max_tokens=max_tokens) or data
+
+    async def produce() -> dict[str, object]:
+        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
+        return TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
+
+    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
 
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
