@@ -240,7 +240,7 @@ def test_write_logs_entry_with_commit_subject_and_guardian(local: Path, monkeypa
     monkeypatch.setenv("LEGION_LAUNCH_ID", ident)
     if receipt:
         publish_launch(launch_path(home, ident), "codex", "codex-a", guardian="guardian-a", repo=local, channel="")
-    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=home)
+    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=home)
     item = result["item"]
     assert isinstance(item, dict)
     identifier = item["id"]
@@ -255,7 +255,7 @@ def test_write_logs_entry_with_commit_subject_and_guardian(local: Path, monkeypa
 def test_skip_write_appends_nothing(local: Path) -> None:
     scan(local)
     before = store(local, HEAD), store(local)
-    assert write(local, "goals", "reorder", target=Target(kind="goal", order=[]), home=local.parent)["skip"] == "already done"
+    assert write(local, "goals", "reorder", target=Target(kind="goal", order=[]), tags={}, home=local.parent)["skip"] == "already done"
     assert (store(local, HEAD), store(local)) == before
 
 
@@ -313,7 +313,7 @@ def test_readable_head_behind_log_still_allows_a_new_tag(local: Path, monkeypatc
     tag = entries(local)[-1]["tag"]
     set_head(local, last="")
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
+    write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
     assert entries(local)[-1]["tag"] > tag
 
 
@@ -358,7 +358,7 @@ def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, mo
     os.utime(head, ns=(date, date))
     monkeypatch.setattr(time, "time_ns", lambda: 0)
     with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
-        write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
+        write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
     activity.repair(local, local.parent)
     assert int(store(local, HEAD)["last"], 36) > 1797499801000000
 
@@ -432,12 +432,14 @@ def test_snapshot_mismatch_stops_before_pending(tmp_path: Path, monkeypatch: pyt
             path.write_bytes(path.read_bytes() + b"\n")
         return result
 
+    seen = goals_show(repo, GOAL).tags
+    (repo / STATE / "history/late.md").write_text("Saved after the read\n", encoding="utf-8")  # the write's scan logs it
     monkeypatch.setattr(Path, "replace", edit_after_scan)
     # A simple set has no destructive paths, so it reaches the scan comparison.
     data = json.loads(path.read_bytes())
     data["title"] = "Updated"
     with pytest.raises(StrategyError, match="changed between scan and write; try again"):
-        write(repo, "goals", "set", data, target=Target(kind="milestone"), home=tmp_path)
+        write(repo, "goals", "set", data, target=Target(kind="milestone"), tags=seen, home=tmp_path)
     assert store(repo, HEAD)["pending"] is None
     assert path.read_bytes().endswith(b"\n")
 
@@ -453,7 +455,7 @@ def test_missing_head_rebuilds_from_clean_checkout(tmp_path: Path, monkeypatch: 
     if log_lost:
         (repo / LOG).unlink()
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    assert write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=tmp_path)["item"]
+    assert write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)["item"]
     assert store(repo, HEAD)["last"] > tag
 
 
@@ -491,7 +493,7 @@ def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path) -> Non
     (repo / HEAD).unlink()
     (repo / STATE / "owner.md").write_text("owner text", encoding="utf-8")
     with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
-        write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=tmp_path)
+        write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)
     with pytest.raises(StrategyError, match=r"commit or restore .*owner\.md first"):
         activity.repair(repo, tmp_path)
     assert not (repo / HEAD).exists()
@@ -610,7 +612,7 @@ def test_member_read_writes_nothing(local: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_write_result_returns_changed_file_tags(local: Path) -> None:
     scan(local)
-    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=local.parent)
+    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
     item = result["item"]
     assert isinstance(item, dict)
     identifier = item["id"]
@@ -623,7 +625,7 @@ def test_write_result_returns_changed_file_tags(local: Path) -> None:
 def test_write_result_omits_removed_files(tmp_path: Path) -> None:
     repo = make_repo(tmp_path, "shared")
     item = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
-    written = write(repo, "backlog", "close", item, why="done", home=tmp_path)
+    written = write(repo, "backlog", "close", item, why="done", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, home=tmp_path)
     tags = written["tags"]
     assert isinstance(tags, dict)
     assert f"backlog/{ITEM_ONE}.json" not in tags
