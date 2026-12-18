@@ -16,7 +16,10 @@ from launcher_fakes import only_on_path
 
 from legion.services.channels import _channel
 from legion.core import _validate
-from legion.core._home import create_guardian, resolve_directory, settings_path
+from legion.core._home import REQUIRED_FILES
+from legion.core._home import create_guardian
+from legion.core._home import resolve_directory
+from legion.core._home import settings_path
 from waiting import eventually
 
 if sys.platform == "win32":
@@ -253,9 +256,10 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
     assert GIT
     repo = home / "repo"
     subprocess.run([GIT, "init", "--quiet", str(repo)], check=True, timeout=10)
-    project = repo / ".legion/configuration/project.json"
-    project.parent.mkdir(parents=True)
-    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    for name in REQUIRED_FILES:
+        path = repo / ".legion" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"schemaVersion":1}' if name.endswith(".json") else "fixture", encoding="utf-8")
     (repo / ".legion/guardian").write_text("keeper\n", encoding="utf-8")
     folder = home / ".legion/channels/telegram/my-telegram"
     folder.mkdir(parents=True)
