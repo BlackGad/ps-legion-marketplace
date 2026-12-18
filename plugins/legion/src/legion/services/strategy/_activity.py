@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
-    REQUIRED_FILES,
     is_reparse,
     legion_home,
     resolve_directory,
