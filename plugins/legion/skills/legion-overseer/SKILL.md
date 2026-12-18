@@ -13,7 +13,7 @@ Member mode disables this skill. Stop here if the hook declares member mode, `LE
 
 For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before the orchestrated-repo guard and takeover.
 
-A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. Missing repository configuration also routes to setup. It needs no handoff or context refresh.
+A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. For removal, ask the owner to close any Guardian that dismiss names before retrying. Missing repository configuration also routes to setup. It needs no handoff or context refresh.
 
 For every other request, activate only on the owner's request in an orchestrated repo. Load [legion-personalisation](../legion-personalisation/SKILL.md) for settings, notes and the Guardian's profile. For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing. Use installed method skills for design, TDD, debugging and review when present.
 
