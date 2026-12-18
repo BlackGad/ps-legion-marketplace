@@ -59,7 +59,7 @@ Members use attached whole JSON dumps for strategy evidence. See [the member bou
 
 For paged goals and backlog reads, collect the whole [saved answer](paged-answers.md) before using its per-file tags.
 
-`activity` (CLI `legion activity <tag>` and MCP `activity`) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
+Read `activity` through MCP or `legion mcp activity -p since <tag>`. It returns log entries from `since` onward, oldest first. If `since` is older than the log, it answers "read fresh". Follow `next` for a [paged answer](paged-answers.md) with the same `since` and the page's snapshot tag.
 
 ## Writes
 

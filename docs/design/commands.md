@@ -71,7 +71,7 @@ a dispatch. Neither takes `--json`.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
+| `status`, `limits` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `remember <text>` | `--json` is required. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
@@ -241,11 +241,11 @@ the timer.
 
 ### Paged reads
 
-`goals` and `backlog` follow the [paged answers](paged-answers.md) rule.
+`goals`, `backlog` and `activity` follow the [paged answers](paged-answers.md) rule.
 MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
 whole answer. An explicit `max_tokens` overrides either default.
 
-**Not built.** Paging for `context`, `activity` and `status`.
+**Not built.** Paging for `context` and `status`.
 
 ### Shell commands
 
@@ -257,8 +257,10 @@ that the engine is gone.
 Read the takeover brief through `status` with `view=takeover` using MCP
 or `legion mcp status -p view takeover` from a Guardian shell.
 
+Read the activity log through MCP or `legion mcp activity -p since <tag>`.
+
 **Not built.** Saved notes, dispatch progress, closure and collection,
-activity and context reads are tool calls only. If the MCP server is
+and context reads are tool calls only. If the MCP server is
 unreachable, use `legion mcp <tool>` to run the same tool in memory.
 Printed recovery hints show how to collect a result, for example:
 

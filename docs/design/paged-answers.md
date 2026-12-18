@@ -79,7 +79,7 @@ the last page under one tag.
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
-`goals` and `backlog`. Paging for `context`, `activity` and `status` is pending.
+`goals`, `backlog` and `activity`. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1. Paging for `context` and `status` is pending.
 
 The takeover brief returns up to 50 items per list with `partial` and
 `full_read` and previews each file up to 16 KiB. `progress` returns the

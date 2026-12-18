@@ -135,13 +135,21 @@ def test_status_views_and_takeover_receipt(parity_home: tuple[Path, Path], monke
 
 
 def test_activity_tool_schema_is_the_published_activity_log(tmp_path: Path) -> None:
+    path = Path(__file__).resolve().parents[3] / "plugins/legion/schemas/activity.schema.json"
+    published = json.loads(path.read_bytes())
+
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             activity = next(tool for tool in (await session.list_tools()).tools if tool.name == "activity")
             assert activity.inputSchema["required"] == ["since"]
-            assert set(activity.inputSchema["properties"]) == {"since", "repo"}
+            assert set(activity.inputSchema["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
             assert activity.outputSchema is not None
-            assert set(activity.outputSchema["properties"]) == {"entries", "interrupted"}
+            schema = activity.outputSchema
+            assert schema["properties"]["result"]["anyOf"] == [{"$ref": "#/$defs/ActivityLog"}, {"$ref": "#/$defs/Page"}]
+            for name, expected in (("ActivityLog", published), ("ActivityEntry", published["$defs"]["ActivityEntry"])):
+                native = schema["$defs"][name]
+                assert native["required"] == expected["required"]
+                assert {field: {key: value for key, value in prop.items() if key != "title"} for field, prop in native["properties"].items()} == expected["properties"]
 
     anyio.run(check)
 

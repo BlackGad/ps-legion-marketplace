@@ -137,6 +137,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert reads["annotations"]["readOnlyHint"] is True
     log = next(tool for tool in tools if tool["name"] == "activity")
     assert log["inputSchema"]["required"] == ["since"]
+    assert set(log["inputSchema"]["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
     assert log["annotations"]["readOnlyHint"] is True
     for name in ("goals", "backlog"):
         assert "without changing anything" not in next(tool for tool in tools if tool["name"] == name)["description"]
