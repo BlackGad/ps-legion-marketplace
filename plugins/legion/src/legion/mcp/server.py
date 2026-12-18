@@ -9,7 +9,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import (
+    Annotated,
+    Literal,
+    Optional,
+)
 
 import anyio
 import psutil
@@ -18,7 +22,8 @@ from anyio.abc import (
     Process,
 )
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import ToolAnnotations
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent, ToolAnnotations
 from pydantic import (
     Field,
     JsonValue,
@@ -32,6 +37,7 @@ from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
+from legion.mcp._bridge import JsonObject
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -61,7 +67,10 @@ class _StartedProcess:
     identity: psutil.Process | None
 
 
-# Members may read goals and the backlog.
+# Members may read goals and the backlog, here and through the shell bridge.
+MEMBER_TOOLS = ("goals", "backlog")
+
+
 def _refuse_member(message: str = "Legion members do not use MCP tools") -> None:
     if is_member(os.environ):
         raise ValueError(message)
@@ -327,6 +336,42 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return await change_strategy("backlog", action, item, why, target, repo, intent, tags)
 
     return server
+
+
+# The shell bridge: one call through an in-memory session with the same server, so validation, request context and time limits are MCP's.
+# `arguments` builds the argument object from the tool's input schema; a ValueError from it is a usage problem.
+async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject], JsonObject], report: Optional[Callable[[str], None]] = None) -> Answer:
+    def failure(code: Literal["failed", "refused", "usage"], message: str) -> Answer:
+        return Answer(ok=False, data=None, warnings=[], error={"code": code, "message": message})
+
+    if is_member(os.environ) and tool not in MEMBER_TOOLS:
+        return failure("refused", "Legion members can only read goals and backlog")
+    server = build(home)
+
+    async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+        # The SDK fixes this signature; only the message is shown.
+        del progress, total
+        if report is not None and message is not None:
+            report(message)
+
+    async with create_connected_server_and_client_session(server) as session:
+        listed = {item.name: item for item in (await session.list_tools()).tools}
+        if tool not in listed:
+            return failure("usage", f"unknown tool {tool!r}; run legion mcp --help")
+        try:
+            argument_object = arguments(listed[tool].inputSchema)
+        except ValueError as error:
+            return failure("usage", str(error))
+        result = await session.call_tool(tool, argument_object, progress_callback=on_progress)
+    text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
+    if result.isError:
+        return failure("usage" if text.startswith("Input validation error") else "failed", text)
+    data: JsonValue = result.structuredContent if result.structuredContent is not None else text
+    # The SDK wraps a result that is not an object (a list or a string) as {"result": value}.
+    registered = server._tool_manager.get_tool(tool)
+    if result.structuredContent is not None and registered is not None and registered.fn_metadata.wrap_output:
+        data = result.structuredContent["result"]
+    return Answer(ok=True, data=data, warnings=[], error=None)
 
 
 # The stop event interrupts the server. A blocked read of stdin cannot be cancelled, so the process ends after a short grace.
