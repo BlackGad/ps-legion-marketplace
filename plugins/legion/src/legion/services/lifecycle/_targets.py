@@ -13,7 +13,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._plugin import packaged_skills, worker_only_tools
+from legion.core._plugin import packaged_skills
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
@@ -41,7 +41,7 @@ class PluginError(ValueError):
 # Host setup and update maintain local plugin accounts.
 def is_host_account(settings: PersonalisationSettings, agent: Agent) -> bool:
     try:
-        return agent.tool not in worker_only_tools() and resolve_worker(settings, agent.worker).kind == "local"
+        return agent.has_profile and resolve_worker(settings, agent.worker).kind == "local"
     except UnknownWorkerError:
         # Lifecycle can inspect settings that still contain an unenrolled SSH account.
         return False

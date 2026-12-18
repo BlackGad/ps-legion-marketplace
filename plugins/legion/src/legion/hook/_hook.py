@@ -10,13 +10,19 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._context import deliver_pack, guardian_text
-from legion.core._home import find_repo_root, resolve_directory, same_path
+from legion.core._home import (
+    REQUIRED_FILES,
+    find_repo_root,
+    resolve_directory,
+    same_path,
+)
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
     PAIRING_KIND,
     read_guardian_launch,
+    record_thread,
 )
 from legion.core._lease_record import (
     Lease,
@@ -25,7 +31,7 @@ from legion.core._lease_record import (
     hook_rules,
     read_lease,
 )
-from legion.core._plugin import PackagedToolsError
+from legion.core._plugin import NAME_PATTERN, PackagedToolsError
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -70,7 +76,7 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
         hub = knowledge_hub(configured_home)
         return MEMBER if hub is None else f"{MEMBER}\nKnowledge hub index: {hub / '_index.md'}\n{MEMBER_KNOWLEDGE}"
     repo = find_repo_root(folder)
-    if not (repo / ".legion" / "state" / "handoff.md").exists():
+    if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
         return ""
     try:
         lease = read_lease(repo)
@@ -85,6 +91,8 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
+                if event and not environment.get("LEGION_TASK"):
+                    record_thread(home, launch, event)
                 pairing, kind = environment.get(PAIRING, ""), environment.get(PAIRING_KIND, "")
                 guardian = guardian_text(home, launch, pairing, kind)
                 if not environment.get("LEGION_TASK") and lease is not None and lease.matches_launch(launch.lease):
@@ -104,7 +112,7 @@ def lease_note(lease: Lease | None) -> str:
     if lease is None:
         return ""
     # Only render identifiers in session context, where arbitrary lease text could act as instructions.
-    if not all(re.fullmatch(r"[a-z][a-z0-9-]*", value) for value in (lease.tool, lease.account)):
+    if not all(re.fullmatch(NAME_PATTERN, value) for value in (lease.tool, lease.account)):
         return LEASE_NOTES["unreadable"]
     return LEASE_NOTES["holder"].format(tool=lease.tool, account=lease.account)
 

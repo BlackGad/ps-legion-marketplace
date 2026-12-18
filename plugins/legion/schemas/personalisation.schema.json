@@ -77,7 +77,7 @@
           "type": "string"
         },
         "configDir": {
-          "description": "Account folder, normally ~/.legion/agents/<id>/. Worker-only tools reserve the path without creating a folder. SSH accounts omit it.",
+          "description": "Account folder, normally ~/.legion/agents/<id>/. Tools without profiles reserve the path without creating a folder. SSH accounts omit it.",
           "minLength": 1,
           "type": "string"
         },

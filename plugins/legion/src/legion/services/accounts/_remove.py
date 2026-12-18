@@ -1,7 +1,6 @@
 from pathlib import Path
 
 from legion.core import _settings_io
-from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import (
     Agent,
     ResolvedWorker,
@@ -65,7 +64,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
         else:
             if worker.alias is not None:
                 line = _remove_on_worker(home, agent, worker.alias, worker, forget)
-            elif agent.tool in worker_only_tools():
+            elif not agent.has_profile:
                 line = f"Removed account {account}. Your {agent.tool} login is unchanged."
             else:
                 if worker.kind == "container" and (unsettled := _journal.unsettled(home, account=account)):
@@ -76,6 +75,6 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
         _settings_io.save_locked(home, settings)
         if worker is not None:
             _pool.forget(home, agent, worker)
-            if agent.tool in worker_only_tools():
+            if not agent.has_profile:
                 forget_reading(home, agent, worker)
         return [line]

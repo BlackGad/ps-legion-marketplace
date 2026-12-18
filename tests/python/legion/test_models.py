@@ -12,7 +12,6 @@ from pydantic import (
 from legion.core._schemas import generated_schemas
 from legion.core._settings_models import (
     Channel,
-    ChannelDescriptor,
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
@@ -22,7 +21,7 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_alias,
 )
-from legion.core._validate import validate_text
+from legion.core._validate import read_channel, validate_text
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -32,6 +31,7 @@ AGY: dict[str, JsonValue] = {
     "schemaVersion": 1,
     "id": "agy",
     "command": "agy",
+    "roles": ["member"],
     "signinArgs": ["login"],
     "loginStatusArgs": ["login", "--status"],
     "loginFiles": {},
@@ -80,7 +80,7 @@ def test_agy_descriptor_is_exact() -> None:
     assert tool.version_check_args == []
 
 
-def test_worker_only_descriptor_shapes() -> None:
+def test_descriptors_with_and_without_plugins() -> None:
     schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
     plugin = json.loads(COPILOT.read_bytes())
     worker: dict[str, JsonValue] = AGY | {"id": "reviewer"}
@@ -93,6 +93,11 @@ def test_worker_only_descriptor_shapes() -> None:
             ToolDescriptor.model_validate(data)
         assert not schema.is_valid(data)
 
+    member = {key: value for key, value in plugin.items() if key != "overseerArgs"} | {"roles": ["member"]}
+    ToolDescriptor.model_validate(member)
+    schema.validate(member)
+    reject({**worker, "roles": ["overseer"]})
+    reject(worker | {"inboxQueueArgs": []})
     reject(plugin | {"installHint": worker["installHint"]})
     reject(plugin | {"loginStatusArgs": worker["loginStatusArgs"]})
     reject(worker | {"loginStatusArgs": None})
@@ -112,7 +117,7 @@ def test_worker_only_descriptor_shapes() -> None:
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)
 def test_every_channel_descriptor_is_accepted(path: Path) -> None:
-    assert ChannelDescriptor.model_validate_json(path.read_text(encoding="utf-8")).launch
+    assert read_channel(path).tools
 
 
 @pytest.mark.parametrize("name", ["valid-owner", "valid-foundry", "invalid-tool", "invalid-duplicate", "invalid-foundry-default", "invalid-foundry-alias"])

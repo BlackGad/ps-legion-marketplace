@@ -24,7 +24,6 @@ from legion.core._run import (
     _native_command,
     is_member,
 )
-from legion.core._plugin import worker_only_tools
 from legion.core._settings_models import Agent
 from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
@@ -144,7 +143,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
     return code, session_id
 
 
-def signin_worker_only(command: AccountCommand) -> int:
+def signin_without_profile(command: AccountCommand) -> int:
     environment = command.environment()
     environment.pop(LAUNCH_ID, None)
     line = _native_command(str(command.program), [*command.prefix, *command.tool.signin_args])
@@ -156,7 +155,7 @@ def signin_worker_only(command: AccountCommand) -> int:
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
 def run_account(
-    account: str,
+    account: str | Agent,
     arguments: list[str],
     home: Path,
     *,
@@ -175,7 +174,7 @@ def _session_agent(account: str | Agent, home: Path) -> Agent:
     agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
-    if agent.tool in worker_only_tools():
+    if not agent.has_profile:
         raise LauncherError(f"Account {agent.id} cannot run directly. To sign in, run legion account signin {agent.id}.")
     return agent
 

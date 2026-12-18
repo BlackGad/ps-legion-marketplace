@@ -10,7 +10,7 @@ from legion.core._plugin import tool_file
 
 
 def hook_rules(tool: str) -> tuple[str, str, list[str]]:
-    hooks = json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
+    hooks = json.loads(tool_file(tool, "tool.json").read_bytes()).get("hooks", {})
     return hooks.get("threadEnv") or "", hooks.get("threadMeta") or "", hooks.get("turnEnd") or []
 
 

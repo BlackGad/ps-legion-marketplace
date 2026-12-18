@@ -157,7 +157,7 @@ def test_agy_is_discovered_but_not_installable(bench: Bench) -> None:
 def test_worker_install_hint_follows_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     skill = tmp_path / "skills/legion-reviewer"
     skill.mkdir(parents=True)
-    worker = {"schemaVersion": 1, "id": "reviewer", "command": "reviewer", "signinArgs": [], "loginFiles": {}, "foundry": None, "installHint": "reviewer setup"}
+    worker = {"schemaVersion": 1, "id": "reviewer", "command": "reviewer", "roles": ["member"], "signinArgs": [], "loginFiles": {}, "foundry": None, "installHint": "reviewer setup"}
     (skill / "tool.json").write_text(json.dumps(worker), encoding="utf-8")
     (skill / "SKILL.md").touch()
     (tmp_path / "tools.json").write_text(json.dumps({"schemaVersion": 1, "tools": [{"id": "reviewer"}]}), encoding="utf-8")

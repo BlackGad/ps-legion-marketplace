@@ -1,6 +1,6 @@
 # Terms
 
-Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless the Guardian's profile asks for that style. "Guardian" means only the persona the owner talks to, never a worker. An agent is an account: a CLI with its own config folder and login, except for the [Antigravity reviewer](../../legion-agy/references/accounts.md). A model is chosen per run by the [dispatch checklist](task-loop.md#dispatch-checklist), not stored on the agent.
+Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless the Guardian's profile asks for that style. "Guardian" means only the persona the owner talks to, never a worker. An agent is an account: a CLI with its own config folder and login, except for the [Antigravity reviewer](../../legion-agy/SKILL.md). A model is chosen per run by the [dispatch checklist](task-loop.md#dispatch-checklist), not stored on the agent.
 
 See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the one-time cost question.
 
@@ -23,3 +23,10 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | Parked request | backlog item, save for later | |
 | Make a parked request into work | pick up as a goal, milestone or task | |
 | The owner | owner, me | Supreme Being, Ainz-sama |
+
+## Work sizes
+
+- **Goal.** A larger outcome the owner wants, with a roadmap of milestones.
+- **Milestone.** One deliverable step under a goal. It gets a plan and a spec when the design change needs one.
+- **Task.** One scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it.
+- **Ad hoc work.** A request outside the scope of an existing milestone.

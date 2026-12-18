@@ -43,7 +43,6 @@ from legion.core._exchange_archive import (
     RESULT_STDOUT,
 )
 from legion.core._pack import build_member_pack
-from legion.core._plugin import worker_only_tools
 from legion.core._run import _native_command, hidden_creation_flags
 from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import load_limits
@@ -178,7 +177,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
         directory = Path(scratch)
         staged_brief = directory / INPUT_BRIEF
         header = build_member_pack(request["tool"]) + "\n---\n\n"
-        if request["tool"] not in worker_only_tools():
+        if get_tool(request["tool"]).plugin is not None:
             report_path = f"out/{RESULT_REPORTS[0]}"
             header += (
                 "## Member report\n\n"
@@ -473,7 +472,7 @@ def _read_outcome(result: Result) -> Outcome:
 def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
-    if has_stderr and tool in worker_only_tools():
+    if has_stderr and get_tool(tool).plugin is None:
         with stderr.open("rb") as stream:
             reason = stream.readline(_DIAGNOSTIC_BYTES).decode("utf-8", errors="replace").strip()
         if reason and reason.isprintable():

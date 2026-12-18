@@ -5,7 +5,7 @@ description: Use when the owner asks about installing Antigravity CLI, checking 
 
 # Antigravity CLI
 
-Use Antigravity only for [local, read-only reviews](references/run.md). Keep builds, resume, direct sessions, channels and Guardian duties with other tools.
+Antigravity declares only the `member` role. Use it for [fresh local, read-only reviews](references/run.md). Keep direct sessions and channels with other tools.
 
 Before dispatch, check what the owner can share with Google. When the report arrives, flag any gaps caused by blocked reads.
 

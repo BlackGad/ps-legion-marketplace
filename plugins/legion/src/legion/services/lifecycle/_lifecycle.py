@@ -42,7 +42,6 @@ from legion.core._plugin import (
     DEFAULT_SOURCE,
     PLUGIN_ROOT,
     PackagedToolsError,
-    worker_only_tools,
 )
 from legion.core._settings_models import (
     Agent,
@@ -682,10 +681,9 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, tool.id)
-        workers = worker_only_tools()
         if _targets.is_default_folder(home, entry, folder) or any(
             other.id != account
-            and other.tool not in workers
+            and other.has_profile
             and resolve_worker(settings, other.worker).kind != "ssh"
             and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
             for other in settings.agents

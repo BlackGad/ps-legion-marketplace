@@ -406,8 +406,8 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
-        worker_only = descriptor is not None and descriptor.plugin is None
-        cwd = _empty_output(root) if worker_only else repo
+        without_plugin = descriptor is not None and descriptor.plugin is None
+        cwd = _empty_output(root) if without_plugin else repo
         reader = load_limits(member.tool)
         stream_reader = load_output_stream(member.tool)
         reported_session_id = getattr(load_skill(member.tool, "plan.py"), "reported_session_id", None)
@@ -431,7 +431,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
-        if worker_only:
+        if without_plugin:
             return
         text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
         if reported_session_id and not uses_admitted_session:
@@ -458,7 +458,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
-    if worker_only and not stopped and (failure := _collect_worker_report(root, member.tool, code)):
+    if without_plugin and not stopped and (failure := _collect_worker_report(root, member.tool, code)):
         _seal(root, code=code or 1, failure=failure)
         return
     if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_session_id(stdout_reader.session_id):
