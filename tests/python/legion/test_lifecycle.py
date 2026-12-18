@@ -51,11 +51,11 @@ from legion.core._apply import (
 )
 from legion.core._home import create_guardian
 from legion.core._run import RunResult
-from settings_fakes import settings_for
+from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
-from legion.services.dispatch import _contained, _journal
+from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
     _knowledge_hub,
@@ -203,8 +203,10 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
         cwd: Path | None = None,
         *,
         progress: Callable[[str], None] | None = None,
+        stdout_limit: int | None = None,
     ) -> RunResult:
         assert timeout is None or timeout > 0
+        assert stdout_limit is None or stdout_limit > 0
         tool = Path(command).stem
         out, err = io.StringIO(), io.StringIO()
         with monkeypatch.context() as invocation, redirect_stdout(out), redirect_stderr(err):
@@ -225,6 +227,7 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 progress(line)
         return RunResult(exit_code=code, output=output, error=err.getvalue(), timed_out=False)
 
+    monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
     monkeypatch.setattr(_constraints, "run_command", invoke)
@@ -761,6 +764,72 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
     settings = settings_for(*agents)
     settings.workers = [Worker(id="build-box", identity="a" * 32, os="linux")]
     assert _targets.folders(lifecycle.home, entry, settings) == [(outlander, tool), (managed, tool)]
+
+
+@pytest.mark.integration
+def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle) -> None:
+    stand_in = lifecycle.bin_dir / "stand-in.py"
+    stand_in.write_text("import sys\nprint('GitHub Copilot CLI was not found.' * 100, file=sys.stderr)\nsys.exit(127)\n", encoding="utf-8")
+    write_shim(lifecycle.bin_dir, "copilot", stand_in)
+
+    output = lifecycle.install().output
+
+    ordered(output, "skip: copilot (could not verify the Copilot CLI version on PATH)\nnpm install -g @github/copilot", "Refresh the legion command", f"legion command {lifecycle.version} installed")
+    assert "was not found" not in output
+    assert "Install legion for copilot" not in output
+    assert read_json(lifecycle.uv)["version"] == lifecycle.version
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize(
+    ("banner", "reason"),
+    [
+        ("Other CLI 1.0.125.", "could not verify the Copilot CLI version on PATH"),
+        ("GitHub Copilot CLI 1.0.124.", "version 1.0.124 is older than 1.0.125. Update it"),
+    ],
+)
+def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, banner: str, reason: str) -> None:
+    lifecycle.enable("copilot")
+    monkeypatch.setitem(fake_cli.BANNERS, "copilot", banner)
+    for _ in range(2):
+        output = lifecycle.install().output
+        assert f"skip: copilot ({reason})\nnpm install -g @github/copilot" in output
+        assert not lifecycle.outlander("copilot").exists()
+        assert read_json(lifecycle.uv)["version"] == lifecycle.version
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_skips_rejected_path_command_for_accounts_and_knowledge(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("copilot", "codex")
+    monkeypatch.setitem(fake_cli.BANNERS, "codex", "Other CLI 0.172.0")
+    settings = settings_for(agent("codex1", lifecycle.account("codex")))
+    settings.knowledge_enabled = True
+    save_settings(lifecycle.home, settings)
+
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+
+    assert "skip: codex (could not verify the Codex version on PATH)\nirm https://chatgpt.com/codex/install.ps1" in output
+    assert "Checking the Codex version on PATH..." in output
+    assert "Checking Codex marketplaces" not in output
+    assert "codex1" not in output
+    assert "Install the Copilot plugin" in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_keeps_an_explicit_command_when_stock_fails(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setitem(fake_cli.BANNERS, "claude", "Other CLI 2.1.0")
+    private_bin = lifecycle.home / "registered bin"
+    write_shim(private_bin, "claude", Path(fake_cli.__file__))
+    [command] = private_bin.iterdir()
+    folder = lifecycle.account("claude")
+    save_settings(lifecycle.home, settings_for(agent("claude1", folder, "claude", str(command))))
+
+    output = lifecycle.install().output
+
+    assert "skip: claude (could not verify the Claude Code version on PATH)" in output
+    assert not lifecycle.outlander("claude").exists()
+    lifecycle.assert_plugin("claude", folder, lifecycle.version)
 
 
 @pytest.mark.integration

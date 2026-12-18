@@ -219,9 +219,16 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     dry_run = changes.dry_run
     copies: list[Copy] = []
     plugins_may_change = False
+    skipped: list[str] = []
     for entry in catalog.tools:
-        folders = _targets.folders(home, entry, settings)
-        if not updating and not any(command for _, command in folders):
+        problem = _targets.stock_problem(entry, click.echo if updating else None)
+        if problem:
+            skipped.extend((f"skip: {entry.id} ({problem})", entry.install_hint))
+            # Account plugins and knowledge share the stock command unless the account supplies its own.
+            agents = [agent for agent in settings.agents if agent.tool != entry.id or agent.command is not None]
+            settings = settings.model_copy(update={"agents": agents})
+        folders = _targets.folders(home, entry, settings, include_stock=not problem)
+        if not problem and not updating and not any(command for _, command in folders):
             changes.notices.extend((f"skip: {entry.id} (not installed)", entry.install_hint))
         for folder, command in folders:
             target = _update_target(home, entry, folder, settings) if updating else None
@@ -256,15 +263,22 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
             changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
     fallback = not changes.steps and not changes.failures
     if fallback:
-        changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
-        if source.explicit and not source.checkout:
-            if updating:
-                changes.notices.append("The Legion command uses the bundled copy because no coding CLI can use the selected marketplace.")
-            else:
-                changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
+        _fallback_notices(changes, source, skipped=bool(skipped))
     if updating:
         _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
     _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
+    # Keep failed version checks visible even when the command is already current.
+    changes.notices.extend(skipped)
+
+
+def _fallback_notices(changes: Plan, source: _plugins.Source, *, skipped: bool) -> None:
+    if not skipped:
+        changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
+    if source.explicit and not source.checkout:
+        if changes.name == "update":
+            changes.notices.append("The Legion command uses the bundled copy because no coding CLI can use the selected marketplace.")
+        else:
+            changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
 
 
 def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool) -> None:
