@@ -18,7 +18,7 @@ from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
 from legion.core._context import READ_CONTEXT, ContextFiles, ContextState, overseer_pack
-from legion.core._home import REQUIRED_FILES, guardian_profile, guardians_lock, settings_path
+from legion.core._home import guardian_profile, guardians_lock, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -29,7 +29,6 @@ from legion.core._launch_record import (
     read_guardian_launch,
 )
 from legion.core._stop_event import raise_stop
-from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
 
@@ -53,7 +52,8 @@ def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
 
 
 def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, delay: float = 0) -> subprocess.CompletedProcess[str]:
-    env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name != "CODEX_THREAD_ID"}
+    session_variables = {"CODEX_THREAD_ID", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "COPILOT_PLUGIN_ROOT"}
+    env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name not in session_variables}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env.update({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH, **(environment or {})})
     env = warm_cache_environment(env)
@@ -354,15 +354,31 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     notes = settings_path(home).with_name("notes.md")
     notes.parent.mkdir(parents=True)
     notes.write_text("Owner notes.\n" * 220, encoding="utf-8")
-    for name in REQUIRED_FILES:
-        path = repo / ".legion" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
     return home, repo
 
 
 def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch, "CLAUDE_PLUGIN_ROOT": "unrelated"}))
+    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
+
+
+@pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])
+def test_reread_warns_only_for_a_known_older_plugin(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, version: str | None, warn: bool) -> None:
+    home, repo = reader
+    environment = {LAUNCH_ID: LAUNCH}
+    if version is not None:
+        plugin = home / "session-plugin"
+        plugin.mkdir()
+        (plugin / "plugin.json").write_text(json.dumps({"name": "legion", "version": version}), encoding="utf-8")
+        environment["CLAUDE_PLUGIN_ROOT"] = str(plugin)
+    answer = json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
+    assert answer["decision"] == "block"
+    if warn:
+        assert answer["reason"].startswith(f"{READ_CONTEXT}\nThis session loaded Legion skills {version}; ")
+        assert answer["reason"].endswith("is installed. Ask the owner to restart the session.")
+        monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", environment["CLAUDE_PLUGIN_ROOT"])
+        assert "This session loaded Legion skills" not in bridge()["data"]
+    else:
+        assert answer["reason"] == READ_CONTEXT
 
 
 def bridge(tool: str = "context", *args: str) -> dict:
@@ -405,30 +421,19 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
     assert stop(home, repo, peer)["decision"] == "block"
 
 
-@pytest.mark.parametrize(("tool", "variable", "manifest"), [("claude", "CLAUDE_PLUGIN_ROOT", "plugin.json"), ("codex", "PLUGIN_ROOT", ".codex-plugin/plugin.json")])
-def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, tool: str, variable: str, manifest: str) -> None:
+def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path]) -> None:
     home, repo = reader
-    publish_launch(launch_path(home, LAUNCH), tool, f"{tool}-a", guardian="guardian-a", repo=repo, channel="")
-    plugin = home / "session-plugin"
-    (plugin / manifest).parent.mkdir(parents=True)
-    (plugin / manifest).write_text('{"name":"legion","version":"0.1.0"}', encoding="utf-8")
-    mode_text(repo, {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH, variable: str(plugin)}, {"hook_event_name": "SessionStart"})
-    launch = read_guardian_launch(home, LAUNCH)
-    assert launch is not None
-    assert launch.skills_version == "0.1.0"
-    assert "This session loaded Legion skills 0.1.0" in bridge()["data"]
+    assert bridge()["ok"]
     state = context_path(home, LAUNCH) / "state.json"
     read_state = state.read_bytes()
     assert stop(home, repo) == {}
     settings_path(home).with_name("notes.md").write_text("Changed owner notes.\n", encoding="utf-8")
     assert bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
     assert state.read_bytes() == read_state
-    monkeypatch.setenv(variable, str(repo))
     assert stop(home, repo)["decision"] == "block"
     assert stop(home, repo)["decision"] == "block"
     read = bridge()["data"]
     assert "Owner text changed since your last read: global notes." in read
-    assert "This session loaded Legion skills 0.1.0" in read
     assert stop(home, repo) == {}
 
 

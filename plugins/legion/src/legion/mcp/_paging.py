@@ -41,6 +41,17 @@ async def paged[T](
     complete: Callable[[str, dict[str, str]], Awaitable[None]] | None = None,
 ) -> T | Page:
     # Protected tools must authorize the caller and supply a launch scope before entering.
+    home = resolve_directory(home)
+    folder = home / ".legion/temp/pages"
+    cutoff = time.time() - _LIFETIME
+    if owner_path_safe(folder, home):
+        with suppress(OSError):
+            for entry in folder.iterdir():
+                if re.fullmatch(rf"{_DIGEST}-{_DIGEST}", entry.name):
+                    with suppress(OSError):
+                        info = entry.lstat()
+                        if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
+                            entry.unlink()
     tokens = 20_000 if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
     version = None
@@ -92,7 +103,6 @@ def _split(rendered: str, budget: int) -> list[str]:
 def _path(home: Path, tool: str, scope: str, budget: int, tag: str) -> Path:
     if not re.fullmatch(_DIGEST, tag):
         raise ValueError(_RESTART)
-    home = resolve_directory(home)
     operation = text_tag(f"{tool}\0{scope}\0{budget}")
     path = home / ".legion/temp/pages" / f"{operation}-{tag}"
     if not owner_path_safe(path, home):
@@ -113,10 +123,3 @@ def _save(path: Path, data: bytes) -> None:
         os.utime(path)
     else:
         atomic_write_bytes(path, data, keep_mode=False)
-    cutoff = time.time() - _LIFETIME
-    for entry in path.parent.iterdir():
-        if re.fullmatch(rf"{_DIGEST}-{_DIGEST}", entry.name):
-            with suppress(OSError):
-                info = entry.lstat()
-                if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
-                    entry.unlink()

@@ -49,7 +49,6 @@ def overseer_pack(
     *,
     sources: PackSources | None = None,
     prior_owner: dict[str, str] | None = None,
-    stale_skills: tuple[str, str] | None = None,
 ) -> ContextPack:
     if sources is None:
         sources = overseer_sources(home, launch)
@@ -62,7 +61,6 @@ def overseer_pack(
         session=session,
         knowledge=hub_block(hub).text if hub is not None else "",
         prior_owner=prior_owner,
-        stale_skills=stale_skills,
     )
 
 

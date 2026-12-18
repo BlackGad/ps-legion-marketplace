@@ -47,8 +47,9 @@ Each page has these fields in `data`.
 | `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`. Empty on the last page |
 
 Legion keeps the rendered answer under its tag for ten minutes so every
-page comes from the same snapshot as sources change. Strategy answers
-retain their [per-file tags](coordination.md#tags) inside the rendered JSON.
+page comes from the same snapshot as sources change. Each paged call removes
+expired snapshots. Strategy answers retain their [per-file tags](coordination.md#tags)
+inside the rendered JSON.
 Context and takeover continuations check the Guardian receipt before loading the saved
 rendering for that launch.
 

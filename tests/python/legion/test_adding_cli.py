@@ -44,7 +44,6 @@ from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
-from legion.core._versions import loaded_skills_version
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.accounts import _accounts, _launch
@@ -1021,8 +1020,8 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
     root = tmp_path / "loaded"
     (root / "metadata").mkdir(parents=True)
     (root / "metadata/extension.json").write_text('{"name":"legion","version":"0.0.1"}', encoding="utf-8")
-    assert _update.stale_skills(loaded_skills_version(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)})) == (
+    assert _update.stale_skills(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)}) == (
         "0.0.1",
         json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"],
     )
-    assert _update.stale_skills(loaded_skills_version(sample.tool, {"PLUGIN_ROOT": str(root)})) is None
+    assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None

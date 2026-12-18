@@ -26,6 +26,7 @@ from legion.core._stop_event import stop_raised
 from legion.services.channels import _channel
 from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
+from legion.services.installation._update import stale_skills
 
 BUDGET_SECONDS = 3.0
 
@@ -74,6 +75,9 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     try:
         if time.monotonic() < deadline and _context_due(home, launch):
             reason = f"{reason}\n{READ_CONTEXT}" if reason else READ_CONTEXT
+            if versions := stale_skills(launch.tool, environment):
+                loaded, installed = versions
+                reason += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     except (OSError, RuntimeError, ValueError):
         pass  # A context error still permits an attention reminder.
     return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}

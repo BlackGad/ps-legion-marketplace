@@ -195,7 +195,7 @@ def read_pack_sources(home: Path, repo: Path, *, mode: str, guardian: str | None
     return PackSources(home, repo, personal, global_notes, workflow, profile, shared, guardian, _fingerprints(fingerprint_parts))
 
 
-# Callers supply session facts and a confirmed stale version pair.
+# Callers supply session facts.
 def build_pack(
     sources: PackSources,
     *,
@@ -204,7 +204,6 @@ def build_pack(
     prior_owner: dict[str, str] | None = None,
     session: str = "",
     knowledge: str = "",
-    stale_skills: tuple[str, str] | None = None,
 ) -> ContextPack:
     if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid tool and channel kind")
@@ -243,23 +242,13 @@ def build_pack(
             warning += f" Your parts: {', '.join(parts)}."
         text += f"\n{warning}\n"
     tag = text_tag(text)
-    if stale_skills:
-        loaded, installed = stale_skills
-        sections[-1] += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     fingerprints = sources.fingerprints
     changed = [] if prior_owner is None else sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
     if changed:
-        sections.insert(
-            1,
-            _section(
-                "Owner changes",
-                f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
-                "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
-            ),
+        notice = _section(
+            "Owner changes",
+            f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
+            "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
         )
-
-    if changed or stale_skills:
-        text = "\n\n".join(sections) + "\n"
-        if warning:
-            text += f"\n{warning}\n"
+        text = f"{_HEADER}\n\n{notice}{text[len(_HEADER) :]}"
     return ContextPack(text, fingerprints, warning, tag)

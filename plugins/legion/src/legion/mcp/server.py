@@ -58,7 +58,6 @@ from legion.services.dispatch import (
     start,
 )
 from legion.services.dispatch._admit import DispatchId
-from legion.services.installation._update import stale_skills
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.repository._repository import requesting_launch_id, require_guardian
@@ -198,7 +197,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
 
         def render() -> ContextPack:
             prior = files.read_state()
-            return overseer_pack(context_home, launch, prior_owner=prior.owner if prior else None, stale_skills=stale_skills(launch.skills_version))
+            return overseer_pack(context_home, launch, prior_owner=prior.owner if prior else None)
 
         async def produce() -> ContextPack:
             return await anyio.to_thread.run_sync(render)
