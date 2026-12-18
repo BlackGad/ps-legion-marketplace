@@ -1,8 +1,7 @@
 # Commands and answers
 
-**Status: design.** The answer shape comes first, then the shell bridge,
-then JSON for the three owner reads. Until each part lands, [AI.md](../../AI.md)
-describes current behaviour.
+**Status: built.** The answer shape, the shell bridge and JSON for the three
+owner reads are in place; [AI.md](../../AI.md) holds the contracts.
 
 ## Why one shape
 

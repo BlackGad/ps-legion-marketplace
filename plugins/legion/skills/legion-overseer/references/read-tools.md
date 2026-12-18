@@ -1,6 +1,6 @@
 # Status and account limits
 
-As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. For the CLI JSON reads on this page, check `ok` and read `data` on success or `error.message` on failure. Member strategy access follows `legion-member` and depends on the tools exposed in that session.
+As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. For the CLI JSON reads on this page, check `ok` and read `data` on success or `error.message` on failure. Member strategy reads and the evidence fallback follow [the member contract](../../legion-member/SKILL.md).
 
 At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
 
