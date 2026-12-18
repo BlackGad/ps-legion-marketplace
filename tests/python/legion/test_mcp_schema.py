@@ -30,6 +30,19 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
     anyio.run(check)
 
 
+def test_dispatch_schema_exposes_optional_task_key(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
+            request = dispatch.inputSchema["$defs"]["Request"]
+            assert "task_key" not in request["required"]
+            key = request["properties"]["task_key"]
+            assert key["default"] is None
+            assert any(option.get("type") == "string" and "pattern" in option for option in key["anyOf"])
+
+    anyio.run(check)
+
+
 def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[Request] = []
 

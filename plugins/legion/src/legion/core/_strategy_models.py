@@ -19,6 +19,8 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 TITLE_LIMIT = 60
+TIMESTAMP_ID_PATTERN = r"\d{8}-\d{6}-[0-9a-f]{4}"
+TASK_NUMBER_PATTERN = r"[1-9][0-9]*(\.[1-9][0-9]*)*"
 
 
 def _timestamp_id(value: str) -> str:
@@ -30,9 +32,10 @@ def _timestamp_id(value: str) -> str:
 
 
 # Goals, milestones and backlog items: UTC YYYYMMDD-HHMMSS, a hyphen and four lowercase hex digits.
-TimestampId = Annotated[str, Field(pattern=r"^\d{8}-\d{6}-[0-9a-f]{4}$"), AfterValidator(_timestamp_id)]
+TimestampId = Annotated[str, Field(pattern=f"^{TIMESTAMP_ID_PATTERN}$"), AfterValidator(_timestamp_id)]
 # A task keeps its plan number: 1, 2, 2.1.
-TaskNumber = Annotated[str, Field(pattern=r"^[1-9][0-9]*(\.[1-9][0-9]*)*$")]
+TaskNumber = Annotated[str, Field(pattern=f"^{TASK_NUMBER_PATTERN}$")]
+TaskKey = Annotated[str, Field(pattern=f"^{TIMESTAMP_ID_PATTERN}/{TASK_NUMBER_PATTERN}$"), AfterValidator(_timestamp_id)]
 # One line with at least one visible character.
 Title = Annotated[str, Field(min_length=1, max_length=TITLE_LIMIT, pattern=r"^[^\r\n]*[^\s][^\r\n]*$")]
 Revision = Annotated[int, Field(ge=1)]

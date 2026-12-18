@@ -266,6 +266,24 @@ def worktree_conflict(home: Path, key: str) -> tuple[str, str] | None:
     return (row["id"], row["conflict"]) if row else None
 
 
+def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str | None:
+    with _transaction(home, create=False) as connection:
+        if connection is None:
+            return None
+        rows = connection.execute(
+            """SELECT id, json_extract(request, '$.repo') AS repo FROM dispatches
+               WHERE json_extract(request, '$.task_key') = ? AND id IS NOT ?
+               AND (state IN (?, ?) OR json_extract(launch, '$.remote') IS NOT NULL)
+               ORDER BY requested_at, id""",
+            (key, skip, *ACTIVE),
+        ).fetchall()
+    repo = _home.resolve_directory(repo)
+    for row in rows:
+        if _home.same_path(repo, _home.resolve_directory(Path(row["repo"]))):
+            return row["id"]
+    return None
+
+
 # The active dispatch that holds an account's folder, if any.
 def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: bool = False) -> str | None:
     with _transaction(home, create=False) as connection:
@@ -353,6 +371,7 @@ def reserve(
     launch: Mapping[str, object] | None = None,
     claim_seconds: float = 60,
     requested_at: float | None = None,
+    task_key: str | None = None,
 ) -> bool:
     request = {
         "repo": repo,
@@ -373,6 +392,8 @@ def reserve(
         "caller": caller,
         "expected_minutes": expected_minutes,
     }
+    if task_key is not None:
+        request["task_key"] = task_key
     frozen = {**(launch or {}), "launch_id": launch_id}
     with _transaction(home) as connection:
         assert connection is not None
