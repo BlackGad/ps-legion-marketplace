@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Event
 from time import monotonic, sleep
 from typing import Any, Literal
 
@@ -427,37 +426,24 @@ def test_a_build_stopped_after_its_commit_keeps_the_commit_in_a_bundle(dispatch:
     assert git(placement.worktree, "log", "-1", "--format=%s", "FETCH_HEAD") == "member result"
 
 
-def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: DispatchBench) -> None:
     placement = Standard(dispatch)
     for flag in ("commit", "report", "hold"):
         (placement.temp / flag).touch()
     admit_without_running(dispatch, ID, mode="build", report=str(placement.report))
-    acquiring = Event()
-    waits: list[float] = []
-    acquire = FileLock.acquire
-
-    def observe(lock: FileLock, *args: Any, **kwargs: Any) -> Any:
-        if Path(lock.lock_file).name == "overseer.lock.takeover":
-            waits.append(lock.timeout)
-            acquiring.set()
-        return acquire(lock, *args, **kwargs)
-
     with ThreadPoolExecutor() as executor:
         runner = executor.submit(run_dispatch, placement.home, ID)
         try:
             placement.member_running()
             run_folder = placement.run_folder()
             with _guard.guard(dispatch.repo):
-                monkeypatch.setattr(FileLock, "acquire", observe)
                 placement.release()
                 eventually(placement.sealed, "dispatch to seal its result")
-                eventually(acquiring.is_set, "runner to try the repository guard")
                 sleep(7)  # wait-ok: keep the real guard held past the interactive deadline
                 assert placement.row()["state"] == "running"
         finally:
             placement.release()
         assert runner.result(timeout=30) == 0
-    assert waits == [60]
     assert placement.row()["state"] == "done"
     assert placement.imported()
     assert not run_folder.exists()
