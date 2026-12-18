@@ -543,7 +543,7 @@ Take the lease at every takeover, including conversation resume and after contex
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Messages.** If the brief reports pending messages, run `legion inbox read`. From a Guardian session it reads that Guardian's messages. From your own shell, pass `--repo <root>` to read the assigned Guardian's messages. Sending saves the message first. A supported tool can then nudge the recipient's live thread once Legion knows its ID, even without a lease. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
+- **Messages.** If the brief reports pending messages, run `legion inbox read`. From a Guardian session it reads that Guardian's messages. From your own shell, pass `--repo <root>` to read the assigned Guardian's messages. Sending saves the message first. A supported tool can then nudge the recipient's live thread once Legion knows its ID. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 

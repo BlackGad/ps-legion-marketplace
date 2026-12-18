@@ -894,7 +894,7 @@ def _select_launch(
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents if _leads(settings, agent)}
     last = load_last(repo, home, guardian)
-    saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
+    saved_account = last.account if last is not None and last.account in known else None
     if bare and not pick:
         account = saved_account
     selected = _select(settings, account, tool, channels, saved_account, guardian)
