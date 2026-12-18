@@ -742,6 +742,12 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         == {
             "claude": ["-p", "--model", "fixture-model", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
             "codex": [
+                "-c",
+                'mcp_servers.legion.command="legion"',
+                "-c",
+                'mcp_servers.legion.args=["mcp"]',
+                "-c",
+                "mcp_servers.legion.enabled=false",
                 "exec",
                 "-m",
                 "fixture-model",
@@ -762,6 +768,8 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 "--allow-all-tools",
                 "--deny-tool=shell(git push)",
                 f"--add-dir={dispatch.private}",
+                "--disable-mcp-server",
+                "legion",
             ],
         }[tool]
     )
