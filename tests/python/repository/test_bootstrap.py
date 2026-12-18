@@ -588,7 +588,8 @@ class Shell:
             '#!/bin/sh\n[ "$1" != --version ] || exit 0\n'
             '[ "$1:$2" != python:find ] || exit "${FAKE_UV_PYTHON:-0}"\n: > "$FAKE_UV_LOG"\n'
             'for word in "$@"; do echo "$word" >> "$FAKE_UV_LOG"; done\n'
-            'echo "env=$UV_PROJECT_ENVIRONMENT" >> "$FAKE_UV_LOG"\necho "uv=$(command -v uv)" >> "$FAKE_UV_LOG"\nexit "${FAKE_UV_EXIT:-0}"\n'
+            'echo "env=$UV_PROJECT_ENVIRONMENT" >> "$FAKE_UV_LOG"\necho "uv=$(command -v uv)" >> "$FAKE_UV_LOG"\n'
+            'echo "bootstrap_path=$LEGION_BOOTSTRAP_PATH" >> "$FAKE_UV_LOG"\nexit "${FAKE_UV_EXIT:-0}"\n'
         )
         self.write_tool(self.bin / "uv", uv)
         self.write_tool(self.bin / "id", '#!/bin/sh\nprintf "%s\\n" "${FAKE_WORKER_UID:-1000}"\n')
@@ -866,9 +867,9 @@ def test_shell_bootstrap_downloads_the_archive(shell: Shell) -> None:
     assert words[2].endswith("/source/plugins/legion"), f"uv runs the downloaded project: {words}"
     assert under(words[2], shell.temp), f"uv runs the downloaded project: {words}"
     expected = ["run", "--project", words[2], "--frozen", "--quiet", "legion", "--home", str(shell.home), "update", "--ref", "main", "--dry-run", "--yes"]
-    assert words[:-2] == expected, "uv gets the complete dry-run command"
+    assert words[:-3] == expected, "uv gets the complete dry-run command"
     temporary = Path(words[2]).parents[2]
-    assert words[-2] == f"env={temporary}/env", "uv uses a disposable project environment"
+    assert words[-3] == f"env={temporary}/env", "uv uses a disposable project environment"
     assert shell.left_in_temp() == 0, "Temporary files are removed"
     assert not (shell.home / ".legion").exists(), "The dry run leaves the Legion home absent"
 
@@ -915,6 +916,7 @@ def test_shell_bootstrap_obtains_uv_first(shell: Shell) -> None:
     assert f"{uv_url}.sha256" in urls, "The uv checksum is downloaded"
     assert not [url for url in urls if "api.github.com" in url.lower()], "The GitHub API is not needed"
     assert shell.installed_uv.exists(), "The verified uv is published to the default uv folder"
+    assert f"bootstrap_path={shell.path}" in shell.uv_log()
     assert "install" in shell.uv_log(), "Then legion install runs"
 
     code, text = shell.run("--uninstall", "--purge", "--yes")
