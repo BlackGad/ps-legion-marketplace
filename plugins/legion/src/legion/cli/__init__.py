@@ -364,7 +364,7 @@ _MCP_USAGE = "legion mcp [TOOL] [-p PATH VALUE]... [--input FILE|-]"
 def mcp_command(context: click.Context, tool: str | None, show_help: bool, assignments: tuple[tuple[str, str], ...], input_source: str | None) -> None:
     import anyio
 
-    from legion.cli._answer import exit_with_error, print_answer
+    from legion.cli._answer import emit_answer, exit_with_error
 
     calling = tool is not None and not show_help
     _select_home(context, context.obj, as_json=calling)
@@ -397,10 +397,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
             assign(schema, parse_path(path), text, result)
         return result
 
-    answer = anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True))
-    if answer.error is not None:
-        exit_with_error(context, answer.error["message"], code=answer.error["code"])
-    print_answer(answer.data)
+    emit_answer(context, anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True)))
 
 
 def _read_input(source: str) -> JsonObject:
