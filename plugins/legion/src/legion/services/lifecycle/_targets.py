@@ -80,7 +80,7 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
     if not program:
         return None
     descriptor = load_tool_descriptor(tool.id)
-    if descriptor is None:  # A custom marketplace can supply its own tools.
+    if descriptor is None or descriptor.version_banner is None:
         return None
     name = tool_label(tool.id, full=True)
     if progress:

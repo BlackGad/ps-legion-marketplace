@@ -80,7 +80,7 @@ def apply(
         return _apply_update(changes, yes, say, errors)
     if not changes.steps:
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
-        return Results([], changes.current_targets)
+        return Results([], set() if changes.dry_run else changes.current_targets.copy())
     if not approve_plan(changes, yes=yes, say=say):
         return Results([])
     return apply_steps(changes, say=say, errors=errors)

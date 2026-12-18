@@ -263,10 +263,10 @@ def _run_lifecycle(
                 dry_run=dry_run,
                 knowledge=knowledge,
             )
-            tools = _tool_install.load_tools() if intent == "install" else []
+            tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
-            if intent == "install" and not dry_run:
+            if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets):
                     click.echo(line)
             if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():

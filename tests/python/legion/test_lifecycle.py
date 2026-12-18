@@ -617,7 +617,7 @@ def test_update_scans_the_plugin_cache_once_after_the_announced_probes(lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_update_displays_the_id_of_a_custom_catalog_tool(lifecycle: Lifecycle) -> None:
+def test_update_and_install_use_a_custom_catalog_tool(lifecycle: Lifecycle) -> None:
     lifecycle.enable("codex")
     lifecycle.outlander("codex").mkdir()
     path = lifecycle.source / "plugins/legion/tools.json"
@@ -629,6 +629,10 @@ def test_update_displays_the_id_of_a_custom_catalog_tool(lifecycle: Lifecycle) -
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
 
     ordered(output, "Checking custom marketplaces", "Checking custom plugins", "Preview complete. Nothing changed.")
+
+    output = lifecycle.install().output
+    ordered(output, "Install legion for custom", f"installed legion {lifecycle.version}", NEXT_CLI)
+    lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -791,8 +795,8 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-@pytest.mark.parametrize("recipes", [True, False])
-def test_install_with_only_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, recipes: bool) -> None:
+@pytest.mark.parametrize("scenario", ["recipe", "hints", "partial-failure"])
+def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     plugin = lifecycle.source / "plugins/legion"
     for tool in CONFIG:
         skill = Path("skills") / f"legion-{tool}"
@@ -801,7 +805,7 @@ def test_install_with_only_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytes
         descriptor = read_json(REPO / "plugins/legion" / skill / "tool.json")
         if tool == "claude":
             descriptor["roles"] = ["member"]
-        elif not recipes:
+        elif scenario == "hints":
             system = _tool_install.current_platform()
             if system == "windows":
                 descriptor["install"]["windows"] = None
@@ -811,14 +815,62 @@ def test_install_with_only_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytes
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     lifecycle.enable("claude")
 
-    output = lifecycle.install().output
+    if scenario == "partial-failure":
+        lifecycle.enable("codex")
+        monkeypatch.setenv("FAKE_CLI_FAIL", "plugin add")
+        output = lifecycle.install(code=1).output
+        ordered(output, "failed: codex exited 1", f"installed ({lifecycle.version})", "Install failed.")
+        assert NO_CLI not in output
+    else:
+        output = lifecycle.install().output
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
-    if recipes:
+    if scenario == "recipe":
         assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
-    else:
+    elif scenario == "hints":
         ordered(output, NO_CLI, "open a new terminal", "irm https://chatgpt.com/codex/install.ps1", "npm install -g @github/copilot")
         assert "legion tool install" not in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_declined_install_without_a_cli_omits_guardian_hint(lifecycle: Lifecycle) -> None:
+    output = lifecycle.install(answer="n\n").output
+    ordered(output, QUESTION, "Nothing changed.")
+    assert NO_CLI not in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_scheduled_replacement_omits_guardian_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_uv_tool, "install", Mock(return_value=_uv_tool.Result("scheduled", ("Replacement pending.",))))
+    output = lifecycle.install().output
+    ordered(output, "replacement scheduled", "Replacement pending.")
+    assert NO_CLI not in output
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_empty_install_plan_ready_targets(dry_run: bool) -> None:
+    changes = Plan("install", dry_run=dry_run, current_targets={"legion command"})
+    results = apply(changes)
+    assert results.ready_targets == (set() if dry_run else {"legion command"})
+    results.ready_targets.clear()
+    assert changes.current_targets == {"legion command"}
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_stock_command_without_a_version_banner_skips_the_probe(lifecycle: Lifecycle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("codex")
+    entry = _catalog.catalog_tool(_catalog.load_catalog(lifecycle.source, "release"), "codex")
+    skill = Path("skills/legion-codex")
+    (tmp_path / skill).mkdir(parents=True)
+    (tmp_path / skill / "SKILL.md").touch()
+    (tmp_path / "tools.json").write_text('{"schemaVersion":1,"tools":[{"id":"codex"}]}', encoding="utf-8")
+    descriptor = read_json(REPO / "plugins/legion" / skill / "tool.json")
+    del descriptor["versionBanner"]
+    (tmp_path / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
+    progress: list[str] = []
+    assert _targets.stock_problem(entry, progress.append) is None
+    assert not progress
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -842,8 +894,10 @@ def test_install_omits_guardian_hint_when_plugin_failure_skips_command(lifecycle
 def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, banner: str, reason: str) -> None:
     lifecycle.enable("copilot")
     monkeypatch.setitem(fake_cli.BANNERS, "copilot", banner)
-    for _ in range(2):
+    for attempt in range(2):
         output = lifecycle.install().output
+        if attempt:
+            assert "Nothing to do." in output
         assert f"skip: copilot ({reason})\nnpm install -g @github/copilot" in output
         assert output.endswith(NEXT_CLI)
         assert not lifecycle.outlander("copilot").exists()
@@ -851,19 +905,39 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_update_skips_rejected_path_command_for_accounts_and_knowledge(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("copilot")
+    monkeypatch.setitem(fake_cli.BANNERS, "copilot", "GitHub Copilot CLI 1.0.124.")
+    folders = [lifecycle.account("copilot"), lifecycle.account("copilot").with_name("copilot2")]
+    save_settings(lifecycle.home, settings_for(*(agent(folder.name, folder, "copilot") for folder in folders)))
+
+    output = lifecycle.install(code=1).output
+
+    for folder in folders:
+        assert f"{folder}  failed: version 1.0.124 is older than 1.0.125" in output
+        assert not folder.exists()
+    assert "skipped (no successful plugin copy)" in output
+    assert not lifecycle.outlander("copilot").exists()
+    assert not lifecycle.uv.exists()
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_fails_account_without_using_rejected_command_for_plugins_or_knowledge(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("copilot", "codex")
     monkeypatch.setitem(fake_cli.BANNERS, "codex", "Other CLI 0.172.0")
-    settings = settings_for(agent("codex1", lifecycle.account("codex")))
+    folder = lifecycle.account("codex")
+    folder.mkdir(parents=True)
+    settings = settings_for(agent("codex1", folder))
     settings.knowledge_enabled = True
     save_settings(lifecycle.home, settings)
 
-    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run").output
+    output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
 
     assert "skip: codex (could not verify the Codex version on PATH)\nirm https://chatgpt.com/codex/install.ps1" in output
     assert "Checking the Codex version on PATH..." in output
     assert "Checking Codex marketplaces" not in output
-    assert "codex1" not in output
+    assert f"Codex for codex1 ({folder}) check failed. could not verify the Codex version on PATH." in output
+    assert not (folder / "fake-cli.log").exists()
     assert "Install the Copilot plugin" in output
 
 

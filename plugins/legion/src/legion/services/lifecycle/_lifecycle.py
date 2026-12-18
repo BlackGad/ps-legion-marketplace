@@ -227,7 +227,7 @@ def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str]) -> list[
             continue
         if _tool_install.install_commands(tool.install, platform):
             return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview. Add `--yes` to install."]
-    return [message, "Next: open a new terminal and follow the CLI install hints.", *(tool.install.hint for tool in tools)]
+    return [message, "Next: open a new terminal and follow the CLI install hints.", *(tool.install.hint for tool in tools if tool.install.hint)]
 
 
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:
@@ -235,21 +235,22 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     copies: list[Copy] = []
     plugins_may_change = False
     skipped: list[str] = []
+    knowledge_agents = settings.agents
     for entry in catalog.tools:
         problem = _targets.stock_problem(entry, click.echo if updating else None)
         if problem:
-            skipped.extend((f"skip: {entry.id} ({problem})", entry.install_hint))
-            # Account plugins and knowledge share the stock command unless the account supplies its own.
-            agents = [agent for agent in settings.agents if agent.tool != entry.id or agent.command is not None]
-            settings = settings.model_copy(update={"agents": agents})
+            skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", entry.install_hint)))
+            knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
         folders = _targets.folders(home, entry, settings, include_stock=not problem)
         if not problem and not updating and not any(command for _, command in folders):
-            changes.notices.extend((f"skip: {entry.id} (not installed)", entry.install_hint))
+            changes.notices.extend(filter(None, (f"skip: {entry.id} (not installed)", entry.install_hint)))
         for folder, command in folders:
             target = _update_target(home, entry, folder, settings) if updating else None
             version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
             line = f"Install legion for {entry.id} in {folder} ({version})" if version is not None else ""
             try:
+                if problem and command == entry.command:
+                    raise LifecycleError(problem)
                 if command is None:
                     message = f"{entry.id} command is missing"
                     if updating:
@@ -278,7 +279,7 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
             changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
     fallback = not changes.steps and not changes.failures
     if updating:
-        _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
+        _knowledge_steps(changes, home, catalog.tools, settings, knowledge_agents, catalog.wiki, settings.knowledge_enabled)
     _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
     # Keep failed version checks visible even when the command is already current.
     changes.notices.extend(skipped)
