@@ -111,15 +111,17 @@ def test_activity_tool_schema_is_the_published_activity_log(tmp_path: Path) -> N
     anyio.run(check)
 
 
-def test_strategy_write_tools_accept_optional_file_tags(tmp_path: Path) -> None:
+def test_write_schema_requires_tags(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             for name in ("goals_write", "backlog_write"):
                 schema = tools[name].inputSchema
-                assert "tags" not in schema["required"]
-                tags = schema["properties"].get("tags", {})
-                assert tags.get("default") is None
-                assert {"additionalProperties": {"type": "string"}, "type": "object"} in tags.get("anyOf", [])
+                assert "tags" in schema["required"]
+                tags = schema["properties"]["tags"]
+                assert "default" not in tags
+                assert "anyOf" not in tags
+                assert tags["type"] == "object"
+                assert tags["additionalProperties"] == {"type": "string"}
 
     anyio.run(check)
