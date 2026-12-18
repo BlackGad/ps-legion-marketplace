@@ -212,7 +212,6 @@ def _dirty_path(state: Path) -> str:
 @dataclass
 class StrategySession:
     state: Path
-    home: Path
     head_path: Path
     log_path: Path
     head: Head
@@ -306,7 +305,7 @@ class StrategySession:
         self.append(ActivityEntry(tag=tag, by="", what="log started" if missing else "changed outside Legion", files=changed), hashes)
 
 
-def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: bool) -> StrategySession:
+def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> StrategySession:
     head_path, log_path = _head_path(guard), temp / "activity.json"
     _no_links(log_path)
     try:
@@ -321,7 +320,7 @@ def _load_session(state: Path, home: Path, guard: Path, temp: Path, *, repair: b
         pass
     except ValidationError:
         corrupt = True
-    current = StrategySession(state, home, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)
+    current = StrategySession(state, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)
     if unreadable:
         current.interrupted = LOST
     elif current.head.pending is not None:
@@ -362,7 +361,7 @@ def _open(
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error("this repository is not orchestrated")
     author = _lease.require_guardian(repo, home).guardian if operation in ("write", "repair") else ""
-    current = _load_session(state, home, guard, temp, repair=operation == "repair")
+    current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = author
     if operation != "repair" and not current.interrupted:
         current.scan()
@@ -458,7 +457,7 @@ def repair(repo: Path, home: Path) -> str:
         else:
             tag = current.next_tag()
             current.save_head(tag, pending)
-            current.append(ActivityEntry(tag=tag, by="", what="repaired by hand", files=pending.files), _hashes(_read_state(current.state)[0]))
+            current.append(ActivityEntry(tag=tag, by=current.author, what="repaired by hand", files=pending.files), _hashes(_read_state(current.state)[0]))
             count = len(pending.files)
         current.save_head(current.head.last)
         if not restart_log:

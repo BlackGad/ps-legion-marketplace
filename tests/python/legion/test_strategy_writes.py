@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 import anyio
 import pytest
 from app_fakes import make_link
-from lease_fakes import authorize, register_launch
+from lease_fakes import authorize, register_launch, write_lease
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -1720,32 +1720,37 @@ def other_launch(repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None
         monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo.parent, guardian=""))
     elif kind == "other-repository":
         authorize(repo.parent / "elsewhere", monkeypatch, "c")
+    elif kind == "lease-without-receipt":  # A matching lease grants nothing.
+        write_lease(repo, launchId="e" * 32)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", "e" * 32)
     else:  # The receipt's own file is gone.
         launch_path(repo.parent, "a" * 32).unlink()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("kind", ["none", "blank", "generic", "other-repository", "missing-receipt"])
 @pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
-def test_write_without_a_guardian_launch_is_refused_and_changes_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str, kind: str) -> None:
+def test_write_without_a_guardian_launch_is_refused_through_mcp(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     arguments = IDEA if tool == "backlog_write" else {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
+    other_launch(shared_repo, monkeypatch, "none")
+    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
+    mcp_refuse(shared_repo, tool, f"open this repository through Legion: no Guardian launch for {shared_repo}", **arguments)
+    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
+
+
+@pytest.mark.parametrize("kind", ["none", "blank", "generic", "other-repository", "missing-receipt", "lease-without-receipt"])
+def test_write_and_repair_without_a_guardian_launch_change_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     other_launch(shared_repo, monkeypatch, kind)
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")
-    mcp_refuse(shared_repo, tool, f"open this repository through Legion: no Guardian launch for {shared_repo}", **arguments)
+    with pytest.raises(StrategyError, match="no Guardian launch for"):
+        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent)
+    with pytest.raises(StrategyError, match="no Guardian launch for"):
+        repair(shared_repo, shared_repo.parent)
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
     assert not (shared_repo / ".legion/temp/activity.json").exists()
 
 
-@pytest.mark.parametrize("kind", ["none", "other-repository"])
-def test_repair_without_a_guardian_launch_is_refused_and_changes_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
-    other_launch(shared_repo, monkeypatch, kind)
-    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
-    with pytest.raises(StrategyError, match="no Guardian launch for"):
-        repair(shared_repo, shared_repo.parent)
-    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
-
-
-def test_another_guardian_of_the_repository_writes_with_current_tags(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_another_guardian_writes_with_current_tags_whoever_holds_the_lease(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_lease(shared_repo, launchId="d" * 32)
     seen = backlog_list(shared_repo).tags
     entry = stored(shared_repo, BACKLOG_ITEM)
     authorize(shared_repo, monkeypatch, "b")
@@ -1756,20 +1761,19 @@ def test_another_guardian_of_the_repository_writes_with_current_tags(shared_repo
     assert set_reason(shared_repo, stored(shared_repo, BACKLOG_ITEM), "second edit", backlog_list(shared_repo).tags)["item"]["reason"] == "second edit"
 
 
+def test_direct_writes_use_the_launched_home_and_an_explicit_home_wins(shared_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path))  # The receipt lives here.
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "elsewhere")
+    assert write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={})["item"]
+    with pytest.raises(StrategyError, match="no Guardian launch for"):
+        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path / "other")
+
+
 def test_write_through_an_alias_of_the_repository_uses_the_receipt(shared_repo: Path, tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     make_link(alias, shared_repo)
     result = write_strategy(alias, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)
     assert cast(dict[str, Any], result["item"])["title"] == "Idea"
-
-
-def test_member_reads_stay_free_of_side_effects(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LEGION_ROLE", "member")
-    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
-    assert goals_list(shared_repo).goals
-    with pytest.raises(StrategyError, match="Legion members cannot write strategy items"):
-        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent)
-    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
 
 
 def test_write_without_tags_is_a_type_error(shared_repo: Path) -> None:

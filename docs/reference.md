@@ -250,7 +250,7 @@ assigned Guardian: none
 
 Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and everything else in notes. A session not started by `legion` in the repository has no Guardian and follows the notes.
 
-Open the repository with `legion` and run `legion lease take` from the resulting Guardian session. Taking the lease replaces the previous holder. While a lease is held, only its holder can change goals or the backlog. An overseer that loses the lease stops overseeing and tells you where to continue.
+Open the repository with `legion` and run `legion lease take` from the resulting Guardian session. Taking the lease replaces the previous holder. Changing goals or the backlog needs a session opened through Legion for the repository, whoever holds the lease. An overseer that loses the lease stops overseeing and tells you where to continue.
 
 ### Legion commands
 
@@ -535,7 +535,7 @@ A session you start yourself is never a legion member.
 2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
 3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 
-Use the CLI from the lease-holding conversation if an MCP takeover brief, memory save or dispatch close is refused because the request omitted its conversation ID. Starting a dispatch requires that identity on the MCP request. Strategy writes can use the identity of the server's shell when the request omits it.
+Use the CLI from the lease-holding conversation if an MCP takeover brief, memory save or dispatch close is refused because the request omitted its conversation ID. Starting a dispatch requires that identity on the MCP request.
 
 If the lease names a tool absent from the packaged index, run `legion update` and restart the session before checking lease ownership again.
 
@@ -567,7 +567,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. The overseer edits the handoff under lease. Strategy writes refuse members, non-holders of an active lease and unreadable leases. A free lease allows writes. For an unreadable lease, run `legion lease take`.
+- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. The overseer edits the handoff under lease. Strategy writes refuse members and callers without a Guardian launch receipt for the repository. The lease plays no part in them.
 
 ### One run lifecycle
 

@@ -361,7 +361,7 @@ def test_skip_write_appends_nothing(local: Path) -> None:
     assert (store(local, HEAD), store(local)) == before
 
 
-def test_repair_retags_listed_files_and_keeps_other_tags(local: Path) -> None:
+def test_repair_retags_listed_files_and_keeps_other_tags(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("a.md", "b.md", "gone.md"):
         (local / STATE / name).write_bytes(b"old")
     scan(local)
@@ -369,8 +369,10 @@ def test_repair_retags_listed_files_and_keeps_other_tags(local: Path) -> None:
     pend(local, tag=activity.issue_tag(store(local, HEAD)["last"]))
     (local / STATE / "a.md").write_bytes(b"reconciled")
     (local / STATE / "gone.md").unlink()
+    authorize(local, monkeypatch, "b")  # Another Guardian than the interrupted writer repairs.
     assert activity.repair(local, local.parent) == "repaired: 2 files retagged"
     assert entries(local)[-1]["what"] == "repaired by hand"
+    assert entries(local)[-1]["by"] == "guardian-b"
     assert files(local)["a.md"]["tag"] > before["a.md"]["tag"]
     assert files(local)["b.md"] == before["b.md"]
     assert "gone.md" not in files(local)

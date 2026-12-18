@@ -31,7 +31,12 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import is_reparse, legion_home, tree_has_reparse
+from legion.core._home import (
+    is_reparse,
+    legion_home,
+    selected_home,
+    tree_has_reparse,
+)
 from legion.core._run import run_command
 from legion.core._strategy_models import (
     BacklogItem,
@@ -989,7 +994,7 @@ def write(
     tags: dict[str, str],
     home: Path | None = None,
 ) -> dict[str, object]:
-    home = legion_home(home)
+    home = legion_home(selected_home(home))
     with _activity.session(repo, home, operation="write") as current:
         if group == "goals" and action == "pick_up":
             raise StrategyError("pick_up is only used for backlog items")
