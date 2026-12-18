@@ -29,7 +29,7 @@ from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import registered_command
 from legion.services.dispatch._security import SecurityError
-from legion.services.dispatch._tool_version import host_tool_version
+from legion.services.dispatch._tool_version import VersionProbeTimeoutError, host_tool_version
 from legion.services.installation._update import compare_versions
 
 LEGION_MARKETPLACE = "ps-legion-marketplace"
@@ -93,6 +93,8 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
         minimum = descriptor.minimum_member_version
         if minimum and compare_versions(version, minimum) < 0:
             return f"version {version} is older than {minimum}. Update it"
+    except VersionProbeTimeoutError:
+        return f"timed out verifying the {name} version on PATH"
     except (SecurityError, ValueError):
         return unreadable
     return None

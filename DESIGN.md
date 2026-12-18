@@ -237,7 +237,7 @@ The lifecycle reads plugin state from JSON using each tool's listing declaration
 
 The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. When a skill declares `versionBanner`, install and update check the stock command on PATH against that banner and any `minimumMemberVersion`. A failed check skips the stock folder and fails accounts that depend on that command.
 
-Legion installs the plugin through each eligible CLI's own plugin commands. It offers `legion` as a uv tool pinned to the plugin's lockfile even when no CLI qualifies and no account failed. After a successful install, if `legion` is reachable but no CLI can host a Guardian, install excludes rejected tools and suggests `legion tool install` for the first remaining CLI with a platform recipe. Without a recipe it shows platform guidance. If all candidates failed, it explains how to fix PATH.
+Legion installs the plugin through each eligible CLI's own plugin commands. It installs or refreshes the `legion` command as a uv tool pinned to the plugin's lockfile even when no CLI qualifies and no account failed. After a successful install, if `legion` is reachable but no CLI can host a Guardian, install excludes rejected tools and suggests `legion tool install` for the first remaining CLI with a platform recipe. Without a recipe it shows any available platform guidance. Both forms of guidance tell the owner to run `legion install` again after installing the CLI. If all candidates failed, it explains how to fix PATH.
 
 `install.ps1` is Legion's only PowerShell runtime script. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux separately to set up the worker login and SSH access.
 

@@ -222,12 +222,14 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     else:
         tool, fallback = entry, entry.install.hint
     platform = _tool_install.current_platform()
-    if tool is None or platform == "windows":
+    if platform == "windows":
         return fallback
+    if tool is None:
+        return ""
     recipe = tool.install.macos if platform == "macos" else tool.install.linux
     if recipe.commands:
         return "\n".join(_run.display_command(command) for command in recipe.commands)
-    return recipe.docs or fallback
+    return recipe.docs
 
 
 def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
@@ -238,14 +240,17 @@ def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected
     candidates = [tool for tool in tools if tool.id not in rejected_tools]
     if tools and not candidates:
         return [message, "The command on PATH is not the real CLI or needs an update. Put a supported CLI first on PATH and run `legion install` again."]
+    retry = "Then run `legion install` again to install the plugin."
     platform = _tool_install.current_platform()
     for tool in candidates:
         if platform == "windows" and tool.install.windows is None:
             continue
         if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview. Add `--yes` to install."]
-    hints = (_install_hint(tool) for tool in candidates)
-    return [message, "Next: open a new terminal and follow the CLI install hints.", *filter(None, hints)]
+            return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview.", "Add `--yes` to install the CLI.", retry]
+    hints = [hint for tool in candidates if (hint := _install_hint(tool))]
+    if not hints:
+        return [message]
+    return [message, "Next: follow the CLI install hints.", *hints, retry]
 
 
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:

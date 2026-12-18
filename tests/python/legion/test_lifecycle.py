@@ -51,7 +51,7 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._home import create_guardian
-from legion.core._run import RunResult
+from legion.core._run import CommandTimeoutError, RunResult
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
@@ -80,7 +80,7 @@ WAITING = "Waiting for running Legion sessions to exit..."
 REMOVAL = "legion command removal scheduled." if sys.platform == "win32" else "legion command removed."
 PURGE = "legion command removal scheduled, followed by Legion data removal." if sys.platform == "win32" else "legion command removed and Legion data purged."
 NO_CLI = "No coding CLI that can host a Legion Guardian was found."
-NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion tool install --tool claude` to preview. Add `--yes` to install.\n"
+NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion tool install --tool claude` to preview.\nAdd `--yes` to install the CLI.\nThen run `legion install` again to install the plugin.\n"
 QUESTION = "Apply? [y/N]"
 UPDATED = "987.6.5"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
@@ -813,11 +813,13 @@ def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatc
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-@pytest.mark.parametrize("scenario", ["recipe", "hints", "partial-failure"])
+@pytest.mark.parametrize("scenario", ["recipe", "hints", "partial-failure", "linux", "macos"])
 def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     plugin = lifecycle.source / "plugins/legion"
     if scenario == "hints":
         monkeypatch.setattr(_tool_install, "sys", SimpleNamespace(platform="linux"))
+    elif scenario in ("linux", "macos"):
+        monkeypatch.setattr(_tool_install, "current_platform", lambda: scenario)
     for tool in CONFIG:
         skill = Path("skills") / f"legion-{tool}"
         (plugin / skill).mkdir(parents=True)
@@ -828,6 +830,9 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         elif scenario == "hints":
             descriptor["install"]["linux"]["commands"] = []
             descriptor["install"]["linux"]["docs"] = f"Linux instructions for {tool}"
+        elif scenario in ("linux", "macos"):
+            descriptor["install"][scenario]["commands"] = [] if tool == "codex" else [["prepare", "copilot"], ["install", "copilot"]]
+            descriptor["install"][scenario]["docs"] = ""
         (plugin / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     lifecycle.enable("claude")
@@ -845,9 +850,37 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
     if scenario == "recipe":
         assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
     elif scenario == "hints":
-        ordered(output, NO_CLI, "open a new terminal", "Linux instructions for codex", "Linux instructions for copilot")
+        assert output.endswith(f"{NO_CLI}\nNext: follow the CLI install hints.\nLinux instructions for codex\nLinux instructions for copilot\nThen run `legion install` again to install the plugin.\n")
         assert "install.ps1" not in output
         assert "legion tool install" not in output
+    elif scenario in ("linux", "macos"):
+        assert "skip: copilot (not installed)\nprepare copilot\ninstall copilot\n" in output
+        assert "install.ps1" not in output
+
+
+@pytest.mark.parametrize("member_only", [True, False])
+def test_guardian_without_an_install_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, member_only: bool) -> None:
+    lifecycle.enable("legion")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "windows")
+    tool = _tool_install.load_tools()[0]
+    if member_only:
+        tool.roles = ["member"]
+    else:
+        tool.install.windows = None
+        tool.install.hint = ""
+    assert _lifecycle.guardian_hint([tool], {"legion command"}, set()) == [NO_CLI]
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("verb", ["install", "update"])
+def test_version_probe_reports_timeout(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, verb: str) -> None:
+    lifecycle.enable("codex")
+    probe = Mock(return_value=RunResult(exit_code=-1, output="", error="", timed_out=True))
+    if verb == "update":
+        probe.side_effect = CommandTimeoutError("Child command timed out")
+    monkeypatch.setattr(_tool_version, "run_command", probe)
+    output = lifecycle.invoke(verb, "--source", str(lifecycle.source), "--dry-run").output
+    assert "skip: codex (timed out verifying the Codex version on PATH)" in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -951,7 +984,11 @@ def test_update_fails_account_without_using_rejected_command_for_plugins_or_know
     monkeypatch.setitem(fake_cli.BANNERS, "codex", "Other CLI 0.172.0")
     folder = lifecycle.account("codex")
     folder.mkdir(parents=True)
-    settings = settings_for(agent("codex1", folder))
+    private_bin = lifecycle.home / "registered bin"
+    write_shim(private_bin, "codex", Path(fake_cli.__file__))
+    [command] = private_bin.iterdir()
+    explicit = folder.with_name("codex2")
+    settings = settings_for(agent("codex1", folder), agent("codex2", explicit, command=str(command)))
     settings.knowledge_enabled = True
     save_settings(lifecycle.home, settings)
 
@@ -965,7 +1002,8 @@ def test_update_fails_account_without_using_rejected_command_for_plugins_or_know
         assert f"{notice}\nbash -c " in output
         assert "https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" in output
     assert "Checking the Codex version on PATH..." in output
-    assert "Checking Codex marketplaces" not in output
+    assert "Checking Codex marketplaces for codex1" not in output
+    assert f"Ensure llm-wiki for codex2 in {explicit}" in output
     assert f"Codex for codex1 ({folder}) check failed. could not verify the Codex version on PATH." in output
     assert not (folder / "fake-cli.log").exists()
     assert "Install the Copilot plugin" in output
@@ -2847,6 +2885,7 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     assert "update-shell exited" not in result.output
     if location == "missing":
         ordered(result.output.splitlines()[-1], "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.")
+        assert NO_CLI not in result.output
         assert "legion tool install" not in result.output
     else:
         assert result.output.endswith(f"legion command {lifecycle.version} installed\n" + NEXT_CLI)
@@ -2856,7 +2895,9 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
 def test_repeat_install_omits_guardian_hint_if_legion_disappeared(lifecycle: Lifecycle) -> None:
     lifecycle.install()
     (lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()
-    assert "legion tool install" not in lifecycle.install().output
+    output = lifecycle.install().output
+    assert NO_CLI not in output
+    assert "legion tool install" not in output
 
 
 @pytest.mark.integration
