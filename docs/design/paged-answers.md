@@ -28,7 +28,7 @@ token.
 ## The answer
 
 Legion renders the whole answer once from one snapshot. It uses the
-context text for `context view` and indented JSON for other tools.
+context text for `context` and indented JSON for other tools.
 If the answer fits on one page, the tool returns its usual
 [`data`](commands.md#the-answer).
 
@@ -82,7 +82,7 @@ complete read, is recorded only then.
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
-`context` with `view`, `goals`, `backlog`, `activity` and `status`.
+`context`, `goals`, `backlog`, `activity` and `status`.
 
 The takeover brief returns up to 50 items per list with `partial` and
 `full_read` and previews each file up to 16 KiB. `progress` returns the

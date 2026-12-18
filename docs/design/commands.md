@@ -187,22 +187,29 @@ The [member boundary](members.md) describes the access rules and their enforceme
 ## Tools by noun
 
 **Not built.** Each tool is named after the thing it works with. `view`
-selects a status report and `action` selects what to do.
+selects a status report and `action` selects what to do. `context`,
+`limits` and `activity` take no action because each has one job.
 
 | Tool | Actions and inputs |
 | --- | --- |
 | `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. |
 | `limits` | `accounts` lists the accounts to check. |
-| `context` | `view` returns the merged context. `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `context` | Takes no action and returns the overseer's merged context. |
+| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
 
-Client permissions work by tool name, so actions are grouped by noun and
-reads stay in their own tools where the owner wants to approve them
-automatically. Approving `dispatch` automatically covers all four of its
-actions, including progress checks.
+Client permissions work by tool name, so a noun's reads and its writes
+are separate tools: `context` and `context_write`, `goals` and
+`goals_write`, `backlog` and `backlog_write`. An owner can approve the
+reads automatically and keep the writes on ask. `context` runs at every
+session start and reread, while `context_write` changes the owner's
+notes. `dispatch` is the one exception: its actions, including the
+progress read, belong to one decision, whether the overseer may run
+members. Approving `dispatch` automatically covers all four of its
+actions.
 
 The error codes are `usage`, `refused` and `failed`. On a successful
 `collect` call, `data` holds the state (`settled`, `abandoned`,
@@ -211,7 +218,7 @@ ordinary call so Legion can contact the worker and recover the result.
 
 ### Context
 
-**Not built.** The overseer reads its context with `context view` at
+**Not built.** The overseer reads its context with `context` at
 session start and whenever the turn-end hook asks for a reread. The answer
 follows the
 [context precedence rules](../../DESIGN.md#context-pack).
@@ -228,7 +235,7 @@ the timer.
 
 ### Paged reads
 
-**Not built.** `context view`, `goals`, `backlog`, `activity` and `status`
+**Not built.** `context`, `goals`, `backlog`, `activity` and `status`
 page their answers by the [paged answers](paged-answers.md) rule. MCP
 calls default to 20,000 tokens per page; `legion mcp` defaults to the whole
 answer; an explicit `max_tokens` wins in both.
@@ -246,7 +253,7 @@ unreachable, use `legion mcp <tool>` to run the same tool in memory.
 Printed recovery hints show how to collect a result, for example:
 
 ```sh
-legion mcp context -p action view
+legion mcp context
 legion mcp dispatch -p action collect -p id <id>
 ```
 
