@@ -157,7 +157,7 @@ class DispatchBench:
     def start(self, id: str, **options: Any) -> dict[str, Any]:
         result = self.call(id, **options)
         assert not result["isError"], result["content"]
-        return result["structuredContent"]
+        return result["structuredContent"]["result"]
 
     def admit(self, id: str, **options: Any) -> Receipt:
         return start(self.home, Request(**self.arguments(id, **options)))
@@ -427,7 +427,7 @@ def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: 
     assert bench.wait("run-1").returncode == 0
     monkeypatch.chdir(bench.repo)
     cli = CliRunner()
-    assert cli.invoke(main, ["--home", str(bench.home), "dispatch-close", "run-1"]).exit_code == 0
+    assert cli.invoke(main, ["--home", str(bench.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]).exit_code == 0
     result = cli.invoke(main, ["--home", str(bench.home), "activity", initial])
     assert result.exit_code == 0, result.output
     assert [line.split(" ", 3)[3] for line in result.stdout.splitlines() if " dispatch: " in line] == [
@@ -438,7 +438,7 @@ def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: 
 
 
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int) -> None:
-    connection.send("tools/call", {"name": "dispatch", "arguments": {"request": arguments}}, request)
+    connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "start", "request": arguments}}, request)
 
 
 @pytest.mark.parametrize(
@@ -472,7 +472,7 @@ def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBe
 
 
 def close_dispatch(connection: Connection, id: str, request: int) -> dict[str, Any]:
-    connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": id}}, request)
+    connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": id}}, request)
     return connection.receive(request)["result"]
 
 
@@ -699,7 +699,7 @@ def test_mcp_cancelled_admission_can_be_retried_with_the_same_id(dispatch: Dispa
         send_dispatch(connection, arguments, 4)
         receipt = connection.receive(4)["result"]
         assert not receipt["isError"], receipt["content"]
-        assert receipt["structuredContent"]["skip"]
+        assert receipt["structuredContent"]["result"]["skip"]
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
 
 

@@ -85,7 +85,8 @@ Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
-`limits` gives an array and `progress` and `dispatch_close` give strings.
+`limits` gives an array, dispatch start gives a receipt, and dispatch progress
+and close give strings.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
 failure.
@@ -188,7 +189,8 @@ The [member boundary](members.md) describes the access rules and their enforceme
 
 ## Tools by noun
 
-**Not built.** Each tool is named after the thing it works with. `view`
+The dispatch tool is available. In the tool design, each tool is named
+after the thing it works with. `view`
 selects a status report and `action` selects what to do. `context`,
 `limits` and `activity` take no action because each has one job.
 
@@ -201,7 +203,7 @@ selects a status report and `action` selects what to do. `context`,
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
-| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
+| `dispatch` | `start` takes `request`. `progress` and `close` take `id`. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
@@ -210,13 +212,7 @@ reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
 notes. `dispatch` is the one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
-members. Approving `dispatch` automatically covers all four of its
-actions.
-
-The error codes are `usage`, `refused` and `failed`. On a successful
-`collect` call, `data` holds the state (`settled`, `abandoned`,
-`unreachable` or `active`). Legion gives `collect` more time than an
-ordinary call so Legion can contact the worker and recover the result.
+members. Approving `dispatch` automatically covers all its actions.
 
 ### Context
 
@@ -249,14 +245,14 @@ commands. Only the owner can run `forget-container` at the terminal.
 It has no MCP action because only someone at the machine can confirm
 that the engine is gone.
 
-**Not built.** Takeover briefs, saved notes, dispatch progress, closure
-and collection, activity and context reads are tool calls only. If the MCP server is
-unreachable, use `legion mcp <tool>` to run the same tool in memory.
-Printed recovery hints show how to collect a result, for example:
+Start a member with the `dispatch` tool. Its `progress` and `close` actions
+are available through MCP and the shell bridge. Use `legion collect <id>`
+for manual settlement.
 
 ```sh
-legion mcp context
-legion mcp dispatch -p action collect -p id <id>
+legion mcp dispatch --input start.json
+legion mcp dispatch -p action progress -p id <id>
+legion mcp dispatch -p action close -p id <id>
 ```
 
 ## Channels and command forms

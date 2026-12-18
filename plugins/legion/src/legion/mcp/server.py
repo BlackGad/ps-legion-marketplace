@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -61,6 +62,7 @@ from legion.services.strategy._write import BacklogAction, GoalAction
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
+_dispatch_warnings: ContextVar[list[str] | None] = ContextVar("dispatch_warnings", default=None)
 
 
 @dataclass(frozen=True)
@@ -172,48 +174,62 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         return MemoryReceipt.model_validate(report)
 
 
-def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
+def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
+        description=(
+            "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
+            "Use progress with id for the latest output, including skipped bytes. "
+            "Use close with id to record closure and show account limits. Start and close require a Guardian launch."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
-    async def dispatch(request: Request, ctx: Context) -> Receipt:
+    async def dispatch(ctx: Context, action: Literal["start", "progress", "close"], request: Request | None = None, id: DispatchId | None = None) -> Receipt | str:
         dispatch_home = legion_home(_resolve_home(home))
+        if action == "progress":
+            assert id is not None  # Required by the published schema.
+            return await anyio.to_thread.run_sync(dispatch_progress, dispatch_home, id)
+
         updates = 0
 
         async def notify(progress: int, message: str) -> None:
-            # A cancelled or stalled connection must not stop admission.
+            # A cancelled or stalled connection must not stop the operation.
             with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
                 await ctx.report_progress(progress, message=message)
 
-        def copy_progress(message: str) -> None:
+        def send_progress(message: str) -> None:
             nonlocal updates
             updates += 1
             anyio.from_thread.run(notify, updates, message)
 
         meta = ctx.request_context.meta
-        progress = copy_progress if meta is not None and meta.progressToken is not None else None
-        # Keep admission running if the caller cancels after the worker starts.
-        return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
+        progress = send_progress if meta is not None and meta.progressToken is not None else None
+        if action == "start":
+            assert request is not None
+            return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
 
-    @server.tool(
-        description="Close a finished dispatch and show its account limits. Requires a Guardian launch for the run's repository. The journal keeps the closed run.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+        assert id is not None
+        warnings = _dispatch_warnings.get()
+
+        def check_progress(account: str) -> None:
+            send_progress(f"Checking limits for {account}...")
+
+        return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=check_progress if progress else None, warn=warnings.append if warnings is not None else None))
+
+    # Validate supplied keys at the protocol boundary before FastMCP applies defaults.
+    # Keep the generated properties flat so bridge paths still follow their types.
+    tool = server._tool_manager.get_tool("dispatch")
+    assert tool is not None
+    tool.parameters.update(
+        additionalProperties=False,
+        oneOf=[
+            {"properties": {"action": {"const": "start"}, "request": {"type": "object"}}, "required": ["request"], "not": {"required": ["id"]}},
+            {"properties": {"action": {"enum": ["progress", "close"]}, "id": {"type": "string"}}, "required": ["id"], "not": {"required": ["request"]}},
+        ],
     )
-    async def dispatch_close(id: DispatchId) -> str:
-        return await _finish_in_thread(lambda: close_dispatch(legion_home(_resolve_home(home)), id))
-
-    @server.tool(
-        description="Read the latest output from a remote member, with a count of skipped bytes.",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
-    )
-    async def progress(id: DispatchId) -> str:
-        return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(_resolve_home(home)), id))
 
 
-def build(home: Optional[Path] = None) -> FastMCP:
-    server = FastMCP("legion", log_level="ERROR")
-    # FastMCP permits coercion (including JSON strings into arrays) by default.
+def _check_tool_calls(server: FastMCP) -> None:
+    # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=True)(server.call_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
@@ -221,9 +237,24 @@ def build(home: Optional[Path] = None) -> FastMCP:
     async def checked_call(request: CallToolRequest) -> ServerResult:
         if is_member(os.environ):
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text="Legion members do not use MCP tools")]))
-        return await validated_call(request)
+        if request.params.name != "dispatch" or (request.params.arguments or {}).get("action") != "close":
+            return await validated_call(request)
+        warnings: list[str] = []
+        token = _dispatch_warnings.set(warnings)
+        try:
+            result = await validated_call(request)
+        finally:
+            _dispatch_warnings.reset(token)
+        if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
+            result.root.meta = {**(result.root.meta or {}), "warnings": warnings}
+        return result
 
     protocol.request_handlers[CallToolRequest] = checked_call
+
+
+def build(home: Optional[Path] = None) -> FastMCP:
+    server = FastMCP("legion", log_level="ERROR")
+    _check_tool_calls(server)
 
     @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def status(repo: Optional[str] = None) -> StatusReport:
@@ -242,7 +273,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_python(await _run_cli(arguments, home, budget=CALL_BUDGET + 2 * PROBE_SECONDS * len(accounts)))
 
-    _add_dispatch_tools(server, home)
+    _add_dispatch_tool(server, home)
 
     async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
         if (action == "show") != (identifier is not None):
@@ -359,13 +390,16 @@ async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject]
         result = await session.call_tool(tool, argument_object, progress_callback=on_progress)
     text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
     if result.isError:
+        if tool == "dispatch":
+            text = text.removeprefix("Error executing tool dispatch: ")
         return failure("usage" if text.startswith("Input validation error") else "failed", text)
     data: JsonValue = result.structuredContent if result.structuredContent is not None else text
     # The SDK wraps a result that is not an object (a list or a string) as {"result": value}.
     registered = server._tool_manager.get_tool(tool)
     if result.structuredContent is not None and registered is not None and registered.fn_metadata.wrap_output:
         data = result.structuredContent["result"]
-    return Answer(ok=True, data=data)
+    warnings = (result.meta or {}).get("warnings", [])
+    return Answer(ok=True, data=data, warnings=warnings)
 
 
 # The stop event interrupts the server. A blocked read of stdin cannot be cancelled, so the process ends after a short grace.

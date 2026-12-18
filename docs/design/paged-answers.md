@@ -85,7 +85,7 @@ The [tools](commands.md#tools-by-noun) that page their answers are
 `context`, `goals`, `backlog`, `activity` and `status`.
 
 The takeover brief returns up to 50 items per list with `partial` and
-`full_read` and previews each file up to 16 KiB. `progress` returns the
+`full_read` and previews each file up to 16 KiB. The `dispatch` tool's `progress` action returns the
 last 64 KiB of member output.
 
 ## Adding a paged tool

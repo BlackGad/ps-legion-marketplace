@@ -3,10 +3,82 @@ from pathlib import Path
 
 import anyio
 import pytest
+from cli_runner import run
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from legion.mcp.server import build
 from legion.services.dispatch import Receipt, Request
+
+
+def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    request = {
+        "id": "fixture",
+        "account": "claude-a",
+        "mode": "build",
+        "brief": str(tmp_path / "brief.md"),
+        "report": str(tmp_path / "report.md"),
+        "repo": str(tmp_path),
+        "worktree": str(tmp_path),
+        "intent": "Verify dispatch argument validation through both entry points.",
+        "attachments": [str(tmp_path / "input.txt")],
+    }
+    receipt = Receipt(
+        id="fixture",
+        state="starting",
+        runner_pid=None,
+        account="claude-a",
+        tool="claude",
+        model="fixture-model",
+        report=str(tmp_path / "report.md"),
+        fallback="",
+        stdout="",
+        log="",
+        guest_check_pending=False,
+        skip=False,
+    )
+    entered: list[Request] = []
+
+    def record(_home: Path, value: Request, **_kwargs: object) -> Receipt:
+        entered.append(value)
+        return receipt
+
+    monkeypatch.setattr("legion.mcp.server.start", record)
+    invalid = [
+        {"request": request},
+        {"action": "start"},
+        {"action": "start", "request": None},
+        {"action": "start", "request": request, "id": None},
+        {"action": "progress"},
+        {"action": "progress", "id": None},
+        {"action": "progress", "id": "fixture", "request": request},
+        {"action": "close"},
+        {"action": "close", "id": "fixture", "request": None},
+        {"action": "forget", "id": "fixture"},
+    ]
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            for arguments in invalid:
+                result = await session.call_tool("dispatch", arguments)
+                assert result.isError, arguments
+                assert "Input validation error" in result.content[0].model_dump().get("text", "")
+
+    anyio.run(check)
+    command = ["--home", str(tmp_path), "mcp", "dispatch"]
+    file = tmp_path / "start.json"
+    for arguments in invalid:
+        file.write_text(json.dumps(arguments), encoding="utf-8")
+        assert run([*command, "--input", str(file)]) == 2
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
+    assert entered == []
+
+    file.write_text(json.dumps({"action": "start", "request": request}), encoding="utf-8")
+    paths = [(f"request.{key}", value) for key, value in request.items() if isinstance(value, str)]
+    paths.append(("request.attachments[0]", str(tmp_path / "input.txt")))
+    for options in (["--input", str(file)], ["-p", "action", "start", *(part for path, value in paths for part in ("-p", path, value))]):
+        assert run([*command, *options]) == 0
+        assert json.loads(capsys.readouterr().out) == {"ok": True, "data": receipt.model_dump(mode="json"), "warnings": [], "error": None}
+    assert entered == [Request.model_validate(request)] * 2
 
 
 def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
@@ -15,9 +87,9 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            assert set(schema["properties"]) == {"request"}
-            assert schema["required"] == ["request"]
-            assert schema["properties"]["request"]["$ref"] == "#/$defs/Request"
+            assert set(schema["properties"]) == {"action", "request", "id"}
+            assert schema["required"] == ["action"]
+            assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
             attachments = request["properties"]["attachments"]
             assert attachments["type"] == "array"
@@ -78,9 +150,9 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
-            assert not (await session.call_tool("dispatch", {"request": arguments})).isError
-            assert not (await session.call_tool("dispatch", {"request": {**arguments, "attachments": [str(attachment)]}})).isError
-            assert (await session.call_tool("dispatch", {"request": {**arguments, "attachments": json.dumps([str(attachment)])}})).isError
+            assert not (await session.call_tool("dispatch", {"action": "start", "request": arguments})).isError
+            assert not (await session.call_tool("dispatch", {"action": "start", "request": {**arguments, "attachments": [str(attachment)]}})).isError
+            assert (await session.call_tool("dispatch", {"action": "start", "request": {**arguments, "attachments": json.dumps([str(attachment)])}})).isError
             assert (await session.call_tool("dispatch", arguments)).isError
 
     anyio.run(check)
