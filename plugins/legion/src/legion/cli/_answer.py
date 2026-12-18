@@ -3,17 +3,23 @@ from typing import Literal, NoReturn, TypedDict
 import click
 from pydantic import BaseModel, JsonValue
 
+ErrorCode = Literal["failed", "refused", "usage"]
+
 
 class AnswerError(TypedDict):
-    code: Literal["failed", "refused", "usage"]
+    code: ErrorCode
     message: str
 
 
 class Answer(BaseModel):
     ok: bool
-    data: JsonValue
-    warnings: list[str]
-    error: AnswerError | None
+    data: JsonValue = None
+    warnings: list[str] = []
+    error: AnswerError | None = None
+
+
+def failure(code: ErrorCode, message: str, warnings: list[str] | None = None) -> Answer:
+    return Answer(ok=False, warnings=warnings or [], error={"code": code, "message": message})
 
 
 def emit_answer(context: click.Context, answer: Answer) -> NoReturn:
@@ -25,8 +31,8 @@ def emit_answer(context: click.Context, answer: Answer) -> NoReturn:
 
 
 def print_answer(data: JsonValue = None, *, warnings: list[str] | None = None) -> None:
-    click.echo(Answer(ok=True, data=data, warnings=warnings or [], error=None).model_dump_json())
+    click.echo(Answer(ok=True, data=data, warnings=warnings or []).model_dump_json())
 
 
-def exit_with_error(context: click.Context, message: str, *, warnings: list[str] | None = None, code: Literal["failed", "refused", "usage"] = "failed") -> NoReturn:
-    emit_answer(context, Answer(ok=False, data=None, warnings=warnings or [], error={"code": code, "message": message}))
+def exit_with_error(context: click.Context, message: str, *, warnings: list[str] | None = None, code: ErrorCode = "failed") -> NoReturn:
+    emit_answer(context, failure(code, message, warnings))
