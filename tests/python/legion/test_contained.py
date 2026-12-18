@@ -85,6 +85,13 @@ GUEST_TOKEN = "a" * 32
 CONTAINED_WAIT = "120"
 
 
+def writer_running(pid: int, written: float) -> bool:
+    try:
+        return psutil.Process(pid).create_time() <= written
+    except psutil.NoSuchProcess:
+        return False
+
+
 def wait_for_guest_file(path: Path) -> None:
     eventually(path.is_file, f"Docker fixture to create {path.name}", timeout=MEMBER_START_TIMEOUT)
 
@@ -1971,7 +1978,9 @@ def test_contained_supervisor_ends_descendants_before_docker_collection(dispatch
         (writer,) = containers.state.glob("*.writer")
         pid = int(writer.read_text(encoding="ascii"))
         # Docker cannot terminate the writer or collect while stop is held.
-        eventually(lambda: not psutil.pid_exists(pid), f"supervised writer {pid} to exit before Docker collection", timeout=5)
+        # Windows reuses a freed pid within moments, so only a process that started before the pid file was written is the writer.
+        written = writer.stat().st_mtime
+        eventually(lambda: not writer_running(pid, written), f"supervised writer {pid} to exit before Docker collection", timeout=5)
     finally:
         hold.unlink(missing_ok=True)
     assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
