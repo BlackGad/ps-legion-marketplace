@@ -23,7 +23,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from lease_fakes import authorize, register_launch, write_lease
+from lease_fakes import authorize, register_launch
 from legion.cli import main
 from legion.core import (
     _lifetime,
@@ -44,7 +44,7 @@ from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
-from legion.hook._hook import ORCHESTRATED, mode_text
+from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.accounts import _accounts, _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
@@ -827,16 +827,14 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "--format",
         "text",
     ]
-    write_lease(repo, tool=sample.tool, account=sample.id, launchId=launch, session=event["room"])
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch, "SAMPLE_ROOM": event["room"]}
     assert mode_text(repo, environment, event).startswith("legion: read ")
-    assert mode_text(repo, environment, {"session_id": event["room"]}).startswith(ORCHESTRATED)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
     notes = settings_path(tmp_path).with_name("notes.md")
     notes.parent.mkdir(parents=True, exist_ok=True)
     notes.write_text("# Changed notes\n", encoding="utf-8")
-    for invalid in ({"room": "different"}, {"room": None}, {"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
+    for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
     assert json.loads(turn_end(json.dumps(event), tmp_path, environment))["decision"] == "block"
 

@@ -2,7 +2,7 @@
 
 - **Install or remove Legion** · [Requirements](#requirements) · [Install](#install) · [Bootstrap options](#installer-parameters) · [Update a running installation](#running-sessions-and-the-stop-event) · [Uninstall](#uninstall)
 - **Set up an account** · [First run](#first-run) · [Choose placement](#member-placement) · [Container bases](#named-container-base) · [SSH workers](#remote-workers)
-- **Operate a repository** · [Command lookup](#legion-commands) · [Modes and leases](#modes) · [Strategy](#strategy-commands-and-tools) · [Telegram](#pairing-telegram)
+- **Operate a repository** · [Command lookup](#legion-commands) · [Modes](#modes) · [Strategy](#strategy-commands-and-tools) · [Telegram](#pairing-telegram)
 - **Run a member** · [Access and consent](#member-security) · [Run lifecycle](#one-run-lifecycle) · [Dispatch and collect](#member-dispatches) · [Account limits](#account-limits)
 - **Find configuration and guidance** · [Files and folders](#files-and-folders) · [Knowledge](#knowledge-baseline) · [Skills](#skills)
 
@@ -250,7 +250,7 @@ assigned Guardian: none
 
 Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and everything else in notes. A session not started by `legion` in the repository has no Guardian and follows the notes.
 
-Open the repository with `legion` and run `legion lease take` from the resulting Guardian session. Taking the lease replaces the previous holder. Changing goals or the backlog needs a session opened through Legion for the repository, whoever holds the lease. An overseer that loses the lease stops overseeing and tells you where to continue.
+Open the repository with `legion` and run `legion context refresh` from the resulting Guardian session. It rebuilds only that session's context pack and takes no ownership. Context refresh, the takeover brief, saved notes and changes to goals or the backlog need a session opened through Legion for the repository. Several Guardians can work in one repository, each with its own handoff.
 
 ### Legion commands
 
@@ -283,7 +283,7 @@ Run `legion help` for the full list.
 `legion run --account <id> -- <tool arguments>` runs the account's own CLI with that account's folder, so what you do there (a sign-in, a plugin install, a setting) changes that account only. Put `--` before the tool's arguments.
 
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
-- Legion records interactive account runs using the selected tool's mode list. Use the repository launcher when you need a Guardian session that can take the lease.
+- Legion records interactive account runs using the selected tool's mode list. Use the repository launcher when you need a Guardian session for repository commands.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
 - A missing CLI stops with the `legion tool install` hint; an unknown id exits 1.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
@@ -316,7 +316,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or select one. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion lease take\|status\|release` | Manage the repository's overseer lease. |
-| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits (MCP `takeover_brief`). |
+| `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
+| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack (MCP `takeover_brief`). |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
 | `legion status` | Show accounts, channels and their supported tools, knowledge, repository and work. |
 
@@ -516,7 +517,7 @@ One overseer plans, dispatches tasks to other accounts, reviews results and keep
 | Mode | When | What happens |
 | --- | --- | --- |
 | Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report, and read access to strategy when the session exposes it |
-| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Takes the lease, reads the context pack in full, then the takeover brief, and continues the work |
+| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Refreshes its context pack, reads it in full, then reads the takeover brief once, and continues the work |
 | Setup | You ask to set up orchestration | Creates the repo layout |
 | Ad hoc | Anything else | Nothing changes; an orchestrated repo shows one hint line |
 
@@ -526,20 +527,17 @@ A session you start yourself is never a legion member.
 
 - **Installer or knowledge notice.** If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 - **Alternate home.** Legion passes its configured home to overseer accounts and members. Standalone hooks default to your login home. For a direct launch with an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. Use the parent of `.legion` as `<home>`. Passing the data folder exits 1 and names its parent. [Account launcher and `legion run`](../DESIGN.md#accounts-and-legion-run)
-- **Outstanding waits or results.** Claude Code `Stop`, Codex `Stop` and Copilot `agentStop` hold a turn once and name runs needing a wait or collection. The overseer handles them without notifying the owner. A busy journal, heavy load or missing receipt or lease alias can suppress the reminder. A wait-home alias can cause one redundant wait. Codex needs one-time hook trust again after an update that adds the hook.
+- **Outstanding waits or results.** Claude Code `Stop`, Codex `Stop` and Copilot `agentStop` hold a turn once and name runs needing a wait or collection. The overseer handles them without notifying the owner. A busy journal, heavy load or missing receipt can suppress the reminder. A wait-home alias can cause one redundant wait. Codex needs one-time hook trust again after an update that adds the hook.
 - **Context reread.** At turn end, an overseer reads a fresh pack when the interval has elapsed or owner notes, Overrides, the Guardian profile or the workflow changed. A single continuation can include both a run reminder and the pack pointer. The pack names changed sources. If it says the session loaded older Legion skills, restart the session to load the installed version.
 
 ### Take over a repository
 
-1. Open the repository with `legion` and run `legion lease take` in its Guardian session. The command prints the lease result and a pointer to the context pack. Taking again refreshes the pack without rewriting the lease. Use `--repo <repo>` if the working directory changed. Put `--home <home>` before `lease` for an alternate launch home.
-2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
-3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
+1. Open the repository with `legion` and run `legion context refresh` in its Guardian session. The command prints a pointer to the context pack. Read the pack in full, then read the takeover brief once. Repeat both after context compaction. Use `--repo <repo>` if the working directory changed. Put `--home <home>` before `context` for an alternate launch home.
+2. The refresh, the brief and saved notes need the session's Guardian launch receipt for this repository. A missing or other-repository receipt (including direct `legion run` sessions) gives `open this repository through Legion`. If the pack cannot be built, the command exits 1 with `context pack not built: <reason>`; resolve it before coordinating.
+3. Nothing takes over automatically. To reopen the same Guardian, finish its handoff and close the current launch first. A different Guardian reads the peer handoff listed in the brief and writes its own. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
 
-Use the CLI from the lease-holding conversation if an MCP takeover brief or memory save is refused because the request omitted its conversation ID.
 
-If the lease names a tool absent from the packaged index, run `legion update` and restart the session before checking lease ownership again.
-
-Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
+Run `legion context refresh` at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
@@ -567,7 +565,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. The overseer edits the handoff under lease. Strategy writes refuse members and callers without a Guardian launch receipt for the repository. The lease plays no part in them.
+- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository. The lease plays no part in them.
 
 ### One run lifecycle
 

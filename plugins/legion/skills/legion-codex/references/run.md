@@ -20,7 +20,7 @@ Use the launcher to open a Guardian session. Once you approve the Legion hooks i
 
 The Codex skill's `plan.py` declares interactive launch modes and the settings that carry the launch ID and Legion home to both shell commands and the Legion MCP server.
 
-The lease checks `CODEX_THREAD_ID` for shell commands, `_meta.threadId` for MCP takeover and memory calls, and `session_id` for hook events. Dispatch, collect, abandon, close and strategy writes use the Guardian launch receipt for the repository.
+Context refresh, the takeover brief, saved notes, dispatch, collect, abandon, close and strategy writes use the Guardian launch receipt for the repository.
 
 Codex CLI has no launch option to name an overseer session.
 
@@ -30,6 +30,6 @@ Once the session hook has recorded the active thread, a queued inbox pointer can
 
 Codex gets no completion notice. Use `legion wait <id> --timeout <seconds>` for dispatches in the overseer's bounded foreground cycle.
 
-## Taking the overseer lease
+## Taking over as the overseer
 
-Open the repository with `legion`, then follow [legion-overseer](../../legion-overseer/SKILL.md) for takeover. Legion checks the launch and conversation together, including when shell commands run through a shared app server. If two Codex conversations share a launch, explicitly taking the lease moves it to the calling conversation. Release and dismiss require the conversation that currently owns it.
+Open the repository with `legion`, then follow [legion-overseer](../../legion-overseer/SKILL.md) for takeover. Legion reads the launch ID from the conversation's shell and MCP settings, including when shell commands run through a shared app server. Run context refresh and read the brief from the conversation that will oversee; two conversations sharing a launch share its pack.

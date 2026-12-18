@@ -20,13 +20,13 @@ For limits, copy the bars with the legend that Legion prints. On chat channels, 
 
 Use one follow-up message on each required medium. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
 
-Any Legion-launched repository session may take the lease on request, including one with no channel. If the owner declines a channel relaunch, the current holder can continue without a channel. No preset overseer account exists.
+Any Legion-launched repository session may oversee on request, including one with no channel. If the owner declines a channel relaunch, the current session can continue without a channel. No preset overseer account exists.
 
 Reply through the channel named in the context pack or session-start guidance. The launch receipt's `channel` field carries that ID, with an empty string for console-only. Look up the ID in the current owner settings and send only if the row still belongs to this Guardian. Use the row's current kind and verified target. Route setup and sending through the skill for that kind. The profile sets the tone and format.
 
 Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
-After approval, handoff order is strict: write accurate handoff to disk; release the lease; launch the chosen account with the Guardian’s channel in the same repo; tell the owner where to continue; stop old-session overseer work. Launch through:
+After approval, handoff order is strict: write accurate handoff to disk; close the current launch; launch the chosen account with the Guardian’s channel in the same repo; tell the owner where to continue; stop old-session overseer work. Launch through:
 
 ```text
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
@@ -34,6 +34,6 @@ legion --account <id> --tool <tool> --channel <id> --repo <repo>
 
 The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including saved launches, account selection and channel defaults.
 
-The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session must reacquire the lease before resuming oversight.
+The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session continues only after the owner confirms it.
 
-Before every owner question after taking the lease, write the exact decision needed to handoff. Pre-lease questions write nothing. Ask real design, scope, API, budget or tool choices. Follow the [one-question rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules), recommended option first, and explain tradeoffs briefly. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+Before every owner question after the context refresh, write the exact decision needed to handoff. Questions before it write nothing. Ask real design, scope, API, budget or tool choices. Follow the [one-question rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules), recommended option first, and explain tradeoffs briefly. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.

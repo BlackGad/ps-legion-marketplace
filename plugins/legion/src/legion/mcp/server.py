@@ -37,7 +37,6 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository import _lease
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
 from legion.services.status._takeover import TakeoverBrief, takeover_brief as read_takeover_brief
@@ -70,13 +69,12 @@ async def _run_cli(
     home: Optional[Path],
     cwd: Optional[Path] = None,
     *,
-    overrides: dict[str, str] | None = None,
     budget: float = CALL_BUDGET,
 ) -> bytes:
     deadline = anyio.current_time() + budget
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
-        environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp), **(overrides or {})}
+        environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
         return await _run_child(arguments, home, cwd, environment, deadline)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
@@ -129,11 +127,6 @@ async def _start(command: list[str], cwd: Optional[Path], environment: dict[str,
     raise AssertionError("unreachable: the shielded start always returns")  # pyright cannot see that a shield never swallows
 
 
-def _request_meta(ctx: Context) -> dict[str, object]:
-    meta = ctx.request_context.meta
-    return (meta.model_extra or {}) if meta is not None else {}
-
-
 async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
     try:
         return await anyio.to_thread.run_sync(operation, abandon_on_cancel=False)
@@ -144,24 +137,23 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
 
 def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Read takeover context and local account limits. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.",
+        description="Read takeover context and account limits once per takeover and after context compaction, after `legion context refresh` and a full read of its pack. Requires a Guardian launch.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
-    async def takeover_brief(ctx: Context, repo: str | None = None) -> TakeoverBrief:
+    async def takeover_brief(repo: str | None = None) -> TakeoverBrief:
         _refuse_member("Legion members cannot read a takeover brief.")
         folder = Path(repo) if repo is not None else Path.cwd()
-        return await _finish_in_thread(lambda: read_takeover_brief(folder, _resolve_home(home), conversation=_request_meta(ctx)))
+        return await _finish_in_thread(lambda: read_takeover_brief(folder, _resolve_home(home)))
 
     @server.tool(
-        description="Save one durable owner choice or lesson for later sessions. Requires the repository's overseer lease.",
+        description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    async def remember(text: str, ctx: Context, scope: MemoryScope = "repo", repo: str | None = None, override: bool = False) -> MemoryReceipt:
+    async def remember(text: str, scope: MemoryScope = "repo", repo: str | None = None, override: bool = False) -> MemoryReceipt:
         repo_args = ["--repo", repo] if repo is not None else []
         override_args = ["--override"] if override else []
         arguments = ["remember", "--scope", scope, "--json", *repo_args, *override_args, "--", text]
-        overrides = _lease.request_environment(legion_home(_resolve_home(home)), _request_meta(ctx))
-        report = await _run_cli(arguments, home, overrides=overrides)
+        report = await _run_cli(arguments, home)
         return MemoryReceipt.model_validate_json(report)
 
 
