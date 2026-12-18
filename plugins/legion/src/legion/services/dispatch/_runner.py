@@ -40,7 +40,7 @@ from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits import check_account, limit_reached_line
-from legion.services.repository import _lease
+from legion.services.repository import _guard, _lease
 from legion.services.runs._named_run import RunRefusalError
 from legion.services.strategy import _activity
 from legion.services.workers._setup import enrolled_worker
@@ -368,7 +368,7 @@ def _repo(row: _journal.Row) -> Path:
 def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int, stop_requested: Callable[[], bool] = lambda: False) -> str:
     with _exchange.settlement_lock(home, id) as directory:
         repo = _repo(_row(home, id))
-        with _lease.guard(repo, timeout=30) as guard:
+        with _guard.guard(repo, timeout=60) as guard:
             row = _row(home, id)
             phase = json.loads(row["launch"]).get("remote")
             if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
@@ -409,7 +409,7 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
 def collect(home: Path, id: str, *, abandon: bool = False, conversation: _lease.Conversation = None, warn: Callable[[str], None] | None = None) -> str:
     with _exchange.settlement_lock(home, id) as directory:
         repo = _repo(_row(home, id))
-        with _lease.guard(repo):
+        with _guard.guard(repo):
             _require_lease(repo, conversation, "collect")
             _journal.reconcile(home, recover_contained=False, dispatch_id=id)
             row = _row(home, id)
@@ -432,7 +432,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, conversation: _lease.
             if state != "finished":
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; legion collect {id} --abandon gives it up.")
 
-        with _lease.guard(repo) as guard:
+        with _guard.guard(repo) as guard:
             _require_lease(repo, conversation, "collect")
             caller = read_guardian_launch(home, _lease.requesting_launch_id())
             by = caller.guardian if caller else ""

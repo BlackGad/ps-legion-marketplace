@@ -1242,10 +1242,10 @@ import sys
 import time
 from pathlib import Path
 
-from legion.services.repository import _lease
+from legion.services.repository import _guard
 
 repo, ready, release = (Path(argument) for argument in sys.argv[1:])
-with _lease.guard(repo):
+with _guard.guard(repo):
     ready.write_text("held")
     while not release.exists():
         time.sleep(0.05)  # wait-ok: the holder polls for the test's release file

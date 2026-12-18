@@ -38,7 +38,7 @@ from legion.core._launch_record import launch_path, publish_launch
 from legion.cli import main
 from legion.core._run import RunResult
 from legion.services.dispatch import DispatchError, _admit, close_dispatch
-from legion.services.repository import _lease, _repository
+from legion.services.repository import _guard, _lease, _repository
 from legion.services.status._remember import remember
 from legion.services.strategy import (
     StrategyError,
@@ -108,7 +108,7 @@ def pend(repo: Path, *, tag: str = LATER, what: str = "goals: update") -> None:
 
 
 def add_note(repo: Path) -> str | None:
-    with _lease.guard(repo) as guard:
+    with _guard.guard(repo) as guard:
         return activity.note(repo, repo.parent / "home", guard, "dispatch: started run-1", "codex-a")
 
 
@@ -817,10 +817,9 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def busy(local: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+def busy(local: Path) -> Iterator[Path]:
     # Another process holds the repository guard; this call gives up quickly.
-    monkeypatch.setattr(activity, "LOCK_SECONDS", 0.05)
-    with _lease.guard(local):
+    with _guard.guard(local):
         yield local
 
 
@@ -911,7 +910,7 @@ def test_scaffold_files_that_git_does_not_track_never_enter_the_guard(busy: Path
 @pytest.fixture
 def dismissed_while_waiting(local: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # Dismiss removes the scaffold after a caller passed the preflight and while it waits for the guard.
-    real_guard = _lease.guard
+    real_guard = _guard.guard
 
     @contextmanager
     def guard_then_dismiss(repo: Path, **options: Any) -> Iterator[Path]:
@@ -919,7 +918,7 @@ def dismissed_while_waiting(local: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
             (repo / ".legion/configuration/project.json").unlink()
             yield held
 
-    monkeypatch.setattr(_lease, "guard", guard_then_dismiss)
+    monkeypatch.setattr(_guard, "guard", guard_then_dismiss)
     seed(local)
     return local
 
