@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any, NoReturn
+from typing import Any
 
 Segment = str | int
 # Hand-built, reason: a JSON Schema and an argument object have no fixed shape.
@@ -28,10 +28,10 @@ def parse_path(text: str) -> list[Segment]:
         elif (match := _BARE.match(rest)) and not rooted and not segments:
             segments.append(match.group(0))
         else:
-            _fail(f"unsupported path {text!r}: use names, [n] and ['quoted'] keys")
+            raise ValueError(f"unsupported path {text!r}: use names, [n] and ['quoted'] keys")
         rest = rest[match.end() :]
     if not segments:
-        _fail("a path cannot be empty")
+        raise ValueError("a path cannot be empty")
     return segments
 
 
@@ -45,17 +45,15 @@ def assign(schema: JsonObject, path: list[Segment], text: str, arguments: JsonOb
     last = path[-1]
     typed = _step(typed, schema, last)
     value = _typed_value(typed, schema, text)
+    if type(node) is not _container(last):
+        raise ValueError(f"{_show(path)}: does not fit the value already set")
     if isinstance(last, int):
-        if not isinstance(node, list):
-            _fail(f"{_show(path)}: an index needs an array")
         if last != len(node):
-            _fail(f"{_show(path)}: set an array from [{len(node)}] and in order, or send the whole array as JSON")
+            raise ValueError(f"{_show(path)}: set an array from [{len(node)}] and in order, or send the whole array as JSON")
         node.append(value)
     else:
-        if not isinstance(node, dict):
-            _fail(f"{_show(path)}: a name needs an object")
         if last in node:
-            _fail(f"{_show(path)}: set twice")
+            raise ValueError(f"{_show(path)}: set twice")
         node[last] = value
 
 
@@ -64,22 +62,25 @@ def _show(path: list[Segment]) -> str:
 
 
 def _child(node: Any, segment: Segment, following: Segment) -> Any:
-    empty: JsonObject | list[Any] = [] if isinstance(following, int) else {}
+    empty = _container(following)()
+    if type(node) is not _container(segment):
+        raise ValueError(f"{segment!r} does not fit the value already set")
     if isinstance(segment, int):
-        if not isinstance(node, list):
-            _fail("an index needs an array")
         if segment > len(node):
-            _fail(f"set an array from [{len(node)}] and in order")
+            raise ValueError(f"set an array from [{len(node)}] and in order")
         if segment == len(node):
             node.append(empty)
         child = node[segment]
     else:
-        if not isinstance(node, dict):
-            _fail(f"{segment!r} needs an object")
         child = node.setdefault(segment, empty)
-    if not isinstance(child, type(empty)):
-        _fail(f"{segment!r} already holds a value of another kind")
+    if type(child) is not type(empty):
+        raise ValueError(f"{segment!r} already holds a value of another kind")
     return child
+
+
+# An index lives in an array, a name in an object.
+def _container(segment: Segment) -> type:
+    return list if isinstance(segment, int) else dict
 
 
 def _resolve(node: JsonObject | None, root: JsonObject) -> JsonObject | None:
@@ -122,16 +123,16 @@ def _typed_value(node: JsonObject | None, root: JsonObject, text: str) -> Any:
         return _number(text, float, "a number") if "." in text or "e" in text.lower() else _number(text, int, "a number")
     if kind == "boolean":
         if text not in ("true", "false"):
-            _fail(f"{text!r} is not true or false")
+            raise ValueError(f"{text!r} is not true or false")
         return text == "true"
     if kind in ("object", "array"):
         try:
             value = json.loads(text)
         except ValueError as error:
-            _fail(f"{text!r} is not JSON: {error}")
-        if not isinstance(value, dict if kind == "object" else list):
-            _fail(f"{text!r} is not a JSON {kind}")
-        return value
+            raise ValueError(f"{text!r} is not JSON: {error}") from None
+        if isinstance(value, dict if kind == "object" else list):
+            return value
+        raise ValueError(f"{text!r} is not a JSON {kind}")
     return text
 
 
@@ -139,8 +140,4 @@ def _number(text: str, convert: type[int] | type[float], name: str) -> Any:
     try:
         return convert(text)
     except ValueError:
-        _fail(f"{text!r} is not {name}")
-
-
-def _fail(message: str) -> NoReturn:
-    raise ValueError(message)
+        raise ValueError(f"{text!r} is not {name}") from None

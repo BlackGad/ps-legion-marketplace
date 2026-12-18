@@ -248,8 +248,9 @@ main() {
         [ "$cleanup" = 1 ] || find_uv || fail 'uv was installed but could not be found; open a new terminal and run the bootstrap again.'
         [ "$worker" = 0 ] || step uv installed
     fi
+    LEGION_BOOTSTRAP_PATH=$PATH
     PATH=$(dirname "$uv"):$PATH
-    export PATH
+    export LEGION_BOOTSTRAP_PATH PATH
 
     # Previews never let uv download Python; an ordinary run asks first.
     if [ "$worker" = 1 ]; then

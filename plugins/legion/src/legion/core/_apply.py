@@ -14,7 +14,8 @@ Say = Callable[[str], None]
 @dataclass
 class StepResult:
     result: str
-    summary: str
+    summary: str | None = None
+    ready: bool = True
 
 
 @dataclass
@@ -44,11 +45,14 @@ class Plan:
     summary: str | None = None
     source_label: str | None = None
     failures: list[Failure] = field(default_factory=list)
+    current_targets: set[str] = field(default_factory=set)
+    rejected_tools: set[str] = field(default_factory=set)
 
 
 @dataclass
 class Results:
     failures: list[Failure]
+    ready_targets: set[str] = field(default_factory=set)
 
     @property
     def exit_code(self) -> int:
@@ -77,7 +81,7 @@ def apply(
         return _apply_update(changes, yes, say, errors)
     if not changes.steps:
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
-        return Results([])
+        return Results([], set() if changes.dry_run else changes.current_targets.copy())
     if not approve_plan(changes, yes=yes, say=say):
         return Results([])
     return apply_steps(changes, say=say, errors=errors)
@@ -111,10 +115,12 @@ def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exce
                 rows.append((step.target, str(step.folder), result))
                 break
         else:
-            if isinstance(outcome, StepResult):
-                result, summary = outcome.result, outcome.summary
-            else:
-                result = outcome
+            if isinstance(outcome, str):
+                outcome = StepResult(outcome)
+            result = outcome.result
+            summary = outcome.summary or summary
+            if outcome.ready and not changes.dry_run:
+                results.ready_targets.add(step.target)
         rows.append((step.target, str(step.folder), result))
     if not changes.dry_run or results.failures:
         say("Results:")
@@ -162,8 +168,10 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
             if step.stop_on_failure:
                 break
         else:
-            if isinstance(outcome, StepResult) and outcome.result == "scheduled":
-                scheduled = outcome.summary
+            if isinstance(outcome, StepResult):
+                if outcome.result == "scheduled":
+                    scheduled = outcome.summary
+                outcome = outcome.result
             changed = outcome not in ("already done", "off", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills)

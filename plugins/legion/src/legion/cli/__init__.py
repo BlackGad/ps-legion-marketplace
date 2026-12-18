@@ -265,6 +265,7 @@ def _run_lifecycle(
     knowledge: bool | None = None,
 ) -> None:
     from legion.core._run import bound_commands
+    from legion.services.installation import _tool_install
     from legion.services.lifecycle import _lifecycle
 
     home = _home.legion_home(context.obj)
@@ -291,7 +292,12 @@ def _run_lifecycle(
                 dry_run=dry_run,
                 knowledge=knowledge,
             )
-            code = apply(changes, yes=yes, errors=errors).exit_code
+            tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
+            results = apply(changes, yes=yes, errors=errors)
+            code = results.exit_code
+            if tools and code == 0:
+                for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
+                    click.echo(line)
             if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
                 _lifecycle.first_run(home, setup_completed=True)
     except errors as error:
