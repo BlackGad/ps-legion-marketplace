@@ -41,7 +41,7 @@ Run `legion goals list` in the target repository for the [roadmap status reply](
 
 Call `goals(action, id?, all?, repo?)` or `backlog(action, id?, all?, repo?)` with `list` or `show`. Supply `id` for `show`. The MCP result matches `data` from `legion goals list|show` and `legion backlog list|show` with `--json` and optional `--all`. Use a goal ID or a unique title fragment for `goals show`, and the item ID for `backlog show`. `list` gives IDs and order; `show` supplies the item detail. Child lists may be `null` when not loaded or `[]` when empty. Read `problems` before acting. Keep the read's `tags`: they name the version of each file you read (`none` means it does not exist), and a write returns the new tags of the files it changed. If `interrupted` is set, `tags` is empty: show the owner the message and follow the repair steps below. `all=true` includes the history index, which holds archived summaries.
 
-Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable.
+Only the overseer can fall back to those CLI commands when MCP strategy reads are unavailable. To give a member these records, redirect the CLI read to a file and attach it ([host facts dump](task-loop.md#host-facts-dump)).
 
 To see what changed since a tag you hold, call `activity(since, repo?)` (CLI `legion activity <tag> [--json]`). It lists entries from that tag onward, oldest first, with `by`, `what` and `files`. Dispatch starts, collections, abandonments and closes have no files, as do note saves. An empty `by` means no Guardian was recorded, as with a hand edit or automatic collection. `read fresh` means the tag is older than the log, so read goals or backlog again instead. It runs only in the main checkout and is not available to members.
 
