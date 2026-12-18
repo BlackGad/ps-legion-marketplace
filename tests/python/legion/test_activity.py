@@ -11,7 +11,7 @@ import pytest
 import test_dispatch
 from app_fakes import make_link
 from click.testing import CliRunner
-from lease_fakes import write_lease
+from lease_fakes import authorize
 from strategy_fixtures import (
     DOCS,
     GOAL,
@@ -34,7 +34,6 @@ from test_strategy_writes import (
     review_move,
 )
 
-from legion.core._launch_record import launch_path, publish_launch
 from legion.cli import main
 from legion.core._run import RunResult
 from legion.services.dispatch import DispatchError, _admit, close_dispatch
@@ -69,6 +68,7 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / ".git").mkdir()
     (repo / STATE).mkdir(parents=True)
     write_scaffold(repo)
+    authorize(repo, monkeypatch)
 
     def git_boundary(command: str, arguments: list[str], **_options: object) -> RunResult:
         assert Path(command).stem == "git"
@@ -136,7 +136,7 @@ def test_note_is_skipped_while_write_is_pending(local: Path) -> None:
     before = (local / LOG).read_bytes()
     assert add_note(local) is None
     assert (local / LOG).read_bytes() == before
-    assert activity.repair(local, local.parent / "home") == f"repaired: write {recorded['tag']} was already complete"
+    assert activity.repair(local, local.parent) == f"repaired: write {recorded['tag']} was already complete"
 
 
 @pytest.mark.parametrize("linked", [True, False])
@@ -341,20 +341,14 @@ def test_scan_does_not_follow_nested_links(local: Path) -> None:
     assert entries(local)[0]["files"] == []
 
 
-@pytest.mark.parametrize("receipt", [True, False])
-def test_write_logs_entry_with_commit_subject_and_guardian(local: Path, monkeypatch: pytest.MonkeyPatch, receipt: bool) -> None:
-    home = local.parent
-    ident = "a" * 32
-    monkeypatch.setenv("LEGION_LAUNCH_ID", ident)
-    if receipt:
-        publish_launch(launch_path(home, ident), "codex", "codex-a", guardian="guardian-a", repo=local, channel="")
-    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=home)
+def test_write_logs_entry_with_commit_subject_and_guardian(local: Path) -> None:
+    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
     item = result["item"]
     assert isinstance(item, dict)
     identifier = item["id"]
     entry = entries(local)[-1]
     assert entry["what"] == 'backlog: add "Idea"'
-    assert entry["by"] == ("guardian-a" if receipt else "")
+    assert entry["by"] == "guardian-a"
     assert entry["files"] == [f"backlog/{identifier}.json", f"backlog/{identifier}.md"]
     assert all(row["tag"] == entry["tag"] for row in files(local).values())
     assert store(local, HEAD) == {"last": entry["tag"], "pending": None}
@@ -367,7 +361,7 @@ def test_skip_write_appends_nothing(local: Path) -> None:
     assert (store(local, HEAD), store(local)) == before
 
 
-def test_repair_retags_listed_files_and_keeps_other_tags(local: Path) -> None:
+def test_repair_retags_listed_files_and_keeps_other_tags(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("a.md", "b.md", "gone.md"):
         (local / STATE / name).write_bytes(b"old")
     scan(local)
@@ -375,8 +369,10 @@ def test_repair_retags_listed_files_and_keeps_other_tags(local: Path) -> None:
     pend(local, tag=activity.issue_tag(store(local, HEAD)["last"]))
     (local / STATE / "a.md").write_bytes(b"reconciled")
     (local / STATE / "gone.md").unlink()
+    authorize(local, monkeypatch, "b")  # Another Guardian than the interrupted writer repairs.
     assert activity.repair(local, local.parent) == "repaired: 2 files retagged"
     assert entries(local)[-1]["what"] == "repaired by hand"
+    assert entries(local)[-1]["by"] == "guardian-b"
     assert files(local)["a.md"]["tag"] > before["a.md"]["tag"]
     assert files(local)["b.md"] == before["b.md"]
     assert "gone.md" not in files(local)
@@ -412,7 +408,7 @@ def test_repair_without_pending_skips(local: Path) -> None:
 
 
 def test_repair_cli_reports_one_result(local: Path) -> None:
-    result = CliRunner().invoke(main, ["repair", "--repo", str(local)])
+    result = CliRunner().invoke(main, ["--home", str(local.parent), "repair", "--repo", str(local)])
     assert (result.exit_code, result.output) == (0, "skip: repair (already done)\n")
 
 
@@ -471,14 +467,13 @@ def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, mo
     assert int(store(local, HEAD)["last"], 36) > 1797499801000000
 
 
-def test_repair_refuses_member_and_other_holder(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_repair_refuses_member_and_caller_without_a_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_ROLE", "member")
     with pytest.raises(StrategyError, match="Legion members cannot repair"):
         activity.repair(local, local.parent)
     monkeypatch.delenv("LEGION_ROLE")
-    write_lease(local, tool="codex", account="codex-a", launchId="a" * 32)
     monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
-    with pytest.raises(StrategyError, match="lease belongs to another session"):
+    with pytest.raises(StrategyError, match="no Guardian launch for"):
         activity.repair(local, local.parent)
     assert not (local / HEAD).exists()
     assert not (local / LOG).exists()
@@ -499,8 +494,8 @@ def test_activity_refuses_linked_roots(local: Path, root: str) -> None:
 
 
 @pytest.mark.integration
-def test_repair_refuses_linked_worktree(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_repair_refuses_linked_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     linked = tmp_path / "linked"
     git(repo, "worktree", "add", "--quiet", str(linked))
     with pytest.raises(StrategyError, match="repair runs only in the main checkout"):
@@ -510,8 +505,8 @@ def test_repair_refuses_linked_worktree(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_milestone_move_retags_moved_files(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_milestone_move_retags_moved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     scan(repo)
     old = f"goals/{GOAL}/milestones/{REVIEW}/"
     new = f"goals/{SIDE}/milestones/{REVIEW}/"
@@ -529,7 +524,7 @@ def test_milestone_move_retags_moved_files(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_snapshot_mismatch_stops_before_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = make_repo(tmp_path, "shared")
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     source = f"goals/{GOAL}/milestones/{REVIEW}/milestone.json"
     path = repo / STATE / source
     original = Path.replace
@@ -555,7 +550,7 @@ def test_snapshot_mismatch_stops_before_pending(tmp_path: Path, monkeypatch: pyt
 @pytest.mark.integration
 @pytest.mark.parametrize("log_lost", [False, True])
 def test_missing_head_rebuilds_from_clean_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, log_lost: bool) -> None:
-    repo = make_repo(tmp_path, "shared")
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     mcp_write(repo, "backlog_write", **IDEA)
     tag = store(repo, HEAD)["last"]
     assert git(repo, "log", "-1", "--format=%(trailers:key=Legion-Tag,valueonly)") == tag
@@ -569,7 +564,7 @@ def test_missing_head_rebuilds_from_clean_checkout(tmp_path: Path, monkeypatch: 
 
 @pytest.mark.integration
 def test_pulled_trailer_is_a_floor_in_existing_and_fresh_clones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = make_repo(tmp_path, "shared")
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     other, fresh = tmp_path / "other", tmp_path / "fresh"
     git(tmp_path, "clone", "--quiet", str(repo), str(other))
     monkeypatch.setattr(time, "time_ns", lambda: 1797499800000000000)
@@ -584,7 +579,8 @@ def test_pulled_trailer_is_a_floor_in_existing_and_fresh_clones(tmp_path: Path, 
     git(tmp_path, "clone", "--quiet", str(repo), str(fresh))
     monkeypatch.setattr(time, "time_ns", lambda: 0)
 
-    for clone, scan_reason in ((other, "changed outside Legion"), (fresh, "log started")):
+    for clone, letter, scan_reason in ((other, "b", "changed outside Legion"), (fresh, "c", "log started")):
+        authorize(clone, monkeypatch, letter)
         git(clone, "config", "user.name", "Fixture Owner")
         git(clone, "config", "user.email", "fixture@example.invalid")
         mcp_write(clone, "backlog_write", **IDEA)
@@ -595,8 +591,8 @@ def test_pulled_trailer_is_a_floor_in_existing_and_fresh_clones(tmp_path: Path, 
 
 
 @pytest.mark.integration
-def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "private")
+def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "private", monkeypatch)
     mcp_write(repo, "backlog_write", **IDEA)
     (repo / HEAD).unlink()
     (repo / STATE / "owner.md").write_text("owner text", encoding="utf-8")
@@ -608,8 +604,8 @@ def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path) -> Non
 
 
 @pytest.mark.integration
-def test_write_hash_is_from_written_bytes(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_write_hash_is_from_written_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     hook = repo / ".git/hooks/post-commit"
     hook.write_text('#!/bin/sh\nfor file in .legion/state/backlog/*.md; do printf hook >> "$file"; done\n', encoding="utf-8")
     hook.chmod(0o755)
@@ -730,8 +726,8 @@ def test_write_result_returns_changed_file_tags(local: Path) -> None:
 
 
 @pytest.mark.integration
-def test_write_result_omits_removed_files(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_write_result_omits_removed_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     item = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
     written = write(repo, "backlog", "close", item, why="done", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, home=tmp_path)
     tags = written["tags"]
@@ -778,8 +774,8 @@ def test_activity_cli_prints_tag_time_author_and_files(local: Path, monkeypatch:
 
 
 @pytest.mark.integration
-def test_linked_worktree_read_has_no_tags_and_no_io(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_linked_worktree_read_has_no_tags_and_no_io(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     linked = tmp_path / "linked"
     git(repo, "worktree", "add", "--quiet", str(linked))
     assert goals_list(linked).tags == {}
@@ -791,7 +787,7 @@ def test_linked_worktree_read_has_no_tags_and_no_io(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_activity_refuses_member_and_linked_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = make_repo(tmp_path, "shared")
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     linked = tmp_path / "linked"
     git(repo, "worktree", "add", "--quiet", str(linked))
     with pytest.raises(StrategyError, match="activity runs only in the main checkout"):
@@ -804,8 +800,8 @@ def test_activity_refuses_member_and_linked_worktree(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.integration
-def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
+def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     scan(repo)
     tag = entries(repo)[0]["tag"]
     failed, value = call(repo, "activity", {"since": tag})

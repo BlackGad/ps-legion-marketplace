@@ -22,7 +22,15 @@ REQUIRED_FILES = (
 )
 
 
-# No --home means the owner's real home.
+# An explicit home wins, then the home the session was launched with.
+def selected_home(home: Optional[Path]) -> Optional[Path]:
+    if home is not None:
+        return full_path(home)
+    launched = os.environ.get("LEGION_HOME")
+    return full_path(Path(launched)) if launched else None
+
+
+# No selected home means the owner's real home.
 def legion_home(home: Optional[Path]) -> Path:
     return home if home is not None else Path.home()
 

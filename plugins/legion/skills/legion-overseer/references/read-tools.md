@@ -60,7 +60,7 @@ To create task 2.2, call `goals_write` with `action: "add"`, `item: {"title": "F
 
 Use `item.reason` for why a request is parked in the backlog and top-level `why` for the reason for an operation such as a drop.
 
-The tools validate and lock changes, commit each effective call in the Git repository that owns `.legion/state`, and skip an identical edit. Use the file tools for Markdown companions and milestone evidence. Keep JSON, order and history indexes under the write tools. If a write refuses the lease, follow the [lease checks](takeover.md#lease-checks).
+The tools validate and lock changes, commit each effective call in the Git repository that owns `.legion/state`, and skip an identical edit. Use the file tools for Markdown companions and milestone evidence. Keep JSON, order and history indexes under the write tools. Writes and `legion repair` need a session opened through Legion for this repository. If a write says `open this repository through Legion: no Guardian launch for <repo>`, stop and tell the owner to open the repository through Legion; do not retry from a plain shell.
 
 If a write says `read <path> first`, read the affected work with the read that gives that file's tag (see above). If the refusal says `read the log from <tag>`, call `activity` from that tag. Then reread the affected work. When the refusal or log says `read fresh`, go straight to rereading. A file marked `(you saw no tag)` was outside your read, so read it with `goals show` for its goal before retrying. If the log or reread confirms a change, tell the owner in one line what changed and who made the change if the log gives a name. Then retry the adjusted change with fresh tags, drop it, or ask the other overseer.
 

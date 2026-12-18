@@ -31,7 +31,7 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 ## Lease checks
 
-At takeover, continue only after a successful takeover brief. Immediately before launching a member, run `legion lease status` and continue only if it prints `yours`. Goals and backlog writes check the lease themselves.
+At takeover, continue only after a successful takeover brief. Immediately before launching a member, run `legion lease status` and continue only if it prints `yours`. Goals and backlog writes check the session's Guardian launch receipt for the repository themselves.
 
 If Legion reports an unreadable lease, run `legion lease take` and repeat the failed check. For any other failed lease check or refusal, stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, use `legion lease status` to identify it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
 

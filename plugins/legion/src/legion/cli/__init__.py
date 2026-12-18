@@ -58,12 +58,10 @@ def main(context: click.Context, home: Optional[Path]) -> None:
 
 
 def _resolve_home(home: Path | None) -> Path | None:
-    if home is not None:
-        path, source = _home.full_path(home), "--home"
-    elif launched_home := os.environ.get("LEGION_HOME"):
-        path, source = _home.full_path(Path(launched_home)), "LEGION_HOME"
-    else:
+    path = _home.selected_home(home)
+    if path is None:
         return None
+    source = "--home" if home is not None else "LEGION_HOME"
     checked = path
     if not _home.same_path(path, path.parent / ".legion"):
         try:

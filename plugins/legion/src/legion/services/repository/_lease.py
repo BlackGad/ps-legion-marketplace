@@ -75,13 +75,12 @@ def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool 
     return LeaseState("yours" if yours else "other", lease)
 
 
-def check_writer(repo: Path, conversation: Conversation = None) -> None:
-    current = state(repo, conversation=conversation, allow_missing=True)
-    if current.state == "unreadable":
-        raise LeaseError("overseer lease is unreadable. Run `legion lease take`.")
-    if current.state == "other" and current.lease is not None:
-        holder = " ".join(f"{current.lease.tool} {current.lease.account}".split())
-        raise LeaseError(f"lease belongs to another session: {holder}. Stop overseer work.")
+def require_guardian(repo: Path, home: Path) -> GuardianLaunch:
+    # Without a lease, the launch receipt proves the caller is a Guardian launched for this repository.
+    launch = read_guardian_launch(home, requesting_launch_id())
+    if launch is None or not same_path(launch.repo, resolve_directory(repo)):
+        raise LeaseError(f"open this repository through Legion: no Guardian launch for {repo}")
+    return launch
 
 
 def take(repo: Path, home: Path) -> str:
