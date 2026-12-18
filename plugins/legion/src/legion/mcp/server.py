@@ -89,9 +89,9 @@ async def _run_cli(
         if returncode == 0:
             raise
     else:
-        if not answer.ok and answer.error is not None:
+        if answer.error is not None:
             raise ValueError(answer.error["message"])
-        if answer.ok and returncode == 0:
+        if returncode == 0:
             return answer.data
     raise ValueError(errors.decode("utf-8", errors="replace").strip() or f"legion exited with {returncode}")
 
