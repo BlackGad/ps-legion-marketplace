@@ -10,7 +10,12 @@ from cli_runner import run
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
-from strategy_fixtures import ITEM_ONE, history, seed
+from strategy_fixtures import (
+    GOAL,
+    ITEM_ONE,
+    history,
+    seed,
+)
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -18,7 +23,7 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
-from test_strategy_writes import make_repo
+from test_strategy_writes import initialize_activity, make_repo
 
 from legion.mcp import server
 from legion.mcp.server import build
@@ -291,6 +296,53 @@ def test_strategy_read_equals_the_cli_answer(tmp_path: Path, monkeypatch: pytest
     code, result = mcp_call(capsys, "goals", "-p", "action", "list", "-p", "all", "true", home=home)
     assert code == 0
     assert result["data"]["goals"]
+
+
+@pytest.fixture
+def paging_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
+    initialize_activity(repo)
+    state = repo / ".legion/state"
+    backlog = state / f"backlog/{ITEM_ONE}.json"
+    item = json.loads(backlog.read_bytes())
+    item["reason"] = "Café — parked detail.\n" * 2_000
+    backlog.write_text(json.dumps(item), encoding="utf-8")
+    with (state / "history/goals-2026.md").open("a", encoding="utf-8") as output:
+        output.write(f"| archived | goal | Archived fixture | - | 2026-11-01 | done | {'é' * 2_050} | - |\n")
+    return repo
+
+
+@pytest.mark.parametrize(("tool", "identifier"), [("goals", None), ("goals", GOAL), ("backlog", None), ("backlog", ITEM_ONE)])
+def test_strategy_pages_round_trip_with_file_tags(paging_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, identifier: str | None) -> None:
+    monkeypatch.chdir(paging_repo)
+    home = tmp_path / "home"
+    action = "list" if identifier is None else "show"
+    ids = [] if identifier is None else [identifier]
+    assert run(["--home", str(home), tool, action, *ids, "--all", "--json"]) == 0
+    expected = answer(capsys)["data"]
+    assert expected["tags"]
+    assert expected["counts"]
+    words = [tool, "-p", "action", action, "-p", "all", "true", *(["-p", "id", identifier] if identifier is not None else [])]
+    code, first = mcp_call(capsys, *words, "-p", "max_tokens", "1", home=home)
+    assert code == 0, first
+    page = first["data"]
+    tag = page["tag"]
+    pieces = []
+    for number in range(1, page["pages"] + 1):
+        if number > 1:
+            code, result = mcp_call(capsys, *words, "-p", "max_tokens", "1", "-p", "page", str(number), "-p", "tag", tag, home=home)
+            assert code == 0, result
+            page = result["data"]
+        assert set(page) == {"text", "page", "pages", "tag", "next"}
+        assert (page["page"], page["tag"]) == (number, tag)
+        if number < page["pages"]:
+            assert all(value in page["next"] for value in (tool, str(number + 1), tag, "max_tokens"))
+        else:
+            assert page["next"] == ""
+        pieces.append(page["text"])
+    rendered = "".join(pieces)
+    assert rendered == json.dumps(expected, ensure_ascii=False, indent=2)
+    assert json.loads(rendered) == expected
 
 
 def test_a_tool_failure_keeps_its_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -237,10 +237,11 @@ the timer.
 
 ### Paged reads
 
-**Not built.** `context`, `goals`, `backlog`, `activity` and `status`
-page their answers by the [paged answers](paged-answers.md) rule. MCP
-calls default to 20,000 tokens per page; `legion mcp` defaults to the whole
-answer; an explicit `max_tokens` wins in both.
+`goals` and `backlog` follow the [paged answers](paged-answers.md) rule.
+MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
+whole answer. An explicit `max_tokens` overrides either default.
+
+**Not built.** Paging for `context`, `activity` and `status`.
 
 ### Shell commands
 

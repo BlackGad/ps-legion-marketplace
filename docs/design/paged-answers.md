@@ -1,7 +1,6 @@
 # Paged answers
 
-**Status: not built.** All read tools use the same paging rule for text
-or lists that can grow.
+Legion uses one paging rule for text or lists that can grow.
 
 ## Why pages
 
@@ -27,8 +26,8 @@ token.
 
 ## The answer
 
-Legion renders the whole answer once from one snapshot. It uses the
-context text for `context` and indented JSON for other tools.
+Legion renders the whole answer once from one snapshot. Strategy tools
+render indented JSON.
 If the answer fits on one page, the tool returns its usual
 [`data`](commands.md#the-answer).
 
@@ -47,10 +46,9 @@ Each page has these fields in `data`.
 | `tag` | A hash of the complete rendered answer |
 | `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`. Empty on the last page |
 
-Legion keeps the rendered answer under its tag for a short time so every
-page comes from the same snapshot even as limits, dispatches or notes
-change. Strategy answers retain their [per-file tags](coordination.md#tags)
-inside the rendered JSON.
+Legion keeps the rendered answer under its tag for ten minutes so every
+page comes from the same snapshot as sources change. Strategy answers
+retain their [per-file tags](coordination.md#tags) inside the rendered JSON.
 
 ## Reading every page
 
@@ -71,18 +69,17 @@ sequenceDiagram
 ```
 
 Page 1 needs no tag and is the default when the reader omits `page`.
-The reader follows `next` with the same tag until the last page.
+The reader follows `next` with the same tag, arguments and budget until the last page.
 If Legion no longer has the rendered answer, it tells the reader to
 read again from page 1.
 
-A read counts only when the reader reaches the last page under one tag.
-Anything Legion records about a read, such as the context tool's last
-complete read, is recorded only then.
+A tool that records a completed read does so when the reader reaches
+the last page under one tag.
 
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
-`context`, `goals`, `backlog`, `activity` and `status`.
+`goals` and `backlog`. Paging for `context`, `activity` and `status` is pending.
 
 The takeover brief returns up to 50 items per list with `partial` and
 `full_read` and previews each file up to 16 KiB. `progress` returns the
@@ -91,7 +88,8 @@ last 64 KiB of member output.
 ## Adding a paged tool
 
 Any read tool whose text or list can grow accepts the optional `page`,
-`tag` and `max_tokens` inputs and follows the same paging rules.
+`tag` and `max_tokens` inputs and follows the same paging rules. A text
+tool supplies its text directly.
 
 Its own design and the tool table in [AI.md](../../AI.md#mcp-tools) name
 the tool's result fields; the paging fields and their meaning stay here.
