@@ -55,7 +55,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     # These commands select the home after Click has parsed the leaf command and its JSON flag.
-    if context.invoked_subcommand in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember"}:
+    if context.invoked_subcommand in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember", "update", "container", "channel"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -218,25 +218,35 @@ def check_push(context: click.Context, repo: Path, base: str, body: Path | None)
 @main.command("update", help="Check for updates, or update legion to the newest version of its track")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
+@click.option("--json", "as_json", is_flag=True, help="Print the check result as JSON. Requires --check.")
 @click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True, help="Confirm the update without prompting.")
 @click.pass_context
-def update(context: click.Context, check: bool, force: bool, source: str, ref: str, dry_run: bool, yes: bool) -> None:
+def update(context: click.Context, check: bool, force: bool, as_json: bool, source: str, ref: str, dry_run: bool, yes: bool) -> None:
+    if as_json and not check:
+        raise click.UsageError("--json requires --check")
     if force and not check:
         raise click.UsageError("--force requires --check")
+    _select_home(context, context.obj, as_json=as_json)
     if check:
         for flag in ("yes", "dry_run", "source", "ref"):
             if context.get_parameter_source(flag) == click.core.ParameterSource.COMMANDLINE:
                 raise click.UsageError(f"--{flag.replace('_', '-')} cannot be used with --check")
+        from legion.cli._answer import exit_with_error, print_answer
         from legion.services.installation import _update
 
-        click.echo("Checking the stable release...")
+        click.echo("Checking the stable release...", err=as_json)
         result = _update.get_update(_plugin.PLUGIN_ROOT, context.obj, force=force)
         if result is None:
+            if as_json:
+                exit_with_error(context, _update.FAILURE)
             click.echo(_update.FAILURE, err=True)
             context.exit(1)
+        if as_json:
+            print_answer({"installed": result.installed, "available": result.available, "newer": result.newer})
+            return
         if result.newer:
             click.echo("Run legion update to install the available release.")
         click.echo(f"Legion {result.installed} is installed. Stable release {result.available} is available.")
@@ -304,12 +314,21 @@ def _run_lifecycle(
     context.exit(code)
 
 
-def _report_lines(context: click.Context, change: Callable[[], list[str]], errors: tuple[type[Exception], ...]) -> None:
+def _report_lines(context: click.Context, change: Callable[[], list[str]], errors: tuple[type[Exception], ...], *, as_json: bool = False) -> None:
     try:
         lines = change()
     except errors as error:
+        if as_json:
+            from legion.cli._answer import exit_with_error
+
+            exit_with_error(context, str(error))
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
+    if as_json:
+        from legion.cli._answer import print_answer
+
+        print_answer(list(lines))
+        return
     for line in lines:
         click.echo(line)
 
@@ -826,11 +845,12 @@ def channel() -> None:
     pass
 
 
-def _report_channel(context: click.Context, change: Callable[[], list[str]]) -> None:
+def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
     from legion.services.channels._channel import ChannelError
     from legion.core._settings_io import SettingsError
 
-    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError))
+    _select_home(context, context.obj, as_json=as_json)
+    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
 
 
 _channel_kind_option = click.option("--kind", required=True, help="the channel kind, such as telegram")
@@ -861,11 +881,12 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
 @_channel_kind_option
 @_channel_accounts_option
+@click.option("--json", "as_json", is_flag=True, help="Print the report lines as JSON.")
 @click.pass_context
-def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...]) -> None:
+def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], as_json: bool) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)))
+    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
 
 
 @main.group(help="Add, sign in to, rename or remove accounts")
@@ -999,6 +1020,7 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
     from legion.services.dispatch import container_environments
     from legion.services.dispatch._security import SecurityError
 
+    _select_home(context, context.obj)
     try:
         result = container_environments.lock_environment(
             _home.legion_home(context.meta["session_home"]),
@@ -1015,16 +1037,16 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
 
 
 @container.command("info", help="Show a container environment. Omit NAME or use default to select Legion's own container.")
-@click.argument("name", required=False)
+@click.argument("name", required=False, default="default")
+@click.option("--json", "as_json", is_flag=True, help="Print the report lines as JSON.")
 @click.pass_context
-def container_info(context: click.Context, name: str | None) -> None:
+def container_info(context: click.Context, name: str, as_json: bool) -> None:
     from legion.core._settings_io import SettingsError
     from legion.services.dispatch.container_environments import ContainerEnvironmentError, environment_info
 
-    if name is not None:
-        _check_container_name(context, name)
+    _select_home(context, context.obj, as_json=as_json)
     home = _home.legion_home(context.meta["session_home"])
-    _report_lines(context, lambda: environment_info(home, Path.cwd(), name or "default"), (ContainerEnvironmentError, SettingsError, OSError))
+    _report_lines(context, lambda: environment_info(home, Path.cwd(), name), (ContainerEnvironmentError, SettingsError, OSError), as_json=as_json)
 
 
 def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> None:

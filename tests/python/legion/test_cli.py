@@ -309,6 +309,30 @@ def test_container_info_checks_approval_location_even_without_a_lock(tmp_path: P
     assert list(tmp_path.iterdir()) == []
 
 
+def test_container_info_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    words = ["--home", str(tmp_path / "home"), "container", "info", "analysis"]
+    assert run(words) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert run([*words, "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"ok": True, "data": lines, "warnings": [], "error": None}
+    assert captured.err == ""
+
+
+def test_container_info_json_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--home", str(tmp_path), "container", "info", "con", "--json"]) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "ok": False,
+        "data": None,
+        "warnings": [],
+        "error": {"code": "failed", "message": "Use a lowercase container name starting with a letter."},
+    }
+    assert captured.err == ""
+
+
 @pytest.mark.integration
 def test_container_info_projects_current_images_without_writing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     docker = Containers(tmp_path / "docker")
