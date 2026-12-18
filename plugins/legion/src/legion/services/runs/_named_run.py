@@ -328,8 +328,6 @@ def _seal(root: Path, *, code: int | None, stopped: bool = False, session: str |
         if artifact.is_file():
             with artifact.open("rb") as source:
                 artifacts[name] = {"size": artifact.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
-    if session and not valid_session_id(session):
-        session = None
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
     (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
     partial.rename(root / RESULT)
@@ -431,8 +429,6 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
 
     def read_line(line: bytes, *, stderr: bool = False) -> None:
         nonlocal hit, session
-        if without_plugin:
-            return
         text = line.removesuffix(b"\n").decode("utf-8", errors="replace")
         if reported_session_id and not uses_admitted_session:
             session = session or reported_session_id(text)
@@ -463,5 +459,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         return
     if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_session_id(stdout_reader.session_id):
         session = stdout_reader.session_id
+    elif session and not valid_session_id(session):
+        session = None
     reset = (hit.reset_at.isoformat() if hit.reset_at else "unknown") if hit else None
     _seal(root, code=code, stopped=stopped, session=session, hit=reset, admitted=admitted if launch.mode == "build" else None)

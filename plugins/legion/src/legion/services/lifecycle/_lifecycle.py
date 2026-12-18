@@ -38,11 +38,7 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._plugin import (
-    DEFAULT_SOURCE,
-    PLUGIN_ROOT,
-    PackagedToolsError,
-)
+from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT, PackagedToolsError
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
@@ -516,8 +512,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 click.echo(f"skip: account {account} (already done)")
                 return 0
             binding.append(agent.model_dump_json())
-            changes.summary = f"Sign in: {legion} account signin {account}"
-            _account_add_steps(changes, home, settings, tool, agent, source)
+            _account_add_steps(changes, home, settings, tool, agent, source, legion)
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -619,9 +614,10 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
     return "verified"
 
 
-def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
+def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None, legion: str) -> None:
     if tool.plugin is None:
         account = agent.id
+        changes.summary = f"Sign in: {legion} account signin {account}"
         candidate = settings.model_copy(update={"agents": [*settings.agents, agent]})
         if issues := settings_issues(candidate):
             raise _settings_io.SettingsError("; ".join(issues))
@@ -636,6 +632,8 @@ def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         changes.steps.append(Step(f"Register {account} as a local {tool_label(tool.id)} reviewer.", account, settings_path(home).parent, register))
     else:
         _profile_add_steps(changes, home, settings, tool, agent, source)
+        if changes.summary and changes.summary.startswith("Sign in: legion "):
+            changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
 
 
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
@@ -649,6 +647,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
     location = where if file.is_file() else f"{where} in {file}"
+    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -682,10 +681,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, tool.id)
         if _targets.is_default_folder(home, entry, folder) or any(
-            other.id != account
-            and other.has_profile
-            and resolve_worker(settings, other.worker).kind != "ssh"
-            and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
+            other.id != account and resolve_worker(settings, other.worker).kind != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
             for other in settings.agents
         ):
             raise LifecycleError(f"account {account} shares {folder}; choose an account with a dedicated folder.")

@@ -169,16 +169,17 @@ def _section(heading: str, *parts: str) -> str:
     return f"## {heading}\n\n{body}".rstrip("\n")
 
 
-def _pack_tool(tool: str) -> dict:
+def _require_packaged_tool(tool: str) -> Path:
     folder = packaged_skills().get(tool)
     if folder is None:
         raise ValueError("Context pack requires a valid tool")
-    return json.loads(skill_file(folder, "tool.json").read_bytes())
+    return folder
 
 
 # The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.
 def build_member_pack(tool: str) -> str:
-    if "plugin" not in _pack_tool(tool):
+    folder = _require_packaged_tool(tool)
+    if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
         return (
             f"{_FIXED_HEADER}\n\n"
             "Perform a read-only review of the private checkout in repo/ beside this brief. Follow the repository rules. "
@@ -224,8 +225,7 @@ def build_pack(
 ) -> ContextPack:
     if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid tool and channel kind")
-    if "overseer" not in _pack_tool(tool).get("roles", []):
-        raise ValueError(f"tool '{tool}' cannot lead a session")
+    _require_packaged_tool(tool)
 
     personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
     handoff_line = f"Handoff: {handoff_path(sources.repo, sources.guardian)}\n" if sources.guardian else ""

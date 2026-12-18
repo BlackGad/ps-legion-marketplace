@@ -102,8 +102,6 @@ def new_folder(home: Path, account: str) -> Path:
 def add_subscription(home: Path, account: str, tool_id: str) -> None:
     _check_id(account)
     tool = get_tool(tool_id)
-    if tool.plugin is None:
-        raise AccountError(f"tool '{tool_id}' has no subscription profile")
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         check_new_id(settings, account)
@@ -118,8 +116,6 @@ def add_subscription(home: Path, account: str, tool_id: str) -> None:
 
 
 def finish_worker_subscription(home: Path, agent: Agent) -> None:
-    if not agent.has_profile:
-        raise AccountError(f"tool '{agent.tool}' has no subscription profile")
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
         if _find(settings, agent.id) != agent:

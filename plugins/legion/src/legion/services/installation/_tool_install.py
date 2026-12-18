@@ -36,7 +36,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
     Windows,
 )
-from legion.core._validate import load_descriptors, load_tool_descriptor
+from legion.core._validate import load_descriptors
 from legion.services.installation import _user_path
 
 HELPERS_PATH = PLUGIN_ROOT / "helpers.json"
@@ -54,17 +54,14 @@ class ToolInstallError(Exception):
 
 
 def load_tools() -> list[ToolDescriptor]:
-    return [tool for tool in load_descriptors(ToolDescriptor, "tool.json") if tool.install is not None]
+    return load_descriptors(ToolDescriptor, "tool.json")
 
 
 # Tool descriptors plus the helpers (git, node, az, uv, bun) that have no tool skill.
 def find_recipe(tool: str) -> InstallRecipe:
-    descriptor = load_tool_descriptor(tool)
-    if descriptor is not None:
-        if descriptor.install is None:
-            hint = f" with {descriptor.install_hint}" if descriptor.install_hint else ""
-            raise ToolInstallError(f"Install {tool} manually{hint}")
-        return descriptor.install
+    for descriptor in load_tools():
+        if descriptor.id == tool:
+            return descriptor.install
     helpers = HelpersCatalog.model_validate_json(HELPERS_PATH.read_bytes())
     recipe = helpers.root.get(tool)
     if recipe is None:
@@ -93,9 +90,11 @@ def installed_version(recipe: InstallRecipe) -> Optional[str]:
         with ExitStack() as scope:
             environment = None
             tool = next((tool for tool in load_tools() if tool.command == name), None)
-            if tool is not None and tool.config_env is not None:
+            if tool is not None:
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
-                environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}
+                environment = tool_environment(os.environ, tool, probe=scratch)
+                if tool.config_env is not None:
+                    environment[tool.config_env] = str(scratch)
             result = run_command(found, arguments, timeout=60, env=environment)
     except OSError:
         return None
@@ -122,9 +121,6 @@ def install_commands(recipe: InstallRecipe, platform: str) -> list[list[str]]:
 
 # What installing a tool would run, prerequisites first: the commands the consent shows before a yes.
 def install_hints(tool: str, platform: str) -> list[str]:
-    descriptor = load_tool_descriptor(tool)
-    if descriptor is not None and descriptor.install_hint:
-        return [descriptor.install_hint]
     recipe = find_recipe(tool)
     unix = recipe.macos if platform == "macos" else recipe.linux
     hints: list[str] = []

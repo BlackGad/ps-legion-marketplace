@@ -183,11 +183,10 @@ def _account(home: Path, verb: str, account: str) -> int:
         raise RemoteRefusalError("account is not a stock worker account in its own folder")
     else:
         tool = _accounts.get_tool(agent.tool)
-        if tool.config_env is None:
-            raise RemoteRefusalError("unsupported worker tool")
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+        assert tool.config_env is not None
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
         require_unlinked_login_config(folder, tool, include_ready=verb == "signin")
         if verb == "signin":
@@ -238,14 +237,13 @@ def _supervisor_command(home: Path, token: str, account: str) -> tuple[list[str]
 def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberCommand:
     try:
         tool = _accounts.get_tool(agent.tool)
-        if tool.config_env is None:
-            raise RemoteRefusalError("unsupported worker tool")
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
         command = _native_command(str(program), [*prefix, *launch.args])
     except (_accounts.AccountError, _launchers.LauncherError) as error:
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     require_member_reopen(folder, agent.id, tool, launch)
+    assert tool.config_env is not None
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
     try:
         env = account_command.environment(_environment(home))

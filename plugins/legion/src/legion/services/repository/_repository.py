@@ -128,7 +128,7 @@ def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) 
 
 
 def rules_files() -> set[tuple[str, str | None]]:
-    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if tool.hooks and (name := tool.hooks.rules_file)}
+    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if (name := tool.hooks.rules_file)}
 
 
 def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:

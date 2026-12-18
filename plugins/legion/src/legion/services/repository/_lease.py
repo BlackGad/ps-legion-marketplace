@@ -27,7 +27,6 @@ from legion.core._lease_record import (
 )
 from legion.core._plugin import PackagedToolsError
 from legion.core._run import is_member
-from legion.core._validate import load_tool_descriptor
 from legion.services.installation._update import stale_skills
 from legion.services.repository._guard import guard
 
@@ -65,9 +64,6 @@ def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool 
         return LeaseState("unreadable")
     if lease is None:
         return LeaseState("free")
-    tool = load_tool_descriptor(lease.tool)
-    if tool is not None and "overseer" not in tool.roles:
-        return LeaseState("unreadable")
     thread_env, thread = conversation_evidence(lease.tool, conversation, allow_missing=allow_missing)
     yours = lease.launch_id == requesting_launch_id() and (lease.matches_conversation(thread_env, thread) or (allow_missing and not thread))
     return LeaseState("yours" if yours else "other", lease)

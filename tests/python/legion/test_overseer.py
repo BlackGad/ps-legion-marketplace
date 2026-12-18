@@ -1078,7 +1078,7 @@ def test_explicit_selection_errors(home: Path, repo: Path, launched: list, accou
     assert not launched
 
 
-@pytest.mark.parametrize("route", ["account", "channel", "tool", "auto", "saved", "lease", "pick"])
+@pytest.mark.parametrize("route", ["account", "channel", "tool", "auto", "saved", "pick"])
 def test_agy_never_selected(home: Path, repo: Path, launched: list, route: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     data = json.loads(_home.settings_path(home).read_bytes())
     reviewer = {"id": "reviewer", "tool": "agy", "configDir": "~/reviewer"}
@@ -1095,11 +1095,6 @@ def test_agy_never_selected(home: Path, repo: Path, launched: list, route: str, 
     else:
         if route == "saved":
             write_saved_launch(repo, home, account="reviewer")
-        if route == "lease":
-            lease = _lease.lease_path(repo)
-            lease.parent.mkdir(parents=True)
-            lease.write_text(json.dumps({"tool": "agy", "account": "reviewer", "launchId": "a" * 32}), encoding="utf-8")
-            assert _lease.state(repo).state == "unreadable"
         if route == "pick":
             monkeypatch.setattr(_overseer, "interactive", lambda: True)
             monkeypatch.setattr(_cli.click, "prompt", lambda *_args, **_kwargs: 1)

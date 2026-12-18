@@ -61,7 +61,7 @@ def _check_helpers(path: Path, tools: dict[str, ToolDescriptor]) -> None:
     for helper_id in helpers:
         if helper_id in tools:
             raise ValueError(f"helper/tool id collision '{helper_id}': {path}")
-    recipes = {**helpers, **{tool.id: tool.install for tool in tools.values() if tool.install is not None}}
+    recipes = {**helpers, **{tool.id: tool.install for tool in tools.values()}}
     for recipe_id, recipe in recipes.items():
         for platform in (recipe.macos, recipe.linux):
             for need in platform.needs:
@@ -93,10 +93,9 @@ def render_tools_index(skills: Path) -> str:
             raise ValueError(f"duplicate tool id '{tool.id}': {path}")
         tools[tool.id] = tool
         entry = entries[tool.id] = {"id": tool.id, "command": tool.command}
-        if tool.install is not None:
-            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks=source["hooks"], installHint=tool.install.hint)
-        elif tool.install_hint:
-            entry["installHint"] = tool.install_hint
+        if tool.plugin is not None:
+            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks=source["hooks"])
+        entry["installHint"] = tool.install.hint
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
         if skill_error is None:
             try:
@@ -105,7 +104,7 @@ def render_tools_index(skills: Path) -> str:
                 skill_error = error
     if skill_error is not None:
         raise skill_error
-    _check_channels(skills, {tool.id for tool in tools.values() if tool.plugin is not None})
+    _check_channels(skills, set(tools))
     _check_helpers(skills.parent / "helpers.json", tools)
 
     data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries)]}

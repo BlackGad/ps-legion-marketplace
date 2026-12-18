@@ -641,19 +641,14 @@ class IdentityEnvironment(ToolModel):
     guest_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
 
 
-_PLUGIN_FIELDS = ("config_env", "hooks", "install")
-_PROFILE_FIELDS = (*_PLUGIN_FIELDS, "overseer_args", "inbox_queue_args", "overseer_name_args", "member_resume", "allow_rules", "account_settings")
-_MANUAL_FIELDS = ("install_hint", "login_status_args")
+_PROFILE_FIELDS = ("config_env", "overseer_args", "inbox_queue_args", "overseer_name_args", "member_resume", "allow_rules", "account_settings")
 
 
 def _tool_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["allOf"] = [{"if": {"properties": {"roles": {"contains": {"const": "overseer"}}}}, "then": {"required": ["overseerArgs"]}}]
     schema["if"] = {"required": ["plugin"]}
-    schema["then"] = {
-        "required": list(map(to_camel, _PLUGIN_FIELDS)),
-        "properties": dict.fromkeys(map(to_camel, _MANUAL_FIELDS), False),
-    }
+    schema["then"] = {"required": ["configEnv"], "properties": {"loginStatusArgs": False}}
     schema["else"] = {
         "properties": {
             **dict.fromkeys(map(to_camel, _PROFILE_FIELDS), False),
@@ -687,9 +682,8 @@ class ToolDescriptor(ToolModel):
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
     plugin: Plugin | None = None
-    hooks: Hooks | None = None
-    install: Install | None = None
-    install_hint: Text | None = None
+    hooks: Hooks
+    install: Install
 
     @model_validator(mode="after")
     def _plugin_fields(self) -> Self:
@@ -702,12 +696,10 @@ class ToolDescriptor(ToolModel):
             if (policy := self.identity_environment) and (policy.config_variable or policy.directory):
                 raise ValueError("tools without a plugin cannot configure an identity directory")
         else:
-            for name in _MANUAL_FIELDS:
-                if name in self.model_fields_set:
-                    raise ValueError(f"plugin tools cannot declare {to_camel(name)}")
-            for name in _PLUGIN_FIELDS:
-                if name not in self.model_fields_set:
-                    raise ValueError(f"a plugin requires {to_camel(name)}")
+            if self.login_status_args is not None:
+                raise ValueError("plugin tools cannot declare loginStatusArgs")
+            if self.config_env is None:
+                raise ValueError("a plugin requires configEnv")
         return self
 
     @model_validator(mode="after")

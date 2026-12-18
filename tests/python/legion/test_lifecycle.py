@@ -1433,11 +1433,11 @@ def test_agy_version_floor(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch
         return
 
     output = lifecycle.invoke("account", "add", "agy", "--yes", code=1).output
-    expected = "cannot read the Antigravity CLI version on local. Version 1.5.30 or later is required."
+    expected = "cannot read the Antigravity CLI version on local"
     if banner is None:
-        expected = "agy is not installed. Version 1.5.30 or later is required; run legion tool install --tool agy"
+        expected = "agy is not installed; run legion tool install --tool agy"
     elif banner == "1.5.29":
-        expected = "Antigravity CLI 1.5.29 is older than 1.5.30; update it and try again"
+        expected = "Antigravity CLI 1.5.29 is older than 1.5.30"
     assert expected in output
     assert not lifecycle.settings.exists()
     save_settings(lifecycle.home, settings_for(agent("agy1", lifecycle.account("agy"), "agy")))
@@ -1797,13 +1797,6 @@ def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypa
     assert read_json(lifecycle.settings)["agents"][0]["id"] == "claude1"
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
     assert not lifecycle.uv.exists()
-
-
-@pytest.mark.parametrize(("worker", "message"), [("container", "does not run in a container"), ("build-box", "does not run on SSH workers")])
-def test_agy_add_refuses_nonlocal_placement(tmp_path: Path, worker: str, message: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _lifecycle.add_account(tmp_path, "agy", "reviewer", worker, yes=False, source=None) == 1
-    assert message in capsys.readouterr().err
-    assert not (tmp_path / ".legion/configuration/personalisation.json").exists()
 
 
 def test_setup_skips_agy_maintenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

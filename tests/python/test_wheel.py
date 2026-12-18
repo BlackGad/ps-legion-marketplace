@@ -25,7 +25,7 @@ def wheel_uv() -> list[str]:
 @pytest.mark.wheel
 def test_wheel_runs_without_its_plugin_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_uv: list[str]) -> None:
     version = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))["version"]
-    tool_ids = [entry["id"] for entry in json.loads((PLUGIN / "tools.json").read_bytes())["tools"] if "plugin" in entry]
+    tool_ids = [entry["id"] for entry in json.loads((PLUGIN / "tools.json").read_bytes())["tools"]]
     monkeypatch.setenv("PYTHONPATH", str(REPO / "tests/python/socket_fence"))
     monkeypatch.setenv("UV_LINK_MODE", "copy")
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
@@ -75,11 +75,10 @@ from legion.services.repository._repository import _check_templates
 assert Path(legion.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert version("legion") == sys.argv[1]
 tool_ids = json.loads(sys.argv[2])
-assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").tools] == tool_ids
+assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").entries] == tool_ids
 tools = load_tools()
 assert sorted(tool.id for tool in tools) == sorted(tool_ids)
-for name in ("SKILL.md", "tool.json", "plan.py", "limits.py", "references/install.md"):
-    assert (PLUGIN_ROOT / "skills/legion-agy" / name).is_file(), name
+assert (PLUGIN_ROOT / "skills/legion-agy/references/install.md").is_file()
 assert find_recipe("uv").check == ["uv", "--version"]
 assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/takeover.md").is_file()

@@ -102,7 +102,6 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 Contributors can follow [Adding a CLI](adding-a-cli.md) to add and verify a tool skill.
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot, agy): how to find each one, its account folder variable and its plugin and hook commands where applicable. It is generated from each tool skill's `tool.json`, never edited by hand.
-- Tools without a plugin can supply an `installHint` in `tool.json`. Legion displays the command for the owner to run, even with `--yes`.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps.
 - `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
 - Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output. `--workflow stress.yml` reads only the stress runs and `--since <sha or YYYY-MM-DD>` counts only runs from that commit or date on; a clean scan says "zero failures".

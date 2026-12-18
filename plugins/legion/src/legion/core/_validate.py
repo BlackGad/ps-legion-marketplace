@@ -110,10 +110,10 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
 
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None) -> str | None:
-    if placement == "container" and (tool.install is None or not tool.install.container):
+    if placement == "container" and not tool.install.container:
         return f"{tool_label(tool.id, full=True)} does not run in a container"
     if placement == "ssh":
-        if tool.install is None or tool.id not in EXCHANGE_TOOLS:
+        if tool.id not in EXCHANGE_TOOLS:
             return f"{tool_label(tool.id, full=True)} does not run on SSH workers."
         systems = tool.install.ssh_systems
         if system not in systems and (system is not None or not systems):

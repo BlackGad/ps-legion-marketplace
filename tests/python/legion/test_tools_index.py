@@ -392,7 +392,6 @@ def test_channel_id_must_match_skill_directory(generator: ModuleType, plugin: Pa
 @pytest.mark.parametrize(
     ("tool", "data", "message"),
     [
-        ("agy", {"attach": []}, "unknown channel tool 'agy'"),
         ("unknown", {"attach": []}, "unknown channel tool 'unknown'"),
         ("claude", {"attach": [1]}, "attach"),
         ("claude", {"attach": "not an array"}, "attach"),

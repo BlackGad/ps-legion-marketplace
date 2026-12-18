@@ -14,7 +14,7 @@ import httpx
 import pytest
 from cli_runner import run
 
-from legion.core import _http, _validate
+from legion.core import _http
 from legion.core._http import https_client
 from legion.services.installation import _tool_install
 from legion.services.installation import _user_path
@@ -138,33 +138,31 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(tmp_path, monkeypatch)
 
 
-def test_agy_is_discovered_but_not_installable(bench: Bench) -> None:
-    descriptor = _validate.load_tool_descriptor("agy")
-    assert descriptor is not None
-    assert "agy" not in {tool.id for tool in _tool_install.load_tools()}
-    hint = descriptor.install_hint
-    assert hint is not None
-    assert _tool_install.install_hints("agy", "macos") == [hint]
-    with pytest.raises(ToolInstallError):
-        recipe("agy")
-    with pytest.raises(ToolInstallError) as error:
-        bench.run("agy", "linux", yes=True)
-    assert hint in str(error.value)
+@pytest.mark.parametrize("platform", ["linux", "macos"])
+def test_agy_manual_recipe(bench: Bench, platform: str) -> None:
+    item = recipe("agy")
+    assert item.check == ["agy", "--version"]
+    assert _tool_install.install_hints("agy", platform) == [item.linux.docs]
+    assert bench.run("agy", platform, yes=True) == 0
+    assert f"install instructions: {item.linux.docs}" in bench.text()
     assert bench.commands == []
     assert bench.requests == []
 
 
-def test_worker_install_hint_follows_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    skill = tmp_path / "skills/legion-reviewer"
-    skill.mkdir(parents=True)
-    worker = {"schemaVersion": 1, "id": "reviewer", "command": "reviewer", "roles": ["member"], "signinArgs": [], "loginFiles": {}, "foundry": None, "installHint": "reviewer setup"}
-    (skill / "tool.json").write_text(json.dumps(worker), encoding="utf-8")
-    (skill / "SKILL.md").touch()
-    (tmp_path / "tools.json").write_text(json.dumps({"schemaVersion": 1, "tools": [{"id": "reviewer"}]}), encoding="utf-8")
-    monkeypatch.setattr(_validate, "PLUGIN_ROOT", tmp_path)
-    assert _tool_install.install_hints("reviewer", "linux") == ["reviewer setup"]
-    with pytest.raises(ToolInstallError, match="Install reviewer manually with reviewer setup"):
-        recipe("reviewer")
+def test_agy_version_check_filters_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_cli(tmp_path, "agy")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("AGY_OVERRIDE", "fixture")
+
+    def check(_program: str, arguments: list[str], *, env: dict[str, str], timeout: int) -> RunResult:
+        assert arguments == ["--version"]
+        assert timeout > 0
+        assert None not in env
+        assert "AGY_OVERRIDE" not in env
+        return RunResult(exit_code=0, output="1.5.30", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_install, "run_command", check)
+    assert _tool_install.installed_version(recipe("agy")) == "1.5.30"
 
 
 # --- descriptor data ---

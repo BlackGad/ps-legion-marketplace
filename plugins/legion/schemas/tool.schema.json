@@ -698,8 +698,6 @@
   "else": {
     "properties": {
       "configEnv": false,
-      "hooks": false,
-      "install": false,
       "overseerArgs": false,
       "inboxQueueArgs": false,
       "overseerNameArgs": false,
@@ -853,10 +851,6 @@
     },
     "install": {
       "$ref": "#/$defs/Install"
-    },
-    "installHint": {
-      "minLength": 1,
-      "type": "string"
     }
   },
   "required": [
@@ -866,17 +860,16 @@
     "signinArgs",
     "loginFiles",
     "foundry",
-    "roles"
+    "roles",
+    "hooks",
+    "install"
   ],
   "then": {
     "properties": {
-      "installHint": false,
       "loginStatusArgs": false
     },
     "required": [
-      "configEnv",
-      "hooks",
-      "install"
+      "configEnv"
     ]
   },
   "type": "object",

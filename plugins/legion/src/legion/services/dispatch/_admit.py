@@ -189,17 +189,9 @@ def account_and_worker(home: Path, id: str) -> tuple[Agent, ResolvedWorker] | No
     return (agent, resolve_worker(settings, agent.worker)) if agent is not None else None
 
 
-def _dispatch_account(home: Path, request: Request) -> tuple[Agent, ResolvedWorker, ToolDescriptor]:
-    selected = account_and_worker(home, request.account)
-    if selected is None:
-        raise _RefusalError(f"unknown account '{request.account}'")
-    agent, worker = selected
-    tool = get_tool(agent.tool)
-    if "member" not in tool.roles:
-        raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
+def _require_member_mode(tool: ToolDescriptor, request: Request) -> None:
     if tool.plugin is None and (request.mode != "review" or request.resume is not None):
-        raise _RefusalError(f"{agent.tool} supports fresh reviews only")
-    return agent, worker, tool
+        raise _RefusalError(f"{tool.id} supports fresh reviews only")
 
 
 def _account_folder(home: Path, agent: Agent) -> Path:
@@ -858,7 +850,14 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
         # Copy before taking either admission lock. Abandoned copies are cleaned up after both locks are released.
         with ExitStack() as staged:
             try:
-                agent, worker, tool = _dispatch_account(home, request)
+                selected = account_and_worker(home, request.account)
+                if selected is None:
+                    raise _RefusalError(f"unknown account '{request.account}'")
+                agent, worker = selected
+                tool = get_tool(agent.tool)
+                if "member" not in tool.roles:
+                    raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
+                _require_member_mode(tool, request)
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 request, session, previous = _resume_record(home, request, worker, bound_account)

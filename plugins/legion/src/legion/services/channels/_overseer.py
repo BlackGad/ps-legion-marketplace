@@ -211,7 +211,6 @@ def _launch(
     pairing: tuple[str, str] | None = None,
 ) -> tuple[Launch, str, bool]:
     tool = get_tool(agent.tool)
-    assert tool.hooks is not None
     session_plan = getattr(load_skill(agent.tool, "plan.py"), "overseer_session", None)
     session, session_args = session_plan(saved_session, _home.home_path(agent.config_dir, home), tool) if session_plan else ("", [])
     resume = bool(session_args and saved_session and session == saved_session)

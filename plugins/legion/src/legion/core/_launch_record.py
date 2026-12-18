@@ -45,7 +45,7 @@ def context_path(home: Path, launch_id: str) -> Path:
 
 def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> None:
     with suppress(OSError, ValueError):
-        hooks = json.loads(tool_file(launch.lease.tool, "tool.json").read_bytes()).get("hooks", {})
+        hooks = json.loads(tool_file(launch.lease.tool, "tool.json").read_bytes())["hooks"]
         if not (rule := hooks.get("threadEvidence")):
             return
         field, expected, session_field = rule

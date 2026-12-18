@@ -39,8 +39,6 @@ def guest_tool(tool: str, *, executable: bool = False) -> ToolDescriptor:
 
 
 def member(root: Path, descriptor: ToolDescriptor, launch: Launch, *, grants: dict[str, str]) -> MemberCommand:
-    if descriptor.config_env is None:
-        raise RunRefusalError("unsupported Contained tool")
     require_member_reopen(Path(_ACCOUNT), "container-profile", descriptor, launch)
     home = root / "home"
     temporary = root / "tmp"

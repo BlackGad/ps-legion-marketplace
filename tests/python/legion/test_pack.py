@@ -226,11 +226,6 @@ def test_agy_member_pack_is_fixed() -> None:
     assert all(word not in text for word in ("Load now", "legion-", "Write the report", "## Skills"))
 
 
-def test_agy_cannot_lead(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="cannot lead"):
-        build_pack(read_pack_sources(tmp_path, tmp_path, mode="Private"), tool="agy")
-
-
 def test_member_pack_refuses_an_unknown_tool() -> None:
     with pytest.raises(ValueError, match="valid tool"):
         build_member_pack("other")

@@ -158,7 +158,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 - [ ] **Docs.** The client is named in `docs/reference.md`, `AI.md` and `DESIGN.md`; see "Docs to update" below.
   *Test:* review.
 
-For a reviewer without a plugin, `loginStatusArgs` supplies a separate sign-in check and `installHint` gives manual installation instructions. See the [Antigravity descriptor](../plugins/legion/skills/legion-agy/tool.json).
+For a reviewer without a plugin, `loginStatusArgs` supplies a separate sign-in check. See the [Antigravity descriptor](../plugins/legion/skills/legion-agy/tool.json).
 
 ## Descriptor fields
 

@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
 SKILLS = REPO / "plugins" / "legion" / "skills"
 COPILOT = SKILLS / "legion-copilot" / "tool.json"
+AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 AGY: dict[str, JsonValue] = {
     "schemaVersion": 1,
     "id": "agy",
@@ -36,7 +37,14 @@ AGY: dict[str, JsonValue] = {
     "loginStatusArgs": ["login", "--status"],
     "loginFiles": {},
     "foundry": None,
-    "installHint": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    "hooks": {"hint": ""},
+    "install": {
+        "check": ["agy", "--version"],
+        "hint": AGY_INSTALL,
+        "windows": None,
+        "macos": {"needs": [], "commands": [], "docs": AGY_INSTALL},
+        "linux": {"needs": [], "commands": [], "docs": AGY_INSTALL},
+    },
     "minimumMemberVersion": "1.5.30",
     "versionBanner": r"{version}(?:\r?\n)?",
     "identityEnvironment": {"prefixes": ["GEMINI_", "GOOGLE_", "AGY_"]},
@@ -84,7 +92,7 @@ def test_descriptors_with_and_without_plugins() -> None:
     schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
     plugin = json.loads(COPILOT.read_bytes())
     worker: dict[str, JsonValue] = AGY | {"id": "reviewer"}
-    for valid in (plugin, worker, {key: value for key, value in worker.items() if key not in ("installHint", "loginStatusArgs")}):
+    for valid in (plugin, worker, {key: value for key, value in worker.items() if key != "loginStatusArgs"}):
         ToolDescriptor.model_validate(valid)
         schema.validate(valid)
 
@@ -98,13 +106,12 @@ def test_descriptors_with_and_without_plugins() -> None:
     schema.validate(member)
     reject({**worker, "roles": ["overseer"]})
     reject(worker | {"inboxQueueArgs": []})
-    reject(plugin | {"installHint": worker["installHint"]})
     reject(plugin | {"loginStatusArgs": worker["loginStatusArgs"]})
     reject(worker | {"loginStatusArgs": None})
     reject(worker | {"loginStatusArgs": []})
-    reject(worker | {"installHint": None})
-    reject(worker | {"installHint": ""})
-    for key in ("plugin", "hooks", "install", "configEnv", "overseerArgs"):
+    for key in ("hooks", "install"):
+        reject({name: value for name, value in worker.items() if name != key})
+    for key in ("plugin", "configEnv", "overseerArgs"):
         reject({name: value for name, value in plugin.items() if name != key})
         reject(worker | {key: plugin[key]})
         reject(worker | {key: None})
@@ -228,7 +235,6 @@ def test_tool_foundry_and_windows_may_be_null() -> None:
     data["install"]["windows"] = None
     tool = ToolDescriptor.model_validate_json(json.dumps(data))
     assert tool.foundry is None
-    assert tool.install is not None
     assert tool.install.windows is None
 
 
