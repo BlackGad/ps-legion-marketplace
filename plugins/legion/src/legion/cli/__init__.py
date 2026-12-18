@@ -60,10 +60,10 @@ def main(context: click.Context, home: Optional[Path]) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     command = context.invoked_subcommand
-    if command in {"validate", "check", "context", "progress", "wait"}:
+    if command in {"validate", "context", "progress", "wait"}:
         _refuse_shell_read(context)
-    # These commands select the home after Click has parsed the leaf command and its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember", "update", "container", "channel"} or (command in {"inbox", "account"} and _is_member()):
+    # These commands select the home after Click has parsed the subcommand or its JSON flag.
+    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember", "update", "container", "channel", "inbox", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -633,8 +633,7 @@ def activity(since: str, as_json: bool) -> None:
 def inbox(context: click.Context) -> None:
     if context.invoked_subcommand == "read":
         _refuse_shell_read(context)
-    if "session_home" not in context.meta:
-        _select_home(context, context.obj)
+    _select_home(context, context.obj)
 
 
 @inbox.command("send", help="Send a message to a Guardian")
@@ -933,8 +932,7 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], 
 def account(context: click.Context) -> None:
     if context.invoked_subcommand == "models":
         _refuse_shell_read(context)
-    if "session_home" not in context.meta:
-        _select_home(context, context.obj)
+    _select_home(context, context.obj)
 
 
 def _report_account(context: click.Context, change: Callable[[], list[str]]) -> None:
