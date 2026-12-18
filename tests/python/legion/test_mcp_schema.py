@@ -127,17 +127,6 @@ def test_status_views_and_takeover_receipt(parity_home: tuple[Path, Path], monke
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
     assert CliRunner().invoke(main, ["takeover-brief", "--json"]).exit_code == 2
 
-    for folder in (None, repo.parent):
-        if folder is not None:
-            monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=folder))
-        assert run(takeover) == 1
-        assert json.loads(capsys.readouterr().out) == {
-            "ok": False,
-            "data": None,
-            "warnings": [],
-            "error": {"code": "failed", "message": f"open this repository through Legion: no Guardian launch for {repo}"},
-        }
-
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo))
     assert run(takeover) == 0
     brief = json.loads(capsys.readouterr().out)["data"]

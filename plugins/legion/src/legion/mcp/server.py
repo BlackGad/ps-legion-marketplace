@@ -380,8 +380,7 @@ async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject]
         result = await session.call_tool(tool, argument_object, progress_callback=on_progress)
     text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
     if result.isError:
-        if tool == "status":
-            text = text.removeprefix("Error executing tool status: ")
+        text = text.removeprefix(f"Error executing tool {tool}: ")
         return failure("usage" if text.startswith("Input validation error") else "failed", text)
     data: JsonValue = result.structuredContent if result.structuredContent is not None else text
     # The SDK wraps unions, lists and strings as {"result": value}.
