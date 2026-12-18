@@ -307,7 +307,7 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A Windows update from a registered session exits 1. Follow the message. |
 | `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
 | `<g> is awake in <repo>; close that session first` or `<g> is already awake; close that session first` | A launch for the same Guardian is already running. Close that session, then retry. |
-| `Guardian <g> is awake in <repo-key>; close that session first` | Channel removal requires the Guardian's session to close. Close it, then retry. |
+| `Guardian <g> is awake in <repo>; close that session first` or `Guardian <g> is awake; close that session first` | Channel removal requires the Guardian's session to close. Close it, then retry. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `<path> contains a link; use a real path` during local run admission | The proposed run path has a linked component below the Legion home. Ask the owner to correct the path before retrying. |
 | `dispatch <id> still has a result to settle on worker <w>; run legion collect <id>.` | Settle the remote run while holding the repository lease, then close it. |
