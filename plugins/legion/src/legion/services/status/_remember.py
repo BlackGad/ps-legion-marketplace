@@ -1,6 +1,7 @@
 import os
 import re
 import stat
+from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,6 +44,7 @@ from legion.services.status._takeover import (
     overseer_authority,
     overseer_repository,
 )
+from legion.services.strategy import _activity
 
 MemoryScope = Literal["repo", "global", "team", "knowledge"]
 OPERATION = "Remember"
@@ -159,7 +161,7 @@ def _refresh_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, or
         files.write_state(ContextState(prior.read_at, owner))
 
 
-def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False) -> MemoryReceipt:
+def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
     repo = overseer_repository(folder, "save shared memory")
     home = resolve_directory(legion_home(home))
     current, receipt = overseer_authority(repo, home, OPERATION)
@@ -179,7 +181,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
         if lock is not None and not owner_path_safe(lock, root):
             raise _lease.LeaseError(link_refusal(lock))
         home_lock = FileLock(lock, timeout=LOCK_SECONDS) if lock is not None else nullcontext()
-        with home_lock, _lease.guard(repo, timeout=LOCK_SECONDS):
+        with home_lock, _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
             if not authorized():
                 raise _lease.LeaseError("The overseer lease or launch receipt changed while waiting to save shared memory.")
             original = _read_destination(path, root, may_create=destination.may_create)
@@ -198,6 +200,9 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
             saved = updated.encode(encoding)
             atomic_write_bytes(path, saved, verify=unchanged)
             _refresh_context(home, receipt, scope, original or b"", saved)
+            warning = _activity.note(repo, home, guard, f"notes: saved to {scope}", receipt.guardian)
+            if warning and warn is not None:
+                warn(warning)
     except Timeout:
         raise _lease.LeaseError("The shared memory file is busy. Retry shortly.") from None
     except (OSError, UnicodeError) as error:
