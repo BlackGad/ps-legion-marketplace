@@ -701,15 +701,17 @@ def test_read_during_pending_returns_no_tags_and_message(local: Path, monkeypatc
     assert json.loads(CliRunner().invoke(main, ["backlog", "list", "--json"]).stdout)["data"]["tags"] == {}
 
 
-def test_member_read_writes_nothing(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
+def test_member_read_writes_nothing(local: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
     seed(local)
-    monkeypatch.setenv("LEGION_ROLE", "member")
-    report = goals_list(local)
-    assert (report.tags, report.interrupted, len(report.goals)) == ({}, None, 2)
+    monkeypatch.setenv(*marker)
+    for read in (lambda: goals_list(local), lambda: goals_show(local, "build"), lambda: backlog_list(local), lambda: backlog_show(local, ITEM_ONE)):
+        with pytest.raises(StrategyError, match="Legion members cannot read strategy items"):
+            read()
     assert not (local / HEAD).exists()
     assert not (local / LOG).exists()
     # The same read as an overseer starts the record.
-    monkeypatch.delenv("LEGION_ROLE")
+    monkeypatch.delenv(marker[0])
     assert goals_list(local).tags
     assert (local / HEAD).exists()
     assert (local / LOG).exists()
@@ -956,7 +958,7 @@ def test_empty_folders_keep_their_missing_record_diagnostics(local: Path) -> Non
     tracked = goals_list(local)
     assert tracked.interrupted is None
     assert "goals/20261101-100900-e001/goal.json: the file is missing" in tracked.problems
-    # The same folders read straight from disk, as members and unorchestrated folders do.
+    # The same folders read straight from disk in an unorchestrated repository.
     assert tracked.problems == _read.goals_list(local).problems
 
 

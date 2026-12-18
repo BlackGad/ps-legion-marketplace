@@ -55,7 +55,7 @@ Strategy reads (goals and backlog list and show, and the takeover brief) return 
 - A file that does not exist is returned with tag `none`.
 - While a write is pending, `tags` is empty and the read carries the interruption message, so nothing read during an interruption can authorize a write.
 
-Members can list and show goals and backlog. These reads skip the scan, return no tags and write nothing, so a frozen checkout stays unchanged.
+Members use attached whole JSON dumps for strategy evidence. See [the member boundary](members.md).
 
 `activity` (CLI `legion activity <tag>` and MCP `activity`) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
 

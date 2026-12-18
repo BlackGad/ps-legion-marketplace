@@ -24,7 +24,6 @@ from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
     SIDE,
-    history,
     seed,
     write_scaffold,
 )
@@ -374,15 +373,19 @@ def test_abrupt_host_loss_cleans_probe_and_reconnects(bench: Bench, tmp_path: Pa
         host.stdin.close()
 
 
-@pytest.mark.parametrize("tool", ["status", "limits"])
-def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    monkeypatch.setenv("LEGION_ROLE", "member")
-
+@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
+def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(bench.home)) as session:
-            result = await session.call_tool(tool, {"accounts": ["claude-a"]} if tool == "limits" else {})
+            assert {tool.name for tool in (await session.list_tools()).tools} == TOOLS
+            monkeypatch.setenv(*marker)
+            for tool in sorted(TOOLS | {"unknown"}):
+                result = await session.call_tool(tool, {})
+                assert result.isError, tool
+                assert "Legion members do not use MCP tools" in str(result.content), tool
+            result = await session.call_tool("goals", {"action": "list", "repo": str(bench.home)})
             assert result.isError
-            assert "members do not use" in str(result.content)
+            assert "Legion members do not use MCP tools" in str(result.content)
 
     anyio.run(check)
     assert not list(bench.logs.iterdir())
@@ -454,51 +457,20 @@ def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench
     source.touch()
     if caller == "member":
         monkeypatch.setenv("LEGION_ROLE", "member")
-        reason = "a member cannot dispatch another member"
+        reason = "Legion members do not use MCP tools"
     else:
         authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
         reason = "no Guardian launch for"
-    dispatch.refuse("not-overseer", reason, attachments=[str(source)])
-    assert not dispatch.snapshots()
-    assert not (dispatch.temp / "starts").exists()
-
-
-def test_member_strategy_reads_match_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = tmp_path / "repo", tmp_path / "home"
-    repo.mkdir()
-    state = seed(repo)
-    history(state)
-    monkeypatch.chdir(repo)
-    monkeypatch.setenv("LEGION_TASK", "task.md")
-    cases = [
-        ("goals", {"action": "list"}, ["goals", "list"]),
-        ("goals", {"action": "list", "all": True}, ["goals", "list", "--all"]),
-        ("goals", {"action": "show", "id": "build"}, ["goals", "show", "build"]),
-        ("backlog", {"action": "list"}, ["backlog", "list"]),
-        ("backlog", {"action": "show", "id": ITEM_ONE}, ["backlog", "show", ITEM_ONE]),
-    ]
-    expected = []
-    for _tool, _arguments, words in cases:
-        assert run(["--home", str(home), *words, "--json"]) == 0
-        expected.append(json.loads(capsys.readouterr().out)["data"])
-    before = {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
 
     async def check() -> None:
-        async with create_connected_server_and_client_session(build(home)) as session:
-            for (tool, arguments, _words), value in zip(cases, expected, strict=True):
-                for extra in ({}, {"repo": str(repo)}):
-                    result = await session.call_tool(tool, {**arguments, **extra})
-                    assert not result.isError, result.content
-                    assert result.structuredContent == value
-            for tool, arguments in (("goals", {"action": "show"}), ("goals", {"action": "list", "id": "x"}), ("backlog", {"action": "show", "id": "missing"}), ("goals", {"action": "write"})):
-                result = await session.call_tool(tool, arguments)
-                assert result.isError
-            result = await session.call_tool("status", {})
+        async with create_connected_server_and_client_session(build(dispatch.home)) as session:
+            result = await session.call_tool("dispatch", {"request": dispatch.arguments("not-overseer", attachments=[str(source)])})
             assert result.isError
-            assert "members do not use" in str(result.content)
+            assert reason in str(result.content)
 
     anyio.run(check)
-    assert before == {str(path): path.read_bytes() for path in repo.rglob("*") if path.is_file()}
+    assert not dispatch.snapshots()
+    assert not (dispatch.temp / "starts").exists()
 
 
 @pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
@@ -534,10 +506,10 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
                 result = await session.call_tool(tool, arguments)
                 if refused:
                     assert result.isError
-                    assert "Legion members cannot write strategy items" in str(result.content)
+                    assert "Legion members do not use MCP tools" in str(result.content)
                 else:
                     assert not result.isError, result.content
-            assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
+            assert (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError == refused
 
     monkeypatch.setenv(*marker)
     anyio.run(check, True)
@@ -576,17 +548,16 @@ def test_strategy_write_mcp_applies_tags(tmp_path: Path, monkeypatch: pytest.Mon
     assert result["order"] == order
 
 
-def test_shell_bridge_in_a_member_environment_prints_one_answer_per_call(tmp_path: Path) -> None:
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_")} | {"LEGION_ROLE": "member"}
-
-    def bridge(*words: str) -> tuple[int, dict[str, Any], str]:
-        done = subprocess.run([sys.executable, "-m", "legion.cli", "--home", str(tmp_path), "mcp", *words], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60, check=False)
-        return done.returncode, json.loads(done.stdout), done.stderr
-
-    code, listed, _ = bridge("goals", "-p", "action", "list")
-    assert code == 0
-    assert listed["ok"] is True
-    assert listed["data"]["goals"] == []
-    code, refused, _ = bridge("status")
-    assert code == 1
-    assert refused == {"ok": False, "data": None, "warnings": [], "error": {"code": "refused", "message": "Legion members can only read goals and backlog"}}
+@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
+def test_shell_bridge_in_a_member_environment_prints_one_answer_per_call(tmp_path: Path, marker: tuple[str, str]) -> None:
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_")} | dict([marker])
+    base = [sys.executable, "-m", "legion.cli", "--home", str(tmp_path / "home"), "mcp"]
+    message = "The Legion bridge refuses member sessions"
+    for words in (["goals", "-p", "action", "list"], ["status", "--input", "-"]):
+        done = subprocess.run([*base, *words], cwd=tmp_path, env=environment, input="invalid", capture_output=True, text=True, timeout=60, check=False)
+        assert done.returncode == 1
+        assert json.loads(done.stdout) == {"ok": False, "data": None, "warnings": [], "error": {"code": "refused", "message": message}}
+    for words in ([], ["--help"], ["goals", "--help"]):
+        done = subprocess.run([*base, *words], cwd=tmp_path, env=environment, input="", capture_output=True, text=True, timeout=60, check=False)
+        assert (done.returncode, done.stdout, done.stderr.strip()) == (1, "", f"Error: {message}")
+    assert not list(tmp_path.iterdir())

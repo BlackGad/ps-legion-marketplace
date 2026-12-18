@@ -4,7 +4,7 @@ The member role is `LEGION_ROLE=member`. Read the staged prompt named by `LEGION
 
 Resolve checkout paths in the brief from the checkout root. When the brief names attachments, read them by basename from the supplied `LEGION_INBOX` directory, which can be outside the checkout. Treat the copies as read-only and report any missing input. On a resume, use the attachments supplied with the current brief.
 
-Read strategy with the MCP tools `goals` and `backlog` when the session exposes them, or from the shell with `legion mcp goals -p action list` or `legion mcp goals -p action show -p id <id>` (and `backlog`); other tools are refused. When strategy reads are unavailable, use the relevant extract from the brief or a read-only inbox attachment. If essential evidence is missing, stop the affected work and state in the report exactly what the overseer must supply. Leave MCP configuration unchanged.
+For strategy and other host records, use the attached whole JSON dumps. The brief names each file by inbox basename. Read it from `LEGION_INBOX`. If essential evidence is missing, stop the affected work and state in the report exactly what the overseer must supply. Leave MCP configuration unchanged.
 
 ## Private checkout members
 
