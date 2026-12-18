@@ -31,7 +31,7 @@ At close-out, use [close](read-tools.md#strategy) for items already marked `drop
 
 ## Backlog sweep
 
-Use the [dispatch checklist](task-loop.md#dispatch-checklist) to send one light-tier, read-only member the [sweep prompt](prompts/backlog-sweep.md). Supply the full open backlog with owner intent, goal and milestone scope (including proposed scope at Point A), closed-milestone records, the revision on the base branch and any known relevant open pull requests.
+Use the [dispatch checklist](task-loop.md#dispatch-checklist) to send one light-tier, read-only member the [sweep prompt](prompts/backlog-sweep.md). Supply the full open backlog and the goal with its milestones as [host-facts dumps](task-loop.md#host-facts-dump) (the owner intent comes with the backlog dump); add the proposed scope at Point A, closed-milestone records, the revision on the base branch and any known relevant open pull requests.
 
 Match the report to the open backlog by item ID and check each verdict against its evidence. Resolve missing or unsupported rows before proposing changes. Batch the evidence into one report, then ask the owner one question for each independently decidable item, one at a time, as the [one-question rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says, recommended option first: closing the **done** and **obsolete** items, linking **inside** items to the goal or milestone that covers them, and any change to future scope or order the findings suggest (keeping the rest open needs no question). For example, with two independent closures, ask about the first closure, wait for the answer, then ask about the second; never one combined question. If there are no changes to propose, report that and continue.
 
