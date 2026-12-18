@@ -198,7 +198,7 @@ status report and `action` to choose what to do. Here is the planned set.
 | --- | --- |
 | `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. |
 | `limits` | `accounts` lists the accounts to check. |
-| `notes` | `add` takes `text` and optional `scope`, `repo` and `override`. |
+| `context` | `view` returns the merged context. `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
@@ -207,7 +207,8 @@ status report and `action` to choose what to do. Here is the planned set.
 ```text
 Current tools                          Planned calls
 status, takeover_brief             ->  status (overview, takeover)
-remember                           ->  notes (add)
+pack file, shell context refresh   ->  context (view)
+remember                           ->  context (add)
 dispatch, progress, dispatch_close ->  dispatch (start, progress, close)
 shell collect                      ->  dispatch (collect)
 ```
@@ -222,6 +223,39 @@ The error codes stay `usage`, `refused` and `failed`. On a successful
 `unreachable` or `active`). Legion gives `collect` more time than an
 ordinary call so Legion can contact the worker and recover the result.
 
+### Context
+
+**Not built.** At session start and whenever the turn-end hook calls for
+a reread, the overseer calls `context view`. It replaces the overseer's
+pack file and keeps the [pack's precedence rules](../../DESIGN.md#context-pack).
+Fixed boundaries come first, then personal Overrides, Safety defaults,
+Owner notes, Guardian profile, Repository rules, State and Skills.
+Repository notes and Overrides outrank their global counterparts.
+The Guardian profile decides tone and message format.
+
+The server records the tag and time of each launch's last complete read.
+The turn-end hook refuses to end the turn while that read is stale.
+It requests a reread if the record is missing or invalid, the tag has
+changed or the `reread_hours` interval has elapsed. Zero disables only
+the timer.
+
+### Paged reads
+
+**Not built.** `context view`, `goals`, `backlog`, `activity` and `status`
+use the same page budget of two characters per token. The default is
+20,000 tokens (40,000 characters). To request smaller pages, set
+`max_tokens`. Legion keeps it between the minimum and 20,000.
+Text splits only between lines and lists only between items.
+
+`data` holds the page content, its number (`page`), the total (`pages`),
+the source version (`tag`) and an instruction to read the next page
+(`next`, empty on the last page). As with strategy's per-file `tags`,
+the tag and content come from the same snapshot.
+
+Start at page 1. Send the same `tag` back with each following `page`.
+If the source changes, Legion says to start again at page 1.
+The read counts only when the reader reaches the last page under one tag.
+
 ### What stays in the shell
 
 Owners keep `status`, `limits`, `goals`, `backlog`, `wait` and the bootstrap
@@ -230,11 +264,12 @@ It has no MCP action because only someone at the machine can confirm
 that the engine is gone.
 
 The separate `takeover-brief`, `remember`, `progress`, `dispatch-close`,
-`activity` and `collect` commands go away. If the MCP server is unreachable,
-use `legion mcp <tool>` to run the same tool in memory. Printed recovery
-hints show how to collect a result.
+`activity`, `collect` and `context refresh` commands go away. If the MCP
+server is unreachable, use `legion mcp <tool>` to run the same tool in
+memory. Printed recovery hints show how to collect a result.
 
 ```sh
+legion mcp context -p action view
 legion mcp dispatch -p action collect -p id <id>
 ```
 
