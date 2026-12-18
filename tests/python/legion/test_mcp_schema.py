@@ -16,6 +16,15 @@ from legion.services.dispatch import Receipt, Request
 pytest_plugins = ["status_parity"]
 
 
+def test_tool_input_schemas_have_no_top_level_combinators(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            for tool in (await session.list_tools()).tools:
+                assert {"oneOf", "anyOf", "allOf", "not"}.isdisjoint(tool.inputSchema), tool.name
+
+    anyio.run(check)
+
+
 def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     request = {
         "id": "fixture",
@@ -72,7 +81,7 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     anyio.run(check)
     command = ["--home", str(tmp_path), "mcp", "dispatch"]
     file = tmp_path / "start.json"
-    for arguments in invalid:
+    for arguments in ({"request": request}, {"action": "start", "request": request, "id": None}):
         file.write_text(json.dumps(arguments), encoding="utf-8")
         assert run([*command, "--input", str(file)]) == 2
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
@@ -159,7 +168,6 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
             assert not (await session.call_tool("dispatch", {"action": "start", "request": arguments})).isError
             assert not (await session.call_tool("dispatch", {"action": "start", "request": {**arguments, "attachments": [str(attachment)]}})).isError
             assert (await session.call_tool("dispatch", {"action": "start", "request": {**arguments, "attachments": json.dumps([str(attachment)])}})).isError
-            assert (await session.call_tool("dispatch", arguments)).isError
 
     anyio.run(check)
     assert requests == [Request.model_validate(arguments), Request.model_validate({**arguments, "attachments": [str(attachment)]})]

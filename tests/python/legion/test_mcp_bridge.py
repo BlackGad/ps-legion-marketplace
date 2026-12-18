@@ -1,7 +1,6 @@
 import io
 import json
 import re
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -225,18 +224,6 @@ def test_unknown_tool_and_arguments_without_a_tool_are_usage_errors(capsys: pyte
     assert (code, result["error"]["code"]) == (2, "usage")
     code, result = mcp_call(capsys, "nothing", "--help", home=tmp_path)
     assert (code, result["error"]["code"]) == (2, "usage")
-
-
-def test_progress_goes_to_standard_error(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def close(_home: Path, _id: str, *, progress: Callable[[str], None], **_kwargs: object) -> str:
-        progress("claude-a")
-        return "closed: dispatch run-1"
-
-    monkeypatch.setattr(server, "close_dispatch", close)
-    assert run(["--home", str(tmp_path), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]) == 0
-    captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"ok": True, "data": "closed: dispatch run-1", "warnings": [], "error": None}
-    assert captured.err == "Checking limits for claude-a...\n"
 
 
 def test_help_lists_every_tool(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:

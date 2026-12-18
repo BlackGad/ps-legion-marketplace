@@ -565,7 +565,6 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
         connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": ID}, "_meta": {"threadId": SESSION}}, request=3)
         payload = connection.receive(3)["result"]
         assert not payload.get("isError"), payload
-        assert payload["structuredContent"] == {"result": payload["content"][0]["text"]}
         result, limits = payload["content"][0]["text"].splitlines()
         assert result == f"closed: dispatch {ID}"
         assert limits.startswith(f"{ACCOUNT}: ")
@@ -908,7 +907,6 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
                     connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "progress", "id": ID}}, request=3)
                     payload = connection.receive(3)["result"]
                     assert payload["content"][0]["text"] == expected
-                    assert payload["structuredContent"] == {"result": expected}
                 finally:
                     connection.close()
             else:

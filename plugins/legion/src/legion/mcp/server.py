@@ -69,7 +69,7 @@ from legion.services.strategy._write import BacklogAction, GoalAction
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
-_dispatch_warnings: ContextVar[list[str] | None] = ContextVar("dispatch_warnings", default=None)
+_call_warnings: ContextVar[list[str]] = ContextVar("call_warnings")
 
 
 @dataclass(frozen=True)
@@ -160,6 +160,26 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
         await anyio.lowlevel.checkpoint_if_cancelled()
 
 
+def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[str], None] | None:
+    meta = ctx.request_context.meta
+    if meta is None or meta.progressToken is None:
+        return None
+    # Takeover probes use their own thread pool.
+    token = anyio.lowlevel.current_token()
+    updates = 0
+
+    async def notify(message: str) -> None:
+        nonlocal updates
+        updates += 1
+        with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
+            await ctx.report_progress(updates, message=f"Checking limits for {message}..." if limit_check else message)
+
+    def send(message: str) -> None:
+        anyio.from_thread.run(notify, message, token=token)
+
+    return send
+
+
 def _add_remember_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
@@ -185,46 +205,16 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     async def dispatch(ctx: Context, action: Literal["start", "progress", "close"], request: Request | None = None, id: DispatchId | None = None) -> Receipt | str:
         dispatch_home = legion_home(_resolve_home(home))
         if action == "progress":
-            assert id is not None  # Required by the published schema.
+            assert id is not None  # Required by action validation.
             return await anyio.to_thread.run_sync(dispatch_progress, dispatch_home, id)
 
-        updates = 0
-
-        async def notify(progress: int, message: str) -> None:
-            # A cancelled or stalled connection must not stop the operation.
-            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-                await ctx.report_progress(progress, message=message)
-
-        def send_progress(message: str) -> None:
-            nonlocal updates
-            updates += 1
-            anyio.from_thread.run(notify, updates, message)
-
-        meta = ctx.request_context.meta
-        progress = send_progress if meta is not None and meta.progressToken is not None else None
+        progress = _progress_sender(ctx, limit_check=action == "close")
         if action == "start":
             assert request is not None
             return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
 
         assert id is not None
-        warnings = _dispatch_warnings.get()
-
-        def check_progress(account: str) -> None:
-            send_progress(f"Checking limits for {account}...")
-
-        return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=check_progress if progress else None, warn=warnings.append if warnings is not None else None))
-
-    # Validate supplied keys at the protocol boundary before FastMCP applies defaults.
-    # Keep the generated properties flat so bridge paths still follow their types.
-    tool = server._tool_manager.get_tool("dispatch")
-    assert tool is not None
-    tool.parameters.update(
-        additionalProperties=False,
-        oneOf=[
-            {"properties": {"action": {"const": "start"}, "request": {"type": "object"}}, "required": ["request"], "not": {"required": ["id"]}},
-            {"properties": {"action": {"enum": ["progress", "close"]}, "id": {"type": "string"}}, "required": ["id"], "not": {"required": ["request"]}},
-        ],
-    )
+        return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
 
 
 async def _read_strategy(
@@ -257,22 +247,32 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
             report = await _run_cli(["status", "--json"], home, folder)
             return StatusReport.model_validate(report)
 
-        token = anyio.lowlevel.current_token()
-        updates = 0
-
-        async def notify(account: str) -> None:
-            nonlocal updates
-            updates += 1
-            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-                await ctx.report_progress(updates, message=f"Checking limits for {account}...")
-
-        def copy_progress(account: str) -> None:
-            # Limit probes run in the service's thread pool, outside AnyIO's worker pool.
-            anyio.from_thread.run(notify, account, token=token)
-
-        meta = ctx.request_context.meta
-        progress = copy_progress if meta is not None and meta.progressToken is not None else None
+        progress = _progress_sender(ctx, limit_check=True)
         return await _finish_in_thread(lambda: read_takeover_brief(folder or Path.cwd(), _resolve_home(home), progress=progress))
+
+
+_DISPATCH_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {  # Required and optional keys by action.
+    "start": ({"request"}, set()),
+    "progress": ({"id"}, set()),
+    "close": ({"id"}, set()),
+}
+
+
+def _tool_call_error(request: CallToolRequest) -> str | None:
+    if is_member(os.environ):
+        return "Legion members do not use MCP tools"
+    if request.params.name != "dispatch":
+        return None
+    arguments = request.params.arguments or {}
+    action = arguments.get("action")
+    if isinstance(action, str) and action in _DISPATCH_ARGUMENTS:
+        # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.
+        required, optional = _DISPATCH_ARGUMENTS[action]
+        if missing := sorted(key for key in required if arguments.get(key) is None):
+            return f"Input validation error: dispatch {action} requires {', '.join(missing)}"
+        if unexpected := sorted(arguments.keys() - required - optional - {"action"}):
+            return f"Input validation error: dispatch {action} does not accept {', '.join(unexpected)}"
+    return None
 
 
 def _check_tool_calls(server: FastMCP) -> None:
@@ -282,16 +282,14 @@ def _check_tool_calls(server: FastMCP) -> None:
     validated_call = protocol.request_handlers[CallToolRequest]
 
     async def checked_call(request: CallToolRequest) -> ServerResult:
-        if is_member(os.environ):
-            return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text="Legion members do not use MCP tools")]))
-        if request.params.name != "dispatch" or (request.params.arguments or {}).get("action") != "close":
-            return await validated_call(request)
+        if error := _tool_call_error(request):
+            return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
         warnings: list[str] = []
-        token = _dispatch_warnings.set(warnings)
+        token = _call_warnings.set(warnings)
         try:
             result = await validated_call(request)
         finally:
-            _dispatch_warnings.reset(token)
+            _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
             result.root.meta = {**(result.root.meta or {}), "warnings": warnings}
         return result

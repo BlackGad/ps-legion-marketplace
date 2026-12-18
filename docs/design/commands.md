@@ -217,6 +217,13 @@ notes. `dispatch` is the one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
 members. Approving `dispatch` automatically covers all its actions.
 
+**Not built.** The `dispatch` action `collect` takes `id` and an optional
+`abandon` flag. Only `collect` accepts `abandon`. The error codes are
+`usage`, `refused` and `failed`. On success, `data` holds the state
+(`settled`, `abandoned`, `unreachable` or `active`) and a message.
+Legion gives `collect` more time than an ordinary call so it can contact
+the worker and recover the result.
+
 ### Context
 
 **Not built.** The overseer reads its context with `context` at
@@ -256,15 +263,20 @@ Start a member with the `dispatch` tool. Its `progress` and `close` actions
 are available through MCP and the shell bridge. Use `legion collect <id>`
 for manual settlement.
 
-**Not built.** Saved notes, dispatch collection, activity and context
-reads are tool calls only. If the MCP server is
-unreachable, use `legion mcp <tool>` to run the same tool in memory.
-Printed recovery hints show how to collect a result, for example:
-
 ```sh
 legion mcp dispatch --input start.json
 legion mcp dispatch -p action progress -p id <id>
 legion mcp dispatch -p action close -p id <id>
+```
+
+**Not built.** Saved notes, dispatch collection, activity and context
+reads are tool calls only. If the MCP server is unreachable, use
+`legion mcp <tool>` to run the same tool in memory. Printed recovery
+hints show the exact collect command for the dispatch ID.
+
+```sh
+legion mcp context
+legion mcp dispatch -p action collect -p id <id>
 ```
 
 ## Channels and command forms
