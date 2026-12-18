@@ -987,7 +987,7 @@ def write(
     target: Optional[Target] = None,
     *,
     intent: Optional[str] = None,
-    tags: dict[str, str] | None = None,
+    tags: dict[str, str],
     conversation: _lease.Conversation = None,
     home: Path | None = None,
 ) -> dict[str, object]:
@@ -1009,8 +1009,7 @@ def write(
         change = outcome.change
         if outcome.subject:
             snapshot = take_snapshot(state, change)
-            if tags is not None:
-                _check_tags(current, snapshot, change, tags)
+            _check_tags(current, snapshot, change, tags)
             check_saved(state, change, snapshot.files)
             tag, hashes = current.begin_write(outcome.subject, change, snapshot)
             apply_change(change, snapshot)
