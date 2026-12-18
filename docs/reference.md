@@ -28,7 +28,7 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 
 ### Install and update targets
 
-Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. Install and update use a stock command on PATH only if its version check succeeds, the banner matches the expected CLI and the version meets any minimum set by its skill. If the check fails, Legion skips that command and prints the reason and an install hint. With no eligible CLI, install still offers to install or refresh the `legion` command. To install a CLI with a local account, run `legion account add <tool>`.
+Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. Install and update use a stock command on PATH only if its version check succeeds, the banner matches the expected CLI and the version meets any minimum set by its skill. If the check fails, Legion skips that command and prints the reason and an install hint. With no eligible CLI, install still offers to install or refresh the `legion` command. If no CLI that can host a Legion Guardian has a working plugin copy, install ends with instructions to open a new terminal and run `legion tool install --tool <id>` or follow the install hints if no recipe is available. To install a CLI with a local account, run `legion account add <tool>`.
 
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
 - **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Nothing to do. Legion is already up to date.`

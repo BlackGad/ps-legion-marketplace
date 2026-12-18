@@ -44,6 +44,7 @@ class Plan:
     summary: str | None = None
     source_label: str | None = None
     failures: list[Failure] = field(default_factory=list)
+    next_steps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -77,10 +78,15 @@ def apply(
         return _apply_update(changes, yes, say, errors)
     if not changes.steps:
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
+        results = Results([])
+    elif not approve_plan(changes, yes=yes, say=say):
         return Results([])
-    if not approve_plan(changes, yes=yes, say=say):
-        return Results([])
-    return apply_steps(changes, say=say, errors=errors)
+    else:
+        results = apply_steps(changes, say=say, errors=errors)
+    if not changes.dry_run:
+        for line in changes.next_steps:
+            say(line)
+    return results
 
 
 def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:

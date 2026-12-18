@@ -40,7 +40,7 @@ from fake_cli import (
 )
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
-from legion.core import _process, _stop_event
+from legion.core import _process, _stop_event, _validate
 from legion.core import _lifetime
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._apply import (
@@ -78,7 +78,8 @@ TEST_GIT = shutil.which("git")
 WAITING = "Waiting for running Legion sessions to exit..."
 REMOVAL = "legion command removal scheduled." if sys.platform == "win32" else "legion command removed."
 PURGE = "legion command removal scheduled, followed by Legion data removal." if sys.platform == "win32" else "legion command removed and Legion data purged."
-NO_CLI = "No coding CLI is installed. Run legion setup to install one."
+NO_CLI = "No coding CLI that can host a Legion Guardian was found."
+NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion tool install --tool claude` to preview. Add `--yes` to install.\n"
 QUESTION = "Apply? [y/N]"
 UPDATED = "987.6.5"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
@@ -767,17 +768,65 @@ def test_lifecycle_targets_keep_stock_and_host_accounts_and_skip_guests(lifecycl
 
 
 @pytest.mark.integration
-def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle) -> None:
+@pytest.mark.parametrize("with_codex", [False, True])
+def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle, with_codex: bool) -> None:
     stand_in = lifecycle.bin_dir / "stand-in.py"
     stand_in.write_text("import sys\nprint('GitHub Copilot CLI was not found.' * 100, file=sys.stderr)\nsys.exit(127)\n", encoding="utf-8")
     write_shim(lifecycle.bin_dir, "copilot", stand_in)
+    if with_codex:
+        lifecycle.enable("codex")
 
     output = lifecycle.install().output
 
     ordered(output, "skip: copilot (could not verify the Copilot CLI version on PATH)\nnpm install -g @github/copilot", "Refresh the legion command", f"legion command {lifecycle.version} installed")
-    assert "was not found" not in output
+    assert "GitHub Copilot CLI was not found" not in output
     assert "Install legion for copilot" not in output
+    assert "Install failed." not in output
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
+    if with_codex:
+        lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
+        assert NO_CLI not in output
+    else:
+        assert output.endswith(NEXT_CLI)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("recipes", [True, False])
+def test_install_with_only_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, recipes: bool) -> None:
+    plugin = lifecycle.source / "plugins/legion"
+    for tool in CONFIG:
+        skill = Path("skills") / f"legion-{tool}"
+        (plugin / skill).mkdir(parents=True)
+        (plugin / skill / "SKILL.md").touch()
+        descriptor = read_json(REPO / "plugins/legion" / skill / "tool.json")
+        if tool == "claude":
+            descriptor["roles"] = ["member"]
+        elif not recipes:
+            system = _tool_install.current_platform()
+            if system == "windows":
+                descriptor["install"]["windows"] = None
+            else:
+                descriptor["install"][system]["commands"] = []
+        (plugin / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    lifecycle.enable("claude")
+
+    output = lifecycle.install().output
+
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
+    if recipes:
+        assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
+    else:
+        ordered(output, NO_CLI, "open a new terminal", "irm https://chatgpt.com/codex/install.ps1", "npm install -g @github/copilot")
+        assert "legion tool install" not in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_failed_plugin_does_not_count_as_a_guardian_host(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle.enable("codex")
+    monkeypatch.setenv("FAKE_CLI_FAIL", "plugin add")
+    output = lifecycle.install(code=1).output
+    ordered(output, "failed: codex exited 1", "Install failed.", NEXT_CLI)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -794,6 +843,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
     for _ in range(2):
         output = lifecycle.install().output
         assert f"skip: copilot ({reason})\nnpm install -g @github/copilot" in output
+        assert output.endswith(NEXT_CLI)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
 
@@ -828,6 +878,7 @@ def test_install_keeps_an_explicit_command_when_stock_fails(lifecycle: Lifecycle
     output = lifecycle.install().output
 
     assert "skip: claude (could not verify the Claude Code version on PATH)" in output
+    assert NO_CLI not in output
     assert not lifecycle.outlander("claude").exists()
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
 
@@ -837,7 +888,6 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
     result = lifecycle.install()
     ordered(
         result.output,
-        NO_CLI,
         *(f"skip: {tool} (not installed)" for tool in CONFIG),
         "Install plan:",
         QUESTION + "\n",
@@ -845,6 +895,7 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
         f"Preparing locked dependencies for legion {lifecycle.version}...",
         f"Installing legion {lifecycle.version} with uv...",
         f"legion command {lifecycle.version} installed",
+        NEXT_CLI,
     )
     state = read_json(lifecycle.uv)
     assert state["version"] == lifecycle.version
@@ -1065,6 +1116,7 @@ with _stop_event.registered(Path(sys.argv[1])):
 def test_install_previews_uv_and_changes_nothing(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
     ordered(result.output, "running legion sessions", "tool install", "--constraints", "--reinstall", "tool update-shell", "Nothing changed (dry run).")
+    assert NO_CLI not in result.output
     assert not lifecycle.uv.exists()
 
 
@@ -2253,6 +2305,7 @@ def test_update_warns_once_about_running_members(lifecycle: Lifecycle, account: 
     lifecycle.publish_update()
     with _stop_event.registered(lifecycle.home, account=account):
         result = lifecycle.invoke("update", "--source", str(lifecycle.source), *flags, answer=answer)
+    assert NO_CLI not in result.output
     assert result.output.count(MEMBERS_WARNING) == int(warned)
     if warned and not flags:
         assert result.output.index(MEMBERS_WARNING) < result.output.index(QUESTION)
@@ -2682,7 +2735,8 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / "tool bin"))
     result = lifecycle.install()
     assert "update-shell exited" not in result.output
-    last = result.output.splitlines()[-1]
+    assert result.output.endswith(NEXT_CLI)
+    last = result.output.removesuffix(NEXT_CLI).splitlines()[-1]
     if reachable:
         assert last.endswith("installed")
     else:

@@ -215,11 +215,27 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
     changes.failures.append(Failure(target.label, reason))
 
 
+def _guardian_hint(tools: list[ToolDescriptor]) -> list[str]:
+    message = "No coding CLI that can host a Legion Guardian was found."
+    platform = _tool_install.current_platform()
+    for tool in tools:
+        if platform == "windows" and tool.install.windows is None:
+            continue
+        if _tool_install.install_commands(tool.install, platform):
+            return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview. Add `--yes` to install."]
+    return [message, "Next: open a new terminal and follow the CLI install hints.", *(tool.install.hint for tool in tools)]
+
+
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:
     dry_run = changes.dry_run
     copies: list[Copy] = []
     plugins_may_change = False
     skipped: list[str] = []
+    overseers = set()
+    if not updating:
+        tools = [tool for tool in _tool_install.load_tools() if "overseer" in tool.roles]
+        overseers = {tool.id for tool in tools}
+        changes.next_steps = _guardian_hint(tools)
     for entry in catalog.tools:
         problem = _targets.stock_problem(entry, click.echo if updating else None)
         if problem:
@@ -259,11 +275,12 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
             if target:
                 line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
                 progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_yes else None
-            action = partial(_install_plugin, tool, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared, target=target)
+            guardian_hint = changes.next_steps if entry.id in overseers else None
+            if guardian_hint and before and not needs_yes:
+                guardian_hint.clear()  # A fully current plan skips its steps.
+            action = partial(_install_plugin, tool, folder, source, roots, dry_run=dry_run, updating=updating, prepared=prepared, target=target, guardian_hint=guardian_hint)
             changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
     fallback = not changes.steps and not changes.failures
-    if fallback:
-        _fallback_notices(changes, source, skipped=bool(skipped))
     if updating:
         _knowledge_steps(changes, home, catalog.tools, settings, settings.agents, catalog.wiki, settings.knowledge_enabled)
     _plan_command(changes, home, source, roots, copies, fallback=fallback, plugins_may_change=plugins_may_change)
@@ -271,18 +288,13 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     changes.notices.extend(skipped)
 
 
-def _fallback_notices(changes: Plan, source: _plugins.Source, *, skipped: bool) -> None:
-    if not skipped:
-        changes.notices.insert(0, "No coding CLI is installed. Run legion setup to install one.")
-    if source.explicit and not source.checkout:
-        if changes.name == "update":
+def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool) -> None:
+    updating = changes.name == "update"
+    if fallback and source.explicit and not source.checkout:
+        if updating:
             changes.notices.append("The Legion command uses the bundled copy because no coding CLI can use the selected marketplace.")
         else:
             changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
-
-
-def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool) -> None:
-    updating = changes.name == "update"
     if updating:
         click.echo("Checking the installed Legion command...")
     uv = _uv_tool.find_uv()
@@ -439,10 +451,13 @@ def _install_plugin(
     updating: bool = False,
     prepared: _plugins.Installation | None = None,
     target: _plugins.UpdateTarget | None = None,
+    guardian_hint: list[str] | None = None,
 ) -> str:
     copy, result = _plugins.install(entry, folder, source, dry_run, say, updating=updating, prepared=prepared, target=target)
     if copy:
         roots.append(copy)
+        if guardian_hint:
+            guardian_hint.clear()
     return result
 
 
