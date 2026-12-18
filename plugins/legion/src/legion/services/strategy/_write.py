@@ -42,7 +42,6 @@ from legion.core._strategy_models import (
     TimestampId,
     Task,
 )
-from legion.services.repository import _lease
 from legion.services.strategy import _activity
 from legion.services.strategy._read import StrategyError, _task_key
 
@@ -988,11 +987,10 @@ def write(
     *,
     intent: Optional[str] = None,
     tags: dict[str, str],
-    conversation: _lease.Conversation = None,
     home: Path | None = None,
 ) -> dict[str, object]:
     home = legion_home(home)
-    with _activity.session(repo, home, operation="write", conversation=conversation) as current:
+    with _activity.session(repo, home, operation="write") as current:
         if group == "goals" and action == "pick_up":
             raise StrategyError("pick_up is only used for backlog items")
         state = current.state

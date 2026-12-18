@@ -19,7 +19,6 @@ from legion.core._home import (
     legion_home,
     resolve_directory,
 )
-from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult, is_member
 from legion.core._strategy_models import (
     ActivityEntry,
@@ -221,6 +220,7 @@ class StrategySession:
     interrupted: str = ""
     corrupt_log: bool = False
     state_files: _read.StateFiles | None = None  # What the last scan read and hashed.
+    author: str = ""  # The Guardian whose receipt authorized this write.
 
     def save_head(self, last: str, pending: Pending | None = None) -> None:
         head = Head(last=last, pending=pending)
@@ -273,9 +273,7 @@ class StrategySession:
                     hashes.setdefault(moved, digest)
         files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()
-        launch = read_guardian_launch(self.home, _lease.requesting_launch_id())
-        by = launch.guardian if launch else ""
-        self.save_head(tag, Pending(tag=tag, by=by, what=what, files=files))
+        self.save_head(tag, Pending(tag=tag, by=self.author, what=what, files=files))
         return tag, hashes
 
     def record_write(self, hashes: dict[str, str]) -> None:
@@ -356,7 +354,6 @@ def _open(
     home: Path,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
-    conversation: _lease.Conversation = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
@@ -364,9 +361,9 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error("this repository is not orchestrated")
-    if operation in ("write", "repair"):
-        _lease.check_writer(repo, conversation)
+    author = _lease.require_guardian(repo, home).guardian if operation in ("write", "repair") else ""
     current = _load_session(state, home, guard, temp, repair=operation == "repair")
+    current.author = author
     if operation != "repair" and not current.interrupted:
         current.scan()
     if operation == "write" and current.interrupted:
@@ -398,7 +395,6 @@ def session(
     home: Path,
     *,
     operation: Literal["write", "repair", "read", "activity"],
-    conversation: _lease.Conversation = None,
     resolved: bool = False,
 ) -> Iterator[StrategySession]:
     # `resolved`: the caller already holds the checkout's code root.
@@ -421,7 +417,7 @@ def session(
         if repository_mode(repo) == "none":
             raise refuse("this repository is not orchestrated")
         with _guard.guard(repo) as guard:
-            yield _open(repo, home, guard, operation, conversation)
+            yield _open(repo, home, guard, operation)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:

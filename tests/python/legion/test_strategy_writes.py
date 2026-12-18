@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 import anyio
 import pytest
 from app_fakes import make_link
-from lease_fakes import write_lease
+from lease_fakes import authorize, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -32,7 +32,7 @@ from strategy_fixtures import (
 )
 from waiting import eventually
 
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import launch_path
 from legion.core._run import RunResult, run_command
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
@@ -77,17 +77,19 @@ def init_repo(folder: Path) -> None:
     git(folder, "config", "user.email", "fixture@example.invalid")
 
 
-def plain_repo(root: Path) -> Path:
+def plain_repo(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = root / "repo"
     repo.mkdir()
+    authorize(repo, monkeypatch)
     write_scaffold(repo)
     seed(repo)
     history(repo / ".legion/state")
     return repo
 
 
-def make_repo(root: Path, mode: Mode) -> Path:
+def make_repo(root: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = root / "repo"
+    authorize(repo, monkeypatch)
     init_repo(repo)
     owner = owner_of(repo, mode)
     if mode == "private":
@@ -105,8 +107,8 @@ def make_repo(root: Path, mode: Mode) -> Path:
 
 
 @pytest.fixture
-def plain(tmp_path: Path) -> Path:
-    return plain_repo(tmp_path)
+def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return plain_repo(tmp_path, monkeypatch)
 
 
 @pytest.fixture(params=["private", "shared"])
@@ -115,13 +117,13 @@ def mode(request: pytest.FixtureRequest) -> Mode:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, mode: Mode) -> Path:
-    return make_repo(tmp_path, mode)
+def repo(tmp_path: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return make_repo(tmp_path, mode, monkeypatch)
 
 
 @pytest.fixture
-def shared_repo(tmp_path: Path) -> Path:
-    return make_repo(tmp_path, "shared")
+def shared_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return make_repo(tmp_path, "shared", monkeypatch)
 
 
 def owner_of(repo: Path, mode: Mode) -> Path:
@@ -133,11 +135,11 @@ def initialize_activity(repo: Path) -> None:
         pass
 
 
-def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False, meta: dict[str, Any] | None = None) -> tuple[bool, Any]:
+def call(repo: Path, tool: str, arguments: dict[str, Any], *, use_cwd: bool = False, meta: dict[str, Any] | None = None, home: Path | None = None) -> tuple[bool, Any]:
     result: dict[str, Any] = {}
 
     async def check() -> None:
-        async with create_connected_server_and_client_session(build(repo.parent / "home")) as session:
+        async with create_connected_server_and_client_session(build(home or repo.parent)) as session:
             reply = await session.call_tool(tool, arguments if use_cwd else {**arguments, "repo": str(repo)}, meta=meta)
             if reply.isError:
                 assert len(reply.content) == 1
@@ -214,85 +216,6 @@ def move_item(current: dict[str, Any], status: str) -> dict[str, Any]:
     return {"id": current["id"], "revision": current["revision"], "status": status}
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
-def test_strategy_writes_follow_the_current_lease(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    repo = shared_repo
-    if tool == "goals_write":
-        arguments = {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
-    else:
-        arguments = {"action": "add", "item": {"title": "Follow up", "origin": "owner", "reason": "Later"}, "intent": "Follow up on this", "tags": {}}
-    hold = write_lease(repo, tool="claude", account="claude-a", launchId="a" * 32)
-    before = snapshot(repo), git(repo, "rev-parse", "HEAD")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
-    mcp_refuse(repo, tool, "lease belongs to another session: claude claude-a. Stop overseer work.", **arguments)
-    hold.write_bytes(b"invalid lease")
-    mcp_refuse(repo, tool, "overseer lease is unreadable. Run `legion lease take`.", **arguments)
-    assert (snapshot(repo), git(repo, "rev-parse", "HEAD")) == before
-
-    hold.unlink()
-    assert mcp_write(repo, tool, **arguments)["item"]["title"] == "Follow up"
-    write_lease(repo, tool="claude", account="claude-a", launchId="a" * 32)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    arguments["item"]["title"] = "Follow up again"
-    assert mcp_write(repo, tool, **arguments)["item"]["title"] == "Follow up again"
-
-
-@pytest.mark.integration
-def test_codex_mcp_uses_the_calling_thread(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = shared_repo
-    write_lease(repo, launchId="a" * 32, session="holder-thread")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    arguments = {"action": "add", "item": {"title": "Follow up", "origin": "owner", "reason": "Later"}, "intent": "Follow up on this", "tags": {}}
-    monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
-    failed, value = call(repo, "backlog_write", arguments, meta={"threadId": "other-thread"})
-    assert failed
-    assert "lease belongs to another session: codex owner. Stop overseer work." in value
-
-    failed, value = call(repo, "backlog_write", arguments, meta={"threadId": "holder-thread"})
-    assert not failed, value
-    assert value["item"]["title"] == "Follow up"
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("shell_thread", [None, "", "holder-thread", "other-thread"])
-def test_codex_mcp_write_without_thread_metadata(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, shell_thread: str | None) -> None:
-    repo = shared_repo
-    write_lease(repo, launchId="a" * 32, session="holder-thread")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    if shell_thread is not None:
-        monkeypatch.setenv("CODEX_THREAD_ID", shell_thread)
-    arguments = {"action": "add", "item": {"title": "Follow up", "origin": "owner", "reason": "Later"}, "intent": "Follow up on this", "tags": {}}
-
-    if shell_thread == "other-thread":
-        mcp_refuse(repo, "backlog_write", "lease belongs to another session: codex owner. Stop overseer work.", **arguments)
-    else:
-        assert mcp_write(repo, "backlog_write", **arguments)["item"]["title"] == "Follow up"
-
-
-def test_strategy_mcp_falls_back_to_shell_conversation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    repo = plain_repo(tmp_path)
-
-    def git_read(command: str, arguments: list[str], **_options: object) -> RunResult:
-        assert command == "git"
-        assert any(operation in arguments for operation in ("rev-parse", "ls-files", "log", "status"))
-        return RunResult(exit_code=0, output=f"{repo}\n" if "rev-parse" in arguments else "", error="", timed_out=False)
-
-    monkeypatch.setattr(_repository.shutil, "which", lambda name: name if name == "git" else None)
-    monkeypatch.setattr(_repository, "run_command", git_read)
-    write_lease(repo, launchId="a" * 32, session="holder-thread")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
-    arguments = {"action": "reorder", "target": {"kind": "goal", "order": [GOAL]}, "tags": {"goals/order.json": goals_list(repo).tags["goals/order.json"]}}
-    assert mcp_write(repo, "goals_write", **arguments)["skip"] == "already done"
-    monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
-    assert mcp_write(repo, "goals_write", **arguments)["skip"] == "already done"
-    failed, result = call(repo, "goals_write", arguments, meta={"threadId": "other-thread"})
-    assert failed
-    assert "lease belongs to another session" in result
-    monkeypatch.setenv("CODEX_THREAD_ID", "other-thread")
-    mcp_refuse(repo, "goals_write", "lease belongs to another session", **arguments)
-
-
 ADDS_BY_TOOL = {
     "goals_write": {"action": "add", "item": {"title": "Park it"}, "target": {"kind": "goal"}, "intent": "Park the request."},
     "backlog_write": {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "intent": "Park the request."},
@@ -336,7 +259,8 @@ def test_write_from_a_subfolder_uses_the_owning_repository(repo: Path, mode: Mod
     if use_cwd:
         monkeypatch.chdir(sub)
 
-    failed, value = call(sub, "backlog_write", {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "intent": "Park the request.", "tags": {}}, use_cwd=use_cwd)
+    arguments = {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "intent": "Park the request.", "tags": {}}
+    failed, value = call(sub, "backlog_write", arguments, use_cwd=use_cwd, home=repo.parent)
 
     assert not failed, value
     created = value["item"]
@@ -1075,12 +999,10 @@ def test_state_commit_preserves_staged_work(repo: Path, mode: Mode) -> None:
 
 
 @pytest.mark.integration
-def test_concurrent_writers_get_one_winner(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, "shared")
-    home = tmp_path / "home"
-    home.mkdir()
+def test_concurrent_writers_get_one_winner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
     source = stored(repo, f"backlog/{ITEM_ONE}.json")
-    hosts = [Connection(home), Connection(home)]
+    hosts = [Connection(tmp_path), Connection(tmp_path)]
     # Closing and picking up the same revision race; exactly one write may succeed.
     tags = backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags
     arguments = [
@@ -1230,10 +1152,8 @@ def add_idea(repo: Path) -> dict[str, Any]:
 
 
 @pytest.mark.integration
-def test_write_takes_guard_once_and_succeeds(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_write_takes_guard_once_and_succeeds(shared_repo: Path) -> None:
     # A second guard taken inside the write would wait for the first and fail.
-    write_lease(shared_repo, tool="claude", account="claude-a", launchId="a" * 32)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
     assert add_idea(shared_repo)["title"] == "Idea"
 
 
@@ -1266,24 +1186,6 @@ def test_strategy_busy_when_guard_held(shared_repo: Path, tmp_path: Path) -> Non
         if holder.poll() is None:
             holder.kill()
             holder.wait()
-
-
-@pytest.mark.integration
-def test_other_lease_holder_keeps_its_message(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_lease(shared_repo, tool="claude", account="claude-a", launchId="a" * 32)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
-    mcp_refuse(shared_repo, "backlog_write", "lease belongs to another session: claude claude-a. Stop overseer work.", **IDEA)
-
-
-@pytest.mark.integration
-def test_unreadable_lease_keeps_its_message(shared_repo: Path) -> None:
-    write_lease(shared_repo).write_bytes(b"invalid lease")
-    mcp_refuse(shared_repo, "backlog_write", "overseer lease is unreadable. Run `legion lease take`.", **IDEA)
-
-
-@pytest.mark.integration
-def test_free_lease_allows_write(shared_repo: Path) -> None:
-    assert add_idea(shared_repo)["status"] == "open"
 
 
 @pytest.mark.integration
@@ -1808,12 +1710,74 @@ def test_empty_vs_none_order_tags(tagged_repo: Path) -> None:
     assert reorder_backlog(repo, [ITEM_ONE], {BACKLOG_ORDER: "none"})["order"] == [ITEM_ONE]
 
 
+def other_launch(repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    # Replace the fixture's Guardian with a caller whose receipt must not authorize a write.
+    if kind == "none":
+        monkeypatch.delenv("LEGION_LAUNCH_ID")
+    elif kind == "blank":
+        monkeypatch.setenv("LEGION_LAUNCH_ID", "")
+    elif kind == "generic":  # A launch receipt without a Guardian or repository.
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo.parent, guardian=""))
+    elif kind == "other-repository":
+        authorize(repo.parent / "elsewhere", monkeypatch, "c")
+    else:  # The receipt's own file is gone.
+        launch_path(repo.parent, "a" * 32).unlink()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["none", "blank", "generic", "other-repository", "missing-receipt"])
+@pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
+def test_write_without_a_guardian_launch_is_refused_and_changes_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str, kind: str) -> None:
+    arguments = IDEA if tool == "backlog_write" else {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
+    other_launch(shared_repo, monkeypatch, kind)
+    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")
+    mcp_refuse(shared_repo, tool, f"open this repository through Legion: no Guardian launch for {shared_repo}", **arguments)
+    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
+    assert not (shared_repo / ".legion/temp/activity.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["none", "other-repository"])
+def test_repair_without_a_guardian_launch_is_refused_and_changes_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    other_launch(shared_repo, monkeypatch, kind)
+    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
+    with pytest.raises(StrategyError, match="no Guardian launch for"):
+        repair(shared_repo, shared_repo.parent)
+    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
+
+
+def test_another_guardian_of_the_repository_writes_with_current_tags(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = backlog_list(shared_repo).tags
+    entry = stored(shared_repo, BACKLOG_ITEM)
+    authorize(shared_repo, monkeypatch, "b")
+    set_reason(shared_repo, entry, "first edit", seen)
+    authorize(shared_repo, monkeypatch, "a")
+    with pytest.raises(StrategyError, match="changed since you read it"):
+        set_reason(shared_repo, entry, "second edit", seen)  # A receipt does not excuse stale tags.
+    assert set_reason(shared_repo, stored(shared_repo, BACKLOG_ITEM), "second edit", backlog_list(shared_repo).tags)["item"]["reason"] == "second edit"
+
+
+def test_write_through_an_alias_of_the_repository_uses_the_receipt(shared_repo: Path, tmp_path: Path) -> None:
+    alias = tmp_path / "alias"
+    make_link(alias, shared_repo)
+    result = write_strategy(alias, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)
+    assert cast(dict[str, Any], result["item"])["title"] == "Idea"
+
+
+def test_member_reads_stay_free_of_side_effects(shared_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGION_ROLE", "member")
+    before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
+    assert goals_list(shared_repo).goals
+    with pytest.raises(StrategyError, match="Legion members cannot write strategy items"):
+        write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent)
+    assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
+
+
 def test_write_without_tags_is_a_type_error(shared_repo: Path) -> None:
     with pytest.raises(TypeError, match="tags"):
         cast(Any, write_strategy)(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], home=shared_repo.parent)
 
 
-def test_set_without_item_tag_is_refused_while_lease_is_free(shared_repo: Path) -> None:
+def test_set_without_item_tag_is_refused(shared_repo: Path) -> None:
     repo = shared_repo
     before = snapshot(repo)
     with pytest.raises(StrategyError, match=rf"^read {re.escape(BACKLOG_ITEM)} first$"):
@@ -1952,20 +1916,14 @@ def test_refusal_without_real_tag_says_read_fresh(tagged_repo: Path) -> None:
     assert str(failure.value).endswith("\nread fresh")
 
 
-def use_roadmap_guardian(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str) -> None:
-    launch_id = letter * 32
-    publish_launch(launch_path(repo.parent, launch_id), "codex", f"codex-{letter}", guardian=f"guardian-{letter}", repo=repo, channel="")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-
-
 def test_worked_example_reorder_refused_then_adjusted_retry_accepted(tagged_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = tagged_repo
     target = {**ORDER_TARGET, "order": [REVIEW, DOCS]}
-    use_roadmap_guardian(repo, monkeypatch, "a")
+    authorize(repo, monkeypatch, "a")
     tag = goals_show(repo, GOAL).tags[MILESTONE_ORDER]
-    use_roadmap_guardian(repo, monkeypatch, "b")
+    authorize(repo, monkeypatch, "b")
     write_strategy(repo, "goals", "reorder", target=Target.model_validate(target), tags={MILESTONE_ORDER: tag}, home=repo.parent)
-    use_roadmap_guardian(repo, monkeypatch, "a")
+    authorize(repo, monkeypatch, "a")
     adjusted = Target.model_validate({**target, "order": [POLISH, REVIEW, DOCS]})
     with pytest.raises(StrategyError, match=f"read the log from {tag}$"):
         write_strategy(repo, "goals", "reorder", target=adjusted, tags={MILESTONE_ORDER: tag}, home=repo.parent)
@@ -1980,11 +1938,11 @@ def test_worked_example_reorder_refused_then_adjusted_retry_accepted(tagged_repo
 
 def test_backlog_add_by_other_does_not_refuse(tagged_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = tagged_repo
-    use_roadmap_guardian(repo, monkeypatch, "a")
+    authorize(repo, monkeypatch, "a")
     tags = goals_show(repo, GOAL).tags
-    use_roadmap_guardian(repo, monkeypatch, "b")
+    authorize(repo, monkeypatch, "b")
     write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=repo.parent)
-    use_roadmap_guardian(repo, monkeypatch, "a")
+    authorize(repo, monkeypatch, "a")
     target = Target.model_validate({**ORDER_TARGET, "order": [REVIEW, DOCS]})
     assert write_strategy(repo, "goals", "reorder", target=target, tags=tags, home=repo.parent)["order"] == [REVIEW, DOCS]
 

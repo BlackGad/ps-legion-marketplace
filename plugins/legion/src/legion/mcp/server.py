@@ -269,11 +269,10 @@ def build(home: Optional[Path] = None) -> FastMCP:
         repo: Optional[str],
         intent: Optional[str],
         tags: dict[str, str],
-        ctx: Context,
     ) -> dict[str, object]:
         root = Path(repo) if repo is not None else Path.cwd()
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, tags=tags, conversation=_request_meta(ctx), home=_resolve_home(home)))
+            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, tags=tags, home=_resolve_home(home)))
         except StrategyError as error:
             raise ValueError(str(error)) from None
 
@@ -291,7 +290,6 @@ def build(home: Optional[Path] = None) -> FastMCP:
     )
     async def goals_write(
         action: GoalAction,
-        ctx: Context,
         tags: dict[str, str],
         item: Annotated[Optional[dict[str, object]], Field(json_schema_extra={"properties": {"title": {"maxLength": TITLE_LIMIT}}})] = None,
         repo: Optional[str] = None,
@@ -299,7 +297,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         target: Optional[Target] = None,
         intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo, intent, tags, ctx)
+        return await change_strategy("goals", action, item, why, target, repo, intent, tags)
 
     @server.tool(
         description=(
@@ -312,7 +310,6 @@ def build(home: Optional[Path] = None) -> FastMCP:
     )
     async def backlog_write(
         action: BacklogAction,
-        ctx: Context,
         tags: dict[str, str],
         item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
@@ -320,7 +317,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         target: Optional[Target] = None,
         intent: Optional[str] = None,
     ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo, intent, tags, ctx)
+        return await change_strategy("backlog", action, item, why, target, repo, intent, tags)
 
     return server
 
