@@ -572,7 +572,7 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
             folder = tmp_path / ".legion" / "run"
             (folder / f"{finished.pid}.pid").write_text(f"{finished.pid}\ncodex\ncodex-a\nmember\n", encoding="utf-8")
             assert run(["--home", str(tmp_path), "limits", "--id", "codex-a", "--json"]) == 0
-            [account] = json.loads(capsys.readouterr().out)
+            [account] = json.loads(capsys.readouterr().out)["data"]
             assert account["running"] == 2
         finally:
             for wrapper in (first, second):

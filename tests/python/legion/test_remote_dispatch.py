@@ -346,7 +346,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
 def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: Bench) -> None:
     result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    first, repeat = json.loads(result.stdout)
+    first, repeat = json.loads(result.stdout)["data"]
     assert first == repeat
     assert first["rows"][0]["left"] == "60%"
     assert "worker-fixture" not in result.output
@@ -365,7 +365,7 @@ def test_cli_and_mcp_limits_probe_the_worker_and_keep_no_saved_evidence(bench: B
     bench.workers.mark(f"down-{WORKER}")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (offline,) = json.loads(result.stdout)
+    (offline,) = json.loads(result.stdout)["data"]
     assert offline["reason"] == "worker unreachable"
     assert (offline["state"], offline["observed_at"], offline["rows"][0]["left"]) == ("unknown", None, "unknown")
     assert bench.verbs() == ["probe", "probe", "probe"]
@@ -390,7 +390,7 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_pool_and_readin
 
     result = bench.cli("limits", "--json", "--id", ACCOUNT, "--id", mate)
     assert result.exit_code == 0, result.output
-    reports = json.loads(result.stdout)
+    reports = json.loads(result.stdout)["data"]
     assert [report["pool"] for report in reports] == [[ACCOUNT, mate]] * 2
     assert [report["plan"] for report in reports] == ["max", "pro"]
     assert "member@example.test" not in result.output
@@ -408,7 +408,7 @@ def test_claude_guest_auth_status_groups_pools_and_failure_keeps_pool_and_readin
     (accounts / mate / "auth-status.json").unlink()
     result = bench.cli("limits", "--json", "--id", mate)
     assert result.exit_code == 0, result.output
-    [report] = json.loads(result.stdout)
+    [report] = json.loads(result.stdout)["data"]
     assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == ([ACCOUNT, mate], "pro", "current", "60%")
     assert "private auth diagnostic" not in result.output
 
@@ -420,7 +420,7 @@ def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) 
     (account / "renew-login").touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)
+    (reading,) = json.loads(result.stdout)["data"]
     assert (reading["state"], reading["rows"][0]["left"]) == ("current", "60%")
     assert "private diagnostic" not in result.output
     assert bench.verbs() == ["probe"]
@@ -433,7 +433,13 @@ def test_cli_limits_refuses_an_old_worker_record_without_ssh(bench: Bench) -> No
     path.write_text(json.dumps(settings), encoding="utf-8")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 1
-    assert result.stderr.strip() == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "ok": False,
+        "data": None,
+        "warnings": [],
+        "error": {"code": "failed", "message": f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."},
+    }
     assert bench.workers.calls() == []
 
 
@@ -451,7 +457,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
         (account / signal).touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)
+    (reading,) = json.loads(result.stdout)["data"]
     assert (reading["state"], reading["reason"]) == ("unknown", reason)
     assert [(row["window"], row["left"]) for row in reading["rows"]] == [("-", "unknown")]
     assert "worker-fixture" not in result.output
@@ -468,7 +474,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
     calls = bench.workers.calls()
     result = bench.cli("limits", "--json", "--id", "local")
     assert result.exit_code == 0, result.output
-    (local,) = json.loads(result.stdout)
+    (local,) = json.loads(result.stdout)["data"]
     assert local["reason"] == "not signed in"
     assert local["rows"][0]["left"] == "unknown"
     assert bench.workers.calls() == calls
@@ -494,7 +500,7 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
             hold.unlink()
         result = limits.result(timeout=15)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)
+    (reading,) = json.loads(result.stdout)["data"]
     assert reading["state"] == "unknown"
     assert reading["rows"][0]["left"] == "unknown"
     assert not list((bench.home / ".legion/temp/limits").glob("*.json"))
