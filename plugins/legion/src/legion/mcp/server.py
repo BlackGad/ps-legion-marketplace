@@ -58,10 +58,12 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
+from legion.services.repository._repository import requesting_launch_id, require_guardian
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
-from legion.services.status._takeover import TakeoverBrief, takeover_brief as read_takeover_brief
+from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
 from legion.services.strategy import StrategyError, Target
+from legion.services.strategy import activity as read_activity
 from legion.services.strategy import write as write_strategy
 from legion.services.strategy._write import BacklogAction, GoalAction
 
@@ -237,18 +239,42 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         description=(
             "Read Legion status for a repository. The overview includes local version and process checks. "
             "Read the takeover view for context and account limits once per takeover and after context compaction, "
-            "after `legion context refresh` and a full read of its pack. The takeover view requires a Guardian launch."
+            "after `legion context refresh` and a full read of its pack. The takeover view requires a Guardian launch. "
+            "For a paged report, follow next until empty and join the page text."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
     )
-    async def status(ctx: Context, view: Literal["overview", "takeover"] = "overview", repo: str | None = None) -> StatusReport | TakeoverBrief:
-        folder = Path(repo) if repo is not None else None
-        if view == "overview":
-            report = await _run_cli(["status", "--json"], home, folder)
-            return StatusReport.model_validate(report)
+    async def status(
+        ctx: Context,
+        view: Literal["overview", "takeover"] = "overview",
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> StatusReport | TakeoverBrief | Page:
+        folder = Path(repo) if repo is not None else Path.cwd()
+        selected_home = _resolve_home(home)
+        paging_home = resolve_directory(legion_home(selected_home))
+        launch_id = requesting_launch_id() if view == "takeover" else None
+        if view == "takeover" and tag is not None:
+            receipt = await anyio.to_thread.run_sync(lambda: require_guardian(overseer_repository(folder, "read a takeover brief"), paging_home))
+            launch_id = receipt.launch_id
+        scope = json.dumps([view, os.path.normcase(str(resolve_directory(folder))), launch_id])
 
         progress = _progress_sender(ctx, limit_check=True)
-        return await _finish_in_thread(lambda: read_takeover_brief(folder or Path.cwd(), _resolve_home(home), progress=progress))
+
+        async def produce() -> dict[str, JsonValue]:
+            if view == "overview":
+                report = StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder))
+                return report.model_dump(mode="json")
+            brief = await _finish_in_thread(lambda: read_takeover_brief(folder, selected_home, progress=progress))
+            return brief.model_dump(mode="json")
+
+        data = await paged("status", produce, home=paging_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+        if isinstance(data, Page):
+            return data
+        model = StatusReport if view == "overview" else TakeoverBrief
+        return model.model_validate(data)
 
 
 _DISPATCH_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {  # Required and optional keys by action.
@@ -350,8 +376,23 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def activity(since: str, repo: Optional[str] = None) -> ActivityLog:
-        return ActivityLog.model_validate(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
+    async def activity(
+        since: str,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> ActivityLog | Page:
+        folder = Path(repo) if repo is not None else Path.cwd()
+        owner_home = legion_home(_resolve_home(home))
+        scope = json.dumps([since, os.path.normcase(str(resolve_directory(folder)))])
+
+        async def produce() -> dict[str, object]:
+            log = await anyio.to_thread.run_sync(read_activity, folder, since, owner_home)
+            return log.model_dump(mode="json", by_alias=True)
+
+        result = await paged("activity", produce, home=owner_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+        return result if isinstance(result, Page) else ActivityLog.model_validate(result)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(

@@ -3,7 +3,6 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -215,12 +214,11 @@ def test_issue_tag_rises_when_clock_goes_back(monkeypatch: pytest.MonkeyPatch) -
     assert activity.issue_tag(TAG) == LATER
 
 
-def test_tag_is_base36_microseconds_and_decodes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tag_is_base36_microseconds(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "time_ns", lambda: 1797499800000000123)
     tag = activity.issue_tag("")
     assert len(tag) == 10
     assert int(tag, 36) == 1797499800000000
-    assert activity.tag_time(tag).astimezone(UTC) == datetime.fromtimestamp(1797499800, UTC)
 
 
 def test_missing_log_bootstraps_log_started(local: Path) -> None:
@@ -762,30 +760,81 @@ def test_activity_older_than_log_says_read_fresh(local: Path, since: str) -> Non
         read_log(local, "Not-a-tag")
 
 
-def test_activity_cli_prints_tag_time_author_and_files(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_activity_page_uses_log_snapshot(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    scan(local)
+    for _ in range(24):
+        assert add_note(local) is None
+    original = entries(local)[1:]
+    since = original[0]["tag"]
+    monkeypatch.chdir(local)
+    home = local.parent
+    runner = CliRunner()
+    command = ["--home", str(home), "mcp", "activity", "-p", "max_tokens", "1000"]
+    words = [*command, "-p", "since", since]
+    result = runner.invoke(main, words)
+    assert result.exit_code == 0, result.output
+    first = json.loads(result.stdout)["data"]
+    tag = first["tag"]
+    assert first["page"] == 1
+    assert first["pages"] > 1
+    assert tag != since
+    assert tag in first["next"]
+
+    assert add_note(local) is None
+    assert len(entries(local)[1:]) == len(original) + 1
+    continuation = ["-p", "tag", tag, "-p", "page"]
+    parts = [first["text"]]
+    for number in range(2, first["pages"] + 1):
+        result = runner.invoke(main, [*words, *continuation, str(number)])
+        assert result.exit_code == 0, result.output
+        page = json.loads(result.stdout)["data"]
+        assert (page["page"], page["tag"]) == (number, tag)
+        assert bool(page["next"]) == (number < first["pages"])
+        parts.append(page["text"])
+    assert "".join(parts) == json.dumps({"entries": original, "interrupted": None}, ensure_ascii=False, indent=2)
+
+    restart = {"code": "failed", "message": "Page snapshot unavailable. Please read again from page 1."}
+    result = runner.invoke(main, [*command, "-p", "since", TAG, *continuation, "2"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["error"] == restart
+
+    expired = time.time() - 601
+    (snapshot,) = (home / ".legion/temp/pages").glob(f"*-{tag}")
+    os.utime(snapshot, (expired, expired))
+    result = runner.invoke(main, [*words, *continuation, "2"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["error"] == restart
+
+
+def test_activity_bridge_returns_entries_and_errors(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (local / STATE / "a.md").write_bytes(b"a")
     scan(local)
     tag = entries(local)[0]["tag"]
     monkeypatch.chdir(local)
-    result = CliRunner().invoke(main, ["activity", tag])
-    assert (result.exit_code, result.output) == (0, f"{tag} {activity.tag_time(tag):%Y-%m-%d %H:%M:%S} outside log started\n  a.md\n")
-    result = CliRunner().invoke(main, ["activity", tag, "--json"])
+    words = ["--home", str(local.parent), "mcp", "activity", "-p", "since"]
+    result = CliRunner().invoke(main, [*words, tag])
     assert result.exit_code == 0
     assert json.loads(result.stdout) == {"ok": True, "data": {"entries": entries(local), "interrupted": None}, "warnings": [], "error": None}
     assert result.stderr == ""
+    result = CliRunner().invoke(main, [*words, "zzzzzzzzzz"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["data"] == {"entries": [], "interrupted": None}
     pend(local)
-    result = CliRunner().invoke(main, ["activity", tag])
-    assert result.output.endswith("then run legion repair\n")
-    assert CliRunner().invoke(main, ["activity", "none"]).exit_code == 1
-    result = CliRunner().invoke(main, ["activity", "none", "--json"])
+    result = CliRunner().invoke(main, [*words, tag])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["data"]["interrupted"].endswith("then run legion repair")
+    result = CliRunner().invoke(main, [*words, "0000000001"])
     assert result.exit_code == 1
     assert result.stderr == ""
     assert json.loads(result.stdout) == {
         "ok": False,
         "data": None,
         "warnings": [],
-        "error": {"code": "failed", "message": "read fresh: none is no longer in the activity log"},
+        "error": {"code": "failed", "message": "read fresh: 0000000001 is no longer in the activity log"},
     }
+    removed = CliRunner().invoke(main, ["activity", tag])
+    assert removed.exit_code == 2
+    assert "No such command 'activity'" in removed.stderr
 
 
 @pytest.mark.integration
@@ -821,13 +870,13 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path, monkeypatch: 
     tag = entries(repo)[0]["tag"]
     failed, value = call(repo, "activity", {"since": tag})
     assert not failed
-    assert value == {"entries": entries(repo), "interrupted": None}
+    assert value == {"result": {"entries": entries(repo), "interrupted": None}}
     failed, message = call(repo, "activity", {"since": "none"})
     assert failed
     assert "read fresh: none is no longer in the activity log" in message
     failed, message = call(repo, "activity", {"since": "--unknown"})
     assert failed
-    assert "No such option '--unknown'." in message
+    assert "since must be a tag or none" in message
 
 
 @pytest.fixture
@@ -839,10 +888,13 @@ def busy(local: Path) -> Iterator[Path]:
 
 def test_busy_guard_gives_a_plain_cli_error_for_reads(busy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(busy)
-    for words in (["goals", "list"], ["backlog", "show", ITEM_ONE], ["activity", TAG]):
+    for words in (["goals", "list"], ["backlog", "show", ITEM_ONE]):
         result = CliRunner().invoke(main, words)
         assert (result.exit_code, result.output) == (1, "Error: strategy is busy; try again\n")
         assert isinstance(result.exception, SystemExit)
+    result = CliRunner().invoke(main, ["--home", str(busy.parent), "mcp", "activity", "-p", "since", TAG])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["error"] == {"code": "failed", "message": "strategy is busy; try again"}
 
 
 def test_ordinary_git_repository_never_waits_for_the_guard(busy: Path) -> None:

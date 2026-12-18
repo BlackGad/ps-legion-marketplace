@@ -71,23 +71,23 @@ a dispatch. Neither takes `--json`.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
+| `status`, `limits` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `remember <text>` | `--json` is required. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
 
-For the same operation and inputs, `data` equals the MCP tool result.
+For a whole response, `data` matches the MCP tool result for the same operation and inputs.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
 put the same goal list in `data`. Field names keep their spelling and case.
 Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
-`status` gives the selected report object, `limits` gives an array,
-dispatch start gives a receipt, and dispatch progress and close give
-strings.
+`status` gives the selected report object or a page, `limits` gives an
+array, dispatch start gives a receipt, and dispatch progress and close
+give strings.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
 failure.
@@ -243,11 +243,12 @@ the timer.
 
 ### Paged reads
 
-`goals` and `backlog` follow the [paged answers](paged-answers.md) rule.
+`goals`, `backlog`, `activity` and both `status` views follow the
+[paged answers](paged-answers.md) rule.
 MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
 whole answer. An explicit `max_tokens` overrides either default.
 
-**Not built.** Paging for `context`, `activity` and `status`.
+**Not built.** Paging for `context`.
 
 ### Shell commands
 
@@ -259,6 +260,8 @@ that the engine is gone.
 Read the takeover brief through `status` with `view=takeover` using MCP
 or `legion mcp status -p view takeover` from a Guardian shell.
 
+Read the activity log through MCP or `legion mcp activity -p since <tag>`.
+
 Start a member with the `dispatch` tool. Its `progress` and `close` actions
 are available through MCP and the shell bridge. Use `legion collect <id>`
 for manual settlement.
@@ -269,8 +272,8 @@ legion mcp dispatch -p action progress -p id <id>
 legion mcp dispatch -p action close -p id <id>
 ```
 
-**Not built.** Saved notes, dispatch collection, activity and context
-reads are tool calls only. If the MCP server is unreachable, use
+**Not built.** Saved notes, dispatch collection and context reads
+are tool calls only. If the MCP server is unreachable, use
 `legion mcp <tool>` to run the same tool in memory. Printed recovery
 hints show the exact collect command for the dispatch ID.
 

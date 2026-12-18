@@ -63,7 +63,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     if command in {"validate", "context", "wait"}:
         _refuse_shell_read(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "remember", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "remember", "update", "container", "channel", "inbox", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -609,23 +609,6 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     from legion.services.strategy import _view
 
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
-
-
-@main.command("activity", help="List the roadmap changes made since a tag, oldest first")
-@click.argument("since")
-@_JSON
-def activity(since: str, as_json: bool) -> None:
-    from legion.services import strategy
-    from legion.services.strategy._activity import tag_time
-
-    def lines(log: Any) -> list[str]:
-        result: list[str] = []
-        for entry in log.entries:
-            result.append(f"{entry.tag} {tag_time(entry.tag):%Y-%m-%d %H:%M:%S} {entry.by or 'outside'} {entry.what}")
-            result.extend(f"  {name}" for name in entry.files)
-        return result
-
-    _print_strategy(lambda: strategy.activity(Path.cwd(), since), lines, as_json)
 
 
 @main.group(help="Send or read Guardian messages")
