@@ -20,10 +20,15 @@ state with a [tag](coordination.md#tags), so the pages reuse it.
 Legion measures a page in characters and counts two characters for each
 token.
 
-- The default budget is 20,000 tokens, which is 40,000 characters.
-- A caller may ask for smaller pages with `max_tokens`. Legion keeps the
-  value between a fixed minimum and 20,000, so a caller cannot ask for
-  larger pages than the default.
+- An MCP call defaults to 20,000 tokens, which is 40,000 characters,
+  because a model's context is limited.
+- The shell bridge `legion mcp` defaults to the whole answer, because
+  scripts and integrations read JSON and have no context limit.
+- A caller may set `max_tokens` to any value, larger or smaller than the
+  default, and both defaults honour it. Legion holds a small value at a
+  fixed minimum.
+- `max_tokens: 0` returns the whole answer as one page, with `page` 1 and
+  `pages` 1 and the same fields as any other page.
 - Text splits only between lines, and a list splits only between items.
   A page never ends in the middle of a line or an item.
 - A single line or item longer than the budget gets a page of its own.

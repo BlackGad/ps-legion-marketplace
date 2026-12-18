@@ -229,7 +229,9 @@ the timer.
 ### Paged reads
 
 **Not built.** `context view`, `goals`, `backlog`, `activity` and `status`
-page their answers by the [paged answers](paged-answers.md) rule.
+page their answers by the [paged answers](paged-answers.md) rule. MCP
+calls default to 20,000 tokens per page; `legion mcp` defaults to the whole
+answer; an explicit `max_tokens` wins in both.
 
 ### Shell commands
 
