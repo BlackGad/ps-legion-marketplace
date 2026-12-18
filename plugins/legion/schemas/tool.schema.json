@@ -181,6 +181,16 @@
           "minLength": 1,
           "type": "string"
         },
+        "threadEvidence": {
+          "description": "Launch thread for resume and inbox nudges (event field, matching value, and ID field).",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
         "turnEnd": {
           "description": "Event field, matching value, and optional conversation field.",
           "items": {

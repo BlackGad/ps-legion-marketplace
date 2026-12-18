@@ -22,6 +22,7 @@ from legion.core._launch_record import (
     PAIRING,
     PAIRING_KIND,
     read_guardian_launch,
+    record_thread,
 )
 from legion.core._lease_record import (
     Lease,
@@ -90,6 +91,8 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
+                if event and not environment.get("LEGION_TASK"):
+                    record_thread(home, launch, event)
                 pairing, kind = environment.get(PAIRING, ""), environment.get(PAIRING_KIND, "")
                 guardian = guardian_text(home, launch, pairing, kind)
                 if not environment.get("LEGION_TASK") and lease is not None and lease.matches_launch(launch.lease):

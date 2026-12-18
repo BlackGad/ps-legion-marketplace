@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import runpy
 import shutil
@@ -936,7 +937,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
         "first",
         repo=str(repo),
         worktree=str(prior_worktree),
-        worktree_key=_overseer.repo_key(prior_worktree),
+        worktree_key=os.path.normcase(str(prior_worktree.resolve())),
         brief=str(worktree / "first.md"),
         report=str(worktree / "first-report.md"),
         stdout="",

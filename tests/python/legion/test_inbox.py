@@ -21,10 +21,16 @@ from legion.services.channels import _inbox
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
 from legion.core import _validate
-from legion.core._home import repo_key, run_folder, settings_path
+from legion.core._home import (
+    REQUIRED_FILES,
+    repo_key,
+    run_folder,
+    settings_path,
+)
 from legion.services.channels._inbox import InboxMessage
 from legion.core._run import RunResult, _cmd_line
 from legion.core._stop_event import registered
+from legion.hook._hook import mode_text
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are .cmd files on Windows only")
 RECIPIENT = "fixture-guardian"
@@ -51,6 +57,11 @@ def repo(tmp_path: Path, inbox_home: Path) -> Path:
     path = tmp_path / "my project"
     path.mkdir()
     assign(inbox_home.parent, path, RECIPIENT)
+    (path / ".legion/state").mkdir()
+    for name in REQUIRED_FILES:
+        file = path / ".legion" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     return path
 
 
@@ -268,7 +279,7 @@ def fake_wrapper(inbox_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     return record
 
 
-# The lease account codex-a runs this program with its own config folder.
+# The launch account codex-a runs this program with its own config folder.
 def use_command(home: Path, command: Path) -> None:
     codex = {"id": "codex-a", "tool": "codex", "configDir": str(home / CODEX_HOME), "command": str(command)}
     path = settings_path(home)
@@ -289,7 +300,7 @@ def test_send_uses_one_session_home(inbox_home: Path, repo: Path, fake_wrapper: 
     monkeypatch.setenv("LEGION_HOME", str(inbox_home.parent if explicit else home))
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian="sender"))
     launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="recipient")
-    write_lease(repo, account="codex-a", launchId=launch, session="selected-thread")
+    mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": "selected-thread"})
     options = ["--home", str(home)] if explicit else []
     address = ["--guardian", "recipient"] if by_guardian else ["--to", str(repo)]
     with registered(home, account=("codex", "codex-a"), launch_id=launch, guardian="recipient", repo=repo_key(repo)):
@@ -313,11 +324,10 @@ def test_message_waits_for_sleeping_recipient(inbox_home: Path, repo: Path, fake
     assert not fake_wrapper.exists()
 
 
-def test_message_waits_when_live_launch_does_not_hold_lease(inbox_home: Path, repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path, repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home = inbox_home.parent
     live = register_launch(home, "codex", "codex-a", repo=repo)
-    other = register_launch(home, "codex", "codex-a", repo=repo, guardian="other")
-    write_lease(repo, account="codex-a", launchId=other, session="other-thread")
+    write_lease(repo, account="codex-a", launchId=live, session="lease-thread")
     with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo)):
         assert run(["inbox", "send", "--to", str(repo), "--text", "hello"]) == 0
     output = capsys.readouterr()
@@ -326,16 +336,12 @@ def test_message_waits_when_live_launch_does_not_hold_lease(inbox_home: Path, re
     assert not fake_wrapper.exists()
 
 
-def take_lease(repo: Path, tool: str, monkeypatch: pytest.MonkeyPatch, session: str, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("CODEX_THREAD_ID", session)
+def start_recipient(repo: Path, session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
     home = repo.parent
-    launch = register_launch(home, tool, "codex-a", repo=repo)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
-    assert capsys.readouterr().out.splitlines()[0] == "lease taken"
+    launch = register_launch(home, tool, account, repo=repo)
+    mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
     pid = os.getpid()
-    (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, "codex-a", launch, RECIPIENT, repo_key(repo))), encoding="utf-8")
-    monkeypatch.delenv("LEGION_LAUNCH_ID")
+    (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, account, launch, RECIPIENT, repo_key(repo))), encoding="utf-8")
 
 
 def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -345,8 +351,8 @@ def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.integration
-def test_send_nudges_lease_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+def test_send_nudges_live_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    start_recipient(repo, "fixture-thread")
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
     monkeypatch.setenv("telegram_bot_token", "123:decoy")
     monkeypatch.setenv("__PYVENV_LAUNCHER__", sys.executable)
@@ -397,7 +403,7 @@ def message(sender: str) -> str:
 @pytest.mark.skipif(os.name == "nt", reason="POSIX programs")
 def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     assert inbox_home.is_dir()
-    take_lease(repo, "codex", monkeypatch, SPECIAL_THREAD, capsys)
+    start_recipient(repo, SPECIAL_THREAD)
     without_pwsh(tmp_path, monkeypatch)
     assert run(["inbox", "send", "--to", str(repo), "--from", SPECIAL_SENDER, "--text", "private body"]) == 0
     assert capsys.readouterr().err == ""
@@ -407,10 +413,8 @@ def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, 
 # cmd.exe expands %NAME% even inside quotes and the .cmd program's own pass expands it again, so text it could change is not sent.
 @windows_only
 @pytest.mark.parametrize("character", ["%", "!", "^", '"'])
-def test_nudge_with_text_cmd_could_change_is_declined_on_windows(
-    inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], character: str
-) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+def test_nudge_with_text_cmd_could_change_is_declined_on_windows(inbox_home: Path, repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str], character: str) -> None:
+    start_recipient(repo, "fixture-thread")
     assert run(["inbox", "send", "--to", str(repo), "--from", f"repo {character} end", "--text", "hello"]) == 0
     output = capsys.readouterr()
     assert output.err == "warning: inbox message saved; Codex nudge failed.\n"
@@ -421,25 +425,19 @@ def test_nudge_with_text_cmd_could_change_is_declined_on_windows(
 # Everything else cmd.exe treats as syntax stays literal through the .cmd program.
 @pytest.mark.integration
 @windows_only
-def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(
-    inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(inbox_home: Path, repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert inbox_home.is_dir()
-    take_lease(repo, "codex", monkeypatch, QUIET_THREAD, capsys)
+    start_recipient(repo, QUIET_THREAD)
     assert run(["inbox", "send", "--to", str(repo), "--from", QUIET_SENDER, "--text", "hello"]) == 0
     assert capsys.readouterr().err == ""
     assert nudged(fake_wrapper) == ["queue", "--thread", QUIET_THREAD, "--message", message(QUIET_SENDER)]
 
 
 @pytest.mark.parametrize(("tool", "session"), [("claude", "fixture-thread"), ("codex", ""), ("", "")])
-def test_send_without_eligible_lease_does_not_nudge(
-    inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, session: str
-) -> None:
+def test_send_without_eligible_thread_does_not_nudge(inbox_home: Path, repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str], tool: str, session: str) -> None:
     assert inbox_home.is_dir()
-    if tool == "codex":
-        write_lease(repo, account="codex-a")
-    elif tool:
-        take_lease(repo, tool, monkeypatch, session, capsys)
+    if tool:
+        start_recipient(repo, session, tool=tool)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     assert not fake_wrapper.exists()
     assert capsys.readouterr().err == ""
@@ -456,7 +454,7 @@ def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
     outer = tmp_path / "forward-codex.cmd"
     outer.write_text(f'@call "{inner}" %*\r\n', encoding="utf-8", newline="")
     use_command(tmp_path, outer)
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     monkeypatch.setenv("LEGION_TEST_SENTINEL", "fixture-expanded")
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo %LEGION_TEST_SENTINEL% end", "--text", "hello"]) == 0
     output = capsys.readouterr()
@@ -471,7 +469,7 @@ def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
 
 @pytest.mark.integration
 def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     monkeypatch.setenv("LEGION_TEST_QUEUE_EXIT", "1")
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     output = capsys.readouterr()
@@ -481,8 +479,8 @@ def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path
 
 
 @pytest.mark.usefixtures("fake_wrapper")
-def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    start_recipient(repo, "fixture-thread")
     plugin = inbox_home / "plugin"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills", ignore=shutil.ignore_patterns("legion-telegram"))
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
@@ -495,7 +493,7 @@ def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, m
 
 @pytest.mark.usefixtures("fake_wrapper")
 def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     timed_out = MagicMock(return_value=RunResult(exit_code=-1, output="", error="", timed_out=True))
     monkeypatch.setattr(_inbox, "run_command", timed_out)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
@@ -508,7 +506,7 @@ def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Pat
 
 @pytest.mark.integration
 def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     # A pwsh first on PATH leaves a marker if anything starts it.
     trap, marker = tmp_path / "trap", tmp_path / "pwsh-ran"
     trap.mkdir()
@@ -535,8 +533,8 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
     assert not marker.exists()
 
 
-def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    start_recipient(repo, "fixture-thread")
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     output = capsys.readouterr()
     assert output.err == "warning: inbox message saved; Codex nudge failed.\n"
@@ -544,10 +542,8 @@ def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Pa
 
 
 @pytest.mark.parametrize("account", ["../codex-a", "codex-b"])
-def test_a_lease_account_that_is_not_configured_is_not_run(repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], account: str) -> None:
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
-    path = repo / ".legion/temp/overseer.lock"
-    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"account": account}), encoding="utf-8")
+def test_a_launch_account_that_is_not_configured_is_not_run(repo: Path, fake_wrapper: Path, capsys: pytest.CaptureFixture[str], account: str) -> None:
+    start_recipient(repo, "fixture-thread", account=account)
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     assert capsys.readouterr().err == "warning: inbox message saved; Codex nudge failed.\n"
     assert not fake_wrapper.exists()
@@ -636,7 +632,7 @@ def expired_foundry_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> list
 # An expired Azure login makes a Foundry nudge fail with the usual warning; the sender's terminal never waits for az login.
 def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     timeouts = expired_foundry_account(tmp_path, monkeypatch)
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
     output = capsys.readouterr()
     assert output.err == "warning: inbox message saved; Codex nudge failed.\n"
@@ -651,7 +647,7 @@ def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, 
 @pytest.mark.parametrize(("spent", "expected"), [(8.0, [7.0]), (16.0, [])])
 def test_the_token_check_gets_only_the_time_left(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spent: float, expected: list[float]) -> None:
     timeouts = expired_foundry_account(tmp_path, monkeypatch)
-    take_lease(repo, "codex", monkeypatch, "fixture-thread", capsys)
+    start_recipient(repo, "fixture-thread")
     readings = [100.0, 100.0 + spent]
     monkeypatch.setattr(_inbox, "time", SimpleNamespace(monotonic=lambda: readings.pop(0) if len(readings) > 1 else readings[0], time_ns=time.time_ns))
     assert run(["inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0

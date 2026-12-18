@@ -16,7 +16,7 @@ For the Judge, read-only reviews and reviewer follow-ups, dispatch with `request
 
 ## Interactive launch
 
-Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher. At exit Legion records the exact thread ID if the lease still belongs to that launch. A saved launch can reopen that thread when the recorded ID is valid. With no valid saved thread ID, the launcher starts a fresh conversation.
+Use the launcher to open a Guardian session. Once you approve the Legion hooks in Codex with `/hooks`, the first `SessionStart` event with a `session_id` records the thread for that launch. At exit Legion saves it for that repository and Guardian if the history still points to the launch. With a valid saved ID, the launcher uses `codex resume <id>`. Otherwise it starts a fresh conversation. Without hook approval, the launch leaves no thread ID for the next bare launch or for inbox nudges. [Launch guidance](../../legion-personalisation/SKILL.md#use-the-owners-settings)
 
 The Codex skill's `plan.py` declares interactive launch modes and the settings that carry the launch ID and Legion home to both shell commands and the Legion MCP server.
 
@@ -26,7 +26,7 @@ Codex CLI has no launch option to name an overseer session.
 
 ## Keep the session responsive
 
-A queued inbox pointer can arrive in the active thread. Follow [legion-overseer](../../legion-overseer/SKILL.md) for inbox handling.
+Once the session hook has recorded the active thread, a queued inbox pointer can arrive there. [Inbox handling](../../legion-overseer/SKILL.md#take-over-and-advance)
 
 Codex gets no completion notice. Use `legion wait <id> --timeout <seconds>` for dispatches in the overseer's bounded foreground cycle.
 

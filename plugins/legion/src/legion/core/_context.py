@@ -13,7 +13,7 @@ from pathlib import Path
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import guardian_profile, owner_path_safe, run_folder
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, launch_path
+from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, context_path
 from legion.core._pack import (
     ContextPack,
     PackSources,
@@ -75,10 +75,7 @@ class ContextState:
 
 class ContextFiles:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
-        launch_id = launch.lease.launch_id
-        if not LAUNCH_ID_PATTERN.fullmatch(launch_id):
-            raise ValueError("invalid context launch ID")
-        folder = launch_path(home.absolute(), launch_id).with_suffix(".context")
+        folder = context_path(home, launch.lease.launch_id)
         self.pack = folder / "pack.md"
         self.state = folder / "state.json"
         if any(char in str(self.pack) for char in "\r\n") or not all(owner_path_safe(file, home) for file in (self.pack, self.state)):

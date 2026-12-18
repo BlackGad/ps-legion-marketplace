@@ -35,6 +35,7 @@
     "importPrefix": "@",
     "threadEnv": "CODEX_THREAD_ID",
     "threadMeta": "threadId",
+    "threadEvidence": ["hook_event_name", "SessionStart", "session_id"],
     "turnEnd": ["hook_event_name", "Stop", "session_id"]
   },
   "install": {
