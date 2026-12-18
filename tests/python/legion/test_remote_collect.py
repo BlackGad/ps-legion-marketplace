@@ -9,7 +9,7 @@ from pathlib import Path
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from lease_fakes import authorize
+from launch_fakes import authorize
 from ssh_fake import SYSTEM, Workers
 
 from legion.core import _home
@@ -23,7 +23,7 @@ from legion.services.dispatch import (
     collect,
 )
 from legion.core._lifetime import administrator
-from legion.services.repository._lease import LeaseError
+from legion.services.repository._repository import RepositoryError
 from legion.services.workers import _ssh
 
 pytestmark = pytest.mark.integration
@@ -280,7 +280,7 @@ def test_collection_rechecks_the_receipt_after_worker_state(bench: Bench) -> Non
     path = launch_path(bench.home, os.environ["LEGION_LAUNCH_ID"])
     (bench.run / "receipt-to-remove").write_text(str(path), encoding="utf-8")
 
-    with pytest.raises(LeaseError, match="no Guardian launch for"):
+    with pytest.raises(RepositoryError, match="no Guardian launch for"):
         bench.collect()
 
     assert bench.verbs() == ["state"]
@@ -362,7 +362,7 @@ def test_collect_refuses_other_repository_before_any_ssh(bench: Bench, monkeypat
     authorize(bench.home / "other-repo", monkeypatch, home=bench.home)
     bench.claim("lost")
     for abandon in (False, True):
-        with pytest.raises(LeaseError, match="no Guardian launch for"):
+        with pytest.raises(RepositoryError, match="no Guardian launch for"):
             collect(bench.home, ID, abandon=abandon)
     assert bench.workers.calls() == []
     assert not list(bench.output.iterdir())

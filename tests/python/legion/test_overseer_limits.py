@@ -9,7 +9,7 @@ import anyio
 import pytest
 from cli_runner import run
 from dispatch_fakes import reserve
-from lease_fakes import register_launch, write_lease
+from launch_fakes import register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
@@ -43,7 +43,6 @@ def overseer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
         encoding="utf-8",
     )
     launch = register_launch(home, "codex", "codex-a", repo=repo)
-    write_lease(repo, account="codex-a", launchId=launch, session="holder-thread")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
     monkeypatch.setenv("LEGION_HOME", str(home))

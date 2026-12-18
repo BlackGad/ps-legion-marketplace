@@ -22,7 +22,7 @@ from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from lease_fakes import authorize
+from launch_fakes import authorize
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers

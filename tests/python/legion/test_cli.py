@@ -12,7 +12,7 @@ import test_activity
 from cli_runner import run
 from container_fakes import Containers
 from dispatch_fakes import reserve
-from lease_fakes import authorize
+from launch_fakes import authorize
 from test_accounts import memory_authority
 from test_dispatch_failures import TOKEN, _seal
 
@@ -27,7 +27,7 @@ from legion.services.dispatch import (
     container_environments,
 )
 from legion.services.dispatch._exchange import CollectError, stream_destinations
-from legion.services.repository._lease import LeaseError
+from legion.services.repository._repository import RepositoryError
 from legion.services.status import StatusReport, status
 
 pytest_plugins = ["status_parity"]
@@ -127,7 +127,7 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
     row_before_close = _journal.get(pending_collect, "run-1")
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
-        with pytest.raises(LeaseError, match="no Guardian launch for"):
+        with pytest.raises(RepositoryError, match="no Guardian launch for"):
             close_dispatch(pending_collect, "run-1")
     assert test_activity.store(local) == activity_before_close
     assert _journal.get(pending_collect, "run-1") == row_before_close

@@ -32,7 +32,7 @@ from legion.services.channels import (
     _telegram,
 )
 from legion.services.accounts import _launch
-from legion.services.repository import _lease, _repository
+from legion.services.repository import _repository
 from legion.services.status import status
 from legion import cli as _cli
 from legion.core import (
@@ -1417,25 +1417,8 @@ def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_pa
 
 
 @pytest.mark.integration
-def test_bare_launch_does_not_use_the_account_named_in_the_lease(home: Path, repo: Path, launched: list) -> None:
-    path = _lease.lease_path(repo)
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"tool": "codex", "account": "codex-a", "launchId": "a" * 32, "session": "thread"}), encoding="utf-8")
-    with pytest.raises(_overseer.OverseerError, match="Choose an account"):
-        _overseer.run(repo, home)
-    assert not launched
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("state", ["missing", "removed", "malformed", "unreadable"])
-def test_unusable_history_and_lease_fall_back_to_choice(home: Path, repo: Path, launched: list, state: str) -> None:
+def test_unusable_history_falls_back_to_choice(home: Path, repo: Path, launched: list) -> None:
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="removed", guardian="fixture", channels=["removed"], arguments=["--old"]))
-    path = _lease.lease_path(repo)
-    path.parent.mkdir(parents=True)
-    if state == "unreadable":
-        path.mkdir()
-    elif state != "missing":
-        path.write_text("{broken" if state == "malformed" else '{"account":"removed"}', encoding="utf-8")
     with pytest.raises(_overseer.OverseerError, match="Choose an account"):
         _overseer.run(repo, home)
     assert not launched
@@ -2059,7 +2042,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
     client_ready = threading.Event()
 
     def request_global_stop() -> None:
-        assert client_ready.wait(10), "fake client never took the lease"
+        assert client_ready.wait(10), "fake client never started"
         _stop_event.raise_stop(home)
 
     if stop_at == "delay":
@@ -2239,8 +2222,8 @@ def test_choices_offer_only_overseer_accounts(home: Path, repo: Path, launched: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("source", ["history", "lease", "remote"])
-def test_automatic_selection_skips_an_ineligible_saved_or_leased_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+@pytest.mark.parametrize("source", ["history", "remote"])
+def test_automatic_selection_skips_an_ineligible_saved_account(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
     if source == "remote":
         saved = json.loads(_home.settings_path(home).read_text(encoding="utf-8"))
         saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}]
@@ -2249,12 +2232,7 @@ def test_automatic_selection_skips_an_ineligible_saved_or_leased_account(home: P
     else:
         member_only(monkeypatch, "codex")
     member_only(monkeypatch, "copilot")
-    if source == "lease":
-        path = _lease.lease_path(repo)
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"tool": "codex", "account": "codex-a", "launchId": "a" * 32, "session": "thread"}), encoding="utf-8")
-    else:
-        _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", arguments=["--old"], session="thread"))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", arguments=["--old"], session="thread"))
     assert _overseer.run(repo, home) == 0
     assert launched[0][1].account == "claude-a"
     assert "--old" not in launched[0][1].arguments

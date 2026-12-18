@@ -16,7 +16,7 @@ from typing import IO
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from lease_fakes import authorize
+from launch_fakes import authorize
 from test_target_git import commit_result, git, stage
 from test_target_git import worktree as worktree_fixture
 

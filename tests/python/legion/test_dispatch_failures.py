@@ -6,7 +6,7 @@ from pathlib import Path
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from lease_fakes import authorize
+from launch_fakes import authorize
 
 from legion.core import _home
 from legion.services.dispatch import _journal, collect, wait

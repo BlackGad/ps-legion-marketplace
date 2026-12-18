@@ -88,7 +88,7 @@ def _owned_registration(home: Path, launch_id: str, repo: Path, channel: str, re
     if not ref or not ref.bridge:
         raise TelegramError(refusal)
     receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
-    if receipt is None or receipt.channel != channel or receipt.lease.tool != tool or not same_path(receipt.repo, repo):
+    if receipt is None or receipt.channel != channel or receipt.tool != tool or not same_path(receipt.repo, repo):
         raise TelegramError(refusal)
     settings = _settings_io.load(home)
     if not any(row.id == channel and row.kind == "telegram" and row.guardian == guardian for row in settings.channels):

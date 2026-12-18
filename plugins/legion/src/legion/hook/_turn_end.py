@@ -26,9 +26,9 @@ from legion.core._launch_record import (
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
+    turn_end_rule,
     read_guardian_launch,
 )
-from legion.core._lease_record import hook_rules
 from legion.core._run import is_member
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
@@ -63,7 +63,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     launch = read_guardian_launch(home, launch_id)
     if launch is None or stop_raised(home):
         return {}
-    _, _, rule = hook_rules(launch.lease.tool)
+    rule = turn_end_rule(launch.tool)
     if not rule or event.get(rule[0]) != rule[1]:
         return {}
     cwd = event.get("cwd")
@@ -72,7 +72,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if not same_path(launch.repo, resolve_directory(repo)):
         return {}
     pairing = environment.get(PAIRING, "")
-    if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.lease.tool == _channel._descriptor("telegram").pairing_tool:
+    if pairing and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
         result = finish_pairing(pairing, home, launch.guardian)
         return {"systemMessage": result} if result else {}
     remaining = deadline - time.monotonic()
@@ -118,7 +118,7 @@ def _pack_answer(home: Path, launch: GuardianLaunch, environment: Mapping[str, s
         environment.get(PAIRING_KIND, ""),
         sources=sources,
         prior_owner=prior.owner if prior else None,
-        stale_skills=stale_skills(launch.lease.tool, environment),
+        stale_skills=stale_skills(launch.tool, environment),
     )
 
     def within_budget() -> bool:

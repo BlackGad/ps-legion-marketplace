@@ -309,17 +309,16 @@ A plugin added this way belongs to that account only. `legion update` updates on
 
 To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#remote-workers).
 
-#### Launch a Guardian and manage its lease
+#### Launch a Guardian
 
 | Command | What it does |
 | --- | --- |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or select one. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
-| `legion lease take\|status\|release` | Manage the repository's overseer lease. |
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
 | `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack (MCP `takeover_brief`). |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
-| `legion status` | Show accounts, channels and their supported tools, knowledge, repository and work. |
+| `legion status` | Show accounts, channels and their supported tools, knowledge, repository (including its newest roadmap tag) and work. |
 
 #### Set up or dismiss a repository
 
@@ -565,7 +564,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository. The lease plays no part in them.
+- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository.
 
 ### One run lifecycle
 
@@ -765,7 +764,7 @@ After removing the accounts, run `legion remote remove build-box` to forget the 
 
 ### Run and check progress
 
-The worker starts from the admitted commit and tree on a fresh shallow `legion-result` branch. Supply needed history in the brief. The overseer, channels, lease and journal stay on the host.
+The worker starts from the admitted commit and tree on a fresh shallow `legion-result` branch. Supply needed history in the brief. The overseer, channels and journal stay on the host.
 
 - **Start.** The host runner stages inputs and attempts start once. The worker supervisor advances a heartbeat counter about once a minute. After 15 consecutive minutes without advancement, the host marks the run `lost`. Reconciliation also detects a missing host runner independently.
 - **Wait.** Estimates are optional and only affect the `overdue` label in `wait`. `legion wait` reads the host journal without contacting the worker.

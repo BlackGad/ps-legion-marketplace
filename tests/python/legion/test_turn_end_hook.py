@@ -27,7 +27,6 @@ from legion.core._launch_record import (
     publish_launch,
     read_guardian_launch,
 )
-from legion.core._lease_record import Lease
 from legion.core._run import RunResult
 from legion.core._stop_event import raise_stop
 from legion.hook._turn_end import turn_end
@@ -42,7 +41,7 @@ COMMANDS = {"command": SHARED["command"], "commandWindows": SHARED["commandWindo
 STOP = {"hook_event_name": "Stop", "stop_hook_active": False}
 # The shape Copilot 0.45.0 sends to agentStop: camelCase session id, no event name.
 AGENT_STOP = {"sessionId": "3bfd5829-9b10-466f-bc3d-70f44674f987", "timestamp": 1797150511950, "transcriptPath": "/session/events.jsonl", "stopReason": "end_turn", "stop_hook_active": False}
-# Each manifest command, the tool whose lease it serves and that tool's turn-end event.
+# Each manifest command, the tool it serves and that tool's turn-end event.
 TOOLS = {"command": ("claude", STOP), "commandWindows": ("claude", STOP), "bash": ("copilot", AGENT_STOP), "powershell": ("copilot", AGENT_STOP)}
 
 
@@ -78,14 +77,14 @@ def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
     return json.loads(result.stdout)
 
 
-def make_repo(tmp_path: Path, lease: Lease | None = Lease("claude", "claude-a", LAUNCH), *, receipt_repo: Path | None = None, receipt: bool = True) -> tuple[Path, Path]:
+def make_repo(tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True) -> tuple[Path, Path]:
     home, repo = tmp_path / "home", tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     if receipt:
         launch = launch_path(home, LAUNCH)
         launch.parent.mkdir(parents=True)
-        tool = lease.tool if lease else "claude"
-        publish_launch(launch, tool, lease.account if lease else "claude-a", guardian="guardian-a", repo=receipt_repo or repo, channel="")
+        tool, account = identity or ("claude", "claude-a")
+        publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="")
     return home, repo
 
 
@@ -104,7 +103,7 @@ def open_runs(home: Path, repo: Path) -> None:
 
 @pytest.fixture
 def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, lease=None)
+    home, repo = make_repo(tmp_path, identity=None)
     profile = guardian_profile(home, "guardian-a")
     profile.parent.mkdir(parents=True)
     profile.write_text("# Fixture\n", encoding="utf-8")
@@ -237,7 +236,7 @@ def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path
 @pytest.mark.parametrize("key", COMMANDS)
 def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
-    home, repo = make_repo(tmp_path, Lease(tool, f"{tool}-a", LAUNCH))
+    home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     deliver_initial_pack(home)
     open_runs(home, repo)
     assert decision(run_command(key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
@@ -247,7 +246,7 @@ def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key:
 @pytest.mark.parametrize("key", COMMANDS)
 def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
-    home, repo = make_repo(tmp_path, Lease(tool, f"{tool}-a", LAUNCH))
+    home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     deliver_initial_pack(home)
     assert decision(run_command(key, home, repo, event)) == {}
 
@@ -296,7 +295,7 @@ def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> 
 
 @pytest.mark.integration
 def test_stop_needs_no_thread_or_holder(tmp_path: Path) -> None:
-    home, repo = make_repo(tmp_path, Lease("codex", "codex-a", LAUNCH))
+    home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     open_runs(home, repo)
     receipt = read_guardian_launch(home, LAUNCH)
     assert receipt is not None
@@ -329,8 +328,8 @@ def test_manifests_stop_a_stalled_turn_end_command() -> None:
     assert SHARED["timeout"] == COPILOT["timeoutSec"] == 5
 
 
-def start_pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lease: Lease) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, lease)
+def start_pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: tuple[str, str]) -> tuple[Path, Path, Path]:
+    home, repo = make_repo(tmp_path, identity)
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
     monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
     create_time = psutil.Process.create_time
@@ -344,12 +343,12 @@ def start_pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lease: L
 
 @pytest.fixture
 def pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    return start_pack_session(tmp_path, monkeypatch, Lease("claude", "claude-a", LAUNCH))
+    return start_pack_session(tmp_path, monkeypatch, ("claude", "claude-a"))
 
 
 @pytest.fixture
 def copilot_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    return start_pack_session(tmp_path, monkeypatch, Lease("copilot", "copilot-a", LAUNCH))
+    return start_pack_session(tmp_path, monkeypatch, ("copilot", "copilot-a"))
 
 
 def copilot_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
@@ -584,7 +583,7 @@ def test_reread_warns_only_for_a_known_older_plugin(pack_session: tuple[Path, Pa
 
 
 def test_codex_rereads_and_warns_about_its_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo = make_repo(tmp_path, Lease("codex", "codex-a", LAUNCH))
+    home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
     create_time = psutil.Process.create_time
     monkeypatch.setattr(psutil.Process, "create_time", lambda process: time.time() if process.pid == os.getpid() else create_time(process))

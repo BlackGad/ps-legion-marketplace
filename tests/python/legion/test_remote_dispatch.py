@@ -22,7 +22,7 @@ from fake_cli import (
     PLUGIN,
     plugin_root,
 )
-from lease_fakes import authorize
+from launch_fakes import authorize
 from mcp_protocol_fake import Connection
 from ssh_fake import (
     SYSTEM,

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from lease_fakes import register_launch
+from launch_fakes import register_launch
 
 from legion.core._home import REQUIRED_FILES
 from legion.hook import _hook
@@ -295,7 +295,7 @@ import sys
 from pathlib import Path
 from legion.hook._hook import mode_text
 assert mode_text(Path(sys.argv[1]), {"LEGION_HOME": sys.argv[2], "LEGION_LAUNCH_ID": sys.argv[3]}).startswith("legion: read ")
-banned = {"legion.core._process", "legion.services.repository._lease", "psutil", "pydantic", "click", "filelock", "mcp", "urllib.request", "http.client", "ssl", "httpx", "truststore"}
+banned = {"legion.core._process", "legion.services.repository._repository", "psutil", "pydantic", "click", "filelock", "mcp", "urllib.request", "http.client", "ssl", "httpx", "truststore"}
 assert not banned.intersection(sys.modules), banned.intersection(sys.modules)
 """
     result = subprocess.run([sys.executable, "-c", script, str(repo), str(home), launch_id], capture_output=True, text=True, check=False)
