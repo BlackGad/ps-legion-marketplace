@@ -7,16 +7,60 @@ import sys
 from pathlib import Path
 
 import pytest
+import test_activity
 from cli_runner import run
 from container_fakes import Containers
+from dispatch_fakes import reserve
+from test_accounts import memory_authority
 
 from legion.core import _plugin
 from legion.core._home import settings_path
 from legion.services import status as status_service
-from legion.services.dispatch import _contained, container_environments
+from legion.services.dispatch import _contained, _journal, container_environments
 from legion.services.status import StatusReport, status
 
 pytest_plugins = ["status_parity"]
+
+local = test_activity.local
+
+
+def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.replace
+
+    def held(path: Path, target: Path) -> Path:
+        if target == local / test_activity.LOG:
+            raise PermissionError("held")
+        return original(path, target)
+
+    monkeypatch.setattr(Path, "replace", held)
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = memory_authority(local, monkeypatch)
+    assert reserve(home, "run-1", repo=local, account="missing")
+    _journal.fail_unclaimed(home, "run-1", "fixture terminal run")
+    if pending:
+        recorded = test_activity.entries(local)[-1]
+        test_activity.set_head(local, last=recorded["tag"], pending=recorded)
+    hold_activity_log(local, monkeypatch)
+    assert run(["--home", str(home), "dispatch-close", "run-1"]) == 0
+    output = capsys.readouterr()
+    assert output.out == "closed: dispatch run-1\nmissing: unknown (account unavailable)\n"
+    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_cli_remember_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = memory_authority(local, monkeypatch)
+    if pending:
+        recorded = test_activity.entries(local)[-1]
+        test_activity.set_head(local, last=recorded["tag"], pending=recorded)
+    hold_activity_log(local, monkeypatch)
+    assert run(["--home", str(home), "remember", "Use short summaries", "--json", "--scope", "team", "--repo", str(local)]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"status": "saved", "scope": "team", "path": str(local / ".legion/configuration/workflow.md")}
+    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
 
 
 @pytest.mark.integration

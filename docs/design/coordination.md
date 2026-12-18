@@ -41,7 +41,7 @@ One lock covers everything on this page: the existing repository guard in the Gi
 
 ## Outside edits
 
-At the start of each strategy call, inside the guard, Legion hashes every state file and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, changes from `remember`, and `git pull`. One pull gives one entry.
+At the start of each strategy call and before appending an informational entry for dispatch start, dispatch close or `remember`, Legion hashes every state file inside the guard and compares the result with the table. Files that were added, changed or removed without a matching entry get one new entry with an empty `by` and the text "changed outside Legion". This catches hand edits, Markdown companions edited with file tools, and `git pull`. One pull gives one entry.
 
 ## Reads
 
@@ -142,7 +142,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - **Collect and close:** start, collect and close add informational log entries and need no tags. Automatic settlement needs no awake Guardian. The owner's own shell can always collect and close.
 - **Handoff:** each Guardian has `.legion/state/handoff/<guardian>.md` and only it edits that file, with file tools. Changes show as outside edits. The takeover brief previews the caller's handoff and lists the peers' paths.
 - **Inbox:** each Guardian has its own inbox under `<home>/.legion/inbox/<guardian>/`. A send names the recipient Guardian, or only a repository to reach its assigned Guardian. The sender comes from the launch receipt. Messages wait for a sleeping recipient. The nudge goes only to the recipient's live session, when its tool supports nudges and its thread is known. `inbox read` and `inbox_pending` use the caller's Guardian. The owner's `--repo` override reads the repository's assigned Guardian's inbox.
-- **Notes:** `remember` keeps its locked merge and skip, takes no tags, and logs its state-file changes under the saving Guardian.
+- **Notes:** `remember` keeps its locked merge and skip, takes no tags, and logs `notes: saved to <scope>` under the saving Guardian with an empty file list.
 
 ## Launch and dismiss
 

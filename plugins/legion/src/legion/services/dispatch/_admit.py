@@ -73,6 +73,7 @@ from legion.services.dispatch._tool_version import require_local_member_version,
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
+from legion.services.strategy import _activity
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
 
@@ -688,7 +689,14 @@ def _require_repository(repo: Path) -> None:
         raise _RefusalError(f"{repo} is not a Git repository")
 
 
-def close_dispatch(home: Path, id: str, *, conversation: _lease.Conversation = None, progress: Callable[[str], None] | None = None) -> str:
+def close_dispatch(
+    home: Path,
+    id: str,
+    *,
+    conversation: _lease.Conversation = None,
+    progress: Callable[[str], None] | None = None,
+    warn: Callable[[str], None] | None = None,
+) -> str:
     if is_member(os.environ):
         raise _RefusalError("a member cannot close a dispatch")
     row = _journal.get(home, id)
@@ -697,14 +705,19 @@ def close_dispatch(home: Path, id: str, *, conversation: _lease.Conversation = N
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
     repo = _home.resolve_directory(Path(request["repo"]))
-    with _lease.guard(repo):
+    with _lease.guard(repo) as guard:
         _require_lease(repo, conversation, "dispatch_close")
         result = _journal.close_dispatch(home, id)
-        if (git_dir := launch.get("review_git_dir")) and result.startswith("closed:"):
-            # Settle ownership once. A repeated close must not remove a later checkout at this path.
-            warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
-            if warning:
-                result += f"\n{warning}"
+        if result.startswith("closed:"):
+            if git_dir := launch.get("review_git_dir"):
+                # Settle ownership once. A repeated close must not remove a later checkout at this path.
+                warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
+                if warning:
+                    result += f"\n{warning}"
+            caller = read_guardian_launch(home, _lease.requesting_launch_id())
+            warning = _activity.note(repo, home, guard, f"dispatch: closed {id}", caller.guardian if caller else "")
+            if warning and warn is not None:
+                warn(warning)
 
     account = request["account"]
     # Closing is final even if the account was removed or its quota is unavailable.
@@ -888,13 +901,13 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                 assert snapshot is not None
                 assert layout is not None
                 _require_repository(request.repo)
-                with _lease.guard(request.repo), ExitStack() as preparing:
+                with _lease.guard(request.repo) as guard, ExitStack() as preparing:
                     _require_active_dispatch(home, request.repo, conversation)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
                     launch = read_guardian_launch(home, launch_id)
                     prepared, commit, git_dir = preparing.enter_context(_prepare_review(request, review_tree))
-                    return request, _reserve_and_spawn(
+                    receipt = _reserve_and_spawn(
                         home,
                         prepared,
                         agent,
@@ -911,6 +924,8 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                         commit,
                         git_dir,
                     )
+                    _activity.note(request.repo, home, guard, f"dispatch: started {request.id}", launch.guardian if launch else "")
+                    return request, receipt
     except (
         _RefusalError,
         _attachments.AttachmentError,
