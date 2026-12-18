@@ -29,11 +29,10 @@ from legion.core._home import (
     handoff_path,
     legion_home,
     owner_path_safe,
-    same_path,
     scan_guardians,
     settings_path,
 )
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import read_registered_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
     REMOVED_SECURITY_LEVEL,
@@ -322,13 +321,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             warnings.append(str(error))
         own = handoff_path(repo, guardian) if guardian is not None else None
         repository = repository.model_copy(update={"guardian": guardian, "handoff": own is not None and owner_path_safe(own, repo) and own.is_file()})
-    awake = {guardian: (repo, launch_id) for guardian, repo, launch_id in awake_launches(home)} if guardians else {}
+    awake = {guardian: (key, launch_id) for guardian, key, launch_id in awake_launches(home)} if guardians else {}
     guardian_status = []
     for guardian in guardians:
-        location, launch_id = awake.get(guardian, (None, ""))
-        receipt = read_guardian_launch(home, launch_id) if launch_id else None
-        channel = receipt.channel if receipt is not None and receipt.guardian == guardian and location and same_path(receipt.repo, Path(location)) else None
-        guardian_status.append(GuardianStatus(id=guardian, awake_in=location, channel=channel))
+        key, launch_id = awake.get(guardian, ("", ""))
+        receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
+        guardian_status.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
     dispatch_repo = repo
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):

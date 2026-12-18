@@ -681,7 +681,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     capsys.readouterr()
     for row in range(60):
         assert reserve(home, f"dispatch-{row:02}", repo=repo)
-    new = home / ".legion/inbox" / repo_key(Path(root)) / "new"
+    new = home / ".legion/inbox/keeper/new"
     new.mkdir(parents=True)
     (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
     (new / "002.json").write_text("malformed", encoding="utf-8")
@@ -701,12 +701,26 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert snapshot(new.parent) == before
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["dispatches"]) == 60
-    assert run(["--home", str(home), "inbox", "read", "--repo", root]) == 0
+    assert run(["inbox", "read"]) == 0
     inbox = capsys.readouterr()
     assert "hello" in inbox.out
     assert "skipped unreadable inbox file 002.json" in inbox.err
     assert run(["takeover-brief", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["inbox_pending"] is False
+
+
+@pytest.mark.integration
+def test_brief_inbox_pending_is_per_guardian(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    assert run(["lease", "take"]) == 0
+    capsys.readouterr()
+    inbox = home / ".legion/inbox"
+    for guardian, pending in (("peer", False), ("keeper", True)):
+        new = inbox / guardian / "new"
+        new.mkdir(parents=True)
+        (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
+        assert run(["takeover-brief", "--repo", str(repo), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["inbox_pending"] is pending
 
 
 @pytest.mark.integration

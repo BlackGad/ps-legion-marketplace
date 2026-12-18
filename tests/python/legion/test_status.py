@@ -14,7 +14,7 @@ from lease_fakes import register_launch
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
-from legion.core._home import dispatch_journal
+from legion.core._home import dispatch_journal, repo_key
 from legion.services.dispatch import _journal
 
 from legion.services.repository import _lease, _repository
@@ -273,7 +273,7 @@ def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home:
     receipt = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
     location = str(repo.resolve())
-    with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=location):
+    with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
         assert run(["--home", str(home), "status", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
         assert run(["--home", str(home), "status"]) == 0
@@ -340,12 +340,12 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         write(guardians / "keeper/profile.md", "# Keeper\n")
         _repository.write_guardian(repo, "vanished" if case == "missing" else "keeper")
     location = repo if case == "here" else tmp_path / "other repo"
-    registration = (
-        registered(home, account=("codex", "codex-a"), launch_id="launch", guardian="keeper", repo=str(location.resolve()))
-        if case in ("here", "elsewhere")
-        else registered(home, account=("codex", "codex-a", "member"))
-    )
-    write(home / ".legion/run/0.pid", f"0\ncodex\ncodex-a\nstale\nkeeper\n{location}")
+    if case in ("here", "elsewhere"):
+        launch_id = register_launch(home, tool="codex", account="codex-a", repo=location, guardian="keeper")
+        registration = registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(location))
+    else:
+        registration = registered(home, account=("codex", "codex-a", "member"))
+    write(home / ".legion/run/0.pid", f"0\ncodex\ncodex-a\nstale\nkeeper\n{repo_key(location)}")
     version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
     write(home / ".legion/version", f"{version}\n")
     assigned = "keeper" if case in ("asleep", "here", "elsewhere") else None
@@ -354,13 +354,13 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)
-        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": None}])
+        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": "" if awake_in else None}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0
         lines = capsys.readouterr().out.splitlines()
         assert f"assigned Guardian: {assigned or 'none'}" in lines
-        assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}' if awake_in else 'asleep'}") in lines
+        assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}  console only' if awake_in else 'asleep'}") in lines
         assert (snapshot(home), snapshot(repo)) == before
 
 

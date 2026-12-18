@@ -521,7 +521,7 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "within about 60 seconds",
         "oldest pending dispatch",
         "every other pending dispatch",
-        "read the repository inbox",
+        "read your inbox",
         "answer the owner",
     ):
         assert phrase.lower() in rule.lower()

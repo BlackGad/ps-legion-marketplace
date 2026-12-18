@@ -484,41 +484,74 @@ def activity(since: str, as_json: bool) -> None:
     _print_strategy(lambda: strategy.activity(Path.cwd(), since), lines, as_json)
 
 
-@main.group(help="Send or read repository overseer messages")
+@main.group(help="Send or read Guardian messages")
 def inbox() -> None:
     pass
 
 
-@inbox.command("send", help="Send a message to a repository overseer")
-@click.option("--to", "target", required=True, type=click.Path(path_type=Path))
-@click.option("--from", "sender", help="the sender's repository path (default: current folder)")
+@inbox.command("send", help="Send a message to a Guardian")
+@click.option("--guardian", help="the recipient Guardian ID")
+@click.option("--to", "target", type=click.Path(path_type=Path), help="the repository whose assigned Guardian receives the message")
+@click.option("--from", "sender", help="the sender in an owner shell (default: current folder)")
 @click.option("--text", required=True)
-@click.pass_obj
-def inbox_send(home: Optional[Path], target: Path, sender: Optional[str], text: str) -> None:
+@click.pass_context
+def inbox_send(context: click.Context, guardian: str | None, target: Path | None, sender: str | None, text: str) -> None:
+    from legion.core._launch_record import read_guardian_launch
     from legion.services.channels import _inbox
+    from legion.services.repository import _lease
 
-    sender = sender or str(Path.cwd().resolve())
-    if sender.strip().lower() == "telegram":
+    if (guardian is None) == (target is None):
+        raise click.UsageError("specify exactly one of --guardian or --to")
+    if sender and sender.strip().lower() == "telegram":
         raise click.UsageError("--from telegram is reserved for the Telegram bridge")
-    if not target.is_dir():
-        raise click.UsageError(f"--to {target} is not an existing folder")
-    _inbox.send(target, sender, text, home)
+    home = _home.legion_home(context.meta["session_home"])
+    if target is not None:
+        if not target.is_dir():
+            raise click.UsageError(f"--to {target} is not an existing folder")
+        recipient = _inbox_guardian(target, home)
+        if recipient is None:
+            raise click.UsageError(f"--to {target} has no assigned Guardian")
+    else:
+        assert guardian is not None
+        try:
+            exists = _home.guardian_profile(home, guardian).is_file()
+        except ValueError as error:
+            raise click.UsageError(f"unknown Guardian {guardian}: {error}") from None
+        if not exists:
+            raise click.UsageError(f"unknown Guardian {guardian}")
+        recipient = guardian
+    launch = read_guardian_launch(home, _lease.requesting_launch_id())
+    origin = f"Guardian {launch.guardian}" if launch else sender or str(_home.resolve_directory(Path.cwd()))
+    _inbox.send(recipient, origin, text, home)
 
 
-@inbox.command("read", help="Read the leased repository's inbox, or the one named by --repo")
+def _inbox_guardian(repo: Path, home: Path) -> str | None:
+    from legion.services.repository._repository import RepositoryError, read_guardian
+
+    try:
+        return read_guardian(_home.resolve_directory(repo), home)
+    except (RepositoryError, OSError) as error:
+        raise click.ClickException(str(error)) from None
+
+
+@inbox.command("read", help="Read this Guardian's inbox, or the assigned Guardian's inbox with --repo")
 @click.option("--repo", type=click.Path(path_type=Path), default=None)
 @click.pass_context
 def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.channels import _inbox
     from legion.services.repository import _lease
 
+    home = _home.legion_home(context.meta["session_home"])
     if repo is not None:
-        _inbox.read(repo, context.obj)
+        guardian = _inbox_guardian(repo, home)
+        if guardian is None:
+            raise click.UsageError(f"--repo {repo} has no assigned Guardian")
+        _inbox.read(guardian, home)
         return
     try:
-        _inbox.read_leased(context.meta["session_home"])
+        _inbox.read_caller(home)
     except _lease.LeaseError as error:
-        click.echo(f"inbox: {error}", err=True)
+        click.echo(str(error), err=True)
         context.exit(1)
 
 
@@ -568,7 +601,7 @@ def telegram_react(context: click.Context, channel: str, chat: str, message: str
     context.exit(_telegram.react(channel, chat, message, emoji, home=context.obj))
 
 
-@telegram.command("bridge", help="Poll a channel's bot and write owner messages into the repository inbox")
+@telegram.command("bridge", help="Poll a channel's bot and write owner messages into its Guardian's inbox")
 @click.option("--channel", required=True)
 @click.option("--repo", required=True, type=click.Path(path_type=Path))
 @click.option("--launch", "launch_id", required=True)

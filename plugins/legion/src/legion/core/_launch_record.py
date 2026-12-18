@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import check_guardian_id, resolve_directory, run_folder
+from legion.core._home import (
+    check_guardian_id,
+    owner_path_safe,
+    repo_key,
+    resolve_directory,
+    run_folder,
+)
 from legion.core._lease_record import Lease
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
@@ -61,4 +67,14 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
             return GuardianLaunch(Lease(tool, account, launch_id), guardian, resolve_directory(repo), channel, channel_kind)
     except (OSError, ValueError, TypeError):
         pass
+    return None
+
+
+def read_registered_guardian_launch(home: Path, launch_id: str, guardian: str, registration_key: str) -> GuardianLaunch | None:
+    # The registration stores a repository key. Only the matching receipt holds the path.
+    if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
+        return None
+    receipt = read_guardian_launch(home, launch_id)
+    if receipt is not None and receipt.guardian == guardian and repo_key(receipt.repo) == registration_key:
+        return receipt
     return None
