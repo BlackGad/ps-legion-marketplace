@@ -11,10 +11,6 @@ client and change between versions. If Legion keeps every answer below one
 budget it controls, a reader gets the whole answer in every client and
 Legion need not check each client's limit.
 
-A long answer split into pages also needs a way to tell whether the source
-changed between two pages. Legion stamps every change of its
-state with a [tag](coordination.md#tags), so the pages reuse it.
-
 ## The budget
 
 Legion measures a page in characters and counts two characters for each
@@ -24,32 +20,37 @@ token.
   because a model's context is limited.
 - The shell bridge `legion mcp` defaults to the whole answer, because
   scripts and integrations read JSON and have no context limit.
-- A caller may set `max_tokens` to any value, larger or smaller than the
-  default, and both defaults honour it. Legion holds a small value at a
-  fixed minimum.
-- `max_tokens: 0` returns the whole answer as one page, with `page` 1 and
-  `pages` 1 and the same fields as any other page.
-- Text splits only between lines, and a list splits only between items.
-  A page never ends in the middle of a line or an item.
-- A single line or item longer than the budget gets a page of its own.
+- An explicit `max_tokens` overrides either default. The smallest positive
+  budget is 1,000 tokens (2,000 characters). Legion rounds smaller positive
+  values up to that minimum.
+- `max_tokens: 0` returns the whole answer.
 
 ## The answer
 
-A paged read uses the usual [answer](commands.md#the-answer). `data`
-holds the tool's own result for this page and four more fields.
+Legion renders the whole answer once from one snapshot. It uses the
+context text for `context view` and indented JSON for other tools.
+If the answer fits on one page, the tool returns its usual
+[`data`](commands.md#the-answer).
+
+For a longer answer, Legion splits the text only between lines. A line
+longer than the budget gets a page of its own. Only `data.text` counts
+toward the budget. Joining the pages' text in order gives the exact
+rendered answer, including line breaks.
+
+Each page has these fields in `data`.
 
 | Field | Holds |
 | --- | --- |
+| `text` | This page's part of the rendered answer |
 | `page` | This page's number, starting at 1 |
 | `pages` | The number of pages in this version of the answer |
-| `tag` | The version of the source the page was cut from |
-| `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`; empty on the last page |
+| `tag` | A hash of the complete rendered answer |
+| `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`. Empty on the last page |
 
-The tag and the content come from the same snapshot, as with the per-file
-`tags` that strategy reads return. Each change to Legion's state
-gets a new tag that is larger than every earlier one, so the newest tag
-among the files a read covers changes whenever any of them changes. That
-newest tag is the page tag.
+Legion keeps the rendered answer under its tag for a short time so every
+page comes from the same snapshot even as limits, dispatches or notes
+change. Strategy answers retain their [per-file tags](coordination.md#tags)
+inside the rendered JSON.
 
 ## Reading every page
 
@@ -58,23 +59,21 @@ sequenceDiagram
     participant Reader
     participant Tool as Read tool
     Reader->>Tool: page 1
-    Tool-->>Reader: page 1 of 2, tag A, next
-    Note over Tool: the source changes, new tag B
+    Tool->>Tool: Render once, hash and keep under tag A
+    Tool-->>Reader: text, page 1 of 2, tag A, next
+    Note over Tool: The source changes
     Reader->>Tool: page 2, tag A
-    Tool-->>Reader: changed, read again from page 1
-    Reader->>Tool: page 1
-    Tool-->>Reader: page 1 of 2, tag B, next
-    Reader->>Tool: page 2, tag B
-    Tool-->>Reader: page 2 of 2, tag B, next empty
-    Note over Reader,Tool: complete under one tag
+    alt Answer A is still available
+        Tool-->>Reader: text, page 2 of 2, tag A, next empty
+    else Answer A has expired
+        Tool-->>Reader: Read again from page 1
+    end
 ```
 
-- Page 1 needs no tag; leaving `page` out means page 1.
-- Every later page is asked for with the tag of the page before it, and
-  `next` says how until the last page, where it is empty.
-- When the source has changed since that tag, Legion answers that it
-  changed and the reader starts again from page 1. A reader never gets
-  pages from two versions.
+Page 1 needs no tag and is the default when the reader omits `page`.
+The reader follows `next` with the same tag until the last page.
+If Legion no longer has the rendered answer, it tells the reader to
+read again from page 1.
 
 A read counts only when the reader reaches the last page under one tag.
 Anything Legion records about a read, such as the context tool's last
@@ -91,16 +90,8 @@ last 64 KiB of member output.
 
 ## Adding a paged tool
 
-Any read tool whose text or list can grow pages its answer, so these
-guarantees hold for it as for the others:
-
-- it accepts the optional `page`, `tag` and `max_tokens` inputs;
-- its answer and tag come from one snapshot of its source;
-- its pages follow this budget and carry `page`, `pages`, `tag` and
-  `next`;
-- a request with a tag that no longer matches gets the "changed, read
-  again from page 1" answer;
-- any effect of the read is recorded only at the last page.
+Any read tool whose text or list can grow accepts the optional `page`,
+`tag` and `max_tokens` inputs and follows the same paging rules.
 
 Its own design and the tool table in [AI.md](../../AI.md#mcp-tools) name
 the tool's result fields; the paging fields and their meaning stay here.

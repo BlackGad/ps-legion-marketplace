@@ -27,16 +27,18 @@ same task would behave differently depending on where it runs. One rule
 for all placements keeps a brief valid everywhere and removes a choice
 that every new tool would otherwise need.
 
-The overseer puts the roadmap facts each member needs in the brief,
-where the task's owner can review them.
-
 ## What a member gets
 
 | Input | Holds |
 | --- | --- |
-| Staged brief | The member's context pack (fixed boundaries, safety defaults and the skills to load), the report destination, and the task with any roadmap facts it needs, such as goal or milestone text, owner rulings and the plan |
+| Staged brief | The member's context pack (fixed boundaries, safety defaults and the skills to load), the report destination, and the task with its plan and any owner rulings |
 | Attachments | Read-only copies of files the overseer names in the dispatch, in the folder that `LEGION_INBOX` points to |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
+
+When a member needs host facts such as the roadmap, the backlog or records
+to check, the overseer writes JSON dumps directly from the shell and
+attaches the files. Each file is a tagged snapshot. Attachments reach
+members in every placement without using the overseer's context.
 
 The member's report goes back to the overseer, which saves any owner choice
 the member quotes and makes any roadmap change. The context pack is the
@@ -59,7 +61,7 @@ flowchart LR
 ```
 
 Only the overseer talks to the owner and reaches Legion's tools. A member
-learns everything from its brief and answers through its report.
+works from its brief, attachments and checkout and answers through its report.
 
 A member is recognised by its role marker or its task marker in the
 environment, so either one alone is enough to apply the boundary.
