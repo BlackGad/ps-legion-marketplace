@@ -318,7 +318,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
 | `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack (MCP `takeover_brief`). |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
-| `legion status` | Show accounts, channels and their supported tools, knowledge, repository (including its newest roadmap tag) and work. |
+| `legion status` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. |
 
 #### Set up or dismiss a repository
 
