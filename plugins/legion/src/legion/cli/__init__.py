@@ -618,7 +618,30 @@ def lease() -> None:
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
 
 
-@main.command("takeover-brief", help="Read takeover context. Run `legion lease take` at every takeover and after context compaction before resuming overseer work.")
+@main.group("context", help="Rebuild this launch's context pack")
+def context_group() -> None:
+    pass
+
+
+@context_group.command("refresh", help="Rebuild this launch's context pack and print where to read it")
+@_repo_option
+@click.pass_context
+def context_refresh(context: click.Context, repo: Path | None) -> None:
+    from legion.core._context import deliver_pack
+    from legion.core._launch_record import PAIRING, PAIRING_KIND
+    from legion.services.installation._update import stale_skills
+    from legion.services.repository._lease import require_guardian
+
+    home = _home.legion_home(context.meta["session_home"])
+    try:
+        launch = require_guardian(repo or Path.cwd(), home)
+        click.echo(deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""), stale_skills=stale_skills(launch.lease.tool, os.environ)))
+    except Exception as error:
+        click.echo(f"context pack not built: {' '.join(str(error).split()) or type(error).__name__}", err=True)
+        context.exit(1)
+
+
+@main.command("takeover-brief", help="Read takeover context once per takeover and after context compaction, after `legion context refresh` and a full read of its pack")
 @click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the typed takeover brief as JSON.")
 @_repo_option
 @click.pass_context
@@ -652,11 +675,12 @@ def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path
 # Prints the lease message, or its refusal on stderr with exit code 1.
 def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
     from legion.services.repository._lease import LeaseError
+    from legion.services.repository._repository import RepositoryError
     from legion.services.strategy import StrategyError
 
     try:
         click.echo(change())
-    except (LeaseError, StrategyError, OSError) as error:
+    except (LeaseError, RepositoryError, StrategyError, OSError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
 

@@ -58,12 +58,6 @@ def conversation_evidence(tool: str, conversation: Conversation, *, allow_missin
     return thread_env, conversation_id(os.environ, thread_env) if conversation is None or (allow_missing and not thread) else thread
 
 
-def request_environment(home: Path, metadata: Mapping[str, object]) -> dict[str, str]:
-    launch = read_guardian_launch(home, requesting_launch_id())
-    field, thread = conversation_evidence(launch.lease.tool, metadata) if launch else ("", "")
-    return {field: thread} if field else {}
-
-
 def state(repo: Path, *, conversation: Conversation = None, allow_missing: bool = False) -> LeaseState:
     try:
         lease = read_lease(repo)

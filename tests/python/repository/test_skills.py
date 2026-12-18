@@ -514,7 +514,6 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "connected channel",
         "investigat",
         "approval",
-        "lease",
         "session itself is ending",
         "tool skill named in your overseer context pack",
         "without pushing",
@@ -762,7 +761,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         assert rule in personalisation, rule
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
     overseer = read("legion-overseer/SKILL.md")
-    assert "When the owner tells you a file changed, refresh the pack with a repeat lease take." in overseer
+    assert "When the owner tells you a file changed, run `legion context refresh` and read the new pack in full." in overseer
     assert "legion-overseer/SKILL.md#follow-pack" in personalisation
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):

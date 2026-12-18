@@ -4,11 +4,11 @@ Apply the member guard in [legion-overseer](../SKILL.md) before any takeover. Ac
 
 Reconcile all promised future outcomes under [pending results](pending-results.md), including hosted checks and external jobs as well as worker rows.
 
-Open the repository with `legion`. Run `legion lease take` in its Guardian session at every takeover, including after a resume or relaunch. Run it again after context compaction before resuming overseer work. A new take checks the launch receipt and reports the previous holder when replacing it. A repeat refreshes the context pack and leaves the lease in place. Add `--repo <repo>` from a different directory and use `legion --home <home> lease take` for an explicit home.
+Open the repository with `legion`. Run `legion context refresh` in its Guardian session at every takeover, including after a resume or relaunch. Run it again after context compaction before resuming overseer work. It rebuilds only this launch's pack and takes no ownership, so other Guardians in the repository keep their own. Add `--repo <repo>` from a different directory and use `legion --home <home> context refresh` for an explicit home.
 
-Read the pack in full when a hook or the lease command prints its pointer. Load the skills it lists. If the pack lists owner changes that affect work in progress, tell the owner in one line what changes and continue under the new instructions. If the pack reports older loaded skills, ask the owner to restart. Tell the owner once per session if you see its size warning. If the command reports `context pack not built`, or prints the pointer but the pack file cannot be opened, stop overseer work, tell the owner, and read the rebuilt pack after repair. If it says `open this repository with legion`, ask the owner to open it with `legion`.
+Read the pack in full when a hook or the refresh command prints its pointer. Load the skills it lists. If the pack lists owner changes that affect work in progress, tell the owner in one line what changes and continue under the new instructions. If the pack reports older loaded skills, ask the owner to restart. Tell the owner once per session if you see its size warning. If the command exits 1 with `context pack not built: <reason>`, or prints the pointer but the pack file cannot be opened, stop overseer work, tell the owner the reason, and resolve it before coordinating. Refresh again and read the rebuilt pack after repair. If the reason says `open this repository through Legion`, ask the owner to open it with `legion`.
 
-Immediately after taking the lease, call the plugin's `takeover_brief` MCP tool once. If discovery or startup fails, report the fallback and run `legion takeover-brief --json` in the repository or pass `--repo <repo>`. For an explicit home, use `legion --home <home> takeover-brief --json`. When the lease names a conversation, the brief checks the identity supplied by the MCP call. If the request omits it, run the CLI in the lease-holding conversation. Follow the [lease checks](#lease-checks) on refusal.
+After reading the pack in full, call the plugin's `takeover_brief` MCP tool once. If discovery or startup fails, report the fallback and run `legion takeover-brief --json` in the repository or pass `--repo <repo>`. For an explicit home, use `legion --home <home> takeover-brief --json`. Follow the [takeover checks](#takeover-checks) on refusal.
 
 Use the pack for owner notes, Guardian profile, repository workflow and the knowledge hub overview. If the pack marks the owner notes or the Guardian profile missing or unreadable, stop and tell the owner. Repository notes and the knowledge hub may be absent. Save new durable owner choices as the [personalisation guide](../../legion-personalisation/SKILL.md#identity-and-hard-rules) says.
 
@@ -23,17 +23,17 @@ Read only the follow-ups the takeover needs:
 - Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#takeover-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
 - Read `limits` for one line per local account. Watch `low` windows and prefer accounts with `expiring unused` quota when the owner's routing allows it. [Account warning guidance](read-tools.md#overseer-account-warnings)
 
-Each Guardian edits only its own handoff, `.legion/state/handoff/<guardian>.md`, while it holds the lease. Append to it by section; keep earlier sections and evidence, and never rewrite it with a regex replacement. Use the [handoff template](./handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
+Each Guardian edits only its own handoff, `.legion/state/handoff/<guardian>.md`, and reads a peer's handoff only to learn its work. Append to it by section; keep earlier sections and evidence, and never rewrite it with a regex replacement. Use the [handoff template](./handoff-template.md), keeping branch and base together. Keep the handoff short and archive finished milestone details in `state/history/`. Ad hoc work records only what must survive the session, such as a running legion task, its review, or a blocked next action.
 
 Commit handoff, history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/handoff/<guardian>.md`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
 
 If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch uses the saved assignment or an explicit `--guardian <id>` for an existing Guardian.
 
-## Lease checks
+## Takeover checks
 
 At takeover, continue only after a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check the session's Guardian launch receipt for the repository.
 
-If Legion reports an unreadable lease, run `legion lease take` and repeat the failed check. For any other failed lease check or refusal, stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, use `legion lease status` to identify it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
+For a failed refresh or brief, or any refusal, stop overseer work and tell the owner in one message on the console and every connected channel. Resolve the reason before coordinating. Nothing takes over automatically. To reopen the same Guardian, finish the handoff and close the current launch first. A different Guardian reads the peer handoff listed in the brief and writes its own.
 
 ## Reconcile running work
 
@@ -45,7 +45,7 @@ At takeover, including after context compaction, recover unresolved promises, ev
 
 Only work with no dispatch ID, such as an ad hoc run from before dispatch existed, falls back to evidence. For such a `Legion running` row, check in this order: a report file (follow the member report contract above); a task commit with no report (review from the commit and the plan or scoped brief, and record the missing report); otherwise work left in the worktree. Save staged and unstaged tracked work with `git diff --binary HEAD` into a patch under `.legion/temp/`, list untracked files with `git ls-files --others --exclude-standard` and copy them separately under `.legion/temp/` preserving their relative paths, and record the paths in the handoff. Then dispatch afresh under a new ID with the patch and a fresh prompt. In a dry-run scenario, describe the proposed relaunch without executing it; show commands only when requested or when the owner must run them themselves.
 
-After every row is checked, report status in the owner's preferred style using the shared [terms](terms.md). Write the reconciled handoff before new dispatch or milestone questions. Each milestone step and owner question gets a write-ahead handoff update, written to disk and committed at once. Questions before taking the lease write nothing.
+After every row is checked, report status in the owner's preferred style using the shared [terms](terms.md). Write the reconciled handoff before new dispatch or milestone questions. Each milestone step and owner question gets a write-ahead handoff update, written to disk and committed at once. Questions before the context refresh write nothing.
 
 ### Record a dispatch before calling
 

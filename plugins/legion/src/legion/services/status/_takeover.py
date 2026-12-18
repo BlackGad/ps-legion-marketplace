@@ -16,14 +16,12 @@ from legion.core._home import (
     legion_home,
     owner_path_safe,
     resolve_directory,
-    same_path,
 )
-from legion.core._launch_record import GuardianLaunch, read_guardian_launch
 from legion.core._run import is_member
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels._inbox import has_pending
 from legion.services.limits._summary import limit_summary
-from legion.services.repository import _lease
+from legion.services.repository._lease import require_guardian
 from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
@@ -156,28 +154,17 @@ def _strategy(repo: Path) -> BriefStrategy:
 
 def overseer_repository(folder: Path, action: str) -> Path:
     if is_member(os.environ):
-        raise _lease.LeaseError(f"Legion members cannot {action}.")
+        raise RepositoryError(f"Legion members cannot {action}.")
     try:
         return resolve_directory(code_root(folder))
     except (OSError, RepositoryError):
         return find_repo_root(resolve_directory(folder))
 
 
-def overseer_authority(repo: Path, home: Path, operation: str, *, conversation: _lease.Conversation = None) -> tuple[_lease.LeaseState, GuardianLaunch]:
-    current = _lease.state(repo, conversation=conversation)
-    lease = current.lease
-    if current.state != "yours" or lease is None:
-        raise _lease.LeaseError(f"{operation} requires the overseer lease ({current.state}). Run `legion lease take` from the appropriate session.")
-    receipt = read_guardian_launch(home, lease.launch_id)
-    if receipt is None or not same_path(receipt.repo, repo) or not lease.matches_launch(receipt.lease):
-        raise _lease.LeaseError(f"{operation} requires the lease holder's launch receipt for this repository. Open it with Legion.")
-    return current, receipt
-
-
-def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conversation = None, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
+def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
     repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
-    current, receipt = overseer_authority(repo, home, "Takeover brief", conversation=conversation)
+    receipt = require_guardian(repo, home)
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.lease.account, tool=receipt.lease.tool, channel=receipt.channel)
     settings_state, settings = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
@@ -195,7 +182,7 @@ def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conv
     files = {key: _read_file(path, repo) for key, path in repo_files.items()}
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
-    brief = TakeoverBrief(
+    return TakeoverBrief(
         repository=BriefRepository(root=str(repo), mode=repository_mode(repo)),
         launch=launch,
         settings=settings_state,
@@ -208,6 +195,3 @@ def takeover_brief(folder: Path, home: Path | None, *, conversation: _lease.Conv
         inbox_pending=has_pending(receipt.guardian, home),
         warnings=dispatch_warnings,
     )
-    if _lease.state(repo, conversation=conversation) != current:
-        raise _lease.LeaseError("The overseer lease changed while reading the takeover brief. Check the lease before continuing.")
-    return brief

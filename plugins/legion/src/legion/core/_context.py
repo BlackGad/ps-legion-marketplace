@@ -55,7 +55,7 @@ def overseer_pack(
     if sources is None:
         sources = overseer_sources(home, launch)
     hub = knowledge_hub(str(home))
-    session = f"Overseer lease: {launch.lease.tool}/{launch.lease.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
+    session = f"Guardian launch: {launch.lease.tool}/{launch.lease.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
     return build_pack(
         sources,
         tool=launch.lease.tool,
