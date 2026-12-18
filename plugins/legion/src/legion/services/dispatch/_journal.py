@@ -463,7 +463,7 @@ def finish_late(
     exit_code: int | None,
     reason: str = "",
     checkout: str | None = None,
-) -> bool:
+) -> str | None:
     if previous not in ("lost", "stopped"):
         raise ValueError(f"cannot collect a dispatch in state {previous}")
     state = "stopped" if previous == "stopped" else ("done" if succeeded else "failed")
@@ -471,7 +471,7 @@ def finish_late(
     note = ". ".join(part for part in ("collected later" if recovered_lost_run else None, reason) if part)
     with _transaction(home, create=False) as connection:
         if connection is None:
-            return False
+            return None
         recorded = connection.execute(
             "UPDATE dispatches SET state = ?, exit_code = ?, session_id = NULL, checkout = ?, "
             "reason = CASE WHEN ? THEN ? WHEN ? = '' THEN reason ELSE COALESCE(reason || '. ', '') || ? END, "
@@ -479,7 +479,7 @@ def finish_late(
             "WHERE id = ? AND state = ? AND json_extract(launch, '$.remote') = 'pending'",
             (state, exit_code, checkout, recovered_lost_run, note, note, note, id, previous),
         )
-    return recorded.rowcount == 1
+    return state if recorded.rowcount == 1 else None
 
 
 def abandon_result(home: Path, id: str, reason: str) -> bool:
