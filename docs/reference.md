@@ -313,7 +313,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or select one. |
+| `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
 | `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack (MCP `takeover_brief`). |
@@ -336,15 +336,15 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 #### Assign and reopen a Guardian
 
-1. Run `legion` in a terminal and choose a Guardian, or pass `--guardian <id>`. To create one, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
+1. Set the first assignment by running `legion` in a terminal and choosing a Guardian, or pass `--guardian <id>`. To create one, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
 2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
-3. Close the session before moving its Guardian to another repository or selecting a different one here. To choose again, remove `.legion/guardian` after closing, then run `legion`.
+3. Run `legion` for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. Close a Guardian's session before reopening that Guardian here or moving it to another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion status` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
-Each repository and Guardian has its own saved launch. A bare launch can reopen its conversation when the account matches and the tool can verify the session. Copilot needs the saved session folder. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+Each repository and Guardian has its own saved launch. `legion` and `legion --guardian <id>` can reopen the selected Guardian's conversation when the account matches and the tool can verify the session. Copilot needs the saved session folder. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
@@ -511,7 +511,7 @@ The console and each connected channel are equal; the rules are in the [personal
 
 ## Modes
 
-One overseer plans, dispatches tasks to other accounts, reviews results and keeps the tracked handoff. Claude Code, Codex CLI or Copilot CLI can take over later. Each member does one task and reports back. The session-start hook supplies context for its mode.
+Several Guardians can oversee the same repository at once. Each can plan, dispatch tasks, review results and keep its own tracked handoff. Each member does one task and reports back. The session-start hook supplies context for its mode.
 
 | Mode | When | What happens |
 | --- | --- | --- |

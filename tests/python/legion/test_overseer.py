@@ -13,6 +13,7 @@ import sys
 import sysconfig
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -33,8 +34,10 @@ from legion.services.channels import (
     _telegram,
 )
 from legion.services.accounts import _launch
+from legion.services.dispatch import _admit, _journal
 from legion.services.repository import _repository
 from legion.services.status import status
+from legion.services.strategy import StrategyError, backlog_list, write as write_strategy
 from legion import cli as _cli
 from legion.core import (
     _home,
@@ -622,19 +625,15 @@ def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
 
 
 @pytest.mark.integration
-def test_explicit_guardian_assigns_and_refuses_a_different_guardian(unassigned_repo: Path, home: Path, recording_account: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_explicit_peer_keeps_the_bare_launch_default(unassigned_repo: Path, home: Path, recording_account: Path) -> None:
     repo = unassigned_repo
     for guardian in ("first", "second"):
         _home.create_guardian(home, guardian, f"# {guardian}\n")
-    words = ["--home", str(home), "--repo", str(repo), "--no-channel", "--tool", "copilot", "--guardian"]
-    assert run([*words, "first"]) == 0
-    assert recording_account.is_file()
-    before = history(home).read_bytes()
-    capsys.readouterr()
-    assert run([*words, "second"]) == 1
-    assert capsys.readouterr().err.splitlines() == ["this repository belongs to first; delete .legion/guardian to choose again"]
+    words = ["--home", str(home), "--repo", str(repo), "--no-channel"]
+    for choice, expected in ((["--tool", "copilot", "--guardian", "first"], "first"), (["--guardian", "second", "--tool", "copilot"], "second"), ([], "first")):
+        assert run([*words, *choice]) == 0
+        assert json.loads(recording_account.read_bytes())["receipt"]["guardian"] == expected
     assert (repo / ".legion/guardian").read_bytes() == b"first\n"
-    assert history(home).read_bytes() == before
 
 
 @pytest.mark.integration
@@ -673,6 +672,117 @@ def start_tab(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
         stderr=subprocess.PIPE,
         text=True,
     )
+
+
+def await_guardian_launch(home: Path, launch: _overseer.Launch, process: subprocess.Popen[str]) -> None:
+    receipt = _launch_record.launch_path(home, launch.launch_id)
+    eventually(lambda: receipt.is_file() or process.poll() is not None, f"{launch.guardian} to register or exit")
+    assert receipt.is_file(), process.stderr.read() if process.poll() is not None and process.stderr else "no launch receipt"
+
+
+@pytest.fixture
+def waiting_account(recording_account: Path) -> Path:
+    script = recording_account.parent / "bin/record.py"
+    script.write_text(
+        "import os, sys, time\nfrom pathlib import Path\n"
+        "if sys.argv[1:2] == ['queue']: raise SystemExit(0)\n"
+        f"release = Path({str(recording_account.parent)!r}) / os.environ['LEGION_LAUNCH_ID']\n"
+        "while not release.exists(): time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    return recording_account.parent
+
+
+@contextmanager
+def running_guardian(repo: Path, home: Path, launch: _overseer.Launch, release_folder: Path) -> Iterator[None]:
+    with start_tab(repo, launch) as process:
+        try:
+            await_guardian_launch(home, launch, process)
+            yield
+        finally:
+            (release_folder / launch.launch_id).touch()
+            _, errors = process.communicate(timeout=20)
+    assert process.returncode == 0, errors
+
+
+@pytest.mark.integration
+def test_two_live_guardians_share_repository_operations(
+    repo: Path,
+    home: Path,
+    waiting_account: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _home.create_guardian(home, "second", "# Second profile\n")
+    (repo / ".legion/state").mkdir()
+    _repository.git(repo, "config", "user.name", "Fixture", failure="Cannot configure fixture Git identity")
+    _repository.git(repo, "config", "user.email", "fixture@example.invalid", failure="Cannot configure fixture Git identity")
+    _repository.git(repo, "add", ".legion", failure="Cannot stage fixture scaffold")
+    _repository.git(repo, "commit", "-qm", "Fixture", failure="Cannot commit fixture scaffold")
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    first = _overseer.Launch(account="codex-a", home=str(home), guardian="fixture", arguments=[])
+    peer = _overseer.Launch(account="codex-a", home=str(home), guardian="second", arguments=[], selection="explicit")
+    for launch in (first, peer):
+        launch.saved = _overseer.LastLaunch(account=launch.account, guardian=launch.guardian, launch_id=launch.launch_id)
+    threads = (THREAD, "22222222-2222-2222-2222-222222222222")
+    root = str(_home.resolve_directory(repo))
+    with running_guardian(repo, home, peer, waiting_account):
+        with running_guardian(repo, home, first, waiting_account):
+            assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": root, "second": root}
+            for launch, thread in zip((first, peer), threads, strict=True):
+                environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
+                mode_text(repo, environment, {"hook_event_name": "SessionStart", "session_id": thread})
+                pack = _launch_record.context_path(home, launch.launch_id) / "pack.md"
+                assert f"You are Guardian {launch.guardian};" in pack.read_text(encoding="utf-8")
+            assert "# Second profile" not in (_launch_record.context_path(home, first.launch_id) / "pack.md").read_text(encoding="utf-8")
+
+            monkeypatch.setenv(_launch_record.LAUNCH_ID, first.launch_id)
+            assert run(["--home", str(home), "inbox", "send", "--guardian", "second", "--text", "for the peer"]) == 0
+            assert not _inbox.has_pending("fixture", home)
+            assert _inbox.has_pending("second", home)
+            item = write_strategy(repo, "backlog", "add", {"title": "Idea", "origin": "owner", "reason": "Later"}, intent="Record the idea", tags={}, home=home)
+            entry = cast(dict[str, object], item["item"])
+            seen = backlog_list(repo).tags
+            write_strategy(repo, "backlog", "set", {**entry, "reason": "First edit"}, tags=seen, home=home)
+            assert _journal.reserve(
+                home,
+                "prior-run",
+                repo=root,
+                worktree=root,
+                worktree_key=_home.repo_key(repo),
+                brief="",
+                task=None,
+                intent="Fixture run",
+                report="",
+                stdout="",
+                log="",
+                fallback="",
+                temp="",
+                account="removed-account",
+                tool="codex",
+                model=None,
+                mode="build",
+                caller="fixture",
+                launch_id=first.launch_id,
+                expected_minutes=None,
+            )
+            _journal.fail_unclaimed(home, "prior-run", "fixture failed before starting")
+
+            monkeypatch.setenv(_launch_record.LAUNCH_ID, peer.launch_id)
+            capsys.readouterr()
+            _inbox.read_caller(home)
+            inbox = capsys.readouterr().out
+            assert "from: Guardian fixture" in inbox
+            assert "for the peer" in inbox
+            with pytest.raises(StrategyError, match="changed since you read it"):
+                write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home)
+            assert _admit.close_dispatch(home, "prior-run").splitlines()[0] == "closed: dispatch prior-run"
+        assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": None, "second": root}
+        assert _repository.require_guardian(repo, home).guardian == "second"
+    for launch, thread in zip((first, peer), threads, strict=True):
+        saved = _overseer.load_last(repo, home, launch.guardian)
+        assert saved is not None
+        assert saved.session == thread
 
 
 @pytest.fixture
@@ -760,8 +870,7 @@ def test_registration_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Pat
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("same_guardian", [False, True])
-def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path, same_guardian: bool) -> None:
+def test_live_guardian_refuses_across_repositories_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path) -> None:
     repo = unassigned_repo
     home = tmp_path / "home"
     release = tmp_path / "release"
@@ -771,19 +880,13 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
         f"from pathlib import Path\nimport time\nPath({str(started)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)\n",
         encoding="utf-8",
     )
-    for guardian in ("first", "second"):
-        _home.create_guardian(home, guardian, f"# {guardian}\n")
+    _home.create_guardian(home, "first", "# First\n")
     use_python_account(home)
-    other = repo / ".." / repo.name
-    guardian = "second"
-    message = "first is awake in this repository; close that session first"
-    if same_guardian:
-        other = tmp_path / "other"
-        shutil.copytree(repo, other)
-        guardian = "first"
-        message = f"first is awake in {_home.resolve_directory(repo)}; close that session first"
-    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", assign=True)
-    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian=guardian, assign=True)
+    other = tmp_path / "other"
+    shutil.copytree(repo, other)
+    message = f"first is awake in {_home.resolve_directory(repo)}; close that session first"
+    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", selection="explicit")
+    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian="first", selection="explicit")
     delayed.saved = _overseer.LastLaunch(account=delayed.account, launch_id=delayed.launch_id)
     with start_tab(repo, first) as winner:
         try:
@@ -793,15 +896,14 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
             assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _home.repo_key(repo)]
             assert _stop_event.guardian_registration(home, first.launch_id) is not None
             with pytest.raises(_overseer.OverseerError) as refusal:
-                _overseer.run(other, home, account="copilot-a", no_channel=True, guardian=guardian)
+                _overseer.run(other, home, account="copilot-a", no_channel=True, guardian="first")
             assert str(refusal.value) == message
             with start_tab(other, delayed) as loser:
                 output, errors = loser.communicate(timeout=20)
             assert (loser.returncode, output, errors.splitlines()) == (1, "", [message])
             assert list(_home.run_folder(home).glob("*.pid")) == [registration]
             assert not history(home).exists()
-            if same_guardian:
-                assert not (other / ".legion/guardian").exists()
+            assert not (other / ".legion/guardian").exists()
         finally:
             release.touch()
             winner.communicate(timeout=20)
@@ -810,33 +912,29 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
 
 
 @pytest.mark.integration
-def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, home: Path, tmp_path: Path) -> None:
+def test_concurrent_first_assignments_keep_the_first_default(unassigned_repo: Path, home: Path, waiting_account: Path, launched: list) -> None:
     repo = unassigned_repo
+    for guardian in ("first", "second"):
+        _home.create_guardian(home, guardian, f"# {guardian}\n")
+        assert _overseer.run(repo, home, account="copilot-a", guardian=guardian) == 0
+    (_, first_launch, _), (_, second_launch, _) = launched
+    assert _repository.read_guardian(repo, home) is None
+    with running_guardian(repo, home, first_launch, waiting_account):
+        assert _repository.read_guardian(repo, home) == "first"
+        with running_guardian(repo, home, second_launch, waiting_account):
+            assert _repository.read_guardian(repo, home) == "first"
+
+
+@pytest.mark.integration
+def test_prepared_bare_launch_refuses_a_changed_default(repo: Path, home: Path, launched: list) -> None:
     use_python_account(home)
-    release = tmp_path / "release"
-    arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    launches = [_overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian=name, assign=True, profile=f"# {name}\n") for name in ("first", "second")]
-    with start_tab(repo, launches[0]) as first, start_tab(repo, launches[1]) as second:
-        try:
-            eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
-            loser, winner = (first, second) if first.poll() is not None else (second, first)
-            output, errors = loser.communicate(timeout=1)
-            assigned = _repository.read_guardian(repo, home)
-            assert assigned in ("first", "second")
-            assert (loser.returncode, output, errors.splitlines()) == (1, "", [f"{assigned} is awake in this repository; close that session first"])
-            assert {profile.parent.name for profile in _home.guardians_folder(home).glob("*/profile.md")} == {"fixture", assigned}
-            [registration] = _home.run_folder(home).glob("*.pid")
-            assert registration.read_text(encoding="utf-8").splitlines()[-2:] == [assigned, _home.repo_key(repo)]
-        finally:
-            release.touch()
-            first.communicate(timeout=20)
-            second.communicate(timeout=20)
-    assert winner.returncode == 0
-    chosen = next(launch for launch in launches if launch.guardian == assigned)
-    with start_tab(repo, chosen) as repeat:
-        output, errors = repeat.communicate(timeout=20)
-    assert (repeat.returncode, output, errors.splitlines()) == (1, "", [f"{assigned} already exists; run legion again"])
-    assert _home.guardian_profile(home, assigned).read_text(encoding="utf-8") == f"# {assigned}\n"
+    _home.create_guardian(home, "second", "# Second\n")
+    assert _overseer.run(repo, home, arguments=("-c", "raise SystemExit('stale tool started')")) == 0
+    _repository.write_guardian(repo, "second")
+    [(_, launch, _)] = launched
+    with start_tab(repo, launch) as delayed:
+        output, errors = delayed.communicate(timeout=20)
+    assert (delayed.returncode, output, errors.splitlines()) == (1, "", ["the assigned Guardian changed during launch; run legion again"])
 
 
 @pytest.mark.integration
@@ -847,8 +945,8 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
     use_python_account(home)
     release = tmp_path / "release"
     arguments = ["-c", "import time; from pathlib import Path\n" + f"while not Path({str(release)!r}).exists(): time.sleep(0.05)"]
-    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", assign=True, profile="# First\n")
-    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", assign=True, profile="# Second\n")
+    first_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", selection="first", profile="# First\n")
+    second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=arguments, guardian="shared", selection="first", profile="# Second\n")
     with start_tab(unassigned_repo, first_launch) as first, start_tab(other_repo, second_launch) as second:
         try:
             eventually(lambda: first.poll() is not None or second.poll() is not None, "losing tool to exit")
@@ -894,7 +992,7 @@ def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Pa
     folder = _home.run_folder(home)
     folder.mkdir(parents=True)
     (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_home.repo_key(repo)}", encoding="utf-8")
-    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", assign=True)
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", selection="explicit")
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert _repository.read_guardian(repo, home) == "fixture"
 
@@ -1595,9 +1693,8 @@ def test_two_guardians_resume_their_own_first_thread_in_one_repo(home: Path, rep
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
-    for guardian in ("fixture", "second", "fixture", "second"):
-        (repo / ".legion/guardian").write_text(f"{guardian}\n", encoding="utf-8")
-        assert _overseer.run(repo, home, no_channel=True) == 0
+    for guardian in (None, "second", None, "second"):
+        assert _overseer.run(repo, home, no_channel=True, guardian=guardian) == 0
     prompt = "continue as the overseer"
     assert calls == [[prompt], [prompt], ["resume", THREAD, prompt], ["resume", second_thread, prompt]]
 
