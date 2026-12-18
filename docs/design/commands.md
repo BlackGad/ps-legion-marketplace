@@ -1,8 +1,8 @@
 # Commands and answers
 
-**Status: partly built.** The answer shape, shell bridge and JSON reads are
-in place. [AI.md](../../AI.md) holds the current contracts. The
-[tools by noun](#tools-by-noun) are designed but not yet built.
+**Status: partly built.** The answer format, shell bridge and JSON reads
+are available. [AI.md](../../AI.md) holds their contracts. The design
+also covers [tools by noun](#tools-by-noun), channels and command forms.
 
 ## Why one shape
 
@@ -59,7 +59,7 @@ error and exits 2, so scripts can detect usage errors even without JSON.
 A refusal inside a command or tool, such as a missing Guardian launch,
 arrives as `failed` with the original refusal message.
 
-Today two commands keep their own exit codes so scripts can act on the state of
+Two commands use distinct exit codes so scripts can act on the state of
 a dispatch. Neither takes `--json`.
 
 - `wait` returns 0 for done, 1 for failed, 2 for an unknown ID or bad usage,
@@ -67,7 +67,7 @@ a dispatch. Neither takes `--json`.
 - `collect` returns 0 for settled or abandoned, 1 for refused or failed,
   4 for an unreachable placement or unconfirmed Docker stop and 5 for still active.
 
-## Which commands answer in JSON today
+## Which commands answer in JSON
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
@@ -180,13 +180,13 @@ receipt for the target repository. A separate terminal without that launch
 cannot write, even from the same directory. Setting `--home` before `mcp`
 selects a home and grants no permission.
 
-Members reach no Legion tool, through MCP or the shell. The
-[member boundary](members.md) holds that rule and how it is enforced.
+The bridge allows members to list and show goals and backlog.
+The [member boundary](members.md) describes the access rules and their enforcement.
 
 ## Tools by noun
 
-Choose the tool by what you want to work with. Use `view` to choose a
-status report and `action` to choose what to do. Here is the planned set.
+**Not built.** Choose the tool by what you want to work with.
+Use `view` to choose a status report and `action` to choose what to do.
 
 | Tool | Actions and inputs |
 | --- | --- |
@@ -198,21 +198,12 @@ status report and `action` to choose what to do. Here is the planned set.
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
 
-```text
-Current tools                          Planned calls
-status, takeover_brief             ->  status (overview, takeover)
-pack file, shell context refresh   ->  context (view)
-remember                           ->  context (add)
-dispatch, progress, dispatch_close ->  dispatch (start, progress, close)
-shell collect                      ->  dispatch (collect)
-```
-
 Client permissions work by tool name. Group actions by noun and keep reads
 separate where the owner wants to approve them automatically.
 Approving `dispatch` automatically covers all four actions, even if the
 caller only wants to check progress.
 
-The error codes stay `usage`, `refused` and `failed`. On a successful
+The error codes are `usage`, `refused` and `failed`. On a successful
 `collect` call, `data` holds the state (`settled`, `abandoned`,
 `unreachable` or `active`). Legion gives `collect` more time than an
 ordinary call so Legion can contact the worker and recover the result.
@@ -220,8 +211,8 @@ ordinary call so Legion can contact the worker and recover the result.
 ### Context
 
 **Not built.** At session start and whenever the turn-end hook calls for
-a reread, the overseer calls `context view`. It replaces the overseer's
-pack file and keeps the [pack's precedence rules](../../DESIGN.md#context-pack).
+a reread, the overseer calls `context view`. The response follows the
+[context precedence rules](../../DESIGN.md#context-pack).
 Fixed boundaries come first, then personal Overrides, Safety defaults,
 Owner notes, Guardian profile, Repository rules, State and Skills.
 Repository notes and Overrides outrank their global counterparts.
@@ -238,24 +229,24 @@ the timer.
 **Not built.** `context view`, `goals`, `backlog`, `activity` and `status`
 page their answers by the [paged answers](paged-answers.md) rule.
 
-### What stays in the shell
+### Shell commands
 
-Owners keep `status`, `limits`, `goals`, `backlog`, `wait` and the bootstrap
+Owners use `status`, `limits`, `goals`, `backlog`, `wait` and the bootstrap
 commands. Only the owner can run `forget-container` at the terminal.
 It has no MCP action because only someone at the machine can confirm
 that the engine is gone.
 
-The separate `takeover-brief`, `remember`, `progress`, `dispatch-close`,
-`activity`, `collect` and `context refresh` commands go away. If the MCP
-server is unreachable, use `legion mcp <tool>` to run the same tool in
-memory. Printed recovery hints show how to collect a result.
+**Not built.** Takeover briefs, saved notes, dispatch progress, closure
+and collection, activity and context reads are tool calls only. If the MCP server is
+unreachable, use `legion mcp <tool>` to run the same tool in memory.
+Printed recovery hints show how to collect a result.
 
 ```sh
 legion mcp context -p action view
 legion mcp dispatch -p action collect -p id <id>
 ```
 
-## Later steps
+## Channels and command forms
 
-Give all channels one tool that finds the Guardian's channel from the launch.
-Shorten the commands owners type and update the skills to use the same forms.
+**Not built.** One tool finds the Guardian's channel from the launch for
+all channel kinds. Owners and skills use the same short commands.

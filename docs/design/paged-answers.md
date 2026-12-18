@@ -1,8 +1,7 @@
 # Paged answers
 
-**Status: Not built.** No Legion tool pages its answer yet. This file is
-the one rule every read tool follows when it returns text or a list that
-can grow, so each tool does not invent its own.
+**Status: not built.** All read tools use the same paging rule for text
+or lists that can grow.
 
 ## Why pages
 
@@ -10,10 +9,10 @@ An agent reads a tool answer into its context, and agent clients cut or
 refuse answers above their own output limits. Those limits differ by
 client and change between versions. If Legion keeps every answer below one
 budget it controls, a reader gets the whole answer in every client and
-Legion no longer needs to check each client's limit.
+Legion need not check each client's limit.
 
 A long answer split into pages also needs a way to tell whether the source
-changed between two pages. Legion already stamps every change of its
+changed between two pages. Legion stamps every change of its
 state with a [tag](coordination.md#tags), so the pages reuse it.
 
 ## The budget
@@ -42,7 +41,7 @@ holds the tool's own result for this page and four more fields.
 | `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`; empty on the last page |
 
 The tag and the content come from the same snapshot, as with the per-file
-`tags` that strategy reads already return. Each change to Legion's state
+`tags` that strategy reads return. Each change to Legion's state
 gets a new tag that is larger than every earlier one, so the newest tag
 among the files a read covers changes whenever any of them changes. That
 newest tag is the page tag.
@@ -77,14 +76,12 @@ complete read, is recorded only then.
 
 ## Where it applies
 
-**Not built.** These planned reads in the
-[tools by noun](commands.md#tools-by-noun) design use this rule:
+The [tools](commands.md#tools-by-noun) that page their answers are
 `context` with `view`, `goals`, `backlog`, `activity` and `status`.
 
-Today some reads use their own fixed bounds instead: the takeover brief
-returns up to 50 items per list with `partial` and `full_read`, and
-previews each file up to 16 KiB; `progress` returns the last 64 KiB of
-member output.
+The takeover brief returns up to 50 items per list with `partial` and
+`full_read` and previews each file up to 16 KiB. `progress` returns the
+last 64 KiB of member output.
 
 ## Adding a paged tool
 

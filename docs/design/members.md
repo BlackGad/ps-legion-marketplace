@@ -1,13 +1,11 @@
 # The member boundary
 
-**Status: partly built.** Members already cannot write, see account status
-or limits, read the activity log, the takeover brief or saved notes, and
-Claude members start without any MCP server. Still to build: the
-goals and backlog read exception goes away, Codex and Copilot members
-start without the Legion server, and the shell bridge and shell reads
-refuse every member call. Those parts are marked **Not built** below.
+**Status: partly built.** Claude launch restrictions, server checks and
+Guardian launch ID checks are in place. Members can list and show goals
+and backlog. The bridge allows those two tools, and the shell answers
+`legion goals`, `legion backlog` and `legion status` reads.
 
-## The rule
+## The intended rule
 
 A member reaches no Legion tool. It makes no MCP call to the Legion
 server, no `legion mcp` call and no Legion read from its shell, such as
@@ -16,7 +14,7 @@ server, no `legion mcp` call and no Legion read from its shell, such as
 The same rule applies to every member and every tool. A local member, a
 member on an SSH worker and a member in a container are treated the same
 way, and Claude Code, Codex and Copilot members are treated the same way.
-There is no list of tools a member may still use, and a new Legion tool
+There is no list of tools a member may use, and a new Legion tool
 needs no member decision.
 
 ## Why one approach
@@ -29,11 +27,10 @@ same task would behave differently depending on where it runs. One rule
 for all placements keeps a brief valid everywhere and removes a choice
 that every new tool would otherwise need.
 
-The overseer already knows what the member needs. It puts those facts in
-the brief, where the task's owner can review them, instead of letting each
-member find its own version of the roadmap.
+The overseer puts the roadmap facts each member needs in the brief,
+where the task's owner can review them.
 
-## What a member gets instead
+## What a member gets
 
 | Input | Holds |
 | --- | --- |
@@ -60,17 +57,15 @@ flowchart LR
 `LEGION_ROLE=member` or a set `LEGION_TASK` identifies a member.
 
 - **Launch without the Legion server.** Claude members start with no MCP
-  server. **Not built:** Codex and Copilot members also start without the
+  server. **Not built.** Codex and Copilot members start without the
   Legion server.
-- **The bridge refuses member sessions.** **Not built:** `legion mcp`
-  refuses any tool for a member with `refused` and keeps no list of tools
-  for members. Today it still lets members call `goals` and `backlog`.
-- **Shell reads refuse members.** **Not built:** the `legion goals`,
-  `legion backlog` and `legion status` reads refuse a member. Today they
-  still answer one.
-- **The server refuses members.** Strategy writes, account status, limits,
-  the activity log, the takeover brief and saved notes already refuse a
-  member. These refusals stay as a second check behind the launch.
+- **Bridge.** **Not built.** `legion mcp` returns `refused` for every
+  member call. It keeps no list of permitted tools for members.
+- **Shell reads.** **Not built.** `legion goals`, `legion backlog` and
+  `legion status` refuse member reads.
+- **Server checks.** The server refuses member requests for strategy
+  writes, account status, limits, the activity log, the takeover brief
+  and saved notes. This provides a second check behind the launch.
 - **No launch receipt.** Either member marker blocks issuing or using a
   Guardian launch ID, so a member can never pass as an overseer.
 

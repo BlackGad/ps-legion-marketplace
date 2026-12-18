@@ -567,7 +567,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** The overseer provides the evidence a member needs in the brief or read-only inbox. Members can still list or show goals and backlog through MCP when their session exposes those tools, or with `legion mcp goals` and `legion mcp backlog`; the [member boundary](design/members.md) removes that exception (not built). Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository.
+- **Strategy access.** The overseer provides the evidence a member needs in the brief or read-only inbox. Members can list or show goals and backlog through MCP when their session exposes those tools, or with `legion mcp goals` and `legion mcp backlog`. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository.
 
 ### One run lifecycle
 
