@@ -34,7 +34,7 @@ error and exits 2, so scripts can detect usage errors even without JSON.
   "warnings": [],
   "error": {
     "code": "refused",
-    "message": "Legion members can only read goals and backlog"
+    "message": "The Legion bridge refuses member sessions"
   }
 }
 ```
@@ -52,7 +52,7 @@ error and exits 2, so scripts can detect usage errors even without JSON.
 | Exit | Error code | Meaning |
 | --- | --- | --- |
 | 0 | None | The operation succeeded. |
-| 1 | `refused` | The bridge blocked a member from calling the tool. |
+| 1 | `refused` | The bridge refused a member session. |
 | 1 | `failed` | Any other failure, including a tool error or missing MCP dependencies. |
 | 2 | `usage` | The caller needs to correct the command, tool name or arguments. |
 
@@ -181,10 +181,13 @@ cannot write, even from the same directory. Setting `--home` before `mcp`
 selects a home and grants no permission.
 
 Either `LEGION_ROLE=member` or a set `LEGION_TASK` identifies a member.
-Members can call only `goals` and `backlog`, with `list` or `show`. They can
-read every tool's help. The bridge refuses other calls before running the
-tool, including `legion mcp status`. Members retain access to the separate
-`legion status` command.
+Members reach no Legion tool and make no Legion shell reads, even for
+`goals` or `backlog`. SSH workers and containers have no roadmap, so every
+member, including a local one, gets any roadmap facts in the brief or attachments.
+
+**Not built.** The bridge serves the overseer and owner and refuses member
+sessions instead of keeping a list of tools for them. Every tool launches
+members without the Legion MCP server.
 
 ## Tools by noun
 
@@ -209,11 +212,8 @@ dispatch, progress, dispatch_close ->  dispatch (start, progress, close)
 shell collect                      ->  dispatch (collect)
 ```
 
-Each tool either offers only reads or groups one noun's actions for the
-overseer alone. Both client permissions and the bridge's list of tools for members
-work by tool name. Keep reads separate wherever members need them or the
-owner may want to approve them automatically. Members can still read only
-`goals` and `backlog`. The server blocks all `dispatch` actions for members.
+Client permissions work by tool name. Group actions by noun and keep reads
+separate where the owner wants to approve them automatically.
 Approving `dispatch` automatically covers all four actions, even if the
 caller only wants to check progress.
 
