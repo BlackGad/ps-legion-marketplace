@@ -21,13 +21,13 @@ from legion.core._run import is_member
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels._inbox import has_pending
 from legion.services.limits._summary import limit_summary
-from legion.services.repository._repository import require_guardian
 from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
     RepositoryMode,
     code_root,
     repository_mode,
+    require_guardian,
 )
 from legion.services.status import (
     DispatchStatus,

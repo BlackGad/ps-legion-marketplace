@@ -37,9 +37,8 @@ from legion.core._text import (
     outside_fences,
 )
 from legion.services.repository import _guard
-from legion.services.repository._repository import require_guardian
 from legion.services.installation._update import stale_skills
-from legion.services.repository._repository import RepositoryError, repository_mode
+from legion.services.repository._repository import RepositoryError, repository_mode, require_guardian
 from legion.services.status._takeover import WORKFLOW, overseer_repository
 from legion.services.strategy import _activity
 

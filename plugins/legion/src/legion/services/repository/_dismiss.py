@@ -25,7 +25,6 @@ from legion.core._run import is_member, run_command
 from legion.core._stop_event import awake_launches
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.repository._guard import guard
-from legion.services.repository._repository import require_guardian
 from legion.services.repository._repository import (
     EXCLUDE_LINE,
     SHARED_IGNORE_LINES,
@@ -39,6 +38,7 @@ from legion.services.repository._repository import (
     read_optional,
     reference,
     repository_edits,
+    require_guardian,
     rules_files,
     write_text,
 )

@@ -109,13 +109,12 @@ def _nudge(recipient: str, sender: str, home: Path) -> None:
     if target is None:
         return
     key, launch_id = target
-    receipt = read_registered_guardian_launch(home, launch_id, recipient, key)
-    if receipt is None:
+    launch = read_registered_guardian_launch(home, launch_id, recipient, key)
+    if launch is None:
         return
     session = read_thread(home, launch_id)
     if not session:
         return
-    launch = receipt
     try:
         template = get_tool(launch.tool).inbox_queue_args
         if not template or _queue_pointer(launch.account, session, sender, home, template):
