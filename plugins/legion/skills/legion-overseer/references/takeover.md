@@ -31,13 +31,13 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 ## Lease checks
 
-At takeover, continue only after a successful takeover brief. Immediately before launching a member, run `legion lease status` and continue only if it prints `yours`. Goals and backlog writes check the session's Guardian launch receipt for the repository themselves.
+At takeover, continue only after a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check the session's Guardian launch receipt for the repository.
 
 If Legion reports an unreadable lease, run `legion lease take` and repeat the failed check. For any other failed lease check or refusal, stop overseer work and tell the owner in one message on the console and every connected channel. If another session took over, use `legion lease status` to identify it and direct the owner there. Keep the lease while waiting for the owner. Run `legion lease release` from the same session when the owner ends overseer work or hands over.
 
 ## Reconcile running work
 
-At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. If a dispatch request was interrupted, its ID may be recorded only in the handoff. Check each ID once with `legion wait <id> --timeout 0`. Record the result in one row per ID, then act on it.
+At takeover, including after context compaction, recover unresolved promises, evidence and local scratch references from the handoff. Reconcile every open dispatch from the brief and its continuations with every dispatch ID in the handoff. Members run detached. Use a Guardian session for the run's repository to settle it, including a run started by a peer. Follow the recorded review and approval steps. If a dispatch request was interrupted, its ID may be recorded only in the handoff. Check each ID once with `legion wait <id> --timeout 0`. Record the result in one row per ID, then act on it.
 
 - If the journal knows the ID, keep its reservation and never dispatch a known ID again. Re-arm [pending waits](pending-results.md) or follow [settlement](task-loop.md#settle-and-close) for a finished, stopped or lost run. Read results under the [legion-member](../../legion-member/SKILL.md) report contract.
 - If stderr confirms `unknown dispatch <id>` for an interrupted request, load the exact saved request and repeat it with the same ID and inputs. If the scratch file is unavailable, record the blocker and recover the inputs before retrying. For any other exit 2 diagnostic, follow the [wait exit codes](task-loop.md#dispatch) before retrying.

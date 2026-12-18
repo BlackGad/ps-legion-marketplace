@@ -20,7 +20,7 @@ Use the launcher to open a Guardian session. Once you approve the Legion hooks i
 
 The Codex skill's `plan.py` declares interactive launch modes and the settings that carry the launch ID and Legion home to both shell commands and the Legion MCP server.
 
-The lease checks `CODEX_THREAD_ID` for shell commands, `_meta.threadId` for MCP dispatch, close, takeover and memory calls, and `session_id` for hook events. Strategy writes use `_meta.threadId` when supplied, then the server's `CODEX_THREAD_ID`. With neither, the launch ID is sufficient for a strategy write.
+The lease checks `CODEX_THREAD_ID` for shell commands, `_meta.threadId` for MCP takeover and memory calls, and `session_id` for hook events. Dispatch, collect, abandon, close and strategy writes use the Guardian launch receipt for the repository.
 
 Codex CLI has no launch option to name an overseer session.
 

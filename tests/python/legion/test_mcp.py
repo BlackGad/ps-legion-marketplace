@@ -428,21 +428,17 @@ def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, t
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("caller", ["non-holder", "missing-thread", "member"])
+@pytest.mark.parametrize("caller", ["other-repo", "member"])
 def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
     source = tmp_path / "input.txt"
     source.touch()
-    thread = SESSION
     if caller == "member":
         monkeypatch.setenv("LEGION_ROLE", "member")
         reason = "a member cannot dispatch another member"
-    elif caller == "non-holder":
-        thread = "other-thread"
-        reason = "dispatch requires the overseer lease"
     else:
-        thread = None
-        reason = "the Codex thread of this call is unknown"
-    dispatch.refuse("not-overseer", reason, thread=thread, attachments=[str(source)])
+        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
+        reason = "no Guardian launch for"
+    dispatch.refuse("not-overseer", reason, attachments=[str(source)])
     assert not dispatch.snapshots()
     assert not (dispatch.temp / "starts").exists()
 

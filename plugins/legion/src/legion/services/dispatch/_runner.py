@@ -16,7 +16,6 @@ import psutil
 
 from legion.core import _home, _settings_io, _stop_event
 from legion.core._detach import DetachError
-from legion.core._launch_record import read_guardian_launch
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent, parse_worker
 from legion.services.accounts._accounts import get_tool
@@ -30,7 +29,6 @@ from legion.services.dispatch import (
     _remote_run,
 )
 from legion.services.dispatch._admit import (
-    _require_lease,
     fingerprint,
     matches_launch_account,
     review_unchanged,
@@ -221,7 +219,7 @@ def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, 
 def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_requested: Callable[[], bool]) -> int:
     try:
         print(collect_result(home, id, placement, runner_pid=pid, stop_requested=stop_requested), file=sys.stderr, flush=True)
-    except (DispatchError, _lease.LeaseError, OSError, ValueError) as error:
+    except (DispatchError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
         row = _journal.get(home, id)
         if row is not None and row["state"] == "running":
@@ -406,11 +404,11 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
     return f"abandoned: dispatch {id}; {placement.cleanup_label} not confirmed"
 
 
-def collect(home: Path, id: str, *, abandon: bool = False, conversation: _lease.Conversation = None, warn: Callable[[str], None] | None = None) -> str:
+def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str], None] | None = None) -> str:
     with _exchange.settlement_lock(home, id) as directory:
         repo = _repo(_row(home, id))
         with _guard.guard(repo):
-            _require_lease(repo, conversation, "collect")
+            _lease.require_guardian(repo, home)
             _journal.reconcile(home, recover_contained=False, dispatch_id=id)
             row = _row(home, id)
         launch = json.loads(row["launch"])
@@ -433,12 +431,10 @@ def collect(home: Path, id: str, *, abandon: bool = False, conversation: _lease.
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; legion collect {id} --abandon gives it up.")
 
         with _guard.guard(repo) as guard:
-            _require_lease(repo, conversation, "collect")
-            caller = read_guardian_launch(home, _lease.requesting_launch_id())
-            by = caller.guardian if caller else ""
+            caller = _lease.require_guardian(repo, home)
 
             def note(what: str) -> None:
-                warning = _activity.note(repo, home, guard, what, by)
+                warning = _activity.note(repo, home, guard, what, caller.guardian)
                 if warning and warn is not None:
                     warn(warning)
 

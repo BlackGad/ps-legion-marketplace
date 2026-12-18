@@ -12,6 +12,7 @@ import test_activity
 from cli_runner import run
 from container_fakes import Containers
 from dispatch_fakes import reserve
+from lease_fakes import authorize
 from test_accounts import memory_authority
 from test_dispatch_failures import TOKEN, _seal
 
@@ -21,10 +22,12 @@ from legion.services import status as status_service
 from legion.services.dispatch import (
     _contained,
     _journal,
+    close_dispatch,
     collect,
     container_environments,
 )
 from legion.services.dispatch._exchange import CollectError, stream_destinations
+from legion.services.repository._lease import LeaseError
 from legion.services.status import StatusReport, status
 
 pytest_plugins = ["status_parity"]
@@ -73,10 +76,19 @@ def test_cli_remember_prints_one_warning_line(local: Path, pending: bool, monkey
 
 @pytest.fixture
 def pending_collect(local: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    home = memory_authority(local, monkeypatch)
+    home = local.parent / "home"
+    authorize(local, monkeypatch, home=home)
+    test_activity.scan(local)
     output = home / "wt/.legion/temp"
     output.mkdir(parents=True)
-    assert reserve(home, "run-1", repo=local, launch={"worker": "local", "run_token": TOKEN, "remote": "pending"}, streams=stream_destinations(str(output / "report.md.log")))
+    assert reserve(
+        home,
+        "run-1",
+        repo=local,
+        launch_id=os.environ["LEGION_LAUNCH_ID"],
+        launch={"worker": "local", "run_token": TOKEN, "remote": "pending"},
+        streams=stream_destinations(str(output / "report.md.log")),
+    )
     assert _journal.claim(home, "run-1", os.getpid(), 1)
     return home
 
@@ -89,10 +101,11 @@ def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect
 
     assert collect(pending_collect, "run-1").startswith("collected: dispatch run-1")
     entry = test_activity.entries(local)[-1]
-    assert (entry["what"], entry["by"], entry["files"]) == (f"dispatch: collected run-1 {state}", "notes-guardian", [])
+    assert (entry["what"], entry["by"], entry["files"]) == (f"dispatch: collected run-1 {state}", "guardian-a", [])
 
 
-def test_discard_failure_then_cleanup_retry_and_repeat_log_one_entry(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    authorize(local, monkeypatch, "b", home=pending_collect)
     _seal(pending_collect, b"", 0, has_report=True)
     before = test_activity.entries(local)
     private_run = _home.run_folder(pending_collect) / "local" / TOKEN
@@ -107,18 +120,36 @@ def test_discard_failure_then_cleanup_retry_and_repeat_log_one_entry(local: Path
         filesystem.setattr(shutil, "rmtree", deny_discard)
         with pytest.raises(CollectError, match="fixture denied discard"):
             collect(pending_collect, "run-1")
-    after_record = test_activity.entries(local)
-    assert [entry["what"] for entry in after_record[len(before) :]] == ["dispatch: collected run-1 done"]
     assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
     assert not private_run.exists()
     assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
-    assert test_activity.entries(local) == after_record
+    activity_before_close = test_activity.store(local)
+    row_before_close = _journal.get(pending_collect, "run-1")
+    with monkeypatch.context() as caller:
+        caller.delenv("LEGION_LAUNCH_ID")
+        with pytest.raises(LeaseError, match="no Guardian launch for"):
+            close_dispatch(pending_collect, "run-1")
+    assert test_activity.store(local) == activity_before_close
+    assert _journal.get(pending_collect, "run-1") == row_before_close
+    assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "closed: dispatch run-1"
+    assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "skip: dispatch run-1 (already closed)"
+    assert [(entry["what"], entry["by"]) for entry in test_activity.entries(local)[len(before) :]] == [
+        ("dispatch: collected run-1 done", "guardian-b"),
+        ("dispatch: closed run-1", "guardian-b"),
+    ]
 
 
-def test_abandon_logs_entry(local: Path, pending_collect: Path) -> None:
-    assert collect(pending_collect, "run-1", abandon=True) == "abandoned: dispatch run-1; local cleanup done"
+def test_cli_abandon_requires_guardian_and_logs_entry(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("LEGION_HOME", str(pending_collect))
+    command = ["collect", "run-1", "--abandon"]
+    with monkeypatch.context() as caller:
+        caller.delenv("LEGION_LAUNCH_ID")
+        assert run(command) == 1
+        assert "no Guardian launch for" in capsys.readouterr().err
+    assert run(command) == 0
+    assert capsys.readouterr().out == "abandoned: dispatch run-1; local cleanup done\n"
     entry = test_activity.entries(local)[-1]
-    assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: abandoned run-1", "notes-guardian", [])
+    assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: abandoned run-1", "guardian-a", [])
 
 
 def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path) -> None:
