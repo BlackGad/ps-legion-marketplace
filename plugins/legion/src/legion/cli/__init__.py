@@ -728,7 +728,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
 
     try:
         context.exit(_dismiss.dismiss(Path.cwd(), _home.legion_home(context.meta["session_home"]), yes))
-    except (RepositoryError, LeaseError, OSError, ValueError) as error:
+    except (RepositoryError, LeaseError, OSError, _home.LinkedGuardiansLockError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 

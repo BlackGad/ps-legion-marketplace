@@ -836,7 +836,7 @@ These paths belong to the selected home and sit outside the code repository's hi
 
 ### Locate tracked repository state
 
-Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. Dismiss takes the Guardian registration lock and the repository guard in the code repository's Git directory before removing files. [Repository layout](../plugins/legion/skills/legion-overseer/references/layout.md)
+Private keeps these files in the inner `.legion/.git`, with an outer ignore local to Git and shared across worktrees. Shared uses the code repository's history, `.gitignore` and rules file. Dismiss takes the Guardian registration lock in the Legion home, then the repository guard in the code repository's Git directory, before removing files. [Repository layout](../plugins/legion/skills/legion-overseer/references/layout.md)
 
 | Purpose | Location |
 | --- | --- |

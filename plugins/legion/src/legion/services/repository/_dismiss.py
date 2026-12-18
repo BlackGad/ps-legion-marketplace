@@ -181,7 +181,7 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
     return steps
 
 
-def _has_scaffold(legion: Path) -> bool:
+def _still_orchestrated(legion: Path) -> bool:
     if not legion.exists() and not legion.is_symlink():
         click.echo("skip: legion in this repository (already dismissed)")
         return False
@@ -202,7 +202,7 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     repo = code_root(repo)
     caller = require_guardian(repo, home).lease.launch_id if LAUNCH_ID in os.environ else ""
     legion = repo / ".legion"
-    if not _has_scaffold(legion):
+    if not _still_orchestrated(legion):
         return 0
 
     key = repo_key(repo)
@@ -217,7 +217,7 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
 
     with FileLock(guardians_lock(home)), guard(repo, timeout=0) as guard_path:
         _require_no_peers(home, key, caller)
-        if not _has_scaffold(legion):
+        if not _still_orchestrated(legion):
             return 0
         changes.steps = _steps(repo, guard_path)
         return apply_steps(changes, errors=(RepositoryError, OSError)).exit_code

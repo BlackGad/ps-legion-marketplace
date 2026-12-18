@@ -1,3 +1,4 @@
+import io
 import json
 import shutil
 import subprocess
@@ -7,9 +8,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
-import click
 import pytest
 from click.testing import CliRunner, Result
+from cli_runner import run
 from filelock import FileLock
 from lease_fakes import authorize, register_launch
 import test_repository
@@ -249,23 +250,21 @@ def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest
 
 
 @pytest.mark.integration
-def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     set_up("private")
     home = repo.parent
     before = exclude_text(repo)
-    echo = click.echo
     with ExitStack() as peer:
 
-        def register_at_prompt(message: str, *, err: bool = False) -> None:
-            echo(message, err=err)
-            if message == "Apply? [y/N]":
+        class ConfirmWithPeer(io.StringIO):
+            def readline(self, size: int = -1, /) -> str:
                 with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
                     peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo)))
+                return super().readline(size)
 
-        monkeypatch.setattr(click, "echo", register_at_prompt)
-        result = legion("dismiss", text="y\n")
-    assert result.exit_code == 1, result.output
-    assert "close late-peer first, then run dismiss again" in result.output
+        monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
+        assert run(["dismiss"]) == 1
+    assert "close late-peer first, then run dismiss again" in capsys.readouterr().err
     assert (repo / ".legion").exists()
     assert exclude_text(repo) == before
 
