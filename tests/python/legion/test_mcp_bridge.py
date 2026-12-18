@@ -1,6 +1,9 @@
 import io
 import json
+import os
 import re
+import shutil
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
@@ -9,6 +12,9 @@ import pytest
 import strategy_fixtures
 import test_strategy_writes
 from cli_runner import run
+from dispatch_fakes import reserve
+from launcher_fakes import only_on_path
+from launch_fakes import register_launch
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -27,8 +33,11 @@ from test_limits import (
 )
 from test_strategy_writes import make_repo
 
+from legion.core._launch_record import launch_path
 from legion.mcp import server
 from legion.mcp.server import build
+from legion.services.status import _takeover
+from legion.services.strategy import backlog_list
 
 paging_repo = strategy_fixtures.paging_repo
 shared_repo = test_strategy_writes.shared_repo
@@ -335,6 +344,108 @@ def test_strategy_pages_round_trip_with_file_tags(paging_repo: Path, tmp_path: P
     rendered = "".join(pieces)
     assert rendered == json.dumps(expected, ensure_ascii=False, indent=2)
     assert json.loads(rendered) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("view", ["overview", "takeover"])
+def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], view: str) -> None:
+    home = tmp_path / "home"
+    repo = shared_repo
+    git = shutil.which("git")
+    assert git is not None
+    only_on_path(monkeypatch, Path(git).parent)
+    launch = register_launch(home, repo=repo)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    backlog_list(repo)
+    if view == "overview":
+        (repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
+    preview = "é" * 8192
+    handoff = repo / ".legion/state/handoff/fixture-guardian.md"
+    handoff.parent.mkdir(exist_ok=True)
+    handoff.write_text(preview + "omitted", encoding="utf-8")
+    local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
+    accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]
+    write_settings(home, accounts)
+    for number in range(51):
+        assert reserve(home, f"dispatch-{number:02}", repo=repo)
+
+    words = ["status", "-p", "view", view, "-p", "repo", str(repo)]
+    code, whole = mcp_call(capsys, *words, home=home)
+    assert code == 0, whole
+    expected = whole["data"]
+
+    code, result = mcp_call(capsys, *words, "-p", "max_tokens", "1", home=home)
+    assert code == 0, result
+    first = result["data"]
+    assert first["pages"] > 2
+    tag = first["tag"]
+    assert mcp_call(capsys, *words, "-p", "max_tokens", "0", home=home) == (0, whole)
+    assert mcp_call(capsys, *words, "-p", "max_tokens", "100000", home=home) == (0, whole)
+
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    cli = answer(capsys)["data"]
+    assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
+    if view == "overview":
+        assert any("tag record" in warning for warning in cli["warnings"])
+        assert expected == cli
+
+    handoff.write_text("Updated handoff", encoding="utf-8")
+    write_settings(home, accounts[:1])
+
+    def unexpected_probe(*_args: object, **_kwargs: object) -> Any:
+        pytest.fail("a status continuation ran a probe")
+
+    monkeypatch.setattr(anyio, "open_process", unexpected_probe)
+    monkeypatch.setattr(_takeover, "limit_summary", unexpected_probe)
+    paged_words = [*words, "-p", "max_tokens", "1"]
+    unknown_tag = "0" * 64
+
+    def continuation(page_tag: str, page: int = 2) -> tuple[int, dict[str, Any]]:
+        return mcp_call(capsys, *paged_words, "-p", "page", str(page), "-p", "tag", page_tag, home=home)
+
+    if view == "takeover":
+        receipt = launch_path(home, launch)
+        original = receipt.read_bytes()
+        receipt.unlink()
+        for page_tag in (tag, unknown_tag):
+            code, refused = continuation(page_tag)
+            assert code == 1
+            assert "no Guardian launch" in refused["error"]["message"]
+        receipt.write_bytes(original)
+        with monkeypatch.context() as other_launch:
+            other_launch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo))
+            code, refused = continuation(tag)
+            assert code == 1
+            assert "read again from page 1" in refused["error"]["message"]
+
+    pieces = [first["text"]]
+    for number in range(2, first["pages"] + 1):
+        code, result = continuation(tag, number)
+        assert code == 0, result
+        page = result["data"]
+        assert (page["page"], page["pages"], page["tag"]) == (number, first["pages"], tag)
+        assert bool(page["next"]) == (number < first["pages"])
+        pieces.append(page["text"])
+    rendered = "".join(pieces)
+    assert tag == sha256(rendered.encode()).hexdigest()
+    assert rendered == json.dumps(expected, ensure_ascii=False, indent=2)
+    if view == "takeover":
+        brief = json.loads(rendered)
+        for name in ("accounts", "dispatches"):
+            collection = brief[name]
+            assert len(collection["items"]) == 50
+            assert collection["partial"] is True
+            assert collection["full_read"] == "legion status --json"
+        assert brief["strategy"]["tags"]
+        assert brief["files"]["handoff"] == {"path": str(handoff.resolve()), "state": "ok", "text": preview, "truncated": True}
+
+    code, missing = continuation(unknown_tag)
+    assert code == 1
+    assert "read again from page 1" in missing["error"]["message"]
+    (snapshot,) = (home / ".legion/temp/pages").iterdir()
+    os.utime(snapshot, (0, 0))
+    assert continuation(tag) == (code, missing)
 
 
 def test_a_tool_failure_keeps_its_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

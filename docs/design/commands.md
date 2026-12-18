@@ -78,14 +78,14 @@ a dispatch. Neither takes `--json`.
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
 
-For the same operation and inputs, `data` equals the MCP tool result.
+For a whole response, `data` matches the MCP tool result for the same operation and inputs.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
 put the same goal list in `data`. Field names keep their spelling and case.
 Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
-`status` gives the selected report object, `limits` gives an array and
+`status` gives the selected report object or a page, `limits` gives an array and
 `progress` and `dispatch_close` give strings.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
@@ -241,11 +241,12 @@ the timer.
 
 ### Paged reads
 
-`goals`, `backlog` and `activity` follow the [paged answers](paged-answers.md) rule.
+`goals`, `backlog`, `activity` and both `status` views follow the
+[paged answers](paged-answers.md) rule.
 MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
 whole answer. An explicit `max_tokens` overrides either default.
 
-**Not built.** Paging for `context` and `status`.
+**Not built.** Paging for `context`.
 
 ### Shell commands
 

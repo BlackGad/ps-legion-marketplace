@@ -111,7 +111,7 @@ With knowledge enabled, update reports a planning failure for each host account 
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`. Optional `repo`. | `structuredContent.result` holds the status object from CLI JSON status for `overview` or the [takeover brief](#takeover-brief) for `takeover`. The shell bridge puts the object directly in `data`. |
+| `status` | `view` is `overview` (default) or `takeover`. Optional `repo`, `page`, `tag` and `max_tokens`. | CLI JSON status for `overview`, the [takeover brief](#takeover-brief) for `takeover`, or a [page](docs/design/paged-answers.md) of either. Native MCP puts the value in `structuredContent.result` and the shell bridge puts it in `data`. |
 | `remember` | Required `text`. Optional `scope` (`repo` by default, `global`, `team` or `knowledge`), `repo`, and `override` (boolean, defaults to false). | Same receipt as `data` from `legion remember --json`. |
 | `limits` | `accounts`, a nonempty array of account IDs | Same live check as CLI JSON limits. `structuredContent.result` holds the same array as CLI `data`. |
 | `goals`, `backlog` | `action` is `list` or `show`. `id` is required for show and omitted for list. Optional `all` (default false), `repo`, `page`, `tag` and `max_tokens`. | Whole CLI `data` or a [page](docs/design/paged-answers.md). Native MCP places either object in `structuredContent.result`. |
@@ -132,6 +132,8 @@ Every placement checks the selected account live in the runner before staging in
 `wait` can include the run's quota hit while pending and after the run ends, including a lost runner or a stop by `legion update`. The text is `limit reached on <account>, resets <time>` with a UTC date and offset when resolved, or `limit reached on <account>, resets unknown`. The reset suggests when to check again. The exit code reflects the run state.
 
 ### Takeover brief
+
+Follow `next` until empty and join the page text before parsing the brief or acting on its fields. Each continuation requires the same Guardian launch and a valid receipt.
 
 Run `legion context refresh` at every takeover, read the pack it points to in full, then read the brief once with `status` and `view=takeover`. If the refresh exits 1 with `context pack not built`, stop overseer work, tell the owner the reason and resolve it before coordinating. After context compaction, refresh again and recover the current handoff, open dispatches and pending promises through the brief before resuming work. The brief requires the caller's Guardian launch receipt for the repository and lists the other Guardians' handoff paths. Either member marker blocks both entry points. A refusal is an MCP error or CLI exit 1 with the reason in `error.message`.
 
