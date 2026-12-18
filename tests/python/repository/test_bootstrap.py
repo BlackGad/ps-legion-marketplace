@@ -856,6 +856,7 @@ def test_shell_bootstrap_with_uv_present(shell: Shell) -> None:
 @POSIX_ONLY
 def test_shell_bootstrap_downloads_the_archive(shell: Shell) -> None:
     # Piped from curl (no file on disk): the stable archive is downloaded and used.
+    shell.extra["LEGION_BOOTSTRAP_PATH"] = "/stale/path"
     code, text = shell.run("--yes", piped=True)
     assert code == 0, f"Shell remote run: {text}"
     assert "Preparing legion (first run can take a minute)..." in text, "The shell announces preparation"
