@@ -1324,6 +1324,7 @@ def test_fresh_install_with_clis(lifecycle: Lifecycle) -> None:
     result = lifecycle.install()
     ordered(
         result.output,
+        "Checking the Codex version on PATH...",
         "Install plan:",
         *(f"Install legion for {tool} in {lifecycle.outlander(tool)}" for tool in CONFIG),
         QUESTION + "\n",

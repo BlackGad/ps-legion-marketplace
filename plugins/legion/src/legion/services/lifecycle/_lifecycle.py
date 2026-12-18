@@ -260,18 +260,23 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     skipped: list[str] = []
     knowledge_agents = settings.agents
     for entry in catalog.tools:
-        problem = _targets.stock_problem(entry, click.echo)
+        folders = _targets.folders(home, entry, settings)
+        versions = {} if updating else {folder: _targets.installed_version(folder, entry) for folder, _ in folders}
+        show_probe = updating or any(command and versions[folder] is None for folder, command in folders)
+        problem = _targets.stock_problem(entry, click.echo if show_probe else None)
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
             knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
-        folders = _targets.folders(home, entry, settings, include_stock=not problem)
+            folders = _targets.folders(home, entry, settings, include_stock=False)
         if not problem and not updating and not any(command for _, command in folders):
             changes.notices.extend(filter(None, (f"skip: {entry.id} (not installed)", _install_hint(entry))))
         for folder, command in folders:
             target = _update_target(home, entry, folder, settings) if updating else None
-            version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
-            line = f"Install legion for {entry.id} in {folder} ({version})" if version is not None else ""
+            line = ""
+            if not updating:
+                version = versions[folder] if folder in versions else _targets.installed_version(folder, entry)
+                line = f"Install legion for {entry.id} in {folder} ({version or 'not installed'})"
             try:
                 if problem and command == entry.command:
                     raise LifecycleError(problem)
