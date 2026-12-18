@@ -65,7 +65,7 @@ def test_takeover_limits_refresh_at_five_minutes(overseer: tuple[Path, Path], mo
 
     monkeypatch.setattr(time, "time", lambda: now)
     monkeypatch.setattr(limits, "probe", probe)
-    command = ["takeover-brief", "--json", "--repo", str(repo)]
+    command = ["mcp", "status", "-p", "view", "takeover", "-p", "repo", str(repo)]
     assert run(command) == 0
     output = capsys.readouterr()
     assert sorted(output.err.splitlines()) == ["Checking limits for claude-a...", "Checking limits for codex-a..."]
@@ -103,15 +103,20 @@ def test_signin_refreshes_only_that_accounts_reading(overseer: tuple[Path, Path]
     monkeypatch.setattr(time, "time", lambda: now)
     monkeypatch.setattr(limits, "probe", probe)
     monkeypatch.setattr("legion.services.accounts._launch.run_account_result", lambda *_: LaunchResult(code=0, session_id=None, stop_reason=None))
-    brief = ["takeover-brief", "--json", "--repo", str(repo)]
+    brief = ["mcp", "status", "-p", "view", "takeover", "-p", "repo", str(repo)]
     assert run(brief) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 85% left"]
+    output = capsys.readouterr()
+    assert sorted(output.err.splitlines()) == ["Checking limits for claude-a...", "Checking limits for codex-a..."]
+    assert json.loads(output.out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 85% left"]
     probes.clear()
 
     used = "75%"
     assert run(["--home", str(home), "account", "signin", "claude-a"]) == 0
+    capsys.readouterr()
     assert run(brief) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 25% left (low)"]
+    output = capsys.readouterr()
+    assert output.err == "Checking limits for claude-a...\n"
+    assert json.loads(output.out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 25% left (low)"]
     assert probes == ["claude"]
 
 
@@ -160,10 +165,10 @@ def test_close_limits_are_shared_with_the_takeover_brief(overseer: tuple[Path, P
             result = await session.call_tool("dispatch", {"action": "close", "id": "finished"}, meta=meta)
             assert not result.isError
             assert result.content == [TextContent(type="text", text=f"skip: dispatch finished (already closed)\n{row}")]
-            brief = await session.call_tool("takeover_brief", {"repo": str(repo)}, meta=meta)
+            brief = await session.call_tool("status", {"view": "takeover", "repo": str(repo)}, meta=meta)
             assert not brief.isError
             assert brief.structuredContent is not None
-            assert brief.structuredContent["limits"] == ["codex-a: unlimited", row]
+            assert brief.structuredContent["result"]["limits"] == ["codex-a: unlimited", row]
 
     anyio.run(check)
     assert probes == ["claude", "codex"]

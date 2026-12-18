@@ -2,6 +2,10 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
+
+from legion.services.strategy import backlog_list
+
 GOAL = "20261101-100000-a001"
 SIDE = "20261101-100100-a002"
 DOCS = "20261101-100200-b001"
@@ -79,3 +83,13 @@ def history(state: Path) -> None:
         f"| {CLOSED_GOAL} | goal | Shipped goal | - | 2026-11-01 | done | finished | goals-2026/d001.md |\n",
         encoding="utf-8",
     )
+
+
+@pytest.fixture
+def paging_repo(shared_repo: Path) -> Path:
+    backlog_list(shared_repo)
+    backlog = shared_repo / f".legion/state/backlog/{ITEM_ONE}.json"
+    entry = json.loads(backlog.read_bytes())
+    entry["reason"] = "Café — parked detail.\n" * 2_000
+    write_json(backlog, entry)
+    return shared_repo

@@ -10,7 +10,9 @@ from typing import Any
 
 import anyio
 import pytest
+import strategy_fixtures
 import test_dispatch
+import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
 from launcher_fakes import only_on_path, write_executable
@@ -35,6 +37,7 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
+from test_activity import pend
 from test_strategy_writes import call, make_repo
 
 from legion.core._process import process_started_at
@@ -47,6 +50,8 @@ from waiting import eventually
 
 pytest_plugins = ["status_parity"]
 dispatch = test_dispatch.dispatch
+paging_repo = strategy_fixtures.paging_repo
+shared_repo = test_strategy_writes.shared_repo
 pytestmark = pytest.mark.integration
 
 
@@ -91,10 +96,12 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert limits["annotations"]["destructiveHint"] is False
     assert limits["annotations"]["openWorldHint"] is True
     assert status["annotations"]["readOnlyHint"] is True
-    takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
-    assert set(takeover["inputSchema"]["properties"]) == {"repo"}
-    assert not takeover["inputSchema"].get("required")
-    assert takeover["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
+    assert status["annotations"]["openWorldHint"] is True
+    assert set(status["inputSchema"]["properties"]) == {"view", "repo"}
+    assert not status["inputSchema"].get("required")
+    view = status["inputSchema"]["properties"]["view"]
+    assert view["enum"] == ["overview", "takeover"]
+    assert view["default"] == "overview"
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
     properties = remember["properties"]
     assert set(properties) == {"text", "scope", "repo", "override"}
@@ -120,6 +127,9 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     for name in ("goals", "backlog"):
         reads = next(tool for tool in tools if tool["name"] == name)
         assert reads["inputSchema"]["required"] == ["action"]
+        properties = reads["inputSchema"]["properties"]
+        assert properties["page"]["minimum"] == properties["page"]["default"] == 1
+        assert properties["max_tokens"]["anyOf"] == [{"minimum": 0, "type": "integer"}, {"type": "null"}]
         assert reads["annotations"]["readOnlyHint"] is True
     log = next(tool for tool in tools if tool["name"] == "activity")
     assert log["inputSchema"]["required"] == ["since"]
@@ -158,7 +168,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch"],
+            "tools": ["status", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -197,13 +207,13 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
             for arguments in ({}, {"repo": str(repo)}):
                 result = await session.call_tool("status", arguments)
                 assert not result.isError
-                assert result.structuredContent == expected
+                assert result.structuredContent == {"result": expected}
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(home), "mcp"], env=dict(os.environ))
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             result = await session.call_tool("status", {"repo": str(repo)})
             assert not result.isError
-            assert result.structuredContent == expected
+            assert result.structuredContent == {"result": expected}
 
     anyio.run(check)
     assert before == {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
@@ -447,35 +457,28 @@ def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, t
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("caller", ["other-repo", "member"])
-def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
+def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input.txt"
     source.touch()
-    if caller == "member":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-        reason = "Legion members do not use MCP tools"
-    else:
-        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
-        reason = "no Guardian launch for"
+    authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
             result = await session.call_tool("dispatch", {"action": "start", "request": dispatch.arguments("not-overseer", attachments=[str(source)])})
             assert result.isError
-            assert reason in str(result.content)
+            assert "no Guardian launch for" in str(result.content)
 
     anyio.run(check)
     assert not dispatch.snapshots()
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
+def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, home = tmp_path / "repo", tmp_path
     repo.mkdir()
     write_scaffold(repo)
     authorize(repo, monkeypatch)
-    state = seed(repo)
+    seed(repo)
 
     def run_git(*args: str) -> str:
         result = run_command("git", ["-C", str(repo), *args])
@@ -488,10 +491,9 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
     run_git("add", "-A")
     run_git("commit", "--quiet", "-m", "Fixture")
     head = run_git("rev-parse", "HEAD")
-    before = {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
     write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 
-    async def check(refused: bool) -> None:
+    async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             annotations = tools["goals_write"].annotations
@@ -500,20 +502,10 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
             for tool in ("goals_write", "backlog_write"):
                 arguments = write if tool == "backlog_write" else {"action": "add", "item": {"title": "A goal"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
                 result = await session.call_tool(tool, arguments)
-                if refused:
-                    assert result.isError
-                    assert "Legion members do not use MCP tools" in str(result.content)
-                else:
-                    assert not result.isError, result.content
-            assert (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError == refused
+                assert not result.isError, result.content
+            assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
 
-    monkeypatch.setenv(*marker)
-    anyio.run(check, True)
-    assert before == {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
-    assert run_git("rev-parse", "HEAD") == head
-    # A Guardian with a launch receipt writes.
-    monkeypatch.delenv(marker[0])
-    anyio.run(check, False)
+    anyio.run(check)
     assert run_git("rev-parse", "HEAD") != head
 
 
@@ -542,6 +534,69 @@ def test_strategy_write_mcp_applies_tags(tmp_path: Path, monkeypatch: pytest.Mon
     failed, result = call(repo, tool, {**request, "tags": {path: old[path]}})
     assert not failed, result
     assert result["order"] == order
+
+
+def test_bridge_continues_snapshot_in_another_process(paging_repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    command = [sys.executable, "-m", "legion.cli", "--home", str(home)]
+    arguments = {"action": "list", "all": True, "max_tokens": 10_000}
+
+    def read(*words: str, payload: dict[str, Any] | None = None) -> Any:
+        output = subprocess.run([*command, *words], cwd=paging_repo, input=json.dumps(payload), capture_output=True, encoding="utf-8", timeout=60, check=False)
+        assert output.returncode == 0, output.stdout or output.stderr
+        return json.loads(output.stdout)["data"]
+
+    expected = read("backlog", "list", "--all", "--json")
+    first = read("mcp", "backlog", "--input", "-", payload=arguments)
+    assert first["pages"] == 3
+    state = paging_repo / ".legion/state"
+    (state / f"backlog/{ITEM_ONE}.json").unlink()
+    parts = [first["text"]]
+    for number in range(2, first["pages"] + 1):
+        page = read("mcp", "backlog", "--input", "-", payload={**arguments, "page": number, "tag": first["tag"]})
+        assert page["page"] == number
+        assert page["tag"] == first["tag"]
+        parts.append(page["text"])
+    rendered = json.dumps(expected, ensure_ascii=False, indent=2)
+    assert "".join(parts) == rendered
+    assert read("backlog", "list", "--all", "--json") != expected
+
+
+def test_mcp_and_bridge_default_budgets(paging_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(paging_repo)
+    pend(paging_repo)
+    folder = tmp_path / "home"
+    folder.mkdir()
+    home = ["--home", str(folder)]
+    assert run([*home, "backlog", "list", "--all", "--json"]) == 0
+    expected = json.loads(capsys.readouterr().out)
+    assert expected["data"]["interrupted"].startswith("an earlier write was interrupted")
+    assert expected["data"]["tags"] == {}
+    assert expected["data"]["problems"]
+    assert len(json.dumps(expected["data"], ensure_ascii=False, indent=2)) > 40_000
+    assert run([*home, "mcp", "backlog", "-p", "action", "list", "-p", "all", "true", "-p", "repo", str(paging_repo)]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert not (folder / ".legion/temp/pages").exists()
+
+    def native(request: int, **paging: object) -> Any:
+        arguments = {"action": "list", "all": True, "repo": str(paging_repo), **paging}
+        connection.send("tools/call", {"name": "backlog", "arguments": arguments}, request)
+        result = connection.receive(request)["result"]
+        assert not result["isError"], result
+        value = json.loads(result["content"][0]["text"])
+        assert result["structuredContent"] == {"result": value}
+        return value
+
+    connection = Connection(folder)
+    try:
+        connection.ready()
+        first = native(3)
+        assert first["page"] == 1
+        assert first["pages"] > 1
+        assert json.dumps(expected["data"], ensure_ascii=False, indent=2).startswith(first["text"])
+        assert native(100, max_tokens=0) == native(101, max_tokens=100_000) == expected["data"]
+    finally:
+        connection.close()
 
 
 @pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])

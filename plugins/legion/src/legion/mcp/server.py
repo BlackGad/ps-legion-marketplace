@@ -1,5 +1,6 @@
 import _thread
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -37,10 +38,16 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
-from legion.core._home import legion_home
+from legion.core._home import legion_home, resolve_directory
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
+from legion.mcp._paging import (
+    Page,
+    PageBudget,
+    PageNumber,
+    paged,
+)
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -153,15 +160,7 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
         await anyio.lowlevel.checkpoint_if_cancelled()
 
 
-def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
-    @server.tool(
-        description="Read takeover context and account limits once per takeover and after context compaction, after `legion context refresh` and a full read of its pack. Requires a Guardian launch.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
-    )
-    async def takeover_brief(repo: str | None = None) -> TakeoverBrief:
-        folder = Path(repo) if repo is not None else Path.cwd()
-        return await _finish_in_thread(lambda: read_takeover_brief(folder, _resolve_home(home)))
-
+def _add_remember_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
@@ -228,6 +227,54 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     )
 
 
+async def _read_strategy(
+    home: Path | None, group: str, action: str, identifier: str | None, all_items: bool, repo: str | None, page: int, tag: str | None, max_tokens: int | None
+) -> dict[str, object] | Page:
+    if (action == "show") != (identifier is not None):
+        raise ValueError("id is required for show and not allowed for list")
+    folder = Path(repo) if repo is not None else Path.cwd()
+    scope = json.dumps([action, identifier, all_items, os.path.normcase(str(resolve_directory(folder)))])
+
+    async def produce() -> dict[str, object]:
+        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
+        return TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
+
+    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+
+
+def _add_status_tool(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description=(
+            "Read Legion status for a repository. The overview includes local version and process checks. "
+            "Read the takeover view for context and account limits once per takeover and after context compaction, "
+            "after `legion context refresh` and a full read of its pack. The takeover view requires a Guardian launch."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+    )
+    async def status(ctx: Context, view: Literal["overview", "takeover"] = "overview", repo: str | None = None) -> StatusReport | TakeoverBrief:
+        folder = Path(repo) if repo is not None else None
+        if view == "overview":
+            report = await _run_cli(["status", "--json"], home, folder)
+            return StatusReport.model_validate(report)
+
+        token = anyio.lowlevel.current_token()
+        updates = 0
+
+        async def notify(account: str) -> None:
+            nonlocal updates
+            updates += 1
+            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
+                await ctx.report_progress(updates, message=f"Checking limits for {account}...")
+
+        def copy_progress(account: str) -> None:
+            # Limit probes run in the service's thread pool, outside AnyIO's worker pool.
+            anyio.from_thread.run(notify, account, token=token)
+
+        meta = ctx.request_context.meta
+        progress = copy_progress if meta is not None and meta.progressToken is not None else None
+        return await _finish_in_thread(lambda: read_takeover_brief(folder or Path.cwd(), _resolve_home(home), progress=progress))
+
+
 def _check_tool_calls(server: FastMCP) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
@@ -256,12 +303,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
     _check_tool_calls(server)
 
-    @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-    async def status(repo: Optional[str] = None) -> StatusReport:
-        report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
-        return StatusReport.model_validate(report)
-
-    _add_takeover_tools(server, home)
+    _add_status_tool(server, home)
+    _add_remember_tool(server, home)
 
     @server.tool(
         description="Check quota live for named accounts and show running member counts. Each call returns that call's reading, or unknown with the reason.",
@@ -275,26 +318,35 @@ def build(home: Optional[Path] = None) -> FastMCP:
 
     _add_dispatch_tool(server, home)
 
-    async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
-        if (action == "show") != (identifier is not None):
-            raise ValueError("id is required for show and not allowed for list")
-        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
-        data = await _run_cli(arguments, home, Path(repo) if repo is not None else None)
-        return TypeAdapter(dict[str, object]).validate_python(data)
-
     @server.tool(
         description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def goals(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
-        return await read_strategy("goals", action, id, all, repo)
+    async def goals(
+        action: Literal["list", "show"],
+        id: str | None = None,
+        all: bool = False,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> dict[str, object] | Page:
+        return await _read_strategy(home, "goals", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="List the backlog, or show one item by id, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
-        return await read_strategy("backlog", action, id, all, repo)
+    async def backlog(
+        action: Literal["list", "show"],
+        id: str | None = None,
+        all: bool = False,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> dict[str, object] | Page:
+        return await _read_strategy(home, "backlog", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
@@ -383,18 +435,20 @@ async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject]
         listed = {item.name: item for item in (await session.list_tools()).tools}
         if tool not in listed:
             return failure("usage", f"unknown tool {tool!r}; run legion mcp --help")
+        schema = listed[tool].inputSchema
         try:
-            argument_object = arguments(listed[tool].inputSchema)
+            argument_object = arguments(schema)
         except ValueError as error:
             return failure("usage", str(error))
+        if "max_tokens" in schema.get("properties", {}):
+            argument_object.setdefault("max_tokens", 0)
         result = await session.call_tool(tool, argument_object, progress_callback=on_progress)
     text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
     if result.isError:
-        if tool == "dispatch":
-            text = text.removeprefix("Error executing tool dispatch: ")
+        text = text.removeprefix(f"Error executing tool {tool}: ")
         return failure("usage" if text.startswith("Input validation error") else "failed", text)
     data: JsonValue = result.structuredContent if result.structuredContent is not None else text
-    # The SDK wraps a result that is not an object (a list or a string) as {"result": value}.
+    # The SDK wraps unions, lists and strings as {"result": value}.
     registered = server._tool_manager.get_tool(tool)
     if result.structuredContent is not None and registered is not None and registered.fn_metadata.wrap_output:
         data = result.structuredContent["result"]
