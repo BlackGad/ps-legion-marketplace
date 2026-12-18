@@ -39,15 +39,15 @@ error and exits 2, so scripts can detect usage errors even without JSON.
 }
 ```
 
-- Read `ok` first. It says whether the operation succeeded.
+- `ok` says whether the operation succeeded, so a reader checks it first.
 - `data` holds the result. An empty list `[]`, empty object `{}` or empty
-  string `""` is a value. Use `null` when there is no result, including
-  on failure.
+  string `""` is a value. `data` is `null` when there is no result,
+  including on failure.
 - `warnings` lists messages about the call. It is `[]` when there are none.
   A warning alone leaves `ok` true. For example, saving a note can succeed
   even if Legion warns about recording the activity.
-- `error` is `null` on success. On failure, use `code` to decide what to
-  do and show the caller the plain words in `message`.
+- `error` is `null` on success. On failure, `code` is for scripts to act
+  on and `message` holds plain words for the person.
 
 | Exit | Error code | Meaning |
 | --- | --- | --- |
@@ -84,25 +84,26 @@ put the same goal list in `data`. Field names keep their spelling and case.
 Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
-For an object result, use MCP's `structuredContent` directly. When the MCP
-library wraps a non-object result in `structuredContent.result`, use the
-value inside. That gives `limits` an array and gives `progress` and
-`dispatch_close` strings. A tool that calls a CLI command in turn reads
-`data` on success and reports `error.message` on failure. The caller gets
-only one answer.
+`data` is the tool's own result, never a protocol wrapper around it, so
+`limits` gives an array and `progress` and `dispatch_close` give strings.
+When a tool runs a CLI command in turn, the caller still gets only one
+answer: the command's `data` on success or its `error.message` on
+failure.
 
 ## Reaching tools from a shell
 
-```text
-Shell ----> legion mcp <tool> bridge ---+
-                                       +---> Legion tool
-MCP client ----------------------------+
+```mermaid
+flowchart LR
+    Shell -->|legion mcp tool| Bridge["Shell bridge"]
+    Bridge --> Server["Legion MCP server"]
+    Client["MCP client"] --> Server
+    Server --> Tool["Legion tool"]
 ```
 
-The bridge opens an in-memory session with the same MCP server. It asks
-the server for tool names and input schemas. Each call gets the usual
-validation, request context and time limits. Dispatch progress goes to
-standard error.
+The bridge runs the same MCP server in memory and learns the tool names
+and input schemas from it, so each call gets the usual validation,
+request context and time limits. Dispatch progress goes to standard
+error.
 
 ```text
 legion mcp
@@ -185,8 +186,8 @@ The [member boundary](members.md) describes the access rules and their enforceme
 
 ## Tools by noun
 
-**Not built.** Choose the tool by what you want to work with.
-Use `view` to choose a status report and `action` to choose what to do.
+**Not built.** Each tool is named after the thing it works with. `view`
+selects a status report and `action` selects what to do.
 
 | Tool | Actions and inputs |
 | --- | --- |
@@ -198,10 +199,10 @@ Use `view` to choose a status report and `action` to choose what to do.
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
 
-Client permissions work by tool name. Group actions by noun and keep reads
-separate where the owner wants to approve them automatically.
-Approving `dispatch` automatically covers all four actions, even if the
-caller only wants to check progress.
+Client permissions work by tool name, so actions are grouped by noun and
+reads stay in their own tools where the owner wants to approve them
+automatically. Approving `dispatch` automatically covers all four of its
+actions, including progress checks.
 
 The error codes are `usage`, `refused` and `failed`. On a successful
 `collect` call, `data` holds the state (`settled`, `abandoned`,
@@ -210,8 +211,9 @@ ordinary call so Legion can contact the worker and recover the result.
 
 ### Context
 
-**Not built.** At session start and whenever the turn-end hook calls for
-a reread, the overseer calls `context view`. The response follows the
+**Not built.** The overseer reads its context with `context view` at
+session start and whenever the turn-end hook asks for a reread. The answer
+follows the
 [context precedence rules](../../DESIGN.md#context-pack).
 Fixed boundaries come first, then personal Overrides, Safety defaults,
 Owner notes, Guardian profile, Repository rules, State and Skills.
@@ -239,7 +241,7 @@ that the engine is gone.
 **Not built.** Takeover briefs, saved notes, dispatch progress, closure
 and collection, activity and context reads are tool calls only. If the MCP server is
 unreachable, use `legion mcp <tool>` to run the same tool in memory.
-Printed recovery hints show how to collect a result.
+Printed recovery hints show how to collect a result, for example:
 
 ```sh
 legion mcp context -p action view

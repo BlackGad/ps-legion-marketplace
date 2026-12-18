@@ -52,23 +52,24 @@ newest tag is the page tag.
 sequenceDiagram
     participant Reader
     participant Tool as Read tool
-    Reader->>Tool: read (page 1)
-    Tool-->>Reader: page 1 of 2, tag hp5ydxf1da, next
-    Reader->>Tool: read (page 2, tag hp5ydxf1da)
-    alt source unchanged
-        Tool-->>Reader: page 2 of 2, tag hp5ydxf1da, next empty
-        Note over Reader,Tool: the read is complete
-    else source changed
-        Tool-->>Reader: changed, read again from page 1
-    end
+    Reader->>Tool: page 1
+    Tool-->>Reader: page 1 of 2, tag A, next
+    Note over Tool: the source changes, new tag B
+    Reader->>Tool: page 2, tag A
+    Tool-->>Reader: changed, read again from page 1
+    Reader->>Tool: page 1
+    Tool-->>Reader: page 1 of 2, tag B, next
+    Reader->>Tool: page 2, tag B
+    Tool-->>Reader: page 2 of 2, tag B, next empty
+    Note over Reader,Tool: complete under one tag
 ```
 
-1. Ask for page 1, or leave `page` out. Page 1 needs no tag.
-2. For each following page, send `page` and the `tag` from the previous
-   page. Follow `next` until it is empty.
-3. If the source changed since that tag, Legion answers that it changed
-   and says to read again from page 1. It does not mix pages from two
-   versions.
+- Page 1 needs no tag; leaving `page` out means page 1.
+- Every later page is asked for with the tag of the page before it, and
+  `next` says how until the last page, where it is empty.
+- When the source has changed since that tag, Legion answers that it
+  changed and the reader starts again from page 1. A reader never gets
+  pages from two versions.
 
 A read counts only when the reader reaches the last page under one tag.
 Anything Legion records about a read, such as the context tool's last
@@ -85,15 +86,16 @@ last 64 KiB of member output.
 
 ## Adding a paged tool
 
-A new read tool that returns text or a list that can grow:
+Any read tool whose text or list can grow pages its answer, so these
+guarantees hold for it as for the others:
 
-1. accepts optional `page`, `tag` and `max_tokens` inputs;
-2. builds its whole answer and the tag from one snapshot of its source;
-3. cuts the answer by this budget between lines or items and returns
-   `page`, `pages`, `tag` and `next` in `data`;
-4. answers "changed, read again from page 1" when a request's tag no
-   longer matches the source;
-5. records any effect of the read only at the last page.
+- it accepts the optional `page`, `tag` and `max_tokens` inputs;
+- its answer and tag come from one snapshot of its source;
+- its pages follow this budget and carry `page`, `pages`, `tag` and
+  `next`;
+- a request with a tag that no longer matches gets the "changed, read
+  again from page 1" answer;
+- any effect of the read is recorded only at the last page.
 
 Its own design and the tool table in [AI.md](../../AI.md#mcp-tools) name
 the tool's result fields; the paging fields and their meaning stay here.

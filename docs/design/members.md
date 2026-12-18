@@ -5,7 +5,7 @@ Guardian launch ID checks are in place. Members can list and show goals
 and backlog. The bridge allows those two tools, and the shell answers
 `legion goals`, `legion backlog` and `legion status` reads.
 
-## The intended rule
+## The rule
 
 A member reaches no Legion tool. It makes no MCP call to the Legion
 server, no `legion mcp` call and no Legion read from its shell, such as
@@ -47,25 +47,33 @@ same for every placement and is described in
 
 ```mermaid
 flowchart LR
-    Overseer -->|dispatch: brief and attachments| Member
+    Owner <-->|asks and approves| Overseer
+    Overseer -->|writes| Brief["Staged brief and attachments"]
+    Brief --> Member
     Member -->|report and commits| Overseer
-    Member -. no Legion server at launch .-x Server["Legion MCP server"]
-    Member -. legion mcp refused .-x Bridge["Shell bridge"]
+    Overseer --> Server["Legion MCP server"]
+    Overseer --> Bridge["Shell bridge"]
     Bridge --> Server
+    Member -. no server at launch .-x Server
+    Member -. refused .-x Bridge
 ```
 
-`LEGION_ROLE=member` or a set `LEGION_TASK` identifies a member.
+Only the overseer talks to the owner and reaches Legion's tools. A member
+learns everything from its brief and answers through its report.
+
+A member is recognised by its role marker or its task marker in the
+environment, so either one alone is enough to apply the boundary.
 
 - **Launch without the Legion server.** Claude members start with no MCP
   server. **Not built.** Codex and Copilot members start without the
   Legion server.
-- **Bridge.** **Not built.** `legion mcp` returns `refused` for every
-  member call. It keeps no list of permitted tools for members.
+- **Bridge.** **Not built.** `legion mcp` refuses every member call. It
+  keeps no list of permitted tools for members.
 - **Shell reads.** **Not built.** `legion goals`, `legion backlog` and
   `legion status` refuse member reads.
 - **Server checks.** The server refuses member requests for strategy
   writes, account status, limits, the activity log, the takeover brief
-  and saved notes. This provides a second check behind the launch.
+  and saved notes: a second check behind the launch.
 - **No launch receipt.** Either member marker blocks issuing or using a
   Guardian launch ID, so a member can never pass as an overseer.
 
