@@ -2,7 +2,7 @@ You are one legion member for the task in {TASK_FILE}. The overseer launched thi
 
 **Attachments** {ATTACHMENT_BASENAMES}
 
-**Docs in scope** {DOCS}
+**Docs in scope** {DOCS}. When the task writes or updates a spec or other documentation, name the documentation method (Documentation Stratification) as governing here and tell the member to read it before writing.
 
 Edit docs minimally: make the smallest complete update in each affected doc. Correct what the change made false, add what its readers now need, and leave unrelated wording unchanged. State a new fact once for each audience and point to it from elsewhere.
 
