@@ -93,7 +93,7 @@ For every settled run, open or already closed, leave the milestone’s stored st
 
 ### Dispatch attachments
 
-For builds and reviews, supply needed ignored, untracked or external files through the `attachments` list inside `request`. Replace their paths in the brief with inbox basenames and tell the member to read them from `LEGION_INBOX`. Use checkout-relative paths for inputs in the admitted commit. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments. Never attach private gate scripts (`.legion/scripts/`): members run the tracked check named in the brief. Before dispatch or resume, if the member will lack a needed live strategy read or other host record, hand it over as a [host-facts dump](#host-facts-dump) rather than pasting it into the brief.
+For builds and reviews, supply needed ignored, untracked or external files through the `attachments` list inside `request`. Replace their paths in the brief with inbox basenames and tell the member to read them from `LEGION_INBOX`. Use checkout-relative paths for inputs in the admitted commit. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments. Never attach private gate scripts (`.legion/scripts/`): members run the tracked check named in the brief. Before dispatch or resume, if the member will lack a needed live strategy read or other host record, hand it over as a [host-facts dump](#host-facts-dump) rather than pasting it into the brief. Keep owner notes and private state files, such as the handoff, out of these inputs; the records a task needs, such as a backlog item's companion text or a milestone's history file, are allowed.
 
 #### Host facts dump
 
