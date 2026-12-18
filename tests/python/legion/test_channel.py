@@ -16,7 +16,10 @@ from launcher_fakes import only_on_path
 
 from legion.services.channels import _channel
 from legion.core import _validate
-from legion.core._home import REQUIRED_FILES, create_guardian, resolve_directory, settings_path
+from legion.core._home import REQUIRED_FILES
+from legion.core._home import create_guardian
+from legion.core._home import resolve_directory
+from legion.core._home import settings_path
 from waiting import eventually
 
 if sys.platform == "win32":
