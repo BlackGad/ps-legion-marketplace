@@ -37,7 +37,7 @@ from legion.services.channels import _channel
 from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
 from legion.services.installation._update import stale_skills
-from legion.services.repository import _lease
+from legion.services.repository import _guard
 
 BUDGET_SECONDS = 3.0
 
@@ -88,12 +88,12 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     reason = attention_reason(found)
     if time.monotonic() < deadline:
         try:
-            with _lease.guard(repo):
+            with _guard.guard(repo, timeout=0):
                 if read_lease(repo) == lease:
                     answer = _pack_answer(home, launch, environment, deadline, reason)
                     if answer:
                         return answer
-        except (OSError, RuntimeError, ValueError, _lease.LeaseError):
+        except (OSError, RuntimeError, ValueError):
             pass  # A pack failure still permits an attention reminder within the budget.
     return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
 

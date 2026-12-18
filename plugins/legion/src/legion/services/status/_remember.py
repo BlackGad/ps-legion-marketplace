@@ -36,7 +36,7 @@ from legion.core._text import (
     markdown_headings,
     outside_fences,
 )
-from legion.services.repository import _lease
+from legion.services.repository import _guard, _lease
 from legion.services.installation._update import stale_skills
 from legion.services.repository._repository import repository_mode
 from legion.services.status._takeover import (
@@ -181,7 +181,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
         if lock is not None and not owner_path_safe(lock, root):
             raise _lease.LeaseError(link_refusal(lock))
         home_lock = FileLock(lock, timeout=LOCK_SECONDS) if lock is not None else nullcontext()
-        with home_lock, _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
+        with home_lock, _guard.guard(repo) as guard:
             if not authorized():
                 raise _lease.LeaseError("The overseer lease or launch receipt changed while waiting to save shared memory.")
             original = _read_destination(path, root, may_create=destination.may_create)
@@ -205,6 +205,8 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
                 warn(warning)
     except Timeout:
         raise _lease.LeaseError("The shared memory file is busy. Retry shortly.") from None
+    except _guard.GuardBusyError:
+        raise
     except (OSError, UnicodeError) as error:
         raise _lease.LeaseError(f"Could not save shared memory: {error}") from None
     return MemoryReceipt(status="saved", scope=scope, path=str(path))

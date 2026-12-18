@@ -159,6 +159,8 @@ All scopes require the current overseer lease and its matching launch receipt fo
 
 ### Dispatch and strategy
 
+Dispatch admission, collect and close wait up to 5 seconds for the repository guard. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`. Runner settlement waits up to 60 seconds for the guard.
+
 `dispatch` and `dispatch_close` require the repository's current overseer lease. Close uses the repository recorded in the dispatch. For a conversation-bound lease, MCP requires the calling request identity and CLI close uses the shell identity. Members cannot dispatch or close runs. An interrupted dispatch call can be retried with the same ID and inputs. The existing receipt returns with `skip: true`. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. A repeat or resume without a worker in the earlier record returns `dispatch <id> has no recorded worker. Start a fresh dispatch with a new id.` Any outstanding settlement on that record still uses `legion collect <id>`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. An unsettled dispatch reserves its worktree and outputs until settlement clears. Close directs the caller to `legion collect <id>` while settlement is pending.
 
 If close reports a leftover attachment, the owner can find the run folder under `<home>/.legion/run/` using `attachment_directory` from the dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries there, then call `dispatch_close` again.

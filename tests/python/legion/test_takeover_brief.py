@@ -23,8 +23,8 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path
 from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
-from legion.services.repository import _lease
-from legion.services.strategy import _activity, backlog_list, goals_list
+from legion.services.repository import _guard
+from legion.services.strategy import backlog_list, goals_list
 
 pytest_plugins = ["status_parity"]
 
@@ -758,16 +758,15 @@ def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], cap
 
 
 @pytest.mark.integration
-def test_brief_survives_a_strategy_error_with_the_message(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_brief_survives_a_strategy_error_with_the_message(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     assert run(["lease", "take"]) == 0
     seed(repo)
     git(repo, "add", "--", ".legion/state")
     commit(repo)
     capsys.readouterr()
-    monkeypatch.setattr(_activity, "LOCK_SECONDS", 0.05)
 
-    with _lease.guard(repo):
+    with _guard.guard(repo):
         assert run(["takeover-brief", "--json"]) == 0
     strategy = json.loads(capsys.readouterr().out)["strategy"]
     assert (strategy["goal"], strategy["backlog"]) == ("Build docs", 2)

@@ -658,7 +658,7 @@ def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
 
     try:
         click.echo(change())
-    except (LeaseError, StrategyError) as error:
+    except (LeaseError, StrategyError, OSError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
 
