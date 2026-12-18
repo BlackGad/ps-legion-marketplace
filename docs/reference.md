@@ -545,7 +545,7 @@ Run `legion context refresh` at every takeover, including conversation resume an
 
 ### Save a decision or route work
 
-The lease holder can use `remember` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
+A Guardian session for the repository can use `remember` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
 
 Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides`. Put task requirements for members in the brief. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 

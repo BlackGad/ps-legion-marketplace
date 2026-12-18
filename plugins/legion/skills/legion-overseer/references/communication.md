@@ -26,7 +26,7 @@ Reply through the channel named in the context pack or session-start guidance. T
 
 Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
-After approval, handoff order is strict: write accurate handoff to disk; close the current launch; launch the chosen account with the Guardian’s channel in the same repo; tell the owner where to continue; stop old-session overseer work. Launch through:
+After approval, the order is strict: give the owner the reopen instructions first; write and commit an accurate handoff; the owner reopens that Guardian from a terminal; stop old-session overseer work. The command is:
 
 ```text
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
@@ -34,6 +34,6 @@ legion --account <id> --tool <tool> --channel <id> --repo <repo>
 
 The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including saved launches, account selection and channel defaults.
 
-The new session follows the [takeover steps](takeover.md) and confirms takeover through the channel skill. A failed launch leaves accurate handoff evidence. The old session continues only after the owner confirms it.
+The replacement session runs `legion context refresh`, reads the pack and the brief ([takeover steps](takeover.md)), and confirms on the verified channel. If the launch fails, the owner reopens it explicitly; the closed session does not continue. A different Guardian reads the peer handoff and writes its own.
 
 Before every owner question after the context refresh, write the exact decision needed to handoff. Questions before it write nothing. Ask real design, scope, API, budget or tool choices. Follow the [one-question rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules), recommended option first, and explain tradeoffs briefly. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.

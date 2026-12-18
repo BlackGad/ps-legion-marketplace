@@ -17,7 +17,7 @@ from filelock import FileLock
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
-from legion.core._context import deliver_pack
+from legion.core._context import ContextFiles, deliver_pack
 from legion.core._home import guardian_profile, guardians_lock, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -298,9 +298,13 @@ def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> 
 def test_stop_needs_no_thread_or_holder(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path, Lease("codex", "codex-a", LAUNCH))
     open_runs(home, repo)
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-1"}))["decision"] == "block"
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-2"}))["decision"] == "block"
-    assert decision(run_command("command", home, repo, STOP))["decision"] == "block"
+    receipt = read_guardian_launch(home, LAUNCH)
+    assert receipt is not None
+    waits = "Wait on run build-a and collect run build-b."
+    # The first stop has no thread and a due pack, so the reason carries this caller's pointer.
+    assert decision(run_command("command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{ContextFiles(home, receipt).pointer()}"}
+    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
+    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
     assert decision(run_command("command", home, repo, STOP, {"LEGION_LAUNCH_ID": ""})) == {}
 
 

@@ -30,7 +30,7 @@ flowchart LR
     Overseer <-->|strategy tools| MCP["Legion MCP server"]
     Members -.->|read goals and backlog when exposed| MCP
     MCP <--> State[(".legion/state<br/>strategy, history")]
-    Overseer -->|handoff, while holding the lease| State
+    Overseer -->|own handoff, by launch receipt| State
     CLI["legion CLI"] -->|install, setup, launch, lease, status| Session
 ```
 
@@ -141,7 +141,7 @@ The main Git directory owns `legion/head.json`, which preserves the last tag and
 
 ### Takeover brief
 
-After `legion context refresh` and a full read of the pack, the overseer reads one brief through the CLI or MCP, and again after compaction. The collector accepts any caller whose Guardian launch receipt names the repository, whether or not another Guardian is active there. It needs no holder check and shows the other Guardians' handoff paths and the inbox count.
+After `legion context refresh` and a full read of the pack, the overseer reads one brief through the CLI or MCP, and again after compaction. The collector accepts any caller whose Guardian launch receipt names the repository, whether or not another Guardian is active there. It needs no holder check and shows the other Guardians' handoff paths and whether the calling Guardian has pending messages.
 
 The collector shares the settings, strategy and dispatch readers and the inbox's pending-file predicate. It checks pending files without draining the inbox and adds one quota line per configured local account. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The brief holds operational state and previews the caller's handoff, project file and scripts index, and lists the other Guardians' handoff paths. The handoff path supplies the full text when the preview is truncated. Owner notes, profile, workflow and the knowledge hub reach the overseer through the context pack. [CLI and MCP contract](AI.md#takeover-brief)
 
@@ -185,7 +185,7 @@ The account launcher and named-run supervisor use the same line bound before pas
 
 ### Guardians
 
-Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory is one record and uses the same ID pattern as accounts. The launcher derives the ID from the name, falls back to `guardian`, and tries numbered suffixes starting at `-2` when an ID is taken. Creation claims the directory exclusively. The pairing menu reads the profile's first `# <name>` heading for the owner of a bound channel and falls back to the Guardian ID. Skills read the Markdown profile for the display name and communication preferences. Every owner-facing message, on the console and every channel, follows the awake Guardian's profile for persona and tone, question and acknowledgement style, message length, format per medium and voice. For those topics the profile wins over the shared notes, and Legion's fixed texts keep their wording. The holder's pack includes the profile. Session-start guidance outside the pack names the profile when the receipt matches the repository, and a session marked "No Guardian" follows the notes. Accounts and routing stay shared, and repository state stays in its existing repositories.
+Guardian profiles live in `~/.legion/guardians/<id>/profile.md`. Each directory is one record and uses the same ID pattern as accounts. The launcher derives the ID from the name, falls back to `guardian`, and tries numbered suffixes starting at `-2` when an ID is taken. Creation claims the directory exclusively. The pairing menu reads the profile's first `# <name>` heading for the owner of a bound channel and falls back to the Guardian ID. Skills read the Markdown profile for the display name and communication preferences. Every owner-facing message, on the console and every channel, follows the awake Guardian's profile for persona and tone, question and acknowledgement style, message length, format per medium and voice. For those topics the profile wins over the shared notes, and Legion's fixed texts keep their wording. The Guardian's pack includes the profile. Session-start guidance outside the pack names the profile when the receipt matches the repository, and a session marked "No Guardian" follows the notes. Accounts and routing stay shared, and repository state stays in its existing repositories.
 
 The repository assignment is one ID line in the local `.legion/guardian` file. Writing an assignment adds a pattern to the inner Git repository’s exclude in Private mode or the common code repository’s exclude in Shared mode. Launch refuses an assignment tracked by either Git repository. Legion also refuses linked assignment files and malformed IDs.
 
@@ -463,7 +463,7 @@ Legion validates executable basenames in packaged commands. A skill's `versionBa
 | --- | --- | --- |
 | Workflows in skills, not code | One text for three CLIs; rules change without code | Skills guide, they do not enforce; critical rules need a code check too |
 | Small Python app through uv | Same behavior everywhere; uv brings Python | uv is required on every machine |
-| One lease per repository | One planner at a time, no conflicting edits | Strategy writes and manual run operations need a Guardian receipt for the repository. Each Guardian keeps its own handoff and inbox. |
+| Receipt-based access | Several Guardians work in one repository without conflicting edits | Context refresh, the brief, saved notes, strategy writes and manual run operations need the caller's Guardian receipt for the repository. Each Guardian keeps its own handoff and inbox. |
 | JSON by code, Markdown by agents | Structured state stays valid; prose stays free | Two files per item to keep together |
 | Each strategy write is its own Git commit | Concurrent writers cannot lose work; history is in Git | Many small commits in the state repository |
 | Private `.legion` Git repository by default | Notes and history stay out of the code repository | A second history; dismissing removes it |
