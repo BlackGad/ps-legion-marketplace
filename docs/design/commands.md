@@ -1,7 +1,8 @@
 # Commands and answers
 
-**Status: built.** The answer shape, the shell bridge and JSON for the three
-owner reads are in place; [AI.md](../../AI.md) holds the contracts.
+**Status: partly built.** The answer shape, shell bridge and JSON reads are
+in place. [AI.md](../../AI.md) holds the current contracts. The
+[tools by noun](#tools-by-noun) are designed but not yet built.
 
 ## Why one shape
 
@@ -58,7 +59,7 @@ error and exits 2, so scripts can detect usage errors even without JSON.
 A refusal inside a command or tool, such as a missing Guardian launch,
 arrives as `failed` with the original refusal message.
 
-Two commands keep their own exit codes so scripts can act on the state of
+Today two commands keep their own exit codes so scripts can act on the state of
 a dispatch. Neither takes `--json`.
 
 - `wait` returns 0 for done, 1 for failed, 2 for an unknown ID or bad usage,
@@ -66,7 +67,7 @@ a dispatch. Neither takes `--json`.
 - `collect` returns 0 for settled or abandoned, 1 for refused or failed,
   4 for an unreachable placement or unconfirmed Docker stop and 5 for still active.
 
-## Which commands answer in JSON
+## Which commands answer in JSON today
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
@@ -185,8 +186,59 @@ read every tool's help. The bridge refuses other calls before running the
 tool, including `legion mcp status`. Members retain access to the separate
 `legion status` command.
 
+## Tools by noun
+
+Choose the tool by what you want to work with. Use `view` to choose a
+status report and `action` to choose what to do. Here is the planned set.
+
+| Tool | Actions and inputs |
+| --- | --- |
+| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. |
+| `limits` | `accounts` lists the accounts to check. |
+| `notes` | `add` takes `text` and optional `scope`, `repo` and `override`. |
+| `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
+| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
+| `activity` | `since` gives the starting tag, with optional `repo`. |
+| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
+
+```text
+Current tools                          Planned calls
+status, takeover_brief             ->  status (overview, takeover)
+remember                           ->  notes (add)
+dispatch, progress, dispatch_close ->  dispatch (start, progress, close)
+shell collect                      ->  dispatch (collect)
+```
+
+Each tool either offers only reads or groups one noun's actions for the
+overseer alone. Both client permissions and the bridge's list of tools for members
+work by tool name. Keep reads separate wherever members need them or the
+owner may want to approve them automatically. Members can still read only
+`goals` and `backlog`. The server blocks all `dispatch` actions for members.
+Approving `dispatch` automatically covers all four actions, even if the
+caller only wants to check progress.
+
+The error codes stay `usage`, `refused` and `failed`. On a successful
+`collect` call, `data` holds the state (`settled`, `abandoned`,
+`unreachable` or `active`). Legion gives `collect` more time than an
+ordinary call so Legion can contact the worker and recover the result.
+
+### What stays in the shell
+
+Owners keep `status`, `limits`, `goals`, `backlog`, `wait` and the bootstrap
+commands. Only the owner can run `forget-container` at the terminal.
+It has no MCP action because only someone at the machine can confirm
+that the engine is gone.
+
+The separate `takeover-brief`, `remember`, `progress`, `dispatch-close`,
+`activity` and `collect` commands go away. If the MCP server is unreachable,
+use `legion mcp <tool>` to run the same tool in memory. Printed recovery
+hints show how to collect a result.
+
+```sh
+legion mcp dispatch -p action collect -p id <id>
+```
+
 ## Later steps
 
-Group tools by noun and use an action to choose what to do.
 Give all channels one tool that finds the Guardian's channel from the launch.
 Shorten the commands owners type and update the skills to use the same forms.
