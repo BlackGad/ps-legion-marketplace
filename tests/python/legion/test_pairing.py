@@ -12,6 +12,7 @@ from cli_runner import run
 from launcher_fakes import recording_cli
 
 from legion.core import _validate
+from legion.core._home import REQUIRED_FILES
 from waiting import eventually
 
 PROFILE = ".legion/guardians/first/profile.md"
@@ -90,9 +91,10 @@ def configure(home: Path) -> Path:
 
 
 def prepared(repo: Path, guardian: str) -> None:
-    project = repo / ".legion/configuration/project.json"
-    project.parent.mkdir(parents=True)
-    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    for name in REQUIRED_FILES:
+        path = repo / ".legion" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"schemaVersion":1}' if name.endswith(".json") else "fixture", encoding="utf-8")
     (repo / ".legion/guardian").write_text(f"{guardian}\n", encoding="utf-8")
 
 
