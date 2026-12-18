@@ -19,7 +19,8 @@ from legion.core._apply import (
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._run import run_command
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
-from legion.services.repository._lease import guard, other_holder
+from legion.services.repository._guard import guard
+from legion.services.repository._lease import other_holder
 from legion.services.repository._repository import (
     EXCLUDE_LINE,
     SHARED_IGNORE_LINES,
@@ -184,7 +185,7 @@ def dismiss(repo: Path, yes: bool) -> int:
         return 0
     if legion.is_symlink() or legion.is_junction() or not legion.is_dir():
         raise RepositoryError(".legion is a link or not a folder; remove it by hand")
-    with guard(repo) as guard_path:
+    with guard(repo, timeout=0) as guard_path:
         if holder := other_holder(repo):
             raise RepositoryError(f"dismiss requires the overseer lease (found {holder})")
         private = (legion / ".git").exists()

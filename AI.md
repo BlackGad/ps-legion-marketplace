@@ -159,6 +159,8 @@ All scopes require the current overseer lease and its matching launch receipt fo
 
 ### Dispatch and strategy
 
+Dispatch admission, collect and close wait up to 5 seconds for the repository guard. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`. Runner settlement waits up to 60 seconds for the guard.
+
 `dispatch` and `dispatch_close` require the repository's current overseer lease. Close uses the repository recorded in the dispatch. For a conversation-bound lease, MCP requires the calling request identity and CLI close uses the shell identity. Members cannot dispatch or close runs. An interrupted dispatch call can be retried with the same ID and inputs. The existing receipt returns with `skip: true`. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. A repeat or resume without a worker in the earlier record returns `dispatch <id> has no recorded worker. Start a fresh dispatch with a new id.` Any outstanding settlement on that record still uses `legion collect <id>`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. An unsettled dispatch reserves its worktree and outputs until settlement clears. Close directs the caller to `legion collect <id>` while settlement is pending.
 
 If close reports a leftover attachment, the owner can find the run folder under `<home>/.legion/run/` using `attachment_directory` from the dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries there, then call `dispatch_close` again.
@@ -306,7 +308,8 @@ After SSH sign-in, check the worker's last approved deploy result for the tool v
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A Windows update from a registered session exits 1. Follow the message. |
 | `Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate.` | Launch, setup and update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion validate`. It prints the same line first and also reports unrelated schema, Guardian profile and project file issues. |
-| `Guardian <g> is awake in <repo>; close that session first` | Close that Guardian's session, then retry. |
+| `<g> is awake in <repo>; close that session first` or `<g> is already awake; close that session first` | A launch for the same Guardian is already running. Close that session, then retry. |
+| `Guardian <g> is awake in <repo>; close that session first` or `Guardian <g> is awake; close that session first` | Channel removal requires the Guardian's session to close. Close it, then retry. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `<path> contains a link; use a real path` during local run admission | The proposed run path has a linked component below the Legion home. Ask the owner to correct the path before retrying. |
 | `dispatch <id> still has a result to settle on worker <w>; run legion collect <id>.` | Settle the remote run while holding the repository lease, then close it. |

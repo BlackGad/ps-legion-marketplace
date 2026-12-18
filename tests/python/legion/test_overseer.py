@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import base64
 import io
 import json
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import sysconfig
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -24,13 +25,16 @@ from pydantic import JsonValue
 from settings_fakes import save_settings
 
 from legion.services.channels import (
+    _bridge,
     _channel,
+    _inbox,
     _overseer,
     _receivers,
     _telegram,
 )
 from legion.services.accounts import _launch
 from legion.services.repository import _lease, _repository
+from legion.services.status import status
 from legion import cli as _cli
 from legion.core import (
     _home,
@@ -672,6 +676,85 @@ def start_tab(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
     )
 
 
+@pytest.fixture
+def live_codex(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[_overseer.Launch, Path]]:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    (folder / "access.json").write_text('{"dmPolicy":"allowlist","allowFrom":["123"],"groups":{}}', encoding="utf-8")
+    release = recording_account.with_name("release")
+    started = recording_account.with_name("started")
+    queued = recording_account.with_name("queued.json")
+    script = recording_account.parent / "bin/record.py"
+    script.write_text(
+        "import json, sys, time\nfrom pathlib import Path\n"
+        "if sys.argv[1:2] == ['queue']:\n"
+        f"    Path({str(queued)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+        "    raise SystemExit(0)\n" + script.read_text(encoding="utf-8") + f"Path({str(started)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_telegram, "call_bot", lambda _token, method, *_args: [] if method == "getMyCommands" else True)
+    # The tests drive the bridge with a fake Telegram transport while the client is alive.
+    monkeypatch.setattr(_overseer, "start_bridge", lambda *_args: None)
+    launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="fixture", channels={"telegram": "main"})
+    with ThreadPoolExecutor(max_workers=1) as launcher:
+        running = launcher.submit(_overseer.start_launch, repo, launch, in_place=True)
+        try:
+            eventually(lambda: started.exists() or running.done(), "fixture Codex to start or exit")
+            assert not running.done(), f"fixture Codex exited early with {running.result()}"
+            monkeypatch.setenv(_launch_record.LAUNCH_ID, launch.launch_id)
+            monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+            assert _lease.take(repo, home).startswith("lease taken")
+            yield launch, queued
+        finally:
+            release.touch()
+            assert running.result(timeout=20) == 0
+
+
+@pytest.mark.integration
+def test_real_registration_reaches_status_bridge_and_inbox(repo: Path, home: Path, live_codex: tuple[_overseer.Launch, Path]) -> None:
+    launch, queued = live_codex
+    alias = repo / ".." / repo.name
+
+    def stop_polling(*_args: object) -> JsonValue:
+        raise KeyboardInterrupt
+
+    [guardian] = status(repo, home).guardians
+    bridge = _bridge.run("main", alias, launch.launch_id, home=home, post=stop_polling)
+    _inbox.send("fixture", "repo-a", "hello", home)
+    nudge = json.loads(queued.read_text(encoding="utf-8")) if queued.is_file() else None
+
+    assert (guardian.awake_in, guardian.channel, bridge, nudge) == (
+        str(_home.resolve_directory(repo)),
+        "main",
+        _bridge.STOPPED,
+        ["queue", "--thread", THREAD, "--message", "New legion inbox message from repo-a; read it as the legion-overseer inbox reference describes (inbox.md)."],
+    )
+
+
+@pytest.mark.integration
+def test_registration_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Path, live_codex: tuple[_overseer.Launch, Path], tmp_path: Path) -> None:
+    launch, queued = live_codex
+    other = tmp_path / "other"
+    other.mkdir()
+
+    def unexpected_poll(*_args: object) -> JsonValue:
+        pytest.fail("bridge polled without a matching repository and receipt")
+
+    receipt = _launch_record.launch_path(home, launch.launch_id)
+    published = json.loads(receipt.read_text(encoding="utf-8"))
+    receipt.write_text(json.dumps(published | {"repo": str(other)}), encoding="utf-8")
+    assert _bridge.run("main", other, launch.launch_id, home=home, post=unexpected_poll) == _bridge.REFUSED
+    receipt.write_text(json.dumps(published | {"launchId": "a" * 32}), encoding="utf-8")
+    [guardian] = status(repo, home).guardians
+    assert (guardian.awake_in, guardian.channel) == (None, None)
+    assert _bridge.run("main", repo, launch.launch_id, home=home, post=unexpected_poll) == _bridge.REFUSED
+    _inbox.send("fixture", "repo-a", "hello", home)
+    assert not queued.exists()
+    with pytest.raises(_overseer.OverseerError, match=r"^fixture is already awake; close that session first$"):
+        _overseer.run(repo, home, account="codex-a", no_channel=True, guardian="fixture")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("same_guardian", [False, True])
 def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path, same_guardian: bool) -> None:
@@ -687,14 +770,14 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
     for guardian in ("first", "second"):
         _home.create_guardian(home, guardian, f"# {guardian}\n")
     use_python_account(home)
-    other = repo
+    other = repo / ".." / repo.name
     guardian = "second"
     message = "first is awake in this repository; close that session first"
     if same_guardian:
         other = tmp_path / "other"
         shutil.copytree(repo, other)
         guardian = "first"
-        message = f"first is awake in {_overseer.repo_key(repo)}; close that session first"
+        message = f"first is awake in {_home.resolve_directory(repo)}; close that session first"
     first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", assign=True)
     delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian=guardian, assign=True)
     delayed.saved = _overseer.LastLaunch(account=delayed.account, launch_id=delayed.launch_id)
@@ -703,7 +786,7 @@ def test_live_guardian_refuses_early_and_in_a_delayed_tab(unassigned_repo: Path,
             eventually(lambda: started.exists() or winner.poll() is not None, "winning tool to start or exit")
             assert started.exists(), winner.stderr.read() if winner.poll() is not None and winner.stderr else "tool did not start"
             [registration] = _home.run_folder(home).glob("*.pid")
-            assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _overseer.repo_key(repo)]
+            assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _home.repo_key(repo)]
             assert _stop_event.guardian_registration(home, first.launch_id) is not None
             with pytest.raises(_overseer.OverseerError) as refusal:
                 _overseer.run(other, home, account="copilot-a", no_channel=True, guardian=guardian)
@@ -739,7 +822,7 @@ def test_simultaneous_guardian_creations_admit_only_one(unassigned_repo: Path, h
             assert (loser.returncode, output, errors.splitlines()) == (1, "", [f"{assigned} is awake in this repository; close that session first"])
             assert {profile.parent.name for profile in _home.guardians_folder(home).glob("*/profile.md")} == {"fixture", assigned}
             [registration] = _home.run_folder(home).glob("*.pid")
-            assert registration.read_text(encoding="utf-8").splitlines()[-2:] == [assigned, _overseer.repo_key(repo)]
+            assert registration.read_text(encoding="utf-8").splitlines()[-2:] == [assigned, _home.repo_key(repo)]
         finally:
             release.touch()
             first.communicate(timeout=20)
@@ -768,10 +851,10 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
             loser, winner = (first, second) if first.poll() is not None else (second, first)
             winning_repo, losing_repo = (unassigned_repo, other_repo) if winner is first else (other_repo, unassigned_repo)
             output, errors = loser.communicate(timeout=1)
-            assert (loser.returncode, output, errors.splitlines()) == (
-                1,
-                "",
-                [f"shared is awake in {_overseer.repo_key(winning_repo)}; close that session first"],
+            assert (loser.returncode, output) == (1, "")
+            assert errors.splitlines() in (
+                [f"shared is awake in {_home.resolve_directory(winning_repo)}; close that session first"],
+                ["shared is already awake; close that session first"],
             )
         finally:
             release.touch()
@@ -796,7 +879,7 @@ def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Pa
         assert ended.wait(timeout=20) == 0
     folder = _home.run_folder(home)
     folder.mkdir(parents=True)
-    (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_overseer.repo_key(repo)}", encoding="utf-8")
+    (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_home.repo_key(repo)}", encoding="utf-8")
     launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", assign=True)
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert _repository.read_guardian(repo, home) == "fixture"
@@ -1890,7 +1973,7 @@ def test_bridge_surrounds_child_even_on_failure(repo: Path, home: Path, monkeypa
     real_popen = subprocess.Popen
 
     def wait(**_kwargs: object) -> None:
-        assert list(_stop_event.awake_guardians(home)) == [("fixture", _overseer.repo_key(repo))]
+        assert list(_stop_event.awake_guardians(home)) == [("fixture", _home.repo_key(repo))]
         events.append("stop")
 
     def start(words: list[str], **kwargs: Any) -> Any:
@@ -2016,7 +2099,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
         assert run(["--home", str(home), "--account", "codex-a"]) == 0
         assert len(bridge_children) == (1 if stop_at else 2)
         assert stopped
-        assert all(registered == [("fixture", _overseer.repo_key(repo))] for _, registered in stopped)
+        assert all(registered == [("fixture", _home.repo_key(repo))] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
         assert all(child.poll() is not None for child in bridge_children)  # wait-ok: bridge shutdown waits for its child before the launch returns
         assert not bridge_pid.exists()

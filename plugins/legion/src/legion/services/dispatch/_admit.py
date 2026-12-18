@@ -72,7 +72,7 @@ from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import require_local_member_version, require_member_version
 from legion.services.limits._summary import limit_summary
-from legion.services.repository import _lease
+from legion.services.repository import _guard, _lease
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
 from legion.services.strategy import _activity
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
@@ -722,7 +722,7 @@ def close_dispatch(
     request = json.loads(row["request"])
     launch = json.loads(row["launch"])
     repo = _home.resolve_directory(Path(request["repo"]))
-    with _lease.guard(repo) as guard:
+    with _guard.guard(repo) as guard:
         _require_lease(repo, conversation, "dispatch_close")
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:"):
@@ -918,7 +918,7 @@ def _admit(home: Path, request: Request, *, conversation: _lease.Conversation, c
                 assert snapshot is not None
                 assert layout is not None
                 _require_repository(request.repo)
-                with _lease.guard(request.repo) as guard, ExitStack() as preparing:
+                with _guard.guard(request.repo) as guard, ExitStack() as preparing:
                     _require_active_dispatch(home, request.repo, conversation)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
