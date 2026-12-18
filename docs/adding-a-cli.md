@@ -129,7 +129,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 - [ ] **Launch plan.** `plan.py` reads the stdin request (`brief`, `report`, `worktree`, `run`, `model`, `resume`; the last two may be `null`) and prints `args` without the executable, `stdin` (`"brief"` or `"none"`) and `fallback` (the report fallback path). It runs isolated: no sibling imports, no `PYTHONPATH`. See the [Codex plan](../plugins/legion/skills/legion-codex/plan.py) for brief input and the [Copilot plan](../plugins/legion/skills/legion-copilot/plan.py) for file input.
   *Test:* `test_fixture_prepares_local_member`, plus the process test `test_dispatch_plans.py`.
 - [ ] **Conversation identity.** Configure `hooks.threadEnv`, `hooks.threadMeta` and `hooks.turnEnd` for the client's conversation ID.
-  *Test:* `test_conversation`, `test_lease_uses_the_skill_environment`, `test_dispatch_mcp_uses_only_the_skill_request_metadata`.
+  *Test:* `test_conversation`, `test_lease_uses_the_skill_environment`.
 - [ ] **Launch thread evidence.** If the client reports its thread on session start, declare `hooks.threadEvidence` and verify a second event leaves the first ID intact. Use `inboxQueueArgs` if the tool can notify that thread.
 - [ ] **Resume.** For resume, `plan.py` echoes the ID in `session` and passes it to the client. Supply a fresh `session` only for a client with caller-supplied UUIDs and set `memberResume`. A local interactive ID can be opaque. Set `overseerNameArgs` if supported.
   *Test:* `test_resume`, `test_member_resume_requires_a_settled_uuid_in_the_same_checkout`.

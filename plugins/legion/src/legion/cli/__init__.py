@@ -1088,7 +1088,7 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
-@main.command("collect", help="Settle a dispatched member's result")
+@main.command("collect", help="Settle a dispatched member's result from a Guardian session for its repository")
 @click.argument("dispatch_id")
 @click.option("--abandon", is_flag=True, help="Give up an unsettled result with the owner's approval.")
 @click.pass_context
@@ -1105,7 +1105,7 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
     click.echo(result)
 
 
-@main.command("dispatch-close", help="Close a finished dispatch and show its account limits")
+@main.command("dispatch-close", help="Close a finished dispatch from a Guardian session for its repository and show its account limits")
 @click.argument("dispatch_id")
 @click.pass_context
 def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:

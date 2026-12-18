@@ -171,7 +171,7 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
     async def dispatch(request: Request, ctx: Context) -> Receipt:
-        dispatch_home = legion_home(home)
+        dispatch_home = legion_home(_resolve_home(home))
         updates = 0
 
         async def notify(progress: int, message: str) -> None:
@@ -187,14 +187,14 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         meta = ctx.request_context.meta
         progress = copy_progress if meta is not None and meta.progressToken is not None else None
         # Keep admission running if the caller cancels after the worker starts.
-        return await _finish_in_thread(lambda: start(dispatch_home, request, conversation=_request_meta(ctx), copy_progress=progress))
+        return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
 
     @server.tool(
-        description="Close a finished dispatch and show its account limits. Requires the repository's overseer lease. The journal keeps the closed run.",
+        description="Close a finished dispatch and show its account limits. Requires a Guardian launch for the run's repository. The journal keeps the closed run.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
-    async def dispatch_close(id: DispatchId, ctx: Context) -> str:
-        return await _finish_in_thread(lambda: close_dispatch(legion_home(home), id, conversation=_request_meta(ctx)))
+    async def dispatch_close(id: DispatchId) -> str:
+        return await _finish_in_thread(lambda: close_dispatch(legion_home(_resolve_home(home)), id))
 
     @server.tool(
         description="Read the latest output from a remote member, with a count of skipped bytes.",
@@ -202,7 +202,7 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
     )
     async def progress(id: DispatchId) -> str:
         _refuse_member("a member cannot read dispatch progress")
-        return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(home), id))
+        return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(_resolve_home(home)), id))
 
 
 def build(home: Optional[Path] = None) -> FastMCP:
@@ -331,6 +331,6 @@ def _stop_serving() -> None:
 
 # While it serves, this process is registered for the stop event; an update makes it exit.
 def main(home: Optional[Path] = None) -> int:
-    with _stop_event.registered(legion_home(home), _stop_serving), contextlib.suppress(KeyboardInterrupt):
+    with _stop_event.registered(legion_home(_resolve_home(home)), _stop_serving), contextlib.suppress(KeyboardInterrupt):
         build(home).run(transport="stdio")
     return 0

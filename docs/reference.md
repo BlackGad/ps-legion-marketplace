@@ -367,7 +367,7 @@ Dispatch admission, collect and close wait up to 5 seconds for another session's
 
 ##### Submit or recover a request
 
-1. Hold the repository lease and call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief. Codex supplies its thread ID in the MCP metadata.
+1. From a Guardian session for the repository, call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief.
 2. Read the receipt for the runner PID (when available), evidence paths and repository runs that need a wait or collection. A failed attention check reports its error. A refused dispatch returns the reason. A fresh or resumed dispatch requires a tool that declares `member`, checked before the run is prepared. Repeating an existing ID still recovers its receipt.
 3. The runner continues after MCP stdin closes. After cancellation or disconnection, repeat the same ID and inputs to recover the receipt. If the earlier record has no worker, settle any outstanding result with `legion collect <id>` and use a fresh dispatch ID for a repeat or resume.
 
@@ -388,8 +388,8 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 ##### Wait, settle and close
 
 1. Use `legion progress <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check the inbox between waits.
-2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically. For an unsettled result, run `legion collect <id>` as lease holder.
-3. Once collected, call `dispatch_close` with the ID or run `legion dispatch-close <id>` under the dispatch repository's current lease. Codex supplies the calling thread ID. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. Any Guardian of the run's repository can run `legion collect <id>` to settle it.
+3. Once collected, call `dispatch_close` with the ID or run `legion dispatch-close <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
 If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
 
@@ -535,11 +535,11 @@ A session you start yourself is never a legion member.
 2. A new take needs a launch receipt for this repository. A different repository gives `this session was started for <repo>`. A missing Guardian receipt (including direct `legion run` sessions) gives `open this repository with legion`.
 3. Taking the lease replaces the previous holder. Codex identifies both launch and conversation. An explicit take transfers the lease between conversations on one launch. Only the holder can release or dismiss while the lease is held. [Lease checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#lease-checks)
 
-Use the CLI from the lease-holding conversation if an MCP takeover brief, memory save or dispatch close is refused because the request omitted its conversation ID. Starting a dispatch requires that identity on the MCP request.
+Use the CLI from the lease-holding conversation if an MCP takeover brief or memory save is refused because the request omitted its conversation ID.
 
 If the lease names a tool absent from the packaged index, run `legion update` and restart the session before checking lease ownership again.
 
-Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. Recheck the lease immediately before dispatch. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
+Take the lease at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md)
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
@@ -576,7 +576,7 @@ sequenceDiagram
     participant O as Overseer
     participant H as Legion host
     participant M as Member environment
-    O->>H: Dispatch under lease
+    O->>H: Dispatch from the repository's Guardian session
     H->>H: Reserve target and start runner
     H->>M: Check account capacity
     H->>M: Stage inputs and start member
@@ -669,7 +669,7 @@ A successful build can return checked commits from `legion-result`. Import refus
 
 #### Recover a container result
 
-1. After settlement Legion removes the stopped container. The account mount persists. If interrupted or Docker cannot confirm stop, reservations remain. Bring the recorded engine online and run `legion collect <id>` as lease holder. A completed transfer can reuse the saved spool.
+1. After settlement Legion removes the stopped container. The account mount persists. If interrupted or Docker cannot confirm stop, reservations remain. Bring the recorded engine online and run `legion collect <id>` from a Guardian session for the run's repository. A completed transfer can reuse the saved spool.
 2. Retry unconfirmed removal with the same engine before updating or uninstalling. Repeating a dispatch ID and inputs returns the original receipt. The owner can approve `legion collect <id> --abandon` for an indeterminate result. A later seal cannot revive it.
 3. For permanent engine and container loss, confirm it from a host terminal with `legion forget-container <id> --engine-gone`. The runner must have exited and the startup or cleanup lock must be free. This clears physical cleanup. Settle any pending result from a spool with confirmed stop, or obtain owner approval to abandon it.
 
@@ -783,12 +783,12 @@ The worker seals output only after its supervisor confirms shutdown. If the supe
 
 ### Collect a remote result
 
-The runner normally collects automatically. For an unsettled run, the repository lease holder runs `legion collect <id>`.
+The runner normally collects automatically. For an unsettled run, run `legion collect <id>` from a Guardian session for the run's repository. Open that repository through Legion if you are in a plain shell.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Settled, already settled or abandoned as requested. |
-| 1 | Refused, including an indeterminate result, a missing lease or failed publication. Read the printed reason. |
+| 1 | Refused, including an indeterminate result, a missing Guardian receipt or failed publication. Read the printed reason. |
 | 4 | Worker unreachable. Retry once the worker is reachable. |
 | 5 | Run still active. Wait and try again. |
 

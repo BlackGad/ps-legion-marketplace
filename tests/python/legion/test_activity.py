@@ -189,7 +189,7 @@ def test_dispatch_start_logs_guardian_and_id(orchestrated_repo: test_dispatch.Di
     before = entries(bench.repo)[-1]["tag"]
     assert not bench.admit("run-1").skip
     latest = entries(bench.repo)[-1]
-    assert (latest["what"], latest["by"], latest["files"]) == ("dispatch: started run-1", "fixture-guardian", [])
+    assert (latest["what"], latest["by"], latest["files"]) == ("dispatch: started run-1", "guardian-a", [])
     assert latest["tag"] > before
     assert bench.admit("run-1").skip
     assert entries(bench.repo)[-1] == latest

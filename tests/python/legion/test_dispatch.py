@@ -18,12 +18,11 @@ from uuid import UUID
 
 import psutil
 import pytest
-from cli_runner import run
 from click.testing import CliRunner
-from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
+from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from lease_fakes import register_launch
+from lease_fakes import authorize
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
@@ -337,14 +336,11 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
-    launch = register_launch(home, "codex", "owner", repo=repo)
     monkeypatch.setattr(_wait, "POLL_SECONDS", 0.05)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
-    assert run(["--home", str(home), "lease", "take", "--repo", str(repo)]) == 0
-    bench = DispatchBench(home, repo, worktree, launch)
+    authorize(repo, monkeypatch, home=home)
+    bench = DispatchBench(home, repo, worktree, os.environ["LEGION_LAUNCH_ID"])
     (tmp_path / "probe").mkdir()
     bench.temp.mkdir(parents=True, exist_ok=True)
     (bench.temp / "brief-é.md").write_bytes(BRIEF_TEXT.encode("utf-8"))
@@ -395,32 +391,8 @@ def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
     assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
 
 
-def test_close_logs_entry(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
-    bench = orchestrated_repo
-    assert reserve(bench.home, "run-1", repo=bench.repo)
-    _journal.fail_unclaimed(bench.home, "run-1", "fixture terminal run")
-    launch = register_launch(bench.home, "codex", "owner", repo=bench.repo, guardian="close-guardian")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    assert run(["--home", str(bench.home), "lease", "take", "--repo", str(bench.repo)]) == 0
-    assert close_run(bench.home, "run-1").splitlines()[0] == "closed: dispatch run-1"
-    entry = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]
-    assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: closed run-1", "close-guardian", [])
-
-
-def test_repeat_close_logs_nothing(orchestrated_repo: DispatchBench) -> None:
-    bench = orchestrated_repo
-    assert reserve(bench.home, "run-1", repo=bench.repo)
-    _journal.fail_unclaimed(bench.home, "run-1", "fixture terminal run")
-    assert close_run(bench.home, "run-1").splitlines()[0] == "closed: dispatch run-1"
-    log = bench.repo / ".legion/temp/activity.json"
-    before = log.read_bytes()
-    assert json.loads(before)["entries"][-1]["what"] == "dispatch: closed run-1"
-    assert close_run(bench.home, "run-1").splitlines()[0] == "skip: dispatch run-1 (already closed)"
-    assert log.read_bytes() == before
-
-
 @pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
-def test_detached_runner_collect_logs_with_empty_by(orchestrated_repo: DispatchBench, unreadable_log: bool) -> None:
+def test_detached_runner_collects_after_guardian_exits(orchestrated_repo: DispatchBench, unreadable_log: bool) -> None:
     bench = orchestrated_repo
     log = bench.repo / ".legion/temp/activity.json"
     hold = bench.temp / "hold"
@@ -433,6 +405,7 @@ def test_detached_runner_collect_logs_with_empty_by(orchestrated_repo: DispatchB
         assert member["role"] == "member"
         assert member["task"]
         assert not member["launch"]
+        _home.run_folder(bench.home).joinpath(f"{bench.launch}.launch").unlink()
         if unreadable_log:
             log.unlink()
             log.mkdir()
@@ -460,9 +433,9 @@ def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: 
     result = cli.invoke(main, ["--home", str(bench.home), "activity", initial])
     assert result.exit_code == 0, result.output
     assert [line.split(" ", 3)[3] for line in result.stdout.splitlines() if " dispatch: " in line] == [
-        "fixture-guardian dispatch: started run-1",
+        "guardian-a dispatch: started run-1",
         "outside dispatch: collected run-1 done",
-        "fixture-guardian dispatch: closed run-1",
+        "guardian-a dispatch: closed run-1",
     ]
 
 
@@ -509,12 +482,6 @@ def close_dispatch(connection: Connection, id: str, request: int, *, thread: str
         params["_meta"] = {"threadId": thread}
     connection.send("tools/call", params, request)
     return connection.receive(request)["result"]
-
-
-@pytest.mark.parametrize("thread", [None, ""])
-def test_mcp_dispatch_refuses_a_codex_call_without_thread_metadata(dispatch: DispatchBench, thread: str | None) -> None:
-    dispatch.refuse("missing-thread", "the Codex thread of this call is unknown", thread=thread)
-    assert not (dispatch.temp / "starts").exists()
 
 
 @pytest.mark.parametrize("arguments", [{"expected_minutes": 0}, {"attachments": '["/input.txt"]'}, {"attachments": [{"path": "/input.txt"}]}])
@@ -574,13 +541,13 @@ def test_dispatch_service_keeps_successful_receipt_when_process_observation_fail
     dispatch.wait_for_start()
 
 
-def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> None:
+def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     with dispatch.connect() as connection:
         unknown = close_dispatch(connection, "first", 3)
         assert unknown["isError"]
         assert "unknown dispatch first" in unknown["content"][0]["text"]
         (dispatch.temp / "hold").touch()
-        send_dispatch(connection, dispatch.arguments("first"), 4)
+        send_dispatch(connection, dispatch.arguments("first"), 4, thread=None)
         assert not connection.receive(4)["result"]["isError"]
         dispatch.wait_for_start()
         running = close_dispatch(connection, "first", 5)
@@ -588,12 +555,11 @@ def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench) -> 
         assert "dispatch first is still running" in running["content"][0]["text"]
         (dispatch.temp / "hold").unlink()
         assert dispatch.wait("first").returncode == 0
-        for request, thread, reason in ((6, None, "thread of this call is unknown"), (7, "other-thread", "requires the overseer lease")):
-            refused = close_dispatch(connection, "first", request, thread=thread)
-            assert refused["isError"]
-            assert reason in refused["content"][0]["text"]
-        assert not close_dispatch(connection, "first", 8)["isError"]
-        assert close_dispatch(connection, "first", 9)["content"][0]["text"].splitlines()[0] == "skip: dispatch first (already closed)"
+    authorize(dispatch.repo, monkeypatch, "b", home=dispatch.home)
+    monkeypatch.setenv("LEGION_HOME", str(dispatch.home))
+    with dispatch.connect([sys.executable, "-m", "legion.cli", "mcp"]) as connection:
+        assert not close_dispatch(connection, "first", 8, thread=None)["isError"]
+        assert close_dispatch(connection, "first", 9, thread=None)["content"][0]["text"].splitlines()[0] == "skip: dispatch first (already closed)"
     assert dispatch.wait("first").returncode == 0
     with dispatch.connect() as connection:
         assert dispatch.start("first", connection=connection)["skip"]
@@ -831,7 +797,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "tool": tool,
             "model": "fixture-model",
             "mode": "build",
-            "caller": "fixture-guardian",
+            "caller": "guardian-a",
             "expected_minutes": 15,
             "streams": _exchange.stream_destinations(receipt["log"], stdout_fallback=receipt["stdout"] if receipt["fallback"] == receipt["stdout"] else None),
         }
@@ -1248,7 +1214,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
     receipt = dispatch.admit("first", attachments=[source])
     assert receipt.runner_pid is not None
     assert dispatch.wait("first").returncode == 0
-    # The journal can show completion while the runner still holds the lease guard.
+    # The journal can show completion while the runner still holds the repository guard.
     with suppress(psutil.NoSuchProcess):
         psutil.Process(receipt.runner_pid).wait(timeout=20)
     (snapshot,) = dispatch.snapshots()
@@ -1334,7 +1300,6 @@ def test_a_live_block_fails_the_reserved_run_and_the_next_dispatch_checks_again(
     reset = datetime.now(UTC) + timedelta(hours=1)
     probe = dispatch.home.parent / "probe"
     with dispatch.connect() as connection:
-        dispatch.refuse("unauthorized", "requires the overseer lease", tool="codex", thread="other", connection=connection)
         dispatch.refuse("wrong-worktree", "builds run in a linked worktree", tool="codex", worktree=dispatch.repo, connection=connection)
         assert not (probe / "calls").exists()
         codex_metadata(probe / "reply.json", 100, reset)
@@ -1438,14 +1403,14 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
     invalid_repo = dispatch.repo / "missing"
     log = dispatch.temp / "existing.md.log"
     with dispatch.connect() as connection:
-        dispatch.refuse("thread", "lease", thread="other-thread", connection=connection)
         marker.touch()
         dispatch.refuse("stop", "an update is running", connection=connection)
         marker.unlink()
         dispatch.refuse("main", "builds run in a linked worktree", worktree=dispatch.repo, connection=connection)
-        dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo), connection=connection)
         log.write_bytes(b"untouched")
         dispatch.refuse("existing", "output exists", connection=connection)
+    authorize(invalid_repo, monkeypatch, "b", home=dispatch.home)
+    dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo))
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
@@ -1572,11 +1537,10 @@ def test_repeat_with_other_task_key_reports_other_inputs(dispatch: DispatchBench
         dispatch.admit("run-1", task_key=OTHER_TASK_KEY)
 
 
-def test_preflight_and_authority_failures_come_before_key_refusal(dispatch: DispatchBench) -> None:
+def test_preflight_failures_come_before_key_refusal(dispatch: DispatchBench) -> None:
     admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
     with dispatch.connect() as connection:
         dispatch.refuse("run-2", "unknown account 'missing'", account="missing", task_key=TASK_KEY, connection=connection)
-        dispatch.refuse("run-2", "dispatch requires the overseer lease", thread="other-thread", task_key=TASK_KEY, connection=connection)
         dispatch.refuse("run-2", "active dispatch for this task: run-1", task_key=TASK_KEY, connection=connection)
 
 
@@ -1983,7 +1947,7 @@ def remote_dispatch(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.parametrize(("os_name", "root", "sep"), [("windows", r"C:\worker folder\remote", "\\"), ("linux", "/worker folder/remote", "/"), ("macos", "/worker folder/remote", "/")])
-def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, os_name: str, root: str, sep: str) -> None:
+def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: DispatchBench, remote_dispatch: Workers, monkeypatch: pytest.MonkeyPatch, os_name: str, root: str, sep: str) -> None:
     write_workers(dispatch.home, "a" * 32, os_name)
     hello = {
         "protocol": EXCHANGE_PROTOCOL,
@@ -2019,6 +1983,10 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     operands = [argv[argv.index("--") + 4 :] for argv in remote_dispatch.remote_calls()]
     assert operands == [["hello", str(EXCHANGE_PROTOCOL)], ["account", str(EXCHANGE_PROTOCOL), "a" * 32, "codex-one"]]
     remote_dispatch.mark("down-build-box")
+    with monkeypatch.context() as caller:
+        caller.delenv("LEGION_LAUNCH_ID")
+        with pytest.raises(DispatchError, match="no Guardian launch for"):
+            start(dispatch.home, request)
     assert start(dispatch.home, request).skip
     assert remote_dispatch.calls() == calls
 
@@ -2078,7 +2046,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
     ("case", "reason"),
     [
         ("contained", "Remove securityLevel from project.json"),
-        ("lease", "dispatch requires the overseer lease"),
+        ("guardian", "no Guardian launch for"),
         ("update", "an update is running; try again after it"),
         ("resume", "cannot resume earlier"),
     ],
@@ -2088,8 +2056,8 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         project = dispatch.repo / ".legion/configuration/project.json"
         project.parent.mkdir(parents=True, exist_ok=True)
         project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
-    elif case == "lease":
-        monkeypatch.setenv("CODEX_THREAD_ID", "other")
+    elif case == "guardian":
+        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
     elif case == "update":
         stop_path(dispatch.home).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
