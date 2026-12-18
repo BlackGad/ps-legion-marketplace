@@ -146,7 +146,7 @@ The main Git directory owns `legion/head.json`, which preserves the last tag and
 
 ### Takeover brief
 
-After `legion context refresh` and a full read of the pack, the overseer reads one brief through the CLI or MCP, and again after compaction. The collector accepts any caller whose Guardian launch receipt names the repository, whether or not another Guardian is active there. It shows the other Guardians' handoff paths and whether the calling Guardian has pending messages.
+After `legion context refresh` and a full read of the pack, the overseer reads one brief with the `takeover` view of `status`, and again after compaction. The overview view uses the isolated CLI status child. The takeover view uses the shared collector and reports progress through MCP. The collector accepts any caller whose Guardian launch receipt names the repository, whether or not another Guardian is active there. It shows the other Guardians' handoff paths and whether the calling Guardian has pending messages.
 
 The collector shares the settings, strategy and dispatch readers and the inbox's pending-file predicate. It checks pending files without draining the inbox and adds one quota line per configured local account. File previews are bounded at 16 KiB apiece. Accounts, dispatches and strategy lists have `partial` and `full_read` fields for continuing a capped read. The brief holds operational state and previews the caller's handoff, project file and scripts index, and lists the other Guardians' handoff paths. The handoff path supplies the full text when the preview is truncated. Owner notes, profile, workflow and the knowledge hub reach the overseer through the context pack. [CLI and MCP contract](AI.md#takeover-brief)
 

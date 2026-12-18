@@ -91,10 +91,12 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert limits["annotations"]["destructiveHint"] is False
     assert limits["annotations"]["openWorldHint"] is True
     assert status["annotations"]["readOnlyHint"] is True
-    takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
-    assert set(takeover["inputSchema"]["properties"]) == {"repo"}
-    assert not takeover["inputSchema"].get("required")
-    assert takeover["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
+    assert status["annotations"]["openWorldHint"] is True
+    assert set(status["inputSchema"]["properties"]) == {"view", "repo"}
+    assert not status["inputSchema"].get("required")
+    view = status["inputSchema"]["properties"]["view"]
+    assert view["enum"] == ["overview", "takeover"]
+    assert view["default"] == "overview"
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
     properties = remember["properties"]
     assert set(properties) == {"text", "scope", "repo", "override"}
@@ -162,7 +164,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
+            "tools": ["status", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -201,13 +203,13 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
             for arguments in ({}, {"repo": str(repo)}):
                 result = await session.call_tool("status", arguments)
                 assert not result.isError
-                assert result.structuredContent == expected
+                assert result.structuredContent == {"result": expected}
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(home), "mcp"], env=dict(os.environ))
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             result = await session.call_tool("status", {"repo": str(repo)})
             assert not result.isError
-            assert result.structuredContent == expected
+            assert result.structuredContent == {"result": expected}
 
     anyio.run(check)
     assert before == {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}

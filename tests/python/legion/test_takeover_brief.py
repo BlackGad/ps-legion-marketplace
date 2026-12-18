@@ -55,13 +55,13 @@ def snapshot(root: Path) -> dict[Path, tuple[bytes, int] | None]:
     return {path: (path.read_bytes(), path.stat().st_mtime_ns) if path.is_file() else None for path in root.rglob("*") if path.parent.name != ".git" or path.name != "index"}
 
 
-def assert_failed_answer(capsys: pytest.CaptureFixture[str], message: str) -> None:
+def assert_failed_answer(capsys: pytest.CaptureFixture[str], message: str, *, code: str = "failed") -> None:
     result = capsys.readouterr()
     assert result.err == ""
     answer = json.loads(result.out)
     error = answer.pop("error")
     assert answer == {"ok": False, "data": None, "warnings": []}
-    assert error["code"] == "failed"
+    assert error["code"] == code
     assert message in error["message"]
 
 
@@ -425,11 +425,21 @@ def test_remember_global_serializes_writers_from_two_repositories(launched: tupl
     assert {line.split(" — ")[1] for line in lines if line.startswith("- ")} == {"First choice", "Second choice"}
 
 
+TAKEOVER = ["mcp", "status", "-p", "view", "takeover"]
+
+
+def read_brief(capsys: pytest.CaptureFixture[str], *args: str, home: Path | None = None) -> dict:
+    assert run([*(["--home", str(home)] if home is not None else []), *TAKEOVER, *args]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["ok"] is True
+    assert answer["warnings"] == []
+    return answer["data"]
+
+
 def take_brief(capsys: pytest.CaptureFixture[str]) -> dict:
     assert run(["context", "refresh"]) == 0
     capsys.readouterr()
-    assert run(["takeover-brief", "--json"]) == 0
-    return json.loads(capsys.readouterr().out)["data"]
+    return read_brief(capsys)
 
 
 @pytest.mark.integration
@@ -471,8 +481,7 @@ def test_peers_skip_absent_folder_invalid_stem_md_directory_and_linked_peer(laun
     target.write_text("peer", encoding="utf-8")
     with contextlib.suppress(OSError):  # Without file-symlink rights the directory link above still runs.
         (folder / "filelink.md").symlink_to(target)
-    assert run(["takeover-brief", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["handoff_peers"] == [".legion/state/handoff/good.md"]
+    assert read_brief(capsys)["handoff_peers"] == [".legion/state/handoff/good.md"]
 
 
 @pytest.mark.integration
@@ -535,16 +544,11 @@ def test_takeover_brief_tool_returns_handoff_peers(launched: tuple[Path, Path], 
     repo, home = launched
     (repo / ".legion/state/handoff/other.md").write_text("peer", encoding="utf-8")
 
-    async def check() -> None:
-        async with create_connected_server_and_client_session(build(home)) as session:
-            result = await session.call_tool("takeover_brief", {})
-            assert result.structuredContent is not None
-            assert result.structuredContent["handoff_peers"] == [".legion/state/handoff/other.md"]
-            assert result.structuredContent["files"]["handoff"]["path"] == str(repo / ".legion/state/handoff/keeper.md")
-
     assert run(["context", "refresh"]) == 0
     capsys.readouterr()
-    anyio.run(check)
+    brief = read_brief(capsys, "-p", "repo", str(repo), home=home)
+    assert brief["handoff_peers"] == [".legion/state/handoff/other.md"]
+    assert brief["files"]["handoff"]["path"] == str(repo / ".legion/state/handoff/keeper.md")
 
 
 @pytest.mark.integration
@@ -578,18 +582,12 @@ def test_context_pointer_pack_holds_owner_text_hub_continuation_and_candidates_p
     assert "Unreconciled launch" not in pack
 
     monkeypatch.chdir(repo)
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)["data"]
+    brief = read_brief(capsys)
     assert "knowledge_candidates" not in brief["files"]
     assert brief["files"]["handoff"] == {"path": str(handoff), "state": "ok", "text": preview, "truncated": True}
     assert Path(brief["files"]["handoff"]["path"]).read_text(encoding="utf-8") == preview + pending
 
-    async def check() -> None:
-        async with create_connected_server_and_client_session(build(home)) as session:
-            result = await session.call_tool("takeover_brief", {})
-            assert result.structuredContent == brief
-
-    anyio.run(check)
+    assert read_brief(capsys, home=home) == brief
 
 
 @pytest.mark.integration
@@ -607,8 +605,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)["data"]
+    brief = read_brief(capsys)
     # The deleted handoff leaves the state checkout unsaved, so the missing head cannot be rebuilt: no tags, no files.
     assert brief["strategy"]["tags"] == {}
     assert brief["strategy"]["interrupted"] == "Legion's tag record is missing or unreadable; run legion repair"
@@ -625,16 +622,7 @@ def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: 
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
     assert brief["inbox_pending"] is False
 
-    async def check() -> None:
-        async with create_connected_server_and_client_session(build(home)) as session:
-            for arguments in ({}, {"repo": str(repo)}):
-                result = await session.call_tool("takeover_brief", arguments)
-                assert not result.isError
-                assert result.structuredContent == brief
-
-    anyio.run(check)
-    assert run(["takeover-brief", "--json", "--repo", str(repo)]) == 0
-    assert json.loads(capsys.readouterr().out)["data"] == brief
+    assert read_brief(capsys, "-p", "repo", str(repo), home=home) == brief
     after = snapshot(repo.parent)
     # Reading strategy takes the repository guard. On POSIX its empty lock file can remain after release.
     guard = repo / ".git/overseer.lock.takeover"
@@ -658,8 +646,7 @@ def test_takeover_brief_uses_shared_readers_for_linked_paths(launched: tuple[Pat
     assert run(["--home", str(home), "status", "--json"]) == 0
     settings = json.loads(capsys.readouterr().out)["data"]["settings"]
     assert settings["state"] == "ok"
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)["data"]
+    brief = read_brief(capsys)
     assert brief["settings"] == settings
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
 
@@ -679,18 +666,11 @@ def test_takeover_brief_refuses_callers_without_a_guardian_launch(launched: tupl
     if case == "wrong-repo":
         receipt = launch_path(home, os.environ["LEGION_LAUNCH_ID"])
         receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "repo": str(repo.parent)}), encoding="utf-8")
-    refusal = "members" if case in ("role", "task") else "no Guardian launch"
-
-    async def check() -> None:
-        async with create_connected_server_and_client_session(build(home)) as session:
-            result = await session.call_tool("takeover_brief", {"repo": str(repo)})
-            assert result.isError
-            assert result.structuredContent is None
-            assert any(isinstance(item, TextContent) and refusal in item.text for item in result.content)
-
-    anyio.run(check)
-    assert run(["takeover-brief", "--json"]) == 1
-    assert_failed_answer(capsys, refusal)
+    assert run(TAKEOVER) == 1
+    if case in ("role", "task"):
+        assert_failed_answer(capsys, "The Legion bridge refuses member sessions", code="refused")
+    else:
+        assert_failed_answer(capsys, f"open this repository through Legion: no Guardian launch for {repo}")
 
 
 @pytest.mark.integration
@@ -698,8 +678,7 @@ def test_brief_accepts_a_peer_guardian_without_a_holder(launched: tuple[Path, Pa
     repo, home = launched
     (repo / ".legion/state/handoff/keeper.md").write_text("keeper handoff", encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "claude", "claude-a", repo=repo, guardian="peer"))
-    assert run(["takeover-brief", "--json"]) == 0
-    brief = json.loads(capsys.readouterr().out)["data"]
+    brief = read_brief(capsys)
     assert brief["launch"]["guardian"] == "peer"
     assert brief["files"]["handoff"]["state"] == "missing"
     assert brief["handoff_peers"] == [".legion/state/handoff/keeper.md"]
@@ -723,8 +702,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(new.parent)
     for _ in range(2):
-        assert run(["takeover-brief", "--json"]) == 0
-        brief = json.loads(capsys.readouterr().out)["data"]
+        brief = read_brief(capsys)
         assert brief["repository"]["root"] == root
         assert brief["inbox_pending"] is True
         assert brief["dispatches"]["partial"] is True
@@ -737,8 +715,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     inbox = capsys.readouterr()
     assert "hello" in inbox.out
     assert "skipped unreadable inbox file 002.json" in inbox.err
-    assert run(["takeover-brief", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["inbox_pending"] is False
+    assert read_brief(capsys)["inbox_pending"] is False
 
 
 @pytest.mark.integration
@@ -751,8 +728,7 @@ def test_brief_inbox_pending_is_per_guardian(launched: tuple[Path, Path], capsys
         new = inbox / guardian / "new"
         new.mkdir(parents=True)
         (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
-        assert run(["takeover-brief", "--repo", str(repo), "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["inbox_pending"] is pending
+        assert read_brief(capsys, "-p", "repo", str(repo))["inbox_pending"] is pending
 
 
 @pytest.mark.integration
@@ -762,7 +738,7 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
     capsys.readouterr()
     file = settings_path(home)
     file.write_text('{"invalid":"private setting value"}', encoding="utf-8")
-    assert run(["takeover-brief", "--json"]) == 0
+    assert run(TAKEOVER) == 0
     output = capsys.readouterr().out
     brief = json.loads(output)["data"]
     assert "private setting value" not in output
@@ -780,8 +756,7 @@ def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], cap
     commit(repo)
     capsys.readouterr()
 
-    assert run(["takeover-brief", "--json"]) == 0
-    strategy = json.loads(capsys.readouterr().out)["data"]["strategy"]
+    strategy = read_brief(capsys)["strategy"]
     assert strategy["goal"] == "Build docs"
     assert strategy["backlog"] == 2
     assert strategy["interrupted"] is None
@@ -799,8 +774,7 @@ def test_brief_survives_a_strategy_error_with_the_message(launched: tuple[Path, 
     capsys.readouterr()
 
     with _guard.guard(repo):
-        assert run(["takeover-brief", "--json"]) == 0
-    strategy = json.loads(capsys.readouterr().out)["data"]["strategy"]
+        strategy = read_brief(capsys)["strategy"]
     assert (strategy["goal"], strategy["backlog"]) == ("Build docs", 2)
     assert (strategy["tags"], strategy["interrupted"]) == ({}, "strategy is busy; try again")
 
@@ -827,8 +801,7 @@ def test_brief_keeps_the_readable_summary_when_state_cannot_be_read(launched: tu
 
     monkeypatch.setattr(Path, "read_bytes", unreadable_file)
     monkeypatch.setattr(Path, "iterdir", unreadable_folder)
-    assert run(["takeover-brief", "--json"]) == 0
-    strategy = json.loads(capsys.readouterr().out)["data"]["strategy"]
+    strategy = read_brief(capsys)["strategy"]
     assert strategy["goal"] == "Build docs"
     assert strategy["backlog"] == 0
     assert strategy["tags"] == {}
