@@ -14,6 +14,14 @@ if sys.platform == "win32":
     from ctypes import wintypes
 
 
+# A repository counts as set up for Legion when these files exist under .legion.
+REQUIRED_FILES = (
+    "configuration/project.json",
+    "configuration/workflow.md",
+    "scripts/index.md",
+)
+
+
 # No --home means the owner's real home.
 def legion_home(home: Optional[Path]) -> Path:
     return home if home is not None else Path.home()
@@ -202,6 +210,11 @@ def check_guardian_id(guardian: str) -> None:
     pattern = r"[a-z][a-z0-9-]*"
     if not re.fullmatch(pattern, guardian):
         raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
+
+
+def handoff_path(repo: Path, guardian: str) -> Path:
+    check_guardian_id(guardian)
+    return repo / ".legion" / "state" / "handoff" / f"{guardian}.md"
 
 
 def guardians_folder(home: Path) -> Path:

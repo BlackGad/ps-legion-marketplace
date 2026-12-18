@@ -178,13 +178,13 @@ def test_remote_outputs_stay_reserved_until_the_phase_clears(tmp_path: Path) -> 
     outputs = {temp_file(tmp_path, name) for name in ("report.md", "report.md.stdout.md", "report.md.log", "report.md.last.md", "report.md.task-1.unimported.bundle")}
     outputs.update(Path(path) for path in streams)
     assert _journal.claim(tmp_path, "task-1", os.getpid(), 1)
-    assert not _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0) is None
     _journal.reconcile(tmp_path)
     row = _journal.get(tmp_path, "task-1")
     assert row is not None
     assert row["state"] == "lost"
     assert _journal.reserved_outputs(tmp_path) == outputs
-    assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0)
+    assert _journal.finish_late(tmp_path, "task-1", "lost", succeeded=True, exit_code=0) == "done"
     assert _journal.reserved_outputs(tmp_path) == outputs
     assert _journal.clear_cleanup(tmp_path, "task-1")
     assert _journal.reserved_outputs(tmp_path) == set()

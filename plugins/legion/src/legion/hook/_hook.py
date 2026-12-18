@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Optional, TextIO
 
 from legion.core._context import deliver_pack, guardian_text
-from legion.core._home import find_repo_root, resolve_directory, same_path
+from legion.core._home import (
+    REQUIRED_FILES,
+    find_repo_root,
+    resolve_directory,
+    same_path,
+)
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -70,7 +75,7 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
         hub = knowledge_hub(configured_home)
         return MEMBER if hub is None else f"{MEMBER}\nKnowledge hub index: {hub / '_index.md'}\n{MEMBER_KNOWLEDGE}"
     repo = find_repo_root(folder)
-    if not (repo / ".legion" / "state" / "handoff.md").exists():
+    if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
         return ""
     try:
         lease = read_lease(repo)

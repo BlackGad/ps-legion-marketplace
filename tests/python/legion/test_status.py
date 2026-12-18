@@ -321,7 +321,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "channels main (telegram) -> keeper  supports: claude, codex",
         "guardians: none",
         "knowledge: off (not asked)",
-        "repo Shared   lease: free   handoff: yes",
+        "repo Shared   lease: free   handoff: no",
         "assigned Guardian: none",
         "strategy: no current work | backlog: 0",
     ]
@@ -362,6 +362,23 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         assert f"assigned Guardian: {assigned or 'none'}" in lines
         assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}' if awake_in else 'asleep'}") in lines
         assert (snapshot(home), snapshot(repo)) == before
+
+
+@pytest.mark.integration
+def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, Path]) -> None:
+    repo, home = parity_home
+    (repo / ".legion/state/handoff/keeper.md").unlink()
+    assert status(repo, home).repository.handoff is False
+    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    write(home / ".legion/guardians/other/profile.md", "# Other\n")
+    _repository.write_guardian(repo, "keeper")
+    assert status(repo, home).repository.handoff is False
+    write(repo / ".legion/state/handoff/other.md", "peer")
+    assert status(repo, home).repository.handoff is False
+    write(repo / ".legion/state/handoff/keeper.md", "mine")
+    report = status(repo, home)
+    assert report.repository.handoff is True
+    assert "repo Shared   lease: free   handoff: yes" in _status.status_lines(report)
 
 
 @pytest.mark.integration
@@ -540,12 +557,10 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     git(legion, "add", "--", *REQUIRED)
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: free   handoff: no"
-    write(legion / "state/handoff.md", "handoff")
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: free   handoff: yes"
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
     assert _lease.take(tmp_path, tmp_path).splitlines()[0] == "lease taken"
     before = snapshot(legion)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: yours   handoff: yes"
+    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: yours   handoff: no"
     assert snapshot(legion) == before
     assert _lease.release(tmp_path) == "lease released"
 

@@ -1067,7 +1067,7 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
     from legion.services.repository._lease import LeaseError
 
     try:
-        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon)
+        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon, warn=_activity_warning)
     except (DispatchError, LeaseError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(error.exit_code if isinstance(error, CollectError) else 1)

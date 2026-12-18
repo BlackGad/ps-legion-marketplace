@@ -419,6 +419,53 @@ def test_repeat_close_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert log.read_bytes() == before
 
 
+@pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
+def test_detached_runner_collect_logs_with_empty_by(orchestrated_repo: DispatchBench, unreadable_log: bool) -> None:
+    bench = orchestrated_repo
+    log = bench.repo / ".legion/temp/activity.json"
+    hold = bench.temp / "hold"
+    hold.touch()
+    try:
+        receipt = bench.admit("run-1")
+        assert not receipt.skip
+        bench.wait_for_start()
+        member = bench.member_records()[0]
+        assert member["role"] == "member"
+        assert member["task"]
+        assert not member["launch"]
+        if unreadable_log:
+            log.unlink()
+            log.mkdir()
+    finally:
+        hold.unlink()
+    result = bench.wait("run-1")
+    assert result.returncode == 0, result.stdout
+    if unreadable_log:
+        warning = "warning: activity log not updated:"
+        assert warning not in result.stdout
+        assert Path(receipt.log).read_text(encoding="utf-8").count(warning) == 1
+    else:
+        entry = json.loads(log.read_bytes())["entries"][-1]
+        assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: collected run-1 done", "", [])
+
+
+def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = orchestrated_repo
+    initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
+    assert not bench.admit("run-1").skip
+    assert bench.wait("run-1").returncode == 0
+    monkeypatch.chdir(bench.repo)
+    cli = CliRunner()
+    assert cli.invoke(main, ["--home", str(bench.home), "dispatch-close", "run-1"]).exit_code == 0
+    result = cli.invoke(main, ["--home", str(bench.home), "activity", initial])
+    assert result.exit_code == 0, result.output
+    assert [line.split(" ", 3)[3] for line in result.stdout.splitlines() if " dispatch: " in line] == [
+        "fixture-guardian dispatch: started run-1",
+        "outside dispatch: collected run-1 done",
+        "fixture-guardian dispatch: closed run-1",
+    ]
+
+
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:
     params = {"name": "dispatch", "arguments": {"request": arguments}}
     if thread is not None:
