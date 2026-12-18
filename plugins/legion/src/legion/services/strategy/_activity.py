@@ -7,7 +7,6 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal, TYPE_CHECKING
 
@@ -63,10 +62,6 @@ def _encode_tag(number: int) -> str:
         number, digit = divmod(number, 36)
         digits = DIGITS[digit] + digits
     return digits.zfill(10)
-
-
-def tag_time(tag: str) -> datetime:
-    return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=int(tag, 36))).astimezone()
 
 
 class Pending(ActivityEntry):
@@ -571,6 +566,6 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
             return StrategySummary(), {}, str(error)
 
 
-def activity(repo: Path, since: str) -> ActivityLog:
-    with session(repo, None, operation="activity") as current:
+def activity(repo: Path, since: str, home: Path | None = None) -> ActivityLog:
+    with session(repo, home, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

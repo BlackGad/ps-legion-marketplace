@@ -2186,6 +2186,7 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
             (containers.state / "engine-replaced").touch()
             next(path for path in containers.state.glob("*.container") if path != sibling).unlink()
             close = dispatch.close_dispatch("boxed")
+            assert close["isError"]
             assert "run legion collect boxed" in close["content"][0]["text"]
             calls = containers.calls()
             unconfirmed = CliRunner().invoke(main, cli)

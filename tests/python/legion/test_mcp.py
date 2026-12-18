@@ -115,8 +115,9 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert properties["override"]["default"] is False
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")
     schema = dispatch["inputSchema"]
-    assert schema["required"] == ["request"]
-    assert set(schema["properties"]) == {"request"}
+    assert schema["required"] == ["action"]
+    assert set(schema["properties"]) == {"action", "request", "id"}
+    assert schema["properties"]["action"]["enum"] == ["start", "progress", "close"]
     request = schema["$defs"]["Request"]
     assert set(request["required"]) == {"id", "account", "mode", "brief", "report", "repo", "intent"}
     assert set(request["properties"]) == {"id", "account", "mode", "brief", "report", "repo", "worktree", "intent", "model", "commit", "resume", "expected_minutes", "task", "task_key", "attachments"}
@@ -125,12 +126,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert attachments["items"]["type"] == "string"
     assert attachments["default"] == []
     assert dispatch["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
-    close = next(tool for tool in tools if tool["name"] == "dispatch_close")
-    assert close["inputSchema"]["required"] == ["id"]
-    assert close["annotations"] == dispatch["annotations"]
-    progress = next(tool for tool in tools if tool["name"] == "progress")
-    assert progress["inputSchema"]["required"] == ["id"]
-    assert progress["annotations"] == {"readOnlyHint": True, "openWorldHint": True}
+    assert {"dispatch_close", "progress"}.isdisjoint(tool["name"] for tool in tools)
     for name in ("goals", "backlog"):
         reads = next(tool for tool in tools if tool["name"] == name)
         assert reads["inputSchema"]["required"] == ["action"]
@@ -140,6 +136,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert reads["annotations"]["readOnlyHint"] is True
     log = next(tool for tool in tools if tool["name"] == "activity")
     assert log["inputSchema"]["required"] == ["since"]
+    assert set(log["inputSchema"]["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
     assert log["annotations"]["readOnlyHint"] is True
     for name in ("goals", "backlog"):
         assert "without changing anything" not in next(tool for tool in tools if tool["name"] == name)["description"]
@@ -175,7 +172,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
+            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -263,15 +260,15 @@ def test_stdio_limits_equals_cli_explicit_accounts(bench: Bench, capsys: pytest.
 
 
 @pytest.mark.parametrize(
-    ("tool", "service", "text"),
-    [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("dispatch_close", "close_dispatch", "closed: dispatch run-1")],
+    ("action", "service", "text"),
+    [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
-def test_mcp_string_results_keep_sdk_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, service: str, text: str) -> None:
-    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda _home, _id: text)
+def test_mcp_string_results_keep_sdk_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, service: str, text: str) -> None:
+    monkeypatch.setattr(f"legion.mcp.server.{service}", lambda _home, _id, **_kwargs: text)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
-            result = await session.call_tool(tool, {"id": "run-1"})
+            result = await session.call_tool("dispatch", {"action": action, "id": "run-1"})
             assert not result.isError
             assert result.structuredContent == {"result": text}
 
@@ -407,7 +404,7 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
 def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input file.bin"
     source.write_bytes(b"\x00\xff\x01")
-    arguments = {"request": dispatch.arguments("with-input", attachments=[str(source)])}
+    arguments = {"action": "start", "request": dispatch.arguments("with-input", attachments=[str(source)])}
     monkeypatch.setattr(_attachments, "WARNING_BYTES", 2)
     updates: list[tuple[float, float | None, str | None]] = []
     expected = [(1, None, "Copying attachments..."), (2, None, "Still copying attachments...")]
@@ -419,17 +416,17 @@ def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, 
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
             result = await session.call_tool("dispatch", arguments, meta={"threadId": SESSION}, progress_callback=on_progress)
             assert not result.isError, result.content
-            receipt = result.structuredContent
-            assert receipt is not None
+            assert result.structuredContent is not None
+            receipt = result.structuredContent["result"]
             assert receipt["warning"] == "Warning: attachments exceed 2 bytes in total."
             assert updates == expected
             source.unlink()
             repeat = await session.call_tool("dispatch", arguments, meta={"threadId": SESSION}, progress_callback=on_progress)
             assert not repeat.isError, repeat.content
             assert repeat.structuredContent is not None
-            assert repeat.structuredContent["skip"] is True
+            assert repeat.structuredContent["result"]["skip"] is True
             for key in ("id", "report", "warning"):
-                assert repeat.structuredContent[key] == receipt[key]
+                assert repeat.structuredContent["result"][key] == receipt[key]
             assert updates == expected
 
     with external_dispatch("slow-source", str(source)):
@@ -471,7 +468,7 @@ def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
-            result = await session.call_tool("dispatch", {"request": dispatch.arguments("not-overseer", attachments=[str(source)])})
+            result = await session.call_tool("dispatch", {"action": "start", "request": dispatch.arguments("not-overseer", attachments=[str(source)])})
             assert result.isError
             assert "no Guardian launch for" in str(result.content)
 

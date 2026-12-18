@@ -53,7 +53,6 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
         ["goals", "show", "x"],
         ["backlog", "list"],
         ["backlog", "show", "x"],
-        ["activity", "bad-tag"],
         ["channel", "check", "--kind", "telegram", "--account", "codex-a"],
         ["container", "info"],
         ["update", "--check"],
@@ -64,7 +63,6 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
         assert typed.exit_code == 1, words
         assert json.loads(typed.stdout) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": message}}
     for words in (
-        ["progress", "x"],
         ["wait", "x", "--timeout", "nan"],
         ["inbox", "read"],
         ["validate"],
@@ -99,7 +97,7 @@ def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("pending", [False, True])
-def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_dispatch_close_returns_one_activity_warning(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = memory_authority(local, monkeypatch)
     assert reserve(home, "run-1", repo=local, account="missing")
     _journal.fail_unclaimed(home, "run-1", "fixture terminal run")
@@ -107,10 +105,15 @@ def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypat
         recorded = test_activity.entries(local)[-1]
         test_activity.set_head(local, last=recorded["tag"], pending=recorded)
     hold_activity_log(local, monkeypatch)
-    assert run(["--home", str(home), "dispatch-close", "run-1"]) == 0
+    assert run(["--home", str(home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]) == 0
     output = capsys.readouterr()
-    assert output.out == "closed: dispatch run-1\nmissing: unknown (account unavailable)\n"
-    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
+    assert json.loads(output.out) == {
+        "ok": True,
+        "data": "closed: dispatch run-1\nmissing: unknown (account unavailable)",
+        "warnings": [] if pending else ["activity log not updated: activity log busy; try again"],
+        "error": None,
+    }
+    assert output.err == ""
 
 
 @pytest.mark.parametrize("pending", [False, True])
@@ -673,10 +676,11 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "Wait for a dispatched member and print its result" in output
-    assert "  dispatch " not in output
     assert "_dispatch-run" not in output
-    assert run(["dispatch", "--help"]) == 2
-    assert "No such command 'dispatch'" in capsys.readouterr().err
+    for verb in ("dispatch", "dispatch-close", "progress"):
+        assert f"  {verb} " not in output
+        assert run([verb, "--help"]) == 2
+        assert f"No such command {verb!r}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

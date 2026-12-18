@@ -71,7 +71,7 @@ a dispatch. Neither takes `--json`.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
+| `status`, `limits` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
@@ -84,8 +84,9 @@ Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
-`status` gives the selected report object or a page, `limits` gives an array and
-`progress` and `dispatch_close` give strings.
+`status` gives the selected report object or a page, `limits` gives an
+array, dispatch start gives a receipt, and dispatch progress and close
+give strings.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
 failure.
@@ -192,7 +193,7 @@ Each tool is named after the thing it works with. `view` selects a
 status report and `action` selects what to do. `context`, `limits` and
 `activity` take no action because each has one job.
 
-The status views and context tools are available. **Partly built.** The table also describes the planned dispatch tool.
+The status views, context tools and `dispatch` are available.
 
 | Tool | Actions and inputs |
 | --- | --- |
@@ -203,7 +204,7 @@ The status views and context tools are available. **Partly built.** The table al
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
-| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts `abandon`. |
+| `dispatch` | `start` takes `request`. `progress` and `close` take `id`. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
@@ -212,13 +213,14 @@ reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
 notes. `dispatch` is the one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
-members. Approving `dispatch` automatically covers all four of its
-actions.
+members. Approving `dispatch` automatically covers all its actions.
 
-The error codes are `usage`, `refused` and `failed`. On a successful
-`collect` call, `data` holds the state (`settled`, `abandoned`,
-`unreachable` or `active`). Legion gives `collect` more time than an
-ordinary call so Legion can contact the worker and recover the result.
+**Not built.** The `dispatch` action `collect` takes `id` and an optional
+`abandon` flag. Only `collect` accepts `abandon`. The error codes are
+`usage`, `refused` and `failed`. On success, `data` holds the state
+(`settled`, `abandoned`, `unreachable` or `active`) and a message.
+Legion gives `collect` more time than an ordinary call so it can contact
+the worker and recover the result.
 
 ### Context
 
@@ -241,11 +243,10 @@ Zero disables only the timer.
 
 ### Paged reads
 
-`context`, `goals`, `backlog` and both `status` views follow the [paged answers](paged-answers.md) rule.
+`context`, `goals`, `backlog`, `activity` and both `status` views follow the
+[paged answers](paged-answers.md) rule.
 MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
 whole answer. An explicit `max_tokens` overrides either default.
-
-**Not built.** Paging for `activity`.
 
 ### Shell commands
 
@@ -257,9 +258,22 @@ that the engine is gone.
 Read the takeover brief through `status` with `view=takeover` using MCP
 or `legion mcp status -p view takeover` from a Guardian shell.
 
-Context reads and saved notes are tool calls. **Not built.** Dispatch progress, closure and collection, and activity are tool calls only. If the MCP server is
-unreachable, use `legion mcp <tool>` to run the same tool in memory.
-Printed recovery hints show how to collect a result, for example:
+Read the activity log through MCP or `legion mcp activity -p since <tag>`.
+
+Start a member with the `dispatch` tool. Its `progress` and `close` actions
+are available through MCP and the shell bridge. Use `legion collect <id>`
+for manual settlement.
+
+```sh
+legion mcp dispatch --input start.json
+legion mcp dispatch -p action progress -p id <id>
+legion mcp dispatch -p action close -p id <id>
+```
+
+Context reads and saved notes are tool calls only. **Not built.** So is
+dispatch collection. If the MCP server is unreachable, use
+`legion mcp <tool>` to run the same tool in memory. Printed recovery
+hints show the exact collect command for the dispatch ID.
 
 ```sh
 legion mcp context

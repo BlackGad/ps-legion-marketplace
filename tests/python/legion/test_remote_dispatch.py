@@ -562,7 +562,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     connection = Connection(bench.home)
     try:
         connection.ready()
-        connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": ID}, "_meta": {"threadId": SESSION}}, request=3)
+        connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": ID}, "_meta": {"threadId": SESSION}}, request=3)
         payload = connection.receive(3)["result"]
         assert not payload.get("isError"), payload
         result, limits = payload["content"][0]["text"].splitlines()
@@ -898,13 +898,13 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
                 bench.wait_for(bench.run / "progress.log", "member output")
                 expected = "skipped 0 bytes\nmember output" + os.linesep
                 assert progress(bench.home, ID) == expected
-                output = bench.cli("progress", ID)
+                output = bench.cli("mcp", "dispatch", "-p", "action", "progress", "-p", "id", ID)
                 assert output.exit_code == 0, output.output
-                assert output.stdout == expected, output.output
+                assert json.loads(output.stdout) == {"ok": True, "data": expected, "warnings": [], "error": None}
                 connection = Connection(bench.home)
                 try:
                     connection.ready()
-                    connection.send("tools/call", {"name": "progress", "arguments": {"id": ID}}, request=3)
+                    connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "progress", "id": ID}}, request=3)
                     payload = connection.receive(3)["result"]
                     assert payload["content"][0]["text"] == expected
                 finally:

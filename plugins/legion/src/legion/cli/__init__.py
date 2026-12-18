@@ -58,10 +58,10 @@ def main(context: click.Context, home: Optional[Path]) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     command = context.invoked_subcommand
-    if command in {"validate", "progress", "wait"}:
+    if command in {"validate", "wait"}:
         _refuse_shell_read(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "inbox", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -607,23 +607,6 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     from legion.services.strategy import _view
 
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
-
-
-@main.command("activity", help="List the roadmap changes made since a tag, oldest first")
-@click.argument("since")
-@_JSON
-def activity(since: str, as_json: bool) -> None:
-    from legion.services import strategy
-    from legion.services.strategy._activity import tag_time
-
-    def lines(log: Any) -> list[str]:
-        result: list[str] = []
-        for entry in log.entries:
-            result.append(f"{entry.tag} {tag_time(entry.tag):%Y-%m-%d %H:%M:%S} {entry.by or 'outside'} {entry.what}")
-            result.extend(f"  {name}" for name in entry.files)
-        return result
-
-    _print_strategy(lambda: strategy.activity(Path.cwd(), since), lines, as_json)
 
 
 @main.group(help="Send or read Guardian messages")
@@ -1196,34 +1179,6 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(error.exit_code if isinstance(error, CollectError) else 1)
     click.echo(result)
-
-
-@main.command("dispatch-close", help="Close a finished dispatch from a Guardian session for its repository and show its account limits")
-@click.argument("dispatch_id")
-@click.pass_context
-def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:
-    from legion.services.dispatch import DispatchError, close_dispatch
-    from legion.services.repository._repository import RepositoryError
-
-    try:
-        result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, progress=_limit_check_progress, warn=_activity_warning)
-    except (DispatchError, RepositoryError, OSError, ValueError) as error:
-        raise click.ClickException(str(error)) from error
-    click.echo(result)
-
-
-@main.command("progress", help="Read the latest output from a dispatched member")
-@click.argument("dispatch_id")
-@click.pass_context
-def progress_command(context: click.Context, dispatch_id: str) -> None:
-    from legion.services.dispatch import DispatchError, progress
-
-    try:
-        output = progress(_home.legion_home(context.meta["session_home"]), dispatch_id)
-    except (DispatchError, OSError, ValueError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
-        context.exit(1)
-    click.echo(output, nl=not output.endswith("\n"))
 
 
 @main.command("forget-container", help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
