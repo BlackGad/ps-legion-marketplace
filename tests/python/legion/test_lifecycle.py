@@ -851,8 +851,12 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_declined_install_without_a_cli_omits_guardian_hint(lifecycle: Lifecycle) -> None:
+def test_declined_install_without_a_cli_omits_guardian_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     output = lifecycle.install(answer="n\n").output
+    assert "skip: codex (not installed)\nbash -c " in output
+    assert "https://chatgpt.com/codex/install.sh" in output
+    assert "install.ps1" not in output
     ordered(output, QUESTION, "Nothing changed.")
     assert NO_CLI not in output
 
@@ -940,7 +944,9 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_update_fails_account_without_using_rejected_command_for_plugins_or_knowledge(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_update_fails_account_without_using_rejected_command_for_plugins_or_knowledge(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
     lifecycle.enable("copilot", "codex")
     monkeypatch.setitem(fake_cli.BANNERS, "codex", "Other CLI 0.172.0")
     folder = lifecycle.account("codex")
@@ -951,7 +957,13 @@ def test_update_fails_account_without_using_rejected_command_for_plugins_or_know
 
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
 
-    assert "skip: codex (could not verify the Codex version on PATH)\nirm https://chatgpt.com/codex/install.ps1" in output
+    notice = "skip: codex (could not verify the Codex version on PATH)"
+    if platform == "windows":
+        assert f"{notice}\nirm https://chatgpt.com/codex/install.ps1 | iex" in output
+    else:
+        assert "install.ps1" not in output
+        assert f"{notice}\nbash -c " in output
+        assert "https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" in output
     assert "Checking the Codex version on PATH..." in output
     assert "Checking Codex marketplaces" not in output
     assert f"Codex for codex1 ({folder}) check failed. could not verify the Codex version on PATH." in output

@@ -225,7 +225,9 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     if tool is None or platform == "windows":
         return fallback
     recipe = tool.install.macos if platform == "macos" else tool.install.linux
-    return recipe.docs if not recipe.commands and recipe.docs else fallback
+    if recipe.commands:
+        return "\n".join(_run.display_command(command) for command in recipe.commands)
+    return recipe.docs or fallback
 
 
 def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
