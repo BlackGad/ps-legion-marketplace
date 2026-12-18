@@ -37,9 +37,8 @@ from legion.core._text import (
     outside_fences,
 )
 from legion.services.repository import _guard
-from legion.services.repository._lease import require_guardian
 from legion.services.installation._update import stale_skills
-from legion.services.repository._repository import RepositoryError, repository_mode
+from legion.services.repository._repository import RepositoryError, repository_mode, require_guardian
 from legion.services.status._takeover import WORKFLOW, overseer_repository
 from legion.services.strategy import _activity
 
@@ -139,7 +138,7 @@ def _refresh_context(home: Path, receipt: GuardianLaunch, scope: MemoryScope, or
     with suppress(OSError, RuntimeError, ValueError):
         files = ContextFiles(home, receipt)
         prior = files.read_state()
-        pack = overseer_pack(home, receipt, pairing, kind, stale_skills=stale_skills(receipt.lease.tool, os.environ))
+        pack = overseer_pack(home, receipt, pairing, kind, stale_skills=stale_skills(receipt.tool, os.environ))
         files.write_pack(pack)
         if prior is None:
             return
@@ -171,7 +170,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
-        return read_guardian_launch(home, receipt.lease.launch_id) == receipt
+        return read_guardian_launch(home, receipt.launch_id) == receipt
 
     try:
         if lock is not None and not owner_path_safe(lock, root):

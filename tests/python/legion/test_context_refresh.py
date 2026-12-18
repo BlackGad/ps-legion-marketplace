@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from cli_runner import run
-from lease_fakes import register_launch, write_lease
+from launch_fakes import register_launch
 from legion.core._launch_record import launch_path
 
 
@@ -49,8 +49,6 @@ def test_refresh_defaults_to_the_current_folder(tmp_path: Path, launched: str, m
 def test_refresh_leaves_a_peer_guardians_context_untouched(tmp_path: Path, launched: str, capsys: pytest.CaptureFixture[str]) -> None:
     peer = register_launch(tmp_path, "claude", "claude-a", guardian="peer-guardian")
     peer_folder = context_folder(tmp_path, peer)
-    peer_lease = write_lease(tmp_path, launchId=peer, tool="claude", account="claude-a")
-    lease_before = peer_lease.read_bytes()
     assert run(["context", "refresh", "--repo", str(tmp_path)]) == 0
     capsys.readouterr()
     assert not peer_folder.exists()
@@ -59,7 +57,6 @@ def test_refresh_leaves_a_peer_guardians_context_untouched(tmp_path: Path, launc
     assert run(["context", "refresh", "--repo", str(tmp_path)]) == 0
     assert [path.name for path in peer_folder.iterdir()] == ["pack.md"]
     assert (peer_folder / "pack.md").read_text(encoding="utf-8") == "peer pack"
-    assert peer_lease.read_bytes() == lease_before
     own = (context_folder(tmp_path, launched) / "pack.md").read_text(encoding="utf-8")
     assert "Guardian launch: codex/codex-a." in own
     assert "You are Guardian fixture-guardian" in own

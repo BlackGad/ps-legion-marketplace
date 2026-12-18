@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import click
 from filelock import FileLock, Timeout
@@ -38,7 +38,6 @@ from legion.core._launch_record import (
     read_registered_guardian_launch,
     read_thread,
 )
-from legion.core._lease_record import Lease
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -74,9 +73,11 @@ class LastLaunch(BaseModel):
     account: str
     guardian: str = ""
     launch_id: str = ""
-    channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
+
+
+GuardianSelection = Literal["assigned", "explicit", "first"]
 
 
 # The account starts through legion's own account launch, in this terminal or in a new Terminal tab.
@@ -86,7 +87,7 @@ class Launch(BaseModel):
     arguments: list[str]
     guardian: str
     tool: str = ""
-    assign: bool = False
+    selection: GuardianSelection = "assigned"
     setup_project: bool = False
     had_scaffold: bool = False
     profile: str | None = None
@@ -450,31 +451,30 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
     return guardian, profile
 
 
-def _check_admission(repo: Path, home: Path, guardian: str | None, assigned: str | None, *, assign: bool = False, profile: str | None = None) -> str:
-    if guardian is None:
-        if assigned is None:
-            raise _missing_guardian(repo)
-        guardian = assigned
+def _check_admission(home: Path, guardian: str, profile: str | None) -> None:
     path = _home.guardian_profile(home, guardian)
-    key = _home.repo_key(repo)
     awake = {name: (repository, launch_id) for name, repository, launch_id in _stop_event.awake_launches(home)}
     if guardian in awake:
         repository, launch_id = awake[guardian]
         receipt = read_registered_guardian_launch(home, launch_id, guardian, repository)
         where = f"awake in {receipt.repo}" if receipt else "already awake"
         raise OverseerError(f"{guardian} is {where}; close that session first")
-    for other, (repository, _) in awake.items():
-        if repository == key:
-            raise OverseerError(f"{other} is awake in this repository; close that session first")
-    if assigned is not None and assigned != guardian:
-        raise OverseerError(f"this repository belongs to {assigned}; delete .legion/guardian to choose again")
-    if assigned is None and not assign:
-        raise _missing_guardian(repo)
     if profile is not None and path.parent.exists():
         raise OverseerError(f"{guardian} already exists; run legion again")
     if profile is None and not path.is_file():
         raise OverseerError(f"Guardian {guardian} does not exist")
-    return guardian
+
+
+def _select_guardian(repo: Path, home: Path, explicit: str | None) -> tuple[str, GuardianSelection, str | None]:
+    assigned = _repository.read_guardian(repo, home)
+    if explicit is not None:
+        return explicit, "explicit", None
+    if assigned is not None:
+        return assigned, "assigned", None
+    if not interactive():
+        raise _missing_guardian(repo)
+    guardian, profile = _ask_guardian(home)
+    return guardian, "first", profile
 
 
 @contextmanager
@@ -483,7 +483,12 @@ def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
         raise OverseerError("this repository was dismissed during launch; run legion again")
     _repository.check_guardian_untracked(repo)
     assigned = _repository.read_guardian(repo, home)
-    guardian = _check_admission(repo, home, launch.guardian, assigned, assign=launch.assign, profile=launch.profile)
+    guardian = launch.guardian
+    if assigned is None and launch.selection == "assigned":
+        raise _missing_guardian(repo)
+    if assigned is not None and assigned != guardian and launch.selection != "explicit":
+        raise OverseerError("the assigned Guardian changed during launch; run legion again")
+    _check_admission(home, guardian, launch.profile)
     # The caller checks the channel and prepares the project when needed before committing the claim.
     yield guardian
     if assigned is None:
@@ -626,7 +631,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
-        context = GuardianLaunch(Lease(agent.tool, agent.id, launch.launch_id), guardian, _home.resolve_directory(repo), channel, channel_kind)
+        context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind)
         _announce_context_size(home, context, launch.pairing)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
@@ -837,16 +842,10 @@ def run(
     needs_setup = any(not (scaffold / name).is_file() for name in _home.REQUIRED_FILES)
     if project.exists():
         _validate_project(project)
-    assigned = _repository.read_guardian(repo, home)
-    assign = guardian is not None
-    profile = None
-    fast_start = guardian is None and assigned is None and interactive()
-    if fast_start:
-        guardian, profile = _ask_guardian(home)
-        assign = True
-    guardian = _check_admission(repo, home, guardian, assigned, assign=assign, profile=profile)
+    guardian, selection, profile = _select_guardian(repo, home, guardian)
+    _check_admission(home, guardian, profile)
     pairing_command = "this again"
-    if fast_start and pair is None and not (pick or channels or no_channel):
+    if selection == "first" and pair is None and not (pick or channels or no_channel):
         owned = {row.kind for row in settings.channels if row.guardian == guardian}
         kinds = [
             (descriptor.id, descriptor.pairing.label)
@@ -868,13 +867,13 @@ def run(
         eligible = settings.model_copy(update={"agents": _pairing_agents(settings, required)})
         selected = _select(eligible, account, required, (), None, guardian)
         launch, _, _ = _launch(settings, selected, (), arguments, "", home, repo=repo, guardian=guardian, pairing=(pairing_kind, pair))
-        launch.assign, launch.profile = assign, profile
+        launch.selection, launch.profile = selection, profile
         launch.had_scaffold = had_scaffold
         return _start_pairing(repo, home, launch, needs_setup=needs_setup, pairing_command=pairing_command)
     if needs_setup and not interactive():
         raise OverseerError(SETUP_QUESTION)
     launch, resume = _select_launch(repo, home, settings, guardian, account, tool, channels, arguments, no_channel=no_channel, pick=pick)
-    launch.assign, launch.profile = assign, profile
+    launch.selection, launch.profile = selection, profile
     launch.had_scaffold = had_scaffold
     if needs_setup and not _confirm_repository_setup(retry=profile is not None):
         return 0
@@ -917,7 +916,6 @@ def _select_launch(
         account=selected.id,
         guardian=guardian,
         launch_id=launch.launch_id,
-        channels=list(channels),
         arguments=list(arguments),
         session=session,
     )

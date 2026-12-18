@@ -11,7 +11,7 @@ import pytest
 import test_dispatch
 from app_fakes import make_link
 from click.testing import CliRunner
-from lease_fakes import authorize
+from launch_fakes import authorize
 from strategy_fixtures import (
     DOCS,
     GOAL,

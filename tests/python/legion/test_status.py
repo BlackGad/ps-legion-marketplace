@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from lease_fakes import register_launch
+from launch_fakes import register_launch
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
 from legion.core._home import dispatch_journal, repo_key
 from legion.services.dispatch import _journal
 
-from legion.services.repository import _lease, _repository
+from legion.services.repository import _guard, _repository
 from legion.services.lifecycle import _targets
 from legion.services.status import _status
 from legion.core import _validate
@@ -321,12 +321,12 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "channels main (telegram) -> keeper  supports: claude, codex",
         "guardians: none",
         "knowledge: off (not asked)",
-        "repo Shared   lease: free   handoff: no",
+        "repo Shared   newest tag: none   handoff: no",
         "assigned Guardian: none",
         "strategy: no current work | backlog: 0",
     ]
     assert report.repository.mode == "Shared"
-    assert report.repository.lease == "free"
+    assert report.repository.newest_tag is None
 
 
 @pytest.mark.integration
@@ -378,7 +378,7 @@ def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, 
     write(repo / ".legion/state/handoff/keeper.md", "mine")
     report = status(repo, home)
     assert report.repository.handoff is True
-    assert "repo Shared   lease: free   handoff: yes" in _status.status_lines(report)
+    assert "repo Shared   newest tag: none   handoff: yes" in _status.status_lines(report)
 
 
 @pytest.mark.integration
@@ -425,7 +425,7 @@ def scaffold(repo: Path) -> Path:
     return legion
 
 
-# Status output, settings, PATH, ownership, tracking, leases and read-only behavior.
+# Status output, settings, PATH, ownership, tracking and read-only behavior.
 def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
@@ -537,14 +537,14 @@ def test_status_defaults_to_fenced_home(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 @pytest.mark.integration
-def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path) -> None:
     write(tmp_path / ".legion/temp/scratch", "fixture")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     legion = scaffold(tmp_path)
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     git(tmp_path, "init", "--quiet")
     git(tmp_path, "add", "--", *[f".legion/{file}" for file in REQUIRED])
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   lease: free   handoff: no"
+    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   newest tag: none   handoff: no"
     git(tmp_path, "rm", "--cached", "--quiet", "--", ".legion/scripts/index.md")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     git(tmp_path, "add", "--", ".legion/scripts/index.md")
@@ -556,13 +556,88 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     git(legion, "init", "--quiet")
     assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
     git(legion, "add", "--", *REQUIRED)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: free   handoff: no"
-    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path))
-    assert _lease.take(tmp_path, tmp_path).splitlines()[0] == "lease taken"
+    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   newest tag: none   handoff: no"
     before = snapshot(legion)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   lease: yours   handoff: no"
+    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   newest tag: none   handoff: no"
     assert snapshot(legion) == before
-    assert _lease.release(tmp_path) == "lease released"
+
+
+def head_file(repo: Path) -> Path:
+    return _guard.guard_path(repo).parent / "legion/head.json"
+
+
+def test_status_shows_the_newest_tag_and_writes_nothing(parity_home: tuple[Path, Path]) -> None:
+    repo, home = parity_home
+    assert not head_file(repo).parent.exists()
+    before = snapshot(home), snapshot(repo), sorted(head_file(repo).parent.parent.iterdir())
+    assert status(repo, home).repository.newest_tag is None
+    assert (snapshot(home), snapshot(repo), sorted(head_file(repo).parent.parent.iterdir())) == before
+    write(head_file(repo), '{"last":"0abcdefghi","pending":null}')
+    before = snapshot(home), snapshot(repo), head_file(repo).read_bytes()
+    report = status(repo, home)
+    assert report.repository.newest_tag == "0abcdefghi"
+    assert "repo Shared   newest tag: 0abcdefghi   handoff: no" in _status.status_lines(report)
+    assert (snapshot(home), snapshot(repo), head_file(repo).read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("head", "warned"),
+    [
+        ('{"last":"","pending":null}', False),
+        ('{"last":"0abcdefghi","pending":{"tag":"0abcdefghj","by":"","what":"edit","files":[]}}', False),
+        ("{broken", True),
+    ],
+)
+def test_status_has_no_newest_tag_when_the_head_is_empty_interrupted_or_damaged(parity_home: tuple[Path, Path], head: str, warned: bool) -> None:
+    repo, home = parity_home
+    write(head_file(repo), head)
+    report = status(repo, home)
+    assert report.repository.newest_tag is None
+    assert any("tag record" in warning for warning in report.warnings) is warned
+
+
+def tracked_repo(path: Path) -> None:
+    scaffold(path)
+    git(path, "init", "--quiet")
+    git(path, "add", "--", *[f".legion/{file}" for file in REQUIRED])
+
+
+def test_status_warns_and_has_no_tag_when_the_git_marker_is_not_text(tmp_path: Path) -> None:
+    legion = scaffold(tmp_path)
+    git(legion, "init", "--quiet")
+    git(legion, "add", "--", *REQUIRED)
+    (tmp_path / ".git").write_bytes(b"\xff\xfe")
+    report = status(tmp_path, tmp_path / "home")
+    assert report.repository.mode == "Private"
+    assert report.repository.newest_tag is None
+    assert any("not readable text" in warning for warning in report.warnings)
+
+
+def test_status_warns_and_has_no_tag_when_the_head_is_a_link(tmp_path: Path) -> None:
+    tracked_repo(tmp_path)
+    target = write(tmp_path / "elsewhere.json", '{"last":"0abcdefghi","pending":null}')
+    head = head_file(tmp_path)
+    head.parent.mkdir(parents=True)
+    try:
+        head.symlink_to(target)
+    except OSError:
+        pytest.skip("links are unavailable")
+    report = status(tmp_path, tmp_path / "home")
+    assert report.repository.newest_tag is None
+    assert "links are not followed" in report.warnings
+
+
+def test_a_linked_checkout_shows_no_tag_while_the_main_head_has_one(tmp_path: Path) -> None:
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    tracked_repo(main)
+    git(main, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "scaffold")
+    git(main, "worktree", "add", "--quiet", str(linked))
+    write(head_file(main), '{"last":"0abcdefghi","pending":null}')
+    assert status(main, tmp_path / "home").repository.newest_tag == "0abcdefghi"
+    report = status(linked, tmp_path / "home")
+    assert report.repository.mode == "Shared"
+    assert report.repository.newest_tag is None
 
 
 def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -577,7 +652,7 @@ def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.M
         return RunResult(exit_code=0, output="", error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", probe)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   lease: free   handoff: no"
+    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   newest tag: none   handoff: no"
 
 
 def test_repository_without_git_is_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

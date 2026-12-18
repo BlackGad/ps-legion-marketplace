@@ -29,7 +29,7 @@ from legion.core._strategy_models import (
     TAG_REGEX,
     Tag,
 )
-from legion.services.repository import _guard, _lease, _repository
+from legion.services.repository import _guard, _repository
 from legion.services.repository._repository import (
     RepositoryError,
     code_root,
@@ -172,6 +172,15 @@ def _busy_error(error: OSError) -> OSError | StrategyError:
 
 def _save(path: Path, value: BaseModel) -> None:
     retry_busy(lambda: atomic_write_bytes(path, value.model_dump_json().encode()), _busy_error)
+
+
+def newest_tag(repo: Path) -> str | None:
+    # A read-only look at the head record: it creates no folder and takes no guard.
+    try:
+        head = _read_head(_head_path(_guard.guard_path(repo)))
+    except ValidationError:
+        raise StrategyError(LOST) from None
+    return head.last if head is not None and head.pending is None and head.last else None
 
 
 def clear_dismissed_pending(guard: Path) -> None:
@@ -360,7 +369,7 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error("this repository is not orchestrated")
-    author = _lease.require_guardian(repo, home).guardian if operation in ("write", "repair") else ""
+    author = _repository.require_guardian(repo, home).guardian if operation in ("write", "repair") else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = author
     if operation != "repair" and not current.interrupted:
@@ -383,7 +392,7 @@ def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
         current.append(ActivityEntry(tag=tag, by=by, what=what, files=[]), {})
     except UntrackedError:
         return None
-    except (StrategyError, OSError, RepositoryError, _lease.LeaseError) as error:
+    except (StrategyError, OSError, RepositoryError) as error:
         return f"activity log not updated: {error}"
     return None
 
@@ -421,7 +430,7 @@ def session(
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
         raise
-    except (OSError, RepositoryError, _lease.LeaseError) as error:
+    except (OSError, RepositoryError) as error:
         raise StrategyError(str(error)) from None
 
 

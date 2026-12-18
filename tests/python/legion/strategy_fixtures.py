@@ -27,6 +27,12 @@ def write_scaffold(repo: Path) -> None:
     (legion / "scripts/index.md").write_text("# Scripts\n", encoding="utf-8")
 
 
+def write_orchestrated_scaffold(repo: Path) -> None:
+    # The files a repository needs to count as orchestrated; the caller tracks them in Git.
+    write_scaffold(repo)
+    write_json(repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+
+
 def item(identifier: str, title: str, status: str, **more: Any) -> dict[str, Any]:
     return {"id": identifier, "title": title, "status": status, "revision": 1, **more}
 

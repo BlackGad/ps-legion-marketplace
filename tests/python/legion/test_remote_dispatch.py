@@ -22,8 +22,9 @@ from fake_cli import (
     PLUGIN,
     plugin_root,
 )
-from lease_fakes import authorize
+from launch_fakes import authorize
 from mcp_protocol_fake import Connection
+from strategy_fixtures import write_orchestrated_scaffold
 from ssh_fake import (
     SYSTEM,
     Workers,
@@ -278,7 +279,8 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     subprocess.run([*repo_git, "config", "user.name", "Target Author"], check=True)
     subprocess.run([*repo_git, "config", "user.email", "target@example.invalid"], check=True)
     (repo / ".gitignore").write_text(".legion/temp/\n", encoding="ascii")
-    subprocess.run([*repo_git, "add", ".gitignore"], check=True)
+    write_orchestrated_scaffold(repo)
+    subprocess.run([*repo_git, "add", ".gitignore", ".legion"], check=True)
     subprocess.run([*repo_git, "commit", "-qm", "before admission"], check=True)
     subprocess.run([*repo_git, "commit", "--allow-empty", "-qm", "admitted commit"], check=True)
     subprocess.run([*repo_git, "worktree", "add", "-qb", "lane", str(home / "wt")], check=True)
