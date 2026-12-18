@@ -46,6 +46,7 @@ class Plan:
     source_label: str | None = None
     failures: list[Failure] = field(default_factory=list)
     current_targets: set[str] = field(default_factory=set)
+    rejected_tools: set[str] = field(default_factory=set)
 
 
 @dataclass

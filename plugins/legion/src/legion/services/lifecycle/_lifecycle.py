@@ -52,7 +52,7 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
-from legion.core._validate import placement_refusal
+from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
 from legion.services.installation import (
@@ -216,18 +216,34 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
     changes.failures.append(Failure(target.label, reason))
 
 
-def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str]) -> list[str]:
+def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
+    if isinstance(entry, CatalogTool):
+        tool, fallback = load_tool_descriptor(entry.id), entry.install_hint
+    else:
+        tool, fallback = entry, entry.install.hint
+    platform = _tool_install.current_platform()
+    if tool is None or platform == "windows":
+        return fallback
+    recipe = tool.install.macos if platform == "macos" else tool.install.linux
+    return recipe.docs if not recipe.commands and recipe.docs else fallback
+
+
+def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
     tools = [tool for tool in tools if "overseer" in tool.roles]
-    if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools):
+    if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools) or not _uv_tool.reachable():
         return []
     message = "No coding CLI that can host a Legion Guardian was found."
+    candidates = [tool for tool in tools if tool.id not in rejected_tools]
+    if tools and not candidates:
+        return [message, "The command on PATH is not the real CLI or needs an update. Put a supported CLI first on PATH and run `legion install` again."]
     platform = _tool_install.current_platform()
-    for tool in tools:
+    for tool in candidates:
         if platform == "windows" and tool.install.windows is None:
             continue
         if _tool_install.install_commands(tool.install, platform):
             return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview. Add `--yes` to install."]
-    return [message, "Next: open a new terminal and follow the CLI install hints.", *(tool.install.hint for tool in tools if tool.install.hint)]
+    hints = (_install_hint(tool) for tool in candidates)
+    return [message, "Next: open a new terminal and follow the CLI install hints.", *filter(None, hints)]
 
 
 def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, updating: bool) -> None:
@@ -237,13 +253,14 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
     skipped: list[str] = []
     knowledge_agents = settings.agents
     for entry in catalog.tools:
-        problem = _targets.stock_problem(entry, click.echo if updating else None)
+        problem = _targets.stock_problem(entry, click.echo)
         if problem:
-            skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", entry.install_hint)))
+            changes.rejected_tools.add(entry.id)
+            skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
             knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
         folders = _targets.folders(home, entry, settings, include_stock=not problem)
         if not problem and not updating and not any(command for _, command in folders):
-            changes.notices.extend(filter(None, (f"skip: {entry.id} (not installed)", entry.install_hint)))
+            changes.notices.extend(filter(None, (f"skip: {entry.id} (not installed)", _install_hint(entry))))
         for folder, command in folders:
             target = _update_target(home, entry, folder, settings) if updating else None
             version = (_targets.installed_version(folder, entry) or "not installed") if not updating else None
@@ -485,7 +502,7 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
             result = f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
         elif result == "installed":
             result = f"installed ({version})"
-        return StepResult(result, outcome.lines[-1], ready=outcome.state != "scheduled")
+        return StepResult(result, outcome.lines[-1], ready=outcome.state not in ("scheduled", "not on PATH"))
 
     return Step(line, COMMAND_TARGET, home, run, needs_yes=needed)
 

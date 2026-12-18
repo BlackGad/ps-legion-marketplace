@@ -267,7 +267,7 @@ def _run_lifecycle(
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
             if tools and code == 0:
-                for line in _lifecycle.guardian_hint(tools, results.ready_targets):
+                for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line)
             if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
                 _lifecycle.first_run(home, setup_completed=True)

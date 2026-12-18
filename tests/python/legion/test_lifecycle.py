@@ -21,6 +21,7 @@ from contextlib import redirect_stderr, redirect_stdout, suppress
 from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from typing import Any, Literal
 
@@ -795,9 +796,28 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("rejected", [("claude",), tuple(CONFIG)])
+def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, rejected: tuple[str, ...]) -> None:
+    lifecycle.enable(*rejected)
+    for tool in rejected:
+        monkeypatch.setitem(fake_cli.BANNERS, tool, "Other CLI 2.1.0")
+
+    output = lifecycle.install().output
+
+    assert "skip: claude (could not verify the Claude Code version on PATH)" in output
+    if len(rejected) == 1:
+        assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
+    else:
+        ordered(output, NO_CLI, "command on PATH is not the real CLI")
+        assert "legion tool install" not in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.parametrize("scenario", ["recipe", "hints", "partial-failure"])
 def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     plugin = lifecycle.source / "plugins/legion"
+    if scenario == "hints":
+        monkeypatch.setattr(_tool_install, "sys", SimpleNamespace(platform="linux"))
     for tool in CONFIG:
         skill = Path("skills") / f"legion-{tool}"
         (plugin / skill).mkdir(parents=True)
@@ -806,11 +826,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         if tool == "claude":
             descriptor["roles"] = ["member"]
         elif scenario == "hints":
-            system = _tool_install.current_platform()
-            if system == "windows":
-                descriptor["install"]["windows"] = None
-            else:
-                descriptor["install"][system]["commands"] = []
+            descriptor["install"]["linux"]["commands"] = []
+            descriptor["install"]["linux"]["docs"] = f"Linux instructions for {tool}"
         (plugin / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     lifecycle.enable("claude")
@@ -828,7 +845,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
     if scenario == "recipe":
         assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
     elif scenario == "hints":
-        ordered(output, NO_CLI, "open a new terminal", "irm https://chatgpt.com/codex/install.ps1", "npm install -g @github/copilot")
+        ordered(output, NO_CLI, "open a new terminal", "Linux instructions for codex", "Linux instructions for copilot")
+        assert "install.ps1" not in output
         assert "legion tool install" not in output
 
 
@@ -898,7 +916,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
         output = lifecycle.install().output
         if attempt:
             assert "Nothing to do." in output
-        assert f"skip: copilot ({reason})\nnpm install -g @github/copilot" in output
+        ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})\nnpm install -g @github/copilot")
         assert output.endswith(NEXT_CLI)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
@@ -2803,22 +2821,30 @@ def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
     assert "Results:" not in result.output
 
 
-@pytest.mark.parametrize("reachable", [True, False])
+@pytest.mark.parametrize("location", ["current", "saved", "missing"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
+def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, location: str) -> None:
     monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
-    if reachable:
-        write_shim(lifecycle.bin_dir, "legion", Path(__file__))
-    else:
-        monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / "tool bin"))
+    folder = lifecycle.home / "tool bin"
+    if location != "current":
+        monkeypatch.setenv("UV_TOOL_BIN_DIR", str(folder))
+    if location == "saved":
+        monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=sys.prefix))
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(folder)] if folder.exists() else [])
     result = lifecycle.install()
     assert "update-shell exited" not in result.output
-    assert result.output.endswith(NEXT_CLI)
-    last = result.output.removesuffix(NEXT_CLI).splitlines()[-1]
-    if reachable:
-        assert last.endswith("installed")
+    if location == "missing":
+        ordered(result.output.splitlines()[-1], "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.")
+        assert "legion tool install" not in result.output
     else:
-        ordered(last, "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {lifecycle.home / 'tool bin'} to your PATH.")
+        assert result.output.endswith(f"legion command {lifecycle.version} installed\n" + NEXT_CLI)
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_repeat_install_omits_guardian_hint_if_legion_disappeared(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    (lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()
+    assert "legion tool install" not in lifecycle.install().output
 
 
 @pytest.mark.integration

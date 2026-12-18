@@ -258,18 +258,18 @@ def handover_failure(home: Path) -> str | None:
     return None
 
 
-def _reachable() -> bool:
+def reachable() -> bool:
     return shutil.which(TOOL, path=launch_environment().get("PATH", "")) is not None or (sys.platform == "win32" and shutil.which(TOOL, path=_saved_path()) is not None)
 
 
 def path_repair_needed(uv: str) -> bool:
-    return not _reachable() and path_missing(uv)
+    return not reachable() and path_missing(uv)
 
 
 def _path_result(uv: str, *, update_shell: bool) -> str | None:
     if update_shell and path_missing(uv):
         run_command(uv, ["tool", "update-shell"])
-    if _reachable():
+    if reachable():
         return None
     folder = bin_directory(uv)
     return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
