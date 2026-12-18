@@ -822,11 +822,13 @@ def test_install_with_only_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytes
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_failed_plugin_does_not_count_as_a_guardian_host(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_install_omits_guardian_hint_when_plugin_failure_skips_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     lifecycle.enable("codex")
     monkeypatch.setenv("FAKE_CLI_FAIL", "plugin add")
     output = lifecycle.install(code=1).output
-    ordered(output, "failed: codex exited 1", "Install failed.", NEXT_CLI)
+    ordered(output, "failed: codex exited 1", "skipped (no successful plugin copy)", "Install failed.")
+    assert NO_CLI not in output
+    assert "legion tool install" not in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1133,7 +1135,9 @@ def test_invalid_marketplace_source_is_redacted(lifecycle: Lifecycle) -> None:
 def test_install_requires_uv_to_apply(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     only_on_path(monkeypatch, lifecycle.bin_dir / "empty")
     assert "uv is missing" in lifecycle.invoke("install", "--dry-run").output
-    assert "failed: uv is missing" in lifecycle.install(code=1).output
+    output = lifecycle.install(code=1).output
+    assert "failed: uv is missing" in output
+    assert NO_CLI not in output
     assert not lifecycle.uv.exists()
 
 
