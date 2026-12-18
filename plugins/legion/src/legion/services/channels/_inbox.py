@@ -24,7 +24,7 @@ from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository import _lease
 from legion.core import _settings_io
 from legion.core._home import check_guardian_id, inbox_root
-from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
+from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch, read_thread
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
 from legion.core._stop_event import awake_launches
@@ -112,16 +112,17 @@ def _nudge(recipient: str, sender: str, home: Path) -> None:
     receipt = read_registered_guardian_launch(home, launch_id, recipient, key)
     if receipt is None:
         return
-    lease = _lease.state(receipt.repo).lease
-    if lease is None or lease.launch_id != launch_id or not lease.session:
+    session = read_thread(home, launch_id)
+    if not session:
         return
+    launch = receipt.lease
     try:
-        template = get_tool(lease.tool).inbox_queue_args
-        if not template or _queue_pointer(lease.account, lease.session, sender, home, template):
+        template = get_tool(launch.tool).inbox_queue_args
+        if not template or _queue_pointer(launch.account, session, sender, home, template):
             return
     except (AccountError, OSError, ValueError):
         pass
-    print(f"warning: inbox message saved; {tool_label(lease.tool)} nudge failed.", file=sys.stderr)
+    print(f"warning: inbox message saved; {tool_label(launch.tool)} nudge failed.", file=sys.stderr)
 
 
 def _queue_pointer(account: str, session: str, sender: str, home: Path, template: list[str]) -> bool:

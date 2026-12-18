@@ -130,6 +130,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
   *Test:* `test_fixture_prepares_local_member`, plus the process test `test_dispatch_plans.py`.
 - [ ] **Conversation identity.** Configure `hooks.threadEnv`, `hooks.threadMeta` and `hooks.turnEnd` for the client's conversation ID.
   *Test:* `test_conversation`, `test_lease_uses_the_skill_environment`, `test_dispatch_mcp_uses_only_the_skill_request_metadata`.
+- [ ] **Launch thread evidence.** If the client reports its thread on session start, declare `hooks.threadEvidence` and verify a second event leaves the first ID intact. Use `inboxQueueArgs` if the tool can notify that thread.
 - [ ] **Resume.** For resume, `plan.py` echoes the ID in `session` and passes it to the client. Supply a fresh `session` only for a client with caller-supplied UUIDs and set `memberResume`. A local interactive ID can be opaque. Set `overseerNameArgs` if supported.
   *Test:* `test_resume`, `test_member_resume_requires_a_settled_uuid_in_the_same_checkout`.
 - [ ] **Sign-in readiness.** Set `signinArgs`, `loginFiles` and any `identityEnvironment` fields. When the quota reply shows sign-in, use `loginFiles: {}` and raise `ProbeError("not signed in")`. Test with `account_command`.
@@ -192,6 +193,7 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested or split listings | Paths to nested arrays, such as `workspace.extensions`; the source root where reported; the marketplace column when plugin ID and marketplace come back separately. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Client reads a rules file | The rules filename and literal import prefix, including the trailing space. |
 | `hooks.threadEnv`, `hooks.threadMeta`, `hooks.turnEnd` | Turn-end reminders | `threadEnv` and `threadMeta` name the shell variable and optional MCP metadata key for the conversation ID. `turnEnd` holds the event key, required value and conversation key. For example, `"threadEnv": "QUILL_THREAD_ID"` and `"turnEnd": ["hook_event_name", "Stop", "session_id"]` match `{"hook_event_name": "Stop", "session_id": "room-17", "stop_hook_active": false}` when the recorded conversation ID is `room-17`. |
+| `hooks.threadEvidence` | Session-start hook supplies the thread ID | Give the event field, its required value and the field containing the thread ID, in that order. Legion records the first matching nonempty ID per Guardian launch for resume and live inbox nudges. Omit this when the launch plan supplies the ID up front. |
 | `install.container`, `install.sshSystems` | Placement beyond local | Enable containers only after real guest checks pass. List only SSH systems with evidence. |
 
 ## Implementation notes

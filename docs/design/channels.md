@@ -9,7 +9,7 @@ A Guardian owns a binding. The channel skill declares which tools can use that b
 - `attach` lists literal arguments, possibly empty. A `promptSeparator` goes before the overseer prompt. A tool can specify its own `state` and readiness checks for a `command` and a `pluginFolder`. Only the Claude reference requires Bun.
 - One reference can provide `pairing` with a menu label and setup steps. The launcher and turn-end hook use that same tool. Telegram requires the owner's approval in Claude and rechecks the single approved chat before saving.
 - `receiverPidFile` identifies a receiver in the binding folder. Legion checks all such files before launch. Only Telegram may set `bridge` to true to start the Legion receiver. Claude uses the plugin's push delivery.
-- The CLI skill’s `tool.json` supplies optional `inboxQueueArgs` for a best-effort notification independently of channel support. Legion replaces whole arguments `{session}` and `{pointer}`. The same thread notification applies to ordinary inbox messages. The inbox holds the message even if the notification fails.
+- The CLI skill’s `tool.json` supplies optional `inboxQueueArgs` for a best-effort notification independently of channel support. Legion replaces whole arguments `{session}` and `{pointer}` using the thread from the live Guardian launch. The same notification applies to ordinary inbox messages. Legion stores the message before attempting the notification.
 - The session follows the reply instructions in the reference and verifies the Guardian and destination before sending.
 
 ## Telegram delivery

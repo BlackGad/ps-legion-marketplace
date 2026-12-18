@@ -36,6 +36,7 @@ from legion.core._launch_record import (
     launch_path,
     publish_launch,
     read_registered_guardian_launch,
+    read_thread,
 )
 from legion.core._lease_record import Lease
 from legion.core._settings_models import (
@@ -57,7 +58,7 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
-from legion.services.repository import _lease, _repository
+from legion.services.repository import _repository
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
@@ -102,9 +103,8 @@ def interactive() -> bool:
     return sys.stdin.isatty()
 
 
-# Launch history is still indexed by the normalized path.
-def repo_key(repo: Path) -> str:
-    return os.path.normcase(str(_home.resolve_directory(repo)))
+def _history_key(repo: Path, guardian: str) -> str:
+    return f"{_home.repo_key(repo)}:{guardian}"
 
 
 def _history_file(home: Path) -> Path:
@@ -116,14 +116,14 @@ def _history(home: Path) -> dict[str, LastLaunch]:
     return _HISTORY.validate_json(_validate.read_text(path)) if path.exists() else {}
 
 
-def load_last(repo: Path, home: Path) -> Optional[LastLaunch]:
-    return _history(home).get(repo_key(repo))
+def load_last(repo: Path, home: Path, guardian: str) -> Optional[LastLaunch]:
+    return _history(home).get(_history_key(repo, guardian))
 
 
 def save_last(repo: Path, home: Path, last: LastLaunch, *, only_if_current: bool = False) -> None:
     path = _history_file(home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    key = repo_key(repo)
+    key = _history_key(repo, last.guardian)
     with FileLock(path.with_suffix(".lock")):
         saved = _history(home)
         current = saved.get(key)
@@ -236,7 +236,7 @@ def _launch(
     if separator := next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None):
         launch.arguments.append(separator)
     launch.arguments.append("continue as the overseer")
-    return launch, "" if tool.hooks.thread_env else session, resume
+    return launch, "" if tool.hooks.thread_evidence else session, resume
 
 
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
@@ -655,10 +655,8 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 before_start=prepare_session,
             )
         if (saved := launch.saved) is not None:
-            records_conversation = bool(get_tool(agent.tool).hooks.thread_env)
-            lease = _lease.state(repo).lease if records_conversation else None
-            session = (lease.session or "") if lease and lease.matches_launch(context.lease) else ""
-            if saved.session != session and (records_conversation or (code and not _stop_event.stop_raised(home))):
+            session = read_thread(home, launch.launch_id)
+            if session or (saved.session and code and not _stop_event.stop_raised(home)):
                 save_last(repo, home, saved.model_copy(update={"session": session}), only_if_current=True)
         return code
 
@@ -895,14 +893,10 @@ def _select_launch(
 ) -> tuple[Launch, bool]:
     bare = not (account or tool or channels or arguments)
     known = {agent.id for agent in settings.agents if _leads(settings, agent)}
-    last = load_last(repo, home)
+    last = load_last(repo, home, guardian)
     saved_account = last.account if last is not None and last.guardian == guardian and last.account in known else None
     if bare and not pick:
         account = saved_account
-        if account is None:
-            lease = _lease.state(repo).lease
-            if lease is not None and lease.account in known:
-                account = lease.account
     selected = _select(settings, account, tool, channels, saved_account, guardian)
     saved_session = ""
     if bare and last is not None and selected.id == saved_account:

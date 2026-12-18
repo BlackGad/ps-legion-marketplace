@@ -475,6 +475,7 @@ class Hooks(ToolModel):
     import_prefix: Text | None = None
     thread_env: EnvironmentName | None = None
     thread_meta: Text | None = None
+    thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Event field, matching value, and conversation field for launch history.")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=3, description="Event field, matching value, and optional conversation field.")] | None = None
 
 
