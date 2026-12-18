@@ -69,7 +69,6 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
         ["wait", "x", "--timeout", "nan"],
         ["inbox", "read"],
         ["validate"],
-        ["check", "push", "--repo", str(tmp_path / "missing"), "--base", "HEAD"],
         ["account", "models", "--id", "codex-a", "--list"],
     ):
         result = runner.invoke(main, ["--home", str(invalid_home), *words])

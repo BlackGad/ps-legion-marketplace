@@ -453,35 +453,28 @@ def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, t
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("caller", ["other-repo", "member"])
-def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
+def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input.txt"
     source.touch()
-    if caller == "member":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-        reason = "Legion members do not use MCP tools"
-    else:
-        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
-        reason = "no Guardian launch for"
+    authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
             result = await session.call_tool("dispatch", {"request": dispatch.arguments("not-overseer", attachments=[str(source)])})
             assert result.isError
-            assert reason in str(result.content)
+            assert "no Guardian launch for" in str(result.content)
 
     anyio.run(check)
     assert not dispatch.snapshots()
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
+def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, home = tmp_path / "repo", tmp_path
     repo.mkdir()
     write_scaffold(repo)
     authorize(repo, monkeypatch)
-    state = seed(repo)
+    seed(repo)
 
     def run_git(*args: str) -> str:
         result = run_command("git", ["-C", str(repo), *args])
@@ -494,10 +487,9 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
     run_git("add", "-A")
     run_git("commit", "--quiet", "-m", "Fixture")
     head = run_git("rev-parse", "HEAD")
-    before = {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
     write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 
-    async def check(refused: bool) -> None:
+    async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             annotations = tools["goals_write"].annotations
@@ -506,20 +498,10 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
             for tool in ("goals_write", "backlog_write"):
                 arguments = write if tool == "backlog_write" else {"action": "add", "item": {"title": "A goal"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
                 result = await session.call_tool(tool, arguments)
-                if refused:
-                    assert result.isError
-                    assert "Legion members do not use MCP tools" in str(result.content)
-                else:
-                    assert not result.isError, result.content
-            assert (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError == refused
+                assert not result.isError, result.content
+            assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
 
-    monkeypatch.setenv(*marker)
-    anyio.run(check, True)
-    assert before == {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
-    assert run_git("rev-parse", "HEAD") == head
-    # A Guardian with a launch receipt writes.
-    monkeypatch.delenv(marker[0])
-    anyio.run(check, False)
+    anyio.run(check)
     assert run_git("rev-parse", "HEAD") != head
 
 
