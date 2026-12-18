@@ -429,6 +429,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | --- | --- |
 | `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap or look up one goal with its milestones and queue. JSON puts the result in `data`. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. JSON puts the result in `data`. |
+| `legion mcp <tool> [-p <path> <value>]... [--input <file-or-->]` | Call any MCP tool once from a shell and print one JSON answer; `data` equals the tool's MCP result. Without a tool it serves MCP; `legion mcp --help` lists the tools and `legion mcp <tool> --help` shows one tool's description and input schema. Example: `legion mcp goals -p action list -p all true`. Use `--input args.json` or `--input -` for one JSON object (not together with `-p`). Bad usage exits 2 with `usage`; a member calling anything but `goals` or `backlog` exits 1 with `refused`; every other failure exits 1 with `failed`. [Details](../AI.md#cli) |
 | `legion activity <tag> [--json]` | List roadmap changes, dispatch activity and note saves since a tag, oldest first, with who made each one (`outside` when no Guardian is recorded). JSON puts the entries and interruption field in `data`. A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. The MCP equivalent is `activity`. |
 | `legion repair [--repo <path>]` | Repair the strategy activity record after reconciling interrupted writes in Git, or rebuild a lost tag record. Run from the main checkout in a session opened through Legion for the repository, as for a strategy write. |
 | `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. JSON puts the receipt in `data` and any activity logging warning in `warnings`. The MCP equivalent is `remember`. |
@@ -566,7 +567,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository.
+- **Strategy access.** Members can list or show goals and backlog through MCP when their session exposes those tools, or with `legion mcp goals` and `legion mcp backlog`. Otherwise, the overseer provides the needed evidence in the brief or read-only inbox. Each Guardian edits only its own handoff. Strategy writes refuse members and callers without a Guardian launch receipt for the repository.
 
 ### One run lifecycle
 

@@ -1,4 +1,4 @@
-from typing import Literal, TypedDict
+from typing import Literal, NoReturn, TypedDict
 
 import click
 from pydantic import BaseModel, JsonValue
@@ -16,8 +16,11 @@ class Answer(BaseModel):
     error: AnswerError | None
 
 
-def print_answer(context: click.Context, data: JsonValue = None, *, warnings: list[str] | None = None, error: str | None = None) -> None:
-    problem: AnswerError | None = {"code": "failed", "message": error} if error is not None else None
-    click.echo(Answer(ok=problem is None, data=data, warnings=warnings or [], error=problem).model_dump_json())
-    if problem is not None:
-        context.exit(1)
+def print_answer(data: JsonValue = None, *, warnings: list[str] | None = None) -> None:
+    click.echo(Answer(ok=True, data=data, warnings=warnings or [], error=None).model_dump_json())
+
+
+def exit_with_error(context: click.Context, message: str, *, warnings: list[str] | None = None, code: Literal["failed", "refused", "usage"] = "failed") -> NoReturn:
+    # Prints the failure answer and exits: 2 for usage, 1 otherwise.
+    click.echo(Answer(ok=False, data=None, warnings=warnings or [], error={"code": code, "message": message}).model_dump_json())
+    context.exit(2 if code == "usage" else 1)

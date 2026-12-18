@@ -574,3 +574,19 @@ def test_strategy_write_mcp_applies_tags(tmp_path: Path, monkeypatch: pytest.Mon
     failed, result = call(repo, tool, {**request, "tags": {path: old[path]}})
     assert not failed, result
     assert result["order"] == order
+
+
+def test_shell_bridge_in_a_member_environment_prints_one_answer_per_call(tmp_path: Path) -> None:
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_")} | {"LEGION_ROLE": "member"}
+
+    def bridge(*words: str) -> tuple[int, dict[str, Any], str]:
+        done = subprocess.run([sys.executable, "-m", "legion.cli", "--home", str(tmp_path), "mcp", *words], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60, check=False)
+        return done.returncode, json.loads(done.stdout), done.stderr
+
+    code, listed, _ = bridge("goals", "-p", "action", "list")
+    assert code == 0
+    assert listed["ok"] is True
+    assert listed["data"]["goals"] == []
+    code, refused, _ = bridge("status")
+    assert code == 1
+    assert refused == {"ok": False, "data": None, "warnings": [], "error": {"code": "refused", "message": "Legion members can only read goals and backlog"}}

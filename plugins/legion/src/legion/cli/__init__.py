@@ -1,4 +1,5 @@
 import io
+import json
 import math
 import os
 import re
@@ -18,6 +19,7 @@ import click
 from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._plugin import DEFAULT_SOURCE
+from legion.mcp._bridge import JsonObject, assign, parse_path
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -53,7 +55,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     # These commands select the home after Click has parsed the leaf command and its JSON flag.
-    if context.invoked_subcommand in {"status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember"}:
+    if context.invoked_subcommand in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -67,10 +69,9 @@ def _select_home(context: click.Context, home: Path | None, *, as_json: bool = F
     except click.ClickException as error:
         if not as_json:
             raise
-        from legion.cli._answer import print_answer
+        from legion.cli._answer import exit_with_error
 
-        print_answer(context, error=error.format_message())
-        return
+        exit_with_error(context, error.format_message())
     context.obj = selected_home if home is not None else None
     context.meta["session_home"] = selected_home
 
@@ -332,17 +333,84 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
     _run_lifecycle(context, "purge" if purge else "uninstall", yes, dry_run=dry_run)
 
 
-@main.command("mcp", help="Serve status, takeover, memory, limits, strategy and member dispatch tools over MCP stdio")
+_MCP_USAGE = "legion mcp [TOOL] [-p PATH VALUE]... [--input FILE|-]"
+
+
+@main.command("mcp", add_help_option=False, help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer")
+@click.argument("tool", required=False)
+@click.option("--help", "show_help", is_flag=True, help="List the tools, or with a tool name show its description and input schema.")
+@click.option("-p", "assignments", nargs=2, multiple=True, metavar="PATH VALUE", help="Set one argument, for example -p action list. Repeat for more.")
+@click.option("--input", "input_source", metavar="FILE|-", help="Read all arguments as one JSON object from a file or standard input.")
 @click.pass_context
-def mcp_command(context: click.Context) -> None:
+def mcp_command(context: click.Context, tool: str | None, show_help: bool, assignments: tuple[tuple[str, str], ...], input_source: str | None) -> None:
+    import anyio
+
+    from legion.cli._answer import exit_with_error, print_answer
+
+    calling = tool is not None and not show_help
+    _select_home(context, context.obj, as_json=calling)
     try:
-        from legion.mcp.server import main as serve
+        from legion.mcp.server import call, main as serve
     except ModuleNotFoundError as error:
         if error.name != "mcp":
             raise
-        click.echo("MCP dependencies are missing; run legion setup.", err=True)
+        message = "MCP dependencies are missing; run legion setup."
+        if calling:
+            exit_with_error(context, message)
+        click.echo(message, err=True)
         context.exit(1)
-    context.exit(serve(context.obj))
+    if show_help:
+        for line in _mcp_help(context, context.obj, tool):
+            click.echo(line)
+        return
+    if tool is None:
+        if assignments or input_source is not None:
+            exit_with_error(context, f"name a tool: {_MCP_USAGE}", code="usage")
+        context.exit(serve(context.obj))
+    if assignments and input_source is not None:
+        exit_with_error(context, "use either -p or --input, not both", code="usage")
+
+    def arguments(schema: JsonObject) -> JsonObject:
+        if input_source is not None:
+            return _read_input(input_source)
+        result: JsonObject = {}
+        for path, text in assignments:
+            assign(schema, parse_path(path), text, result)
+        return result
+
+    answer = anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True))
+    if answer.error is not None:
+        exit_with_error(context, answer.error["message"], code=answer.error["code"])
+    print_answer(answer.data)
+
+
+def _read_input(source: str) -> JsonObject:
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"cannot read the input: {error}") from None
+    try:
+        value = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"the input is not JSON: {error}") from None
+    if isinstance(value, dict):
+        return value
+    raise ValueError("the input must be one JSON object")
+
+
+def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> list[str]:
+    import anyio
+
+    from legion.cli._answer import exit_with_error
+    from legion.mcp.server import build
+
+    tools = {item.name: item for item in anyio.run(build(home).list_tools)}
+    if tool is None:
+        rows = [f"  {name}  {item.description.split('. ')[0].rstrip('.')}" for name, item in tools.items() if item.description]
+        return [f"Usage: {_MCP_USAGE}", "", "Without a tool, serve MCP on standard input and output. With one, print its JSON answer.", "", "Tools:", *rows]
+    if tool not in tools:
+        exit_with_error(context, f"unknown tool {tool!r}; run legion mcp --help", code="usage")
+    return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]
 
 
 @main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
@@ -380,7 +448,7 @@ def status(context: click.Context, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
-    from legion.cli._answer import print_answer
+    from legion.cli._answer import exit_with_error, print_answer
     from legion.core._plugin import PackagedToolsError
     from legion.services.dispatch._remote_run import probe_worker_account
     from legion.services.limits.limit_probes import LimitsError
@@ -404,18 +472,18 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
     except (LimitsError, PackagedToolsError) as error:
         if as_json:
-            print_answer(context, error=str(error))
+            exit_with_error(context, str(error))
         click.echo(str(error), err=True)
         context.exit(1)
     if as_json:
-        print_answer(context, [report.model_dump(mode="json") for report in reports])
+        print_answer([report.model_dump(mode="json") for report in reports])
         return
     for line in lines:
         click.echo(line)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
-    from legion.cli._answer import print_answer
+    from legion.cli._answer import exit_with_error, print_answer
     from legion.services.strategy import StrategyError
 
     context = click.get_current_context()
@@ -424,10 +492,10 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
         report = read()
     except StrategyError as error:
         if as_json:
-            print_answer(context, error=str(error))
+            exit_with_error(context, str(error))
         raise click.ClickException(str(error)) from None
     if as_json:
-        print_answer(context, report.model_dump(mode="json", by_alias=True))
+        print_answer(report.model_dump(mode="json", by_alias=True))
         return
     for line in lines(report):
         click.echo(line)
@@ -697,16 +765,15 @@ def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path
 
 
 def _report_result(context: click.Context, change: Callable[[], "BaseModel"], warnings: list[str] | None = None) -> None:
-    from legion.cli._answer import print_answer
+    from legion.cli._answer import exit_with_error, print_answer
     from legion.services.repository._repository import RepositoryError
     from legion.services.strategy import StrategyError
 
     try:
         result = change()
     except (RepositoryError, StrategyError, OSError) as error:
-        print_answer(context, warnings=warnings, error=str(error))
-        return
-    print_answer(context, result.model_dump(mode="json"), warnings=warnings)
+        exit_with_error(context, str(error), warnings=warnings)
+    print_answer(result.model_dump(mode="json"), warnings=warnings)
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
