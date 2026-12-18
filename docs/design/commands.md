@@ -180,14 +180,8 @@ receipt for the target repository. A separate terminal without that launch
 cannot write, even from the same directory. Setting `--home` before `mcp`
 selects a home and grants no permission.
 
-Either `LEGION_ROLE=member` or a set `LEGION_TASK` identifies a member.
-Members reach no Legion tool and make no Legion shell reads, even for
-`goals` or `backlog`. SSH workers and containers have no roadmap, so every
-member, including a local one, gets any roadmap facts in the brief or attachments.
-
-**Not built.** The bridge serves the overseer and owner and refuses member
-sessions instead of keeping a list of tools for them. Every tool launches
-members without the Legion MCP server.
+Members reach no Legion tool, through MCP or the shell. The
+[member boundary](members.md) holds that rule and how it is enforced.
 
 ## Tools by noun
 
@@ -242,19 +236,7 @@ the timer.
 ### Paged reads
 
 **Not built.** `context view`, `goals`, `backlog`, `activity` and `status`
-use the same page budget of two characters per token. The default is
-20,000 tokens (40,000 characters). To request smaller pages, set
-`max_tokens`. Legion keeps it between the minimum and 20,000.
-Text splits only between lines and lists only between items.
-
-`data` holds the page content, its number (`page`), the total (`pages`),
-the source version (`tag`) and an instruction to read the next page
-(`next`, empty on the last page). As with strategy's per-file `tags`,
-the tag and content come from the same snapshot.
-
-Start at page 1. Send the same `tag` back with each following `page`.
-If the source changes, Legion says to start again at page 1.
-The read counts only when the reader reaches the last page under one tag.
+page their answers by the [paged answers](paged-answers.md) rule.
 
 ### What stays in the shell
 
