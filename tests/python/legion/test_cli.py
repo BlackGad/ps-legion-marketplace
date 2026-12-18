@@ -69,14 +69,10 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
         ["wait", "x", "--timeout", "nan"],
         ["inbox", "read"],
         ["validate"],
-        ["check", "push", "--repo", str(tmp_path / "missing"), "--base", "HEAD"],
         ["account", "models", "--id", "codex-a", "--list"],
     ):
         result = runner.invoke(main, ["--home", str(invalid_home), *words])
         assert (result.exit_code, result.stderr) == (1, f"Error: {message}\n"), words
-    result = runner.invoke(main, ["--home", str(invalid_home), "takeover-brief", "--json"])
-    assert result.exit_code == 1
-    assert json.loads(result.stdout)["error"] == {"code": "failed", "message": message}
 
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.setenv("LEGION_TASK", "task.md")
@@ -169,10 +165,9 @@ def test_cli_json_usage_error_precedes_invalid_home(tmp_path: Path) -> None:
     assert "Missing argument 'GOAL'" in result.stderr
 
 
-@pytest.mark.parametrize("words", [("takeover-brief",), ("remember", "Keep the agreed rule")])
-def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...]) -> None:
+def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LEGION_LAUNCH_ID")
-    result = CliRunner().invoke(main, [*words, "--json", "--repo", str(local)])
+    result = CliRunner().invoke(main, ["remember", "Keep the agreed rule", "--json", "--repo", str(local)])
 
     assert result.exit_code == 1
     assert result.stderr == ""

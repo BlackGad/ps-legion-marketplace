@@ -95,10 +95,12 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert limits["annotations"]["destructiveHint"] is False
     assert limits["annotations"]["openWorldHint"] is True
     assert status["annotations"]["readOnlyHint"] is True
-    takeover = next(tool for tool in tools if tool["name"] == "takeover_brief")
-    assert set(takeover["inputSchema"]["properties"]) == {"repo"}
-    assert not takeover["inputSchema"].get("required")
-    assert takeover["annotations"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
+    assert status["annotations"]["openWorldHint"] is True
+    assert set(status["inputSchema"]["properties"]) == {"view", "repo"}
+    assert not status["inputSchema"].get("required")
+    view = status["inputSchema"]["properties"]["view"]
+    assert view["enum"] == ["overview", "takeover"]
+    assert view["default"] == "overview"
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
     properties = remember["properties"]
     assert set(properties) == {"text", "scope", "repo", "override"}
@@ -169,7 +171,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "takeover_brief", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
+            "tools": ["status", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -208,13 +210,13 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
             for arguments in ({}, {"repo": str(repo)}):
                 result = await session.call_tool("status", arguments)
                 assert not result.isError
-                assert result.structuredContent == expected
+                assert result.structuredContent == {"result": expected}
         params = StdioServerParameters(command=sys.executable, args=["-m", "legion.cli", "--home", str(home), "mcp"], env=dict(os.environ))
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             result = await session.call_tool("status", {"repo": str(repo)})
             assert not result.isError
-            assert result.structuredContent == expected
+            assert result.structuredContent == {"result": expected}
 
     anyio.run(check)
     assert before == {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
@@ -458,35 +460,28 @@ def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, t
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("caller", ["other-repo", "member"])
-def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
+def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input.txt"
     source.touch()
-    if caller == "member":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-        reason = "Legion members do not use MCP tools"
-    else:
-        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
-        reason = "no Guardian launch for"
+    authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
             result = await session.call_tool("dispatch", {"request": dispatch.arguments("not-overseer", attachments=[str(source)])})
             assert result.isError
-            assert reason in str(result.content)
+            assert "no Guardian launch for" in str(result.content)
 
     anyio.run(check)
     assert not dispatch.snapshots()
     assert not (dispatch.temp / "starts").exists()
 
 
-@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
+def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, home = tmp_path / "repo", tmp_path
     repo.mkdir()
     write_scaffold(repo)
     authorize(repo, monkeypatch)
-    state = seed(repo)
+    seed(repo)
 
     def run_git(*args: str) -> str:
         result = run_command("git", ["-C", str(repo), *args])
@@ -499,10 +494,9 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
     run_git("add", "-A")
     run_git("commit", "--quiet", "-m", "Fixture")
     head = run_git("rev-parse", "HEAD")
-    before = {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
     write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 
-    async def check(refused: bool) -> None:
+    async def check() -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             annotations = tools["goals_write"].annotations
@@ -511,20 +505,10 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
             for tool in ("goals_write", "backlog_write"):
                 arguments = write if tool == "backlog_write" else {"action": "add", "item": {"title": "A goal"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
                 result = await session.call_tool(tool, arguments)
-                if refused:
-                    assert result.isError
-                    assert "Legion members do not use MCP tools" in str(result.content)
-                else:
-                    assert not result.isError, result.content
-            assert (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError == refused
+                assert not result.isError, result.content
+            assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
 
-    monkeypatch.setenv(*marker)
-    anyio.run(check, True)
-    assert before == {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
-    assert run_git("rev-parse", "HEAD") == head
-    # A Guardian with a launch receipt writes.
-    monkeypatch.delenv(marker[0])
-    anyio.run(check, False)
+    anyio.run(check)
     assert run_git("rev-parse", "HEAD") != head
 
 

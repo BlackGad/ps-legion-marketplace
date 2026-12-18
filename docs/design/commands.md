@@ -73,7 +73,7 @@ a dispatch. Neither takes `--json`.
 | --- | --- |
 | `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
-| `takeover-brief`, `remember <text>` | `--json` is required. |
+| `remember <text>` | `--json` is required. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
@@ -85,7 +85,8 @@ Warnings that belong to a status report or takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
-`limits` gives an array and `progress` and `dispatch_close` give strings.
+`status` gives the selected report object, `limits` gives an array and
+`progress` and `dispatch_close` give strings.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
 failure.
@@ -102,8 +103,8 @@ flowchart LR
 
 The bridge runs the same MCP server in memory and learns the tool names
 and input schemas from it, so each call gets the usual validation,
-request context and time limits. Dispatch progress goes to standard
-error.
+request context and time limits. Dispatch and takeover limit-check
+progress go to standard error.
 
 ```text
 legion mcp
@@ -188,13 +189,16 @@ The [member boundary](members.md) describes the access rules and their enforceme
 
 ## Tools by noun
 
-**Not built.** Each tool is named after the thing it works with. `view`
-selects a status report and `action` selects what to do. `context`,
-`limits` and `activity` take no action because each has one job.
+Each tool is named after the thing it works with. `view` selects a
+status report and `action` selects what to do. `context`, `limits` and
+`activity` take no action because each has one job.
+
+The status views are available. **Partly built.** The table also describes
+the planned context and dispatch tools.
 
 | Tool | Actions and inputs |
 | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. |
+| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt for the repository. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes no action and returns the overseer's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
@@ -250,8 +254,11 @@ commands. Only the owner can run `forget-container` at the terminal.
 It has no MCP action because only someone at the machine can confirm
 that the engine is gone.
 
-**Not built.** Takeover briefs, saved notes, dispatch progress, closure
-and collection, activity and context reads are tool calls only. If the MCP server is
+Read the takeover brief through `status` with `view=takeover` using MCP
+or `legion mcp status -p view takeover` from a Guardian shell.
+
+**Not built.** Saved notes, dispatch progress, closure and collection,
+activity and context reads are tool calls only. If the MCP server is
 unreachable, use `legion mcp <tool>` to run the same tool in memory.
 Printed recovery hints show how to collect a result, for example:
 

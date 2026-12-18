@@ -30,4 +30,4 @@ For a container placement, Legion starts a fresh container from the admitted ima
 
 Every member runs in a private checkout. In Private mode members receive no `.legion/` files. In Shared mode the tracked `.legion/` files come with the commit. In both modes the indexed gate scripts stay with the overseer, who runs them on the host. Member checks are tracked repository commands (for example `tools/check.py`). Follow [Task flow](../SKILL.md#task-flow) for which checks to run. If a script or rule needs changing, stop and report it; the overseer makes that change through the main tree.
 
-Before committing, inspect `git diff --check` and the changed-file list against task scope. Record exact commands and results in the member report using [report-format.md](report-format.md).
+Use `legion check push --repo . --base <ref>` to check commit attribution in your assigned checkout. Before committing, inspect `git diff --check` and the changed-file list against task scope. Record exact commands and results in the member report using [report-format.md](report-format.md).
