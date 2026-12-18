@@ -1,5 +1,9 @@
 # Commands and answers
 
+**Status: design.** The answer shape comes first, then the shell bridge,
+then JSON for the three owner reads. Until each part lands, [AI.md](../../AI.md)
+describes current behaviour.
+
 ## Why one shape
 
 A script that lists goals and checks account limits needs to know whether
@@ -16,6 +20,8 @@ uses those definitions so a new tool is available through both routes.
 In JSON mode, Legion writes exactly one object to standard output on
 success or failure. Progress goes to standard error, so a script can read
 the entire output as JSON. Every answer has all four fields.
+If Legion cannot parse the command line, it prints usage text on standard
+error and exits 2, so scripts can detect usage errors even without JSON.
 
 ```json
 {"ok":true,"data":[],"warnings":[],"error":null}
@@ -46,17 +52,20 @@ the entire output as JSON. Every answer has all four fields.
 | Exit | Error code | Meaning |
 | --- | --- | --- |
 | 0 | None | The operation succeeded. |
-| 1 | `refused` | A role or launch check blocked the call. |
+| 1 | `refused` | The bridge blocked a member from calling the tool. |
 | 1 | `failed` | Any other failure, including a tool error or missing MCP dependencies. |
 | 2 | `usage` | The caller needs to correct the command, tool name or arguments. |
+
+A refusal inside a command or tool, such as a missing Guardian launch,
+arrives as `failed` with the original refusal message.
 
 Two commands keep their own exit codes so scripts can act on the state of
 a dispatch. Neither takes `--json`.
 
 - `wait` returns 0 for done, 1 for failed, 2 for an unknown ID or bad usage,
   3 for stopped, 4 for lost and 5 for pending or overdue.
-- `collect` returns 0 for settled or abandoned, 1 for refused, 4 for an
-  unreachable placement or unconfirmed Docker stop and 5 for still active.
+- `collect` returns 0 for settled or abandoned, 1 for refused or failed,
+  4 for an unreachable placement or unconfirmed Docker stop and 5 for still active.
 
 ## Which commands answer in JSON
 
@@ -65,8 +74,9 @@ a dispatch. Neither takes `--json`.
 | `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `takeover-brief`, `remember <text>` | `--json` is required. |
-| `update --check`, `container info`, `channel check` | Add `--json` to get the service result. |
-| `mcp <tool>` | Every tool call answers in JSON automatically. |
+| `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
+| `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
+| `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
 
 For the same operation and inputs, `data` equals the MCP tool result.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
@@ -96,14 +106,16 @@ standard error.
 
 ```text
 legion mcp
+legion mcp --help
 legion mcp <tool> --help
 legion mcp <tool> [-p <path> <value>]...
 legion mcp <tool> --input <file|->
 ```
 
 Bare `legion mcp` starts the server on standard input and output.
-Name a tool with `--help` to see its description and input schema.
-Name it without `--help` to call it once.
+`legion mcp --help` lists tool names. `legion mcp <tool> --help` shows the
+tool's description and input schema. Both print plain text.
+Name a tool without `--help` to call it once.
 
 ### Set one value at a time
 
@@ -151,6 +163,10 @@ echo '{"action":"list","all":true}' | legion mcp goals --input -
 ```
 
 Choose either `--input` or `-p`. Mixing them gives `usage` and exit 2.
+The same applies if a value cannot be parsed as the field's type, the JSON
+is invalid, the `--input` file is unreadable or the input is anything
+other than one JSON object.
+
 The bridge checks the complete object against the tool's input schema
 before calling the tool. Invalid input gives the validation message with
 `usage` and exit 2.
@@ -170,7 +186,7 @@ read every tool's help. The bridge refuses other calls before running the
 tool, including `legion mcp status`. Members retain access to the separate
 `legion status` command.
 
-## Later in this goal
+## Later steps
 
 Group tools by noun and use an action to choose what to do.
 Give all channels one tool that finds the Guardian's channel from the launch.
