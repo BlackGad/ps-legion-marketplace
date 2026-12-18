@@ -4,7 +4,7 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 **System coherence**
 
-- To keep plans true to the product, plan goals, milestones and tasks from the repository's own design. Check each ad hoc request against it and propose a design update only when the change would leave the design wrong or silent about something a newcomer needs (System Coherence).
+- To keep plans true to the product, plan goals, milestones and tasks from the repository's own design. Check each ad hoc request against it. An ad hoc request that changes behaviour creates or updates the matching spec in the design home as part of the work, without extra ceremony; otherwise propose a design update only when the change would leave the design wrong or silent about something a newcomer needs (System Coherence).
 - To keep the design in the product, have the owner approve a first design drawn from the real code before planning a repository that has none. Write design documents without any Legion references (System Coherence).
 
 ## Intake and planning alignment
