@@ -1,13 +1,11 @@
 # The overseer lease names the session allowed to orchestrate a repository.
 
 import os
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
-
-from filelock import FileLock, Timeout
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._context import deliver_pack
@@ -30,16 +28,13 @@ from legion.core._lease_record import (
 from legion.core._plugin import PackagedToolsError
 from legion.core._run import is_member
 from legion.services.installation._update import stale_skills
+from legion.services.repository._guard import guard
 
 State = Literal["free", "yours", "other", "unreadable"]
 Conversation = Mapping[str, object] | None  # MCP metadata or the local shell.
 
 
 class LeaseError(Exception):
-    pass
-
-
-class GuardBusyError(LeaseError):
     pass
 
 
@@ -145,41 +140,6 @@ def release(repo: Path) -> str:
             with suppress(OSError):
                 guard_path.unlink(missing_ok=True)
         return "lease released"
-
-
-def _gitdir_target(repo: Path) -> Path | None:
-    # A linked worktree or submodule has a `.git` file that names its Git directory.
-    marker_file = repo / ".git"
-    if marker_file.is_file():
-        marker = marker_file.read_text(encoding="utf-8").strip()
-        if marker.startswith("gitdir: "):
-            return resolve_directory(repo / marker.removeprefix("gitdir: "))
-    return None
-
-
-def linked_worktree(repo: Path) -> bool:
-    # A submodule's Git directory has no `commondir`, so it counts as a main checkout.
-    target = _gitdir_target(repo)
-    return target is not None and (target / "commondir").exists()
-
-
-@contextmanager
-def guard(repo: Path, *, timeout: float = 0) -> Iterator[Path]:
-    # Git keeps the guard available while dismiss removes .legion, including in a linked worktree.
-    git_dir = _gitdir_target(repo) or repo / ".git"
-    guard_path = (git_dir if git_dir.is_dir() else lease_path(repo).parent) / "overseer.lock.takeover"
-    lock = FileLock(guard_path, timeout=timeout)
-    try:
-        guard_path.parent.mkdir(parents=True, exist_ok=True)
-        lock.acquire()
-    except Timeout:
-        raise GuardBusyError("lease change in progress in another session; retry") from None
-    except OSError:
-        raise LeaseError("lease change in progress in another session; retry") from None
-    try:
-        yield guard_path
-    finally:
-        lock.release()
 
 
 def _lease_write_error(error: OSError) -> LeaseError:

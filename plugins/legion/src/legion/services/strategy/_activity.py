@@ -30,7 +30,7 @@ from legion.core._strategy_models import (
     TAG_REGEX,
     Tag,
 )
-from legion.services.repository import _lease, _repository
+from legion.services.repository import _guard, _lease, _repository
 from legion.services.repository._repository import (
     RepositoryError,
     code_root,
@@ -44,7 +44,6 @@ if TYPE_CHECKING:
     from legion.services.strategy._write import Change, Snapshot
 
 LOG_SIZE = 1000
-LOCK_SECONDS = 5
 LOST = "Legion's tag record is missing or unreadable; run legion repair"
 NO_EVIDENCE = "no usable tag evidence; restore head.json or an intact activity.json, or remove damaged activity.json and activity.json.bad"
 BUSY = "activity log busy; try again"
@@ -378,7 +377,7 @@ def _open(
 def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
     # The caller already holds the repository guard.
     try:
-        if _lease.linked_worktree(repo):
+        if _guard.linked_worktree(repo):
             return None
         current = _open(repo, home, guard, "note")
         if current.interrupted:
@@ -416,14 +415,14 @@ def session(
     except (OSError, RepositoryError, RuntimeError):
         raise refuse("this repository is not orchestrated") from None
     try:
-        if _lease.linked_worktree(repo):
+        if _guard.linked_worktree(repo):
             raise refuse(LINKED_REFUSAL.get(operation, ""))
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
         if repository_mode(repo) == "none":
             raise refuse("this repository is not orchestrated")
-        with _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
+        with _guard.guard(repo) as guard:
             yield _open(repo, home, guard, operation, conversation)
-    except _lease.GuardBusyError:
+    except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
         raise
