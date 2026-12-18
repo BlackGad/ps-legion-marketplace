@@ -35,6 +35,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     launch_path,
     publish_launch,
+    read_registered_guardian_launch,
 )
 from legion.core._lease_record import Lease
 from legion.core._settings_models import (
@@ -101,6 +102,7 @@ def interactive() -> bool:
     return sys.stdin.isatty()
 
 
+# Launch history is still indexed by the normalized path.
 def repo_key(repo: Path) -> str:
     return os.path.normcase(str(_home.resolve_directory(repo)))
 
@@ -453,11 +455,14 @@ def _check_admission(repo: Path, home: Path, guardian: str | None, assigned: str
             raise _missing_guardian(repo)
         guardian = assigned
     path = _home.guardian_profile(home, guardian)
-    key = repo_key(repo)
-    awake = dict(_stop_event.awake_guardians(home))
+    key = _home.repo_key(repo)
+    awake = {name: (repository, launch_id) for name, repository, launch_id in _stop_event.awake_launches(home)}
     if guardian in awake:
-        raise OverseerError(f"{guardian} is awake in {awake[guardian]}; close that session first")
-    for other, repository in awake.items():
+        repository, launch_id = awake[guardian]
+        receipt = read_registered_guardian_launch(home, launch_id, guardian, repository)
+        where = f"awake in {receipt.repo}" if receipt else "already awake"
+        raise OverseerError(f"{guardian} is {where}; close that session first")
+    for other, (repository, _) in awake.items():
         if repository == key:
             raise OverseerError(f"{other} is awake in this repository; close that session first")
     if assigned is not None and assigned != guardian:
@@ -615,7 +620,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 kind, token = needs_token
                 _create_pairing_folder(kind, token, pairing_command)
                 return 0
-            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repo_key(repo)))
+            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
         context = GuardianLaunch(Lease(agent.tool, agent.id, launch.launch_id), guardian, _home.resolve_directory(repo), channel, channel_kind)
         _announce_context_size(home, context, launch.pairing)
