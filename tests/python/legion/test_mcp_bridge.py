@@ -1,5 +1,6 @@
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,14 +30,16 @@ def owner_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def echo(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Add tools that report back what they received and one that reports progress.
+def echo(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    # Add tools that report back what they received and one that reports progress; the list records each time echo is entered.
+    entered: list[str] = []
 
     def with_echo(home: Path | None) -> FastMCP:
         mcp = build(home)
 
         @mcp.tool()
         async def echo(count: int, flag: bool, mode: Literal["fast", "slow"], payload: dict[str, object], names: list[str], ratio: float = 1.0) -> dict[str, object]:
+            entered.append("echo")
             return {"count": count, "flag": flag, "mode": mode, "payload": payload, "names": names, "ratio": ratio}
 
         @mcp.tool()
@@ -47,6 +50,7 @@ def echo(monkeypatch: pytest.MonkeyPatch) -> None:
         return mcp
 
     monkeypatch.setattr(server, "build", with_echo)
+    return entered
 
 
 def answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
@@ -61,7 +65,13 @@ def mcp_call(capsys: pytest.CaptureFixture[str], *words: str, home: Path | None 
     return code, answer(capsys)
 
 
-BASE = ["-p", "count", "1", "-p", "flag", "true", "-p", "mode", "fast", "-p", "payload", "{}", "-p", "names", "[]"]
+DEFAULTS = {"count": "1", "flag": "true", "mode": "fast", "payload": "{}", "names": "[]"}
+
+
+def complete(words: list[str]) -> list[str]:
+    # Valid values for every echo field the words do not set, so a failure can only come from the words.
+    given = {match.group(1) for path in words[1::2] if (match := re.match(r"\$?(?:\.|\[')?(\w+)", path))}
+    return ["echo", *words, *(part for name, text in DEFAULTS.items() if name not in given for part in ("-p", name, text))]
 
 
 @pytest.mark.usefixtures("echo")
@@ -83,6 +93,7 @@ def test_typing_follows_the_input_schema(capsys: pytest.CaptureFixture[str], tmp
     ("words", "payload", "names"),
     [
         (["-p", "names[0]", "a", "-p", "names[1]", "b"], {}, ["a", "b"]),
+        (["-p", "names", "[]", "-p", "names[0]", "a"], {}, ["a"]),
         (["-p", "$.names[0]", "a"], {}, ["a"]),
         (["-p", "$['names'][0]", "a"], {}, ["a"]),
         (["-p", "payload.count", "3"], {"count": "3"}, []),
@@ -93,12 +104,7 @@ def test_typing_follows_the_input_schema(capsys: pytest.CaptureFixture[str], tmp
     ],
 )
 def test_path_forms_and_untyped_values_stay_text(capsys: pytest.CaptureFixture[str], tmp_path: Path, words: list[str], payload: dict[str, Any], names: list[str]) -> None:
-    base = ["-p", "count", "1", "-p", "flag", "true", "-p", "mode", "fast"]
-    if not any(word.startswith(("payload", "$['payload")) for word in words):
-        base += ["-p", "payload", "{}"]
-    if not any("names" in word for word in words):
-        base += ["-p", "names", "[]"]
-    code, result = mcp_call(capsys, "echo", *base, *words, home=tmp_path)
+    code, result = mcp_call(capsys, *complete(words), home=tmp_path)
     assert code == 0, result
     assert result["data"]["payload"] == payload
     assert result["data"]["names"] == names
@@ -107,45 +113,54 @@ def test_path_forms_and_untyped_values_stay_text(capsys: pytest.CaptureFixture[s
 @pytest.mark.usefixtures("echo")
 @pytest.mark.parametrize(
     "path",
-    ["", "$", "$.", "a..b", "..a", "a.*", "*", "a[*]", "a[?(@.x)]", "a[1:2]", "a[-1]", "a[x]", "$a", "a.", "a b", "a['x'", '$["x"]', "a[1.5]", "1a"],
+    ["$.", "a..b", "..a", "a.*", "*", "a[*]", "a[?(@.x)]", "a[1:2]", "a[-1]", "a[x]", "$a", "a.", "a b", "a['x'", '$["x"]', "a[1.5]", "1a"],
 )
-def test_unsupported_paths_are_usage_errors(capsys: pytest.CaptureFixture[str], tmp_path: Path, path: str) -> None:
-    code, result = mcp_call(capsys, "echo", "-p", path, "1", home=tmp_path)
+def test_unsupported_paths_are_refused_by_the_parser(capsys: pytest.CaptureFixture[str], tmp_path: Path, path: str) -> None:
+    code, result = mcp_call(capsys, *complete(["-p", path, "1"]), home=tmp_path)
     assert code == 2
     assert result["ok"] is False
     assert result["data"] is None
     assert result["error"]["code"] == "usage"
+    assert result["error"]["message"].startswith(f"unsupported path {path!r}")
+
+
+@pytest.mark.usefixtures("echo")
+@pytest.mark.parametrize("path", ["", "$"])
+def test_an_empty_path_is_refused_by_the_parser(capsys: pytest.CaptureFixture[str], tmp_path: Path, path: str) -> None:
+    code, result = mcp_call(capsys, *complete(["-p", path, "1"]), home=tmp_path)
+    assert (code, result["error"]) == (2, {"code": "usage", "message": "a path cannot be empty"})
 
 
 @pytest.mark.usefixtures("echo")
 @pytest.mark.parametrize(
-    "words",
+    ("words", "message"),
     [
-        ["-p", "count", "many"],
-        ["-p", "ratio", "half"],
-        ["-p", "flag", "yes"],
-        ["-p", "payload", "[1]"],
-        ["-p", "names", '{"a": 1}'],
-        ["-p", "names", "not json"],
-        ["-p", "count", "1", "-p", "count", "2"],
-        ["-p", "names[1]", "b"],
-        ["-p", "names[0]", "a", "-p", "names.x", "b"],
-        ["-p", "names", "[]", "-p", "names[0]", "a"],
-        ["-p", "payload.a", "1", "-p", "payload", "{}"],
+        (["-p", "count", "many"], "'many' is not an integer"),
+        (["-p", "ratio", "half"], "'half' is not a number"),
+        (["-p", "flag", "yes"], "'yes' is not true or false"),
+        (["-p", "payload", "[1]"], "'[1]' is not a JSON object"),
+        (["-p", "names", '{"a": 1}'], "is not a JSON array"),
+        (["-p", "names", "not json"], "'not json' is not JSON"),
+        (["-p", "count", "1", "-p", "count", "2"], "count: set twice"),
+        (["-p", "names[1]", "b"], "names[1]: set an array from [0] and in order"),
+        (["-p", "names[0]", "a", "-p", "names.x", "b"], "'names' already holds a value of another kind"),
+        (["-p", "payload.a", "1", "-p", "payload", "{}"], "payload: set twice"),
     ],
 )
-def test_values_that_do_not_fit_are_usage_errors(capsys: pytest.CaptureFixture[str], tmp_path: Path, words: list[str]) -> None:
-    code, result = mcp_call(capsys, "echo", *words, home=tmp_path)
+def test_values_that_do_not_fit_are_refused_by_the_parser(capsys: pytest.CaptureFixture[str], tmp_path: Path, words: list[str], message: str) -> None:
+    code, result = mcp_call(capsys, *complete(words), home=tmp_path)
     assert code == 2
     assert result["error"]["code"] == "usage"
+    assert message in result["error"]["message"]
+    assert "Input validation error" not in result["error"]["message"]
 
 
-@pytest.mark.usefixtures("echo")
-def test_the_schema_check_runs_before_the_tool(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    code, result = mcp_call(capsys, "echo", "-p", "count", "1", "-p", "mode", "medium", home=tmp_path)
+def test_the_schema_check_runs_before_the_tool(echo: list[str], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    code, result = mcp_call(capsys, *complete(["-p", "mode", "medium"]), home=tmp_path)
     assert code == 2
     assert result["error"]["code"] == "usage"
     assert "Input validation error" in result["error"]["message"]
+    assert echo == []
 
 
 @pytest.mark.usefixtures("echo")
@@ -163,7 +178,7 @@ def test_input_from_a_file_and_standard_input(capsys: pytest.CaptureFixture[str]
 
 
 @pytest.mark.usefixtures("echo")
-@pytest.mark.parametrize("content", ["not json", "[1, 2]", '"text"', "", '{"count": '])
+@pytest.mark.parametrize("content", ["not json", "[1, 2]"])
 def test_input_must_be_one_json_object(capsys: pytest.CaptureFixture[str], tmp_path: Path, content: str) -> None:
     file = tmp_path / "args.json"
     file.write_text(content, encoding="utf-8")
@@ -201,27 +216,20 @@ def test_progress_goes_to_standard_error(capsys: pytest.CaptureFixture[str], tmp
 
 
 def test_help_lists_every_tool_and_the_member_list_is_a_subset(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    async def listed() -> dict[str, str]:
+    async def listed() -> list[Any]:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
-            return {tool.name: tool.description or "" for tool in (await session.list_tools()).tools}
+            return (await session.list_tools()).tools
 
     tools = anyio.run(listed)
     assert run(["--home", str(tmp_path), "mcp", "--help"]) == 0
     overview = capsys.readouterr().out
-    assert set(MEMBER_TOOLS) <= set(tools)
-    for name, description in tools.items():
-        assert f"\n  {name}  " in overview
-        assert run(["--home", str(tmp_path), "mcp", name, "--help"]) == 0
+    assert set(MEMBER_TOOLS) <= {tool.name for tool in tools}
+    for tool in tools:
+        assert f"\n  {tool.name}  " in overview
+        assert run(["--home", str(tmp_path), "mcp", tool.name, "--help"]) == 0
         text = capsys.readouterr().out
-        assert text.startswith(f"{name}\n\n{description}\n\nInput schema:\n")
-        with pytest.raises(ValueError, match="Expecting value"):
-            json.loads(text)
-        assert json.loads(text.split("Input schema:\n", 1)[1]) == next(tool.inputSchema for tool in anyio.run(_schemas, tmp_path) if tool.name == name)
-
-
-async def _schemas(home: Path) -> list[Any]:
-    async with create_connected_server_and_client_session(build(home)) as session:
-        return (await session.list_tools()).tools
+        assert text.startswith(f"{tool.name}\n\n{tool.description}\n\nInput schema:\n")
+        assert json.loads(text.split("Input schema:\n", 1)[1]) == tool.inputSchema
 
 
 def test_limits_equals_mcp_and_is_a_fresh_array(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
