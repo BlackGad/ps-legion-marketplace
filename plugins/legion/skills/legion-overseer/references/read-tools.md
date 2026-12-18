@@ -2,7 +2,7 @@
 
 As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. For the CLI JSON reads on this page, check `ok` and read `data` on success or `error.message` on failure.
 
-At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
+If `status` returns pages, follow `next` until empty with the same arguments and budget, then join the text in order and parse the JSON. At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
