@@ -20,7 +20,12 @@ from anyio.abc import (
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent, ToolAnnotations
-from pydantic import Field, JsonValue, TypeAdapter, ValidationError
+from pydantic import (
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+)
 
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
