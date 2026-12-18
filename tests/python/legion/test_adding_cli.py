@@ -32,6 +32,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
     create_guardian,
@@ -43,6 +44,7 @@ from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
+from legion.core._versions import loaded_skills_version
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.accounts import _accounts, _launch
@@ -833,7 +835,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert reserve(tmp_path, "fixture-run", repo=repo)
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
-    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": "Wait on run fixture-run."}
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
 
 
 @pytest.mark.parametrize("recorded", [True, False])
@@ -1019,5 +1021,8 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
     root = tmp_path / "loaded"
     (root / "metadata").mkdir(parents=True)
     (root / "metadata/extension.json").write_text('{"name":"legion","version":"0.0.1"}', encoding="utf-8")
-    assert _update.stale_skills(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)}) == ("0.0.1", json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"])
-    assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None
+    assert _update.stale_skills(loaded_skills_version(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)})) == (
+        "0.0.1",
+        json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"],
+    )
+    assert _update.stale_skills(loaded_skills_version(sample.tool, {"PLUGIN_ROOT": str(root)})) is None

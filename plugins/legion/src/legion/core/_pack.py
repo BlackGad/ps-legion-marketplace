@@ -49,6 +49,7 @@ class ContextPack:
     text: str
     fingerprints: dict[str, str]
     size_warning: str | None
+    tag: str
 
 
 @dataclass(frozen=True)
@@ -120,8 +121,12 @@ def _personal_parts(layer: str, overrides: str | None, notes: str) -> dict[str, 
     return {f"{layer} overrides": overrides or "", f"{layer} notes": notes}
 
 
+def text_tag(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()
+
+
 def _fingerprints(parts: dict[str, str]) -> dict[str, str]:
-    return {label: sha256(text.encode("utf-8")).hexdigest()[:12] for label, text in parts.items() if text}
+    return {label: text_tag(text)[:12] for label, text in parts.items() if text}
 
 
 def _relative_reference(value: str) -> bool:
@@ -138,7 +143,7 @@ def _rules_reference(workflow: str) -> str:
     return ""
 
 
-def _skills(tool: str, channel: str | None, stale_skills: tuple[str, str] | None) -> str:
+def _skills(tool: str, channel: str | None) -> str:
     required = ["legion-overseer", "legion-personalisation", f"legion-{tool}"]
     if channel:
         required.append(f"legion-{channel}")
@@ -148,9 +153,6 @@ def _skills(tool: str, channel: str | None, stale_skills: tuple[str, str] | None
         "- `legion-knowledge`: when consulting the hub for research or planning, after two failed attempts, or when a failure looks familiar.",
         "- `legion-voice`: when the owner sends a voice message or asks about voice, transcription or spoken replies.",
     ]
-    if stale_skills:
-        old, new = stale_skills
-        lines.append(f"This session loaded Legion skills {old}; {new} is installed. Ask the owner to restart the session.")
     return "\n".join(lines)
 
 
@@ -224,21 +226,8 @@ def build_pack(
             _rules_reference(workflow.body if sources.shared else workflow.source.text),
         ),
         _section("State", f"{handoff_line}Use the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
-        _section("Skills", _skills(tool, channel, stale_skills)),
+        _section("Skills", _skills(tool, channel)),
     ]
-
-    fingerprints = sources.fingerprints
-    if prior_owner is not None:
-        changed = sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
-        if changed:
-            sections.insert(
-                1,
-                _section(
-                    "Owner changes",
-                    f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
-                    "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
-                ),
-            )
 
     text = "\n\n".join(sections) + "\n"
     size = len(text.encode("utf-8"))
@@ -253,4 +242,24 @@ def build_pack(
         if parts:
             warning += f" Your parts: {', '.join(parts)}."
         text += f"\n{warning}\n"
-    return ContextPack(text, fingerprints, warning)
+    tag = text_tag(text)
+    if stale_skills:
+        loaded, installed = stale_skills
+        sections[-1] += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
+    fingerprints = sources.fingerprints
+    changed = [] if prior_owner is None else sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
+    if changed:
+        sections.insert(
+            1,
+            _section(
+                "Owner changes",
+                f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
+                "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
+            ),
+        )
+
+    if changed or stale_skills:
+        text = "\n\n".join(sections) + "\n"
+        if warning:
+            text += f"\n{warning}\n"
+    return ContextPack(text, fingerprints, warning, tag)

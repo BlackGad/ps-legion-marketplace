@@ -205,7 +205,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
-- The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer.
+- The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook asks for a whole context read when the launch's read record is missing, invalid or out of date.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For local Claude accounts, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to `settings.json` so the overseer can start Legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves existing permission entries and attribution values. On repeat, it reports `skip: attribution in <folder> (already done)` and leaves the file untouched when no edits are due.

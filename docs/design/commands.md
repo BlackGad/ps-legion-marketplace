@@ -229,11 +229,15 @@ Owner notes, Guardian profile, Repository rules, State and Skills.
 Repository notes and Overrides outrank their global counterparts.
 The Guardian profile decides tone and message format.
 
-**Not built.** The server records the tag and time of each launch's last complete read.
-The turn-end hook refuses to end the turn while that read is stale.
-It requests a reread if the record is missing or invalid, the tag has
-changed or the `reread_hours` interval has elapsed. Zero disables only
-the timer.
+A whole answer or the final page completes a read for the calling launch.
+The server records the tag of that snapshot's context without reader notices,
+the completion time and the owner-source fingerprints. Saving a choice leaves
+the read record alone. Edits during paging make the next stop request a reread
+after the reader finishes its saved answer.
+
+The turn-end hook requests a reread when the record is missing or invalid,
+the context tag changes or the `reread_hours` interval elapses.
+Zero disables only the timer.
 
 ### Paged reads
 

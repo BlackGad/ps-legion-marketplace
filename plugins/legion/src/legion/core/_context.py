@@ -5,7 +5,6 @@ import math
 import re
 import shutil
 import time
-from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,16 +19,18 @@ from legion.core._pack import (
     build_pack,
     read_pack_sources,
 )
-from legion.core._plugin import NAME_PATTERN, channel_pairing_tool
+from legion.core._plugin import channel_pairing_tool
 
+READ_CONTEXT = "Read your launch context with the context tool or `legion mcp context`. Follow next through every page."
 _OWNER_SOURCES = {"repository overrides", "repository notes", "global overrides", "global notes", "workflow.md", "profile.md"}
 
 
-def guardian_text(home: Path, launch: GuardianLaunch, pairing: str = "", pairing_kind: str = "") -> str:
+def guardian_text(home: Path, launch: GuardianLaunch) -> str:
     if launch.channel:
         channel = f"Connected channel: {launch.channel}."
-    elif all(re.fullmatch(NAME_PATTERN, value) for value in (pairing, pairing_kind)) and launch.tool == channel_pairing_tool(pairing_kind):
-        channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
+    elif launch.pairing and launch.tool == channel_pairing_tool(launch.pairing[0]):
+        kind, name = launch.pairing
+        channel = f"Pairing channel {name}. Use legion-{kind} to finish pairing."
     else:
         channel = "Console only: no channel connected."
     return f"You are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
@@ -45,8 +46,6 @@ def overseer_sources(home: Path, launch: GuardianLaunch) -> PackSources:
 def overseer_pack(
     home: Path,
     launch: GuardianLaunch,
-    pairing: str = "",
-    pairing_kind: str = "",
     *,
     sources: PackSources | None = None,
     prior_owner: dict[str, str] | None = None,
@@ -55,7 +54,7 @@ def overseer_pack(
     if sources is None:
         sources = overseer_sources(home, launch)
     hub = knowledge_hub(str(home))
-    session = f"Guardian launch: {launch.tool}/{launch.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
+    session = f"Guardian launch: {launch.tool}/{launch.account}.\n{guardian_text(home, launch)}"
     return build_pack(
         sources,
         tool=launch.tool,
@@ -69,6 +68,7 @@ def overseer_pack(
 
 @dataclass(frozen=True)
 class ContextState:
+    tag: str
     read_at: float
     owner: dict[str, str]
 
@@ -76,15 +76,17 @@ class ContextState:
 class ContextFiles:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
         self.state = context_path(home, launch.launch_id) / "state.json"
-        if not owner_path_safe(self.state, home):
-            raise ValueError("unsafe context state path")
+        self.home = home
 
     def read_state(self) -> ContextState | None:
         try:
-            if not self.state.is_file():
+            if not owner_path_safe(self.state, self.home) or not self.state.is_file():
                 return None
             data = json.loads(self.state.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.keys() != {"read_at", "owner"}:
+            if not isinstance(data, dict) or data.keys() != {"tag", "read_at", "owner"}:
+                return None
+            tag = data["tag"]
+            if not isinstance(tag, str) or not re.fullmatch(r"[0-9a-f]{64}", tag):
                 return None
             read_at, owner = data["read_at"], data["owner"]
             if type(read_at) not in (int, float) or not math.isfinite(read_at) or read_at < 0 or read_at > time.time():
@@ -93,13 +95,15 @@ class ContextFiles:
                 return None
             if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{12}", value) for value in owner.values()):
                 return None
-            return ContextState(read_at, owner)
+            return ContextState(tag, read_at, owner)
         except (OSError, ValueError, OverflowError, RecursionError):
             return None
 
-    def write_state(self, state: ContextState, *, verify: Callable[[], bool] | None = None) -> None:
-        record = json.dumps({"read_at": state.read_at, "owner": state.owner}, separators=(",", ":"))
-        atomic_write_bytes(self.state, (record + "\n").encode("utf-8"), keep_mode=False, verify=verify)
+    def write_state(self, state: ContextState) -> None:
+        if not owner_path_safe(self.state, self.home):
+            raise ValueError("unsafe context state path")
+        record = json.dumps({"tag": state.tag, "read_at": state.read_at, "owner": state.owner}, separators=(",", ":"))
+        atomic_write_bytes(self.state, (record + "\n").encode("utf-8"), keep_mode=False)
 
 
 def clean_context_folders(home: Path) -> None:

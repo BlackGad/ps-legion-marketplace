@@ -110,7 +110,7 @@ Sessions with the hook wait for it, so it uses only the standard library and run
 
 Activation stays with the owner's request. The hook gives member or repository guidance as applicable. If uv or Python is missing the hook prints an installer hint and the session still starts.
 
-`context` renders one source snapshot in memory and uses the shared paging store. The server checks the Guardian receipt before serving every page and scopes saved pages to the launch. The Guardian launcher previews the pack and prints the size warning above 48 KiB. At startup it removes context directories whose launch receipts are gone.
+`context` renders one source snapshot in memory and uses the shared paging store. The server checks the Guardian receipt before serving every page and scopes saved pages to the launch. The receipt supplies pairing and any loaded skill version captured at session start. The last page or whole answer atomically records its context tag, owner-source fingerprints and completion time in the launch's `state.json`. The tag excludes reader-specific notices. Saved pages carry that record's inputs from their own snapshot. The Guardian launcher previews the pack and prints the size warning above 48 KiB. At startup it removes context directories whose launch receipts are gone.
 
 ### Turn-end hook
 
@@ -118,7 +118,7 @@ Claude Code and Codex `Stop` and Copilot `agentStop` run the hidden `legion _tur
 
 For an unconnected Claude Telegram pairing launch, the hook finishes pairing from local files on `Stop` before checking attention. It attempts the binding write without waiting for its locks. It returns any result as a Claude `systemMessage` and allows the turn to end. [Claude Code hook output](https://code.claude.com/docs/en/hooks#json-output)
 
-The event must match the launch's tool. Claude Code and Codex name it in `hook_event_name`. Copilot sends no event name (its payload has `sessionId`, `stopReason`, `stop_hook_active`, `cwd`, `transcriptPath` and `timestamp`), so only its `agentStop` manifest entry reaches the command and a Copilot launch accepts the stop reason `end_turn`. The hook answers `{}` when there is nothing to do. A dispatch reminder returns a `block` response. The three-second budget starts at process creation and includes startup, input and attention. A busy journal or expired budget lets the turn end. The attention scan compares wait-home paths as text for live processes of the same user. An alias can cause one redundant wait. The reason names only run IDs shaped like dispatch IDs and counts the rest.
+The event must match the launch's tool. Claude Code and Codex name it in `hook_event_name`. Copilot sends no event name (its payload has `sessionId`, `stopReason`, `stop_hook_active`, `cwd`, `transcriptPath` and `timestamp`), so only its `agentStop` manifest entry reaches the command and a Copilot launch accepts the stop reason `end_turn`. The hook answers `{}` when there is nothing to do. A dispatch reminder and a context reread share one `block` response. The hook checks the launch's recorded read against the current context and the reread interval. The three-second budget starts at process creation and includes startup, input, attention and context. A busy journal or expired budget lets the turn end. The attention scan compares wait-home paths as text for live processes of the same user. An alias can cause one redundant wait. The reason names only run IDs shaped like dispatch IDs and counts the rest.
 
 The `preCompact` hook awaits verification of a real Copilot compaction payload.
 

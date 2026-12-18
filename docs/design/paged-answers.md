@@ -75,8 +75,9 @@ The reader follows `next` with the same tag, arguments and budget until the last
 If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
-A tool that records a completed read does so when the reader reaches
-the last page under one tag.
+A whole context answer or its last page completes the read for that launch.
+The saved context snapshot carries both the displayed tag and the context tag
+without reader notices, so completion records the context the reader received.
 
 ## Where it applies
 

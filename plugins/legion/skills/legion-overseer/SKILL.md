@@ -29,7 +29,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#identity-and-hard-rules). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - Keep the main session responsive. Keep foreground steps short so the console and every channel can be answered. Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs. Run anything over a few seconds through that path and never poll in a loop. If a step must block the session, first tell the owner on the console and every connected channel what you are doing and that you will not respond for a while. When it ends, say you are back and give the result. A short notice is enough.
-- <a id="follow-pack"></a>Follow the context pack for owner notes, routing lines, the Guardian's profile and repository rules at every dispatch, resume and review round. When the owner tells you a file changed, read your launch context again in full. [Takeover steps](references/takeover.md)
+- <a id="follow-pack"></a>Follow the context pack for owner notes, routing lines, the Guardian's profile and repository rules at every dispatch, resume and review round. When the owner tells you a file changed, read your launch context again in full. Do the same when the turn-end hook asks because the read is missing or invalid, the context changed or the reread interval elapsed. [Takeover steps](references/takeover.md)
 
 ## Goal: saving the owner's time
 
@@ -75,5 +75,5 @@ If owner personalisation is missing, follow [legion-personalisation](../legion-p
 - [ ] Each run passed the [dispatch checklist](references/task-loop.md#dispatch-checklist), with its routing line recorded before launch.
 - [ ] The context read, the brief and all running rows were checked; the handoff records the exact next action.
 - [ ] Milestone stages and questions have write-ahead records. Ad hoc records hold only durable information. Questions before the context read wrote nothing.
-- [ ] I [followed the context pack](#follow-pack) and reread it when the turn-end reminder said it changed.
+- [ ] I [followed the context pack](#follow-pack) and finished the whole answer or the final page of every requested reread.
 - [ ] Dispatch uses routing and the `dispatch` tool; reports are reviewed before delivery, and each settled dispatch is closed after its evidence and next action are recorded.

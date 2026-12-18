@@ -11,7 +11,7 @@ from cli_runner import run
 from launch_fakes import register_launch
 
 from legion.core._home import REQUIRED_FILES
-from legion.core._launch_record import launch_path, read_thread
+from legion.core._launch_record import launch_path, publish_launch, read_thread
 from legion.hook import _hook
 from legion.core import _knowledge_index, _plugin
 from legion.hook._hook import (
@@ -525,14 +525,13 @@ def test_home_lookup_failure_keeps_mode_guidance(repo: Path, monkeypatch: pytest
 def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_pairing(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=repo, guardian="admitted")
+    peer = register_launch(home, repo=repo, guardian="peer")
+    publish_launch(launch_path(home, launch_id), "claude", "owner", guardian="admitted", repo=repo, channel="", pairing=("telegram", "bot"))
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     expected = "Pairing channel bot. Use legion-telegram to finish pairing."
-    assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="telegram").stdout.splitlines()
-    assert "Pairing channel" not in run_hook(cwd=repo, **env).stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="fixture-unknown").stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot\ninvalid", LEGION_PAIRING_KIND="telegram").stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, **env, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="fixture\ninvalid").stdout
-    assert "Pairing channel" not in run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_PAIRING="bot", LEGION_PAIRING_KIND="telegram").stdout
+    assert expected in run_hook(cwd=repo, **env).stdout.splitlines()
+    assert expected in run_hook(cwd=repo, **env, LEGION_PAIRING="unrelated", LEGION_PAIRING_KIND="fixture-unknown").stdout.splitlines()
+    assert "Pairing channel" not in run_hook(cwd=repo, LEGION_HOME=str(home), LEGION_LAUNCH_ID=peer, LEGION_PAIRING="bot", LEGION_PAIRING_KIND="telegram").stdout
 
 
 def test_pairing_notice_follows_the_channel_tool_reference(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -543,8 +542,10 @@ def test_pairing_notice_follows_the_channel_tool_reference(repo: Path, tmp_path:
     (refs / "claude.md").replace(refs / "codex.md")
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
     home = tmp_path / "home"
-    env = {"LEGION_HOME": str(home), "LEGION_PAIRING": "bot", "LEGION_PAIRING_KIND": "telegram"}
+    env = {"LEGION_HOME": str(home)}
     codex = register_launch(home, "codex", repo=repo)
     claude = register_launch(home, "claude", repo=repo)
+    for tool, launch_id in (("codex", codex), ("claude", claude)):
+        publish_launch(launch_path(home, launch_id), tool, "owner", guardian="fixture-guardian", repo=repo, channel="", pairing=("telegram", "bot"))
     assert "Pairing channel bot. Use legion-telegram to finish pairing." in mode_text(repo, env | {"LEGION_LAUNCH_ID": codex}).splitlines()
     assert "Console only: no channel connected." in mode_text(repo, env | {"LEGION_LAUNCH_ID": claude}).splitlines()

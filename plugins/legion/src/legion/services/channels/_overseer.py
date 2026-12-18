@@ -583,10 +583,9 @@ def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
         click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
 
 
-def _announce_context_size(home: Path, context: GuardianLaunch, pairing: tuple[str, str] | None) -> None:
-    kind, channel = pairing or ("", "")
+def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
     try:
-        warning = overseer_pack(home, context, channel, kind).size_warning
+        warning = overseer_pack(home, context).size_warning
     except Exception:
         return  # The size preview must not prevent a session from starting.
     if warning:
@@ -631,8 +630,8 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
-        context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind)
-        _announce_context_size(home, context, launch.pairing)
+        context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing)
+        _announce_context_size(home, context)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
         with ExitStack() as receivers:
@@ -641,7 +640,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 if not (launch_id := environment.get(LAUNCH_ID)):
                     return
                 receipt = launch_path(home, launch_id)
-                publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind)
+                publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind, pairing=launch.pairing)
                 registration.callback(receipt.unlink, missing_ok=True)
                 if launch.pairing is not None:
                     kind, pairing_channel = launch.pairing
