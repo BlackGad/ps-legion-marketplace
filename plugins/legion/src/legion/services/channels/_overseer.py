@@ -73,7 +73,6 @@ class LastLaunch(BaseModel):
     account: str
     guardian: str = ""
     launch_id: str = ""
-    channels: list[str] = Field(default_factory=list)
     arguments: list[str] = Field(default_factory=list)
     session: str = ""
 
@@ -917,7 +916,6 @@ def _select_launch(
         account=selected.id,
         guardian=guardian,
         launch_id=launch.launch_id,
-        channels=list(channels),
         arguments=list(arguments),
         session=session,
     )

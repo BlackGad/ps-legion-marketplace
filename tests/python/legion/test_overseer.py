@@ -1202,7 +1202,7 @@ def test_explicit_missing_foreign_or_incompatible_channel_refuses_before_launch(
 
 
 def write_saved_launch(repo: Path, home: Path, *, account: str = "claude-a") -> None:
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account=account, guardian="fixture", launch_id="a" * 32, channels=["main"], session=THREAD))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account=account, guardian="fixture", launch_id="a" * 32, session=THREAD))
     if account == "claude-a":
         project = home / "claude/projects/fixture"
         project.mkdir(parents=True)
@@ -1494,7 +1494,7 @@ def test_empty_accounts(home: Path, repo: Path, launched: list) -> None:
 
 @pytest.mark.integration
 def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_path: Path) -> None:
-    last = _overseer.LastLaunch(account="claude-a", guardian="fixture", channels=["main"], arguments=["--model", "two words", ""], session="session-a")
+    last = _overseer.LastLaunch(account="claude-a", guardian="fixture", arguments=["--model", "two words", ""], session="session-a")
     _overseer.save_last(repo, home, last)
     other = tmp_path / "other"
     _overseer.save_last(other, home, _overseer.LastLaunch(account="copilot-a", guardian="fixture"))
@@ -1505,7 +1505,7 @@ def test_saved_launch_roundtrip_and_resolved_keys(home: Path, repo: Path, tmp_pa
 
 @pytest.mark.integration
 def test_unusable_history_falls_back_to_choice(home: Path, repo: Path, launched: list) -> None:
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="removed", guardian="fixture", channels=["removed"], arguments=["--old"]))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="removed", guardian="fixture", arguments=["--old"]))
     with pytest.raises(_overseer.OverseerError, match="Choose an account"):
         _overseer.run(repo, home)
     assert not launched
@@ -1514,14 +1514,12 @@ def test_unusable_history_falls_back_to_choice(home: Path, repo: Path, launched:
 @pytest.mark.integration
 @pytest.mark.parametrize("no_channel", [False, True])
 def test_bare_restores_arguments_channels_and_resume(home: Path, repo: Path, launched: list, no_channel: bool) -> None:
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", channels=["main"], arguments=["--model", "keep", ""], session=THREAD))
+    _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", arguments=["--model", "keep", ""], session=THREAD))
     assert _overseer.run(repo, home, no_channel=no_channel) == 0
     launch = launched[0][1]
     assert launch.arguments == ["resume", THREAD, "--model", "keep", "", "continue as the overseer"]
     assert launch.environment["LEGION_HOME"] == str(home)
     assert launch.channels == ({} if no_channel else {"telegram": "main"})
-    assert launch.saved is not None
-    assert launch.saved.channels == ([] if no_channel else ["main"])
     assert launched[0][2]
 
 
@@ -1853,8 +1851,7 @@ def test_unsupported_tool_and_foundry_never_connect(home: Path, repo: Path, laun
     launch = launched[-1][1]
     assert "--channels" not in launch.arguments
     assert "TELEGRAM_STATE_DIR" not in launch.environment
-    assert launch.saved is not None
-    assert launch.saved.channels == []
+    assert launch.channels == {}
 
 
 @pytest.mark.integration
@@ -1870,8 +1867,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "--guardian", "other", "--account", "claude-a"]) == 0
     launch = launched[-1][1]
-    assert launch.saved is not None
-    assert launch.saved.channels == ["other-main"]
+    assert launch.channels == {"telegram": "other-main"}
     assert run(["--home", str(home), "status"]) == 0
     assert "channels main (telegram) -> fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
 
