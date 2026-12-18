@@ -73,7 +73,6 @@ a dispatch. Neither takes `--json`.
 | --- | --- |
 | `status`, `limits`, `activity <tag>` | Add `--json`. For `limits`, name at least one account with `--id`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
-| `remember <text>` | `--json` is required. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
@@ -193,14 +192,13 @@ Each tool is named after the thing it works with. `view` selects a
 status report and `action` selects what to do. `context`, `limits` and
 `activity` take no action because each has one job.
 
-The status views are available. **Partly built.** The table also describes
-the planned context and dispatch tools.
+The status views and context tools are available. **Partly built.** The table also describes the planned dispatch tool.
 
 | Tool | Actions and inputs |
 | --- | --- |
 | `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt for the repository. |
 | `limits` | `accounts` lists the accounts to check. |
-| `context` | Takes no action and returns the overseer's merged context. |
+| `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
@@ -224,16 +222,14 @@ ordinary call so Legion can contact the worker and recover the result.
 
 ### Context
 
-**Not built.** The overseer reads its context with `context` at
-session start and whenever the turn-end hook asks for a reread. The answer
-follows the
+The overseer reads its context with `context` at session start and on reread. Both context tools require a Guardian launch receipt for the repository. Every page is checked against the caller's launch. The answer follows the
 [context precedence rules](../../DESIGN.md#context-pack).
 Fixed boundaries come first, then personal Overrides, Safety defaults,
 Owner notes, Guardian profile, Repository rules, State and Skills.
 Repository notes and Overrides outrank their global counterparts.
 The Guardian profile decides tone and message format.
 
-The server records the tag and time of each launch's last complete read.
+**Not built.** The server records the tag and time of each launch's last complete read.
 The turn-end hook refuses to end the turn while that read is stale.
 It requests a reread if the record is missing or invalid, the tag has
 changed or the `reread_hours` interval has elapsed. Zero disables only
@@ -241,11 +237,11 @@ the timer.
 
 ### Paged reads
 
-`goals`, `backlog` and both `status` views follow the [paged answers](paged-answers.md) rule.
+`context`, `goals`, `backlog` and both `status` views follow the [paged answers](paged-answers.md) rule.
 MCP calls default to 20,000 tokens per page. `legion mcp` defaults to the
 whole answer. An explicit `max_tokens` overrides either default.
 
-**Not built.** Paging for `context` and `activity`.
+**Not built.** Paging for `activity`.
 
 ### Shell commands
 
@@ -257,8 +253,7 @@ that the engine is gone.
 Read the takeover brief through `status` with `view=takeover` using MCP
 or `legion mcp status -p view takeover` from a Guardian shell.
 
-**Not built.** Saved notes, dispatch progress, closure and collection,
-activity and context reads are tool calls only. If the MCP server is
+Context reads and saved notes are tool calls. **Not built.** Dispatch progress, closure and collection, and activity are tool calls only. If the MCP server is
 unreachable, use `legion mcp <tool>` to run the same tool in memory.
 Printed recovery hints show how to collect a result, for example:
 

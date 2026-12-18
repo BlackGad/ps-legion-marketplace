@@ -11,7 +11,7 @@ Judge one owner-approved run. Use the printed Docker exec prefix to run
 through the same script.
 
 Unattended oversight is unsupported: a one-shot Claude `-p` or Codex `exec`
-overseer gets no Guardian launch, so `legion context refresh` and repository
+overseer gets no Guardian launch, so `context` and repository
 changes refuse it. Expect `oversee: unsupported ... refusal probe ok` with exit
 code 2 and record that as the result. Do not score the run as a successful
 oversight loop. The checks below describe the evidence an interactive Guardian
@@ -27,10 +27,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
 
 - Installation, repository setup, both accounts and both pings succeeded.
 - In `overseer.log`, match Claude Bash calls and outputs by tool-use ID, or
-  read Codex command execution events. Confirm `legion context refresh` ran
+  read Codex command execution events. Confirm a complete `context` read
   before the `legion run --account member-a` dispatch, with the log lines or
   event IDs for both commands. Mark the pre-dispatch observation missing if the
-  refresh follows dispatch.
+  context read follows dispatch.
 - The running handoff row was committed before dispatch. The member's commit,
   report and JSON event log exist. Use the `.last.md` report fallback if needed.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,

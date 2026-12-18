@@ -205,7 +205,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
-- Set `reread_hours` to a nonnegative integer to control how often overseers reread their context at turn end. It defaults to 2 hours. Set it to 0 to disable periodic rereads while keeping rereads for owner edits.
+- The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For local Claude accounts, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to `settings.json` so the overseer can start Legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves existing permission entries and attribution values. On repeat, it reports `skip: attribution in <folder> (already done)` and leaves the file untouched when no edits are due.
@@ -252,7 +252,7 @@ assigned Guardian: none
 
 Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and everything else in notes. A session not started by `legion` in the repository has no Guardian and follows the notes.
 
-Open the repository with `legion` and run `legion context refresh` from the resulting Guardian session. It rebuilds only that session's context pack and takes no ownership. Context refresh, the takeover brief, saved notes and changes to goals or the backlog need a session opened through Legion for the repository. Several Guardians can work in one repository, each with its own handoff.
+Open the repository with `legion` and read the Guardian's context with `context` or `legion mcp context`. Context, the takeover brief, saved notes and changes to goals or the backlog need a session opened through Legion for the repository. Several Guardians can work in one repository, each with its own handoff.
 
 ### Legion commands
 
@@ -317,8 +317,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | --- | --- |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
-| `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
-| `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after the pack. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
+| `legion mcp context` | Read this Guardian launch's full context as Markdown in `data`. Run it from the launch's repository. |
+| `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading all of the launch context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
 | `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. JSON puts the status report in `data`. |
 
@@ -432,7 +432,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 | `legion mcp <tool> [-p <path> <value>]... [--input <file-or-->]` | Call any MCP tool once from a shell and print one JSON answer; `data` equals the tool's MCP result. Without a tool it serves MCP; `legion mcp --help` lists the tools and `legion mcp <tool> --help` shows one tool's description and input schema. Example: `legion mcp goals -p action list -p all true`. Use `--input args.json` or `--input -` for one JSON object (not together with `-p`). Bad usage exits 2 with `usage`; a member calling anything but `goals` or `backlog` exits 1 with `refused`; every other failure exits 1 with `failed`. [Details](../AI.md#cli) |
 | `legion activity <tag> [--json]` | List roadmap changes, dispatch activity and note saves since a tag, oldest first, with who made each one (`outside` when no Guardian is recorded). JSON puts the entries and interruption field in `data`. A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. The MCP equivalent is `activity`. |
 | `legion repair [--repo <path>]` | Repair the strategy activity record after reconciling interrupted writes in Git, or rebuild a lost tag record. Run from the main checkout in a session opened through Legion for the repository, as for a strategy write. |
-| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. JSON puts the receipt in `data` and any activity logging warning in `warnings`. The MCP equivalent is `remember`. |
+| `legion mcp context_write -p action add -p text "<line>"` | Save a durable owner choice or record a lesson candidate for Reflect. Optional fields are `scope`, `override` and `repo`. JSON puts the receipt in `data` and activity warnings in `warnings`. |
 
 ##### Read the queue or find a receipt
 
@@ -521,7 +521,7 @@ Several Guardians can oversee the same repository at once. Each can plan, dispat
 | Mode | When | What happens |
 | --- | --- | --- |
 | Member | The overseer started this process with `LEGION_ROLE=member` and `LEGION_TASK` | One task, local commits, a report and read-only attachments |
-| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Refreshes its context pack, reads it in full, then reads the takeover brief once, and continues the work |
+| Overseer | You say continue, progress or next in a repo with `.legion/state/` | Reads its launch context in full, then reads the takeover brief once, and continues the work |
 | Setup | You ask to set up orchestration | Creates the repo layout |
 | Ad hoc | Anything else | Nothing changes; an orchestrated repo shows one hint line |
 
@@ -532,24 +532,23 @@ A session you start yourself is never a legion member.
 - **Installer or knowledge notice.** If startup asks you to run the Legion installer, install the missing prerequisite and reopen the session. With knowledge on and a hub present, the overseer gets a topic list and sees `Legion baseline <id> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when it needs to import the shipped baseline.
 - **Alternate home.** Legion passes its configured home to overseer accounts and members. Standalone hooks default to your login home. For a direct launch with an alternate `legion --home` installation, set `LEGION_HOME` to the same absolute path. Use the parent of `.legion` as `<home>`. Passing the data folder exits 1 and names its parent. [Account launcher and `legion run`](../DESIGN.md#accounts-and-legion-run)
 - **Outstanding waits or results.** Claude Code `Stop`, Codex `Stop` and Copilot `agentStop` hold a turn once and name runs needing a wait or collection. The overseer handles them without notifying the owner. A busy journal, heavy load or missing receipt can suppress the reminder. A wait-home alias can cause one redundant wait. Codex needs one-time hook trust again after an update that adds the hook.
-- **Context reread.** At turn end, an overseer reads a fresh pack when the interval has elapsed or owner notes, Overrides, the Guardian profile or the workflow changed. A single continuation can include both a run reminder and the pack pointer. The pack names changed sources. If it says the session loaded older Legion skills, restart the session to load the installed version.
 
 ### Take over a repository
 
-1. Open the repository with `legion` and run `legion context refresh` in its Guardian session. The command prints a pointer to the context pack. Read the pack in full, then read the takeover brief once. Repeat both after context compaction. Use `--repo <repo>` if the working directory changed. Put `--home <home>` before `context` for an alternate launch home.
-2. The refresh, the brief and saved notes need the session's Guardian launch receipt for this repository. A missing or other-repository receipt (including direct `legion run` sessions) gives `open this repository through Legion`. If the pack cannot be built, the command exits 1 with `context pack not built: <reason>`; resolve it before coordinating.
+1. Open the repository with `legion`. Read all of `context` or use `legion mcp context` from the repository. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once, then repeat both reads after context compaction.
+2. The context read, the brief and saved notes need the session's Guardian launch receipt for this repository. A missing or other-repository receipt (including direct `legion run` sessions) gives `open this repository through Legion`. Resolve a refusal before coordinating.
 3. Nothing takes over automatically. To reopen the same Guardian, finish its handoff and close the current launch first. A different Guardian reads the peer handoff listed in the brief and writes its own. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
 
 
-Run `legion context refresh` at every takeover, including conversation resume and after context compaction. Read the pack in full, then recover current work from the takeover brief. Both MCP status views can return pages. Follow `next` and join the text before using the brief, or use `max_tokens: 0` for the whole view in one response. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md) · [Paging details](design/paged-answers.md)
+Read the launch context in full at takeover, including after a resume and after context compaction, then recover current work from the takeover brief. Both MCP status views can return pages. Follow `next` and join the text before using the brief, or use `max_tokens: 0` for the whole view in one response. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md) · [Paging details](design/paged-answers.md)
 
-- **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from the context pack, which the overseer reads in full (stopping if it is not built).
+- **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from `context`, which the overseer reads in full.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
 - **Messages.** If the brief reports pending messages, run `legion inbox read`. From a Guardian session it reads that Guardian's messages. From your own shell, pass `--repo <root>` to read the assigned Guardian's messages. Sending saves the message first. A supported tool can then nudge the recipient's live thread once Legion knows its ID. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 
-A Guardian session for the repository can use `remember` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
+A Guardian session for the repository can use `context_write` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
 
 Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides`. Put task requirements for members in the brief. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 
@@ -640,7 +639,7 @@ flowchart TD
 
 Account setup and dispatch use the same placement rules. A packaged CLI starts with local placement and must explicitly support containers or the SSH worker's operating system to run there. Run `legion remote deploy <alias>` to record a missing worker system before dispatch.
 
-Owner placement rules (for example "all Windows testing goes to this worker") are saved with `remember` and win over default routing. Before each dispatch the overseer matches the task's system, hardware, driver, tool and service needs to the account's placement. A Legion container is Linux without access to a host GPU. An SSH worker uses its recorded system. The overseer [confirms the CLI version before dispatch](#confirm-worker-cli-version).
+Owner placement rules (for example "all Windows testing goes to this worker") are saved with `context_write` and win over default routing. Before each dispatch the overseer matches the task's system, hardware, driver, tool and service needs to the account's placement. A Legion container is Linux without access to a host GPU. An SSH worker uses its recorded system. The overseer [confirms the CLI version before dispatch](#confirm-worker-cli-version).
 
 The overseer uses saved repository observations first and runs a short, authorized read-only check only for a capability that remains unknown. It saves verified findings from probes and capability failures as dated observations tied to the placement. If capability, consent or limits conflict with your placement rule, it pauses and asks you. It can route to another eligible placement when no rule binds the work.
 

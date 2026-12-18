@@ -124,15 +124,6 @@ def _fingerprints(parts: dict[str, str]) -> dict[str, str]:
     return {label: sha256(text.encode("utf-8")).hexdigest()[:12] for label, text in parts.items() if text}
 
 
-def memory_fingerprints(scope: Literal["global", "repo", "team"], data: bytes) -> dict[str, str]:
-    # Match the pack reader's BOM and newline handling using the bytes supplied to the save.
-    text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-    if scope == "team":
-        return _fingerprints({"workflow.md": text})
-    overrides, notes = _note_parts(text)
-    return _fingerprints(_personal_parts("global" if scope == "global" else "repository", overrides, notes))
-
-
 def _relative_reference(value: str) -> bool:
     path = PureWindowsPath(value)
     return bool(path.parts) and not path.anchor and ".." not in path.parts and not any(char in value for char in "`\r\n\0")

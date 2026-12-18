@@ -7,6 +7,7 @@ from click.testing import CliRunner
 from cli_runner import run
 from launch_fakes import register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
 
 from legion.cli import main
 from legion.core._home import settings_path
@@ -94,13 +95,13 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
     assert requests == [Request.model_validate(arguments), Request.model_validate({**arguments, "attachments": [str(attachment)]})]
 
 
-def test_status_advertises_both_views_and_the_context_refresh_first(tmp_path: Path) -> None:
+def test_status_advertises_both_views_and_the_context_read_first(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             status = tools["status"]
             assert status.description is not None
-            for phrase in ("overview", "takeover", "legion context refresh", "once per takeover", "after context compaction", "Guardian launch"):
+            for phrase in ("overview", "takeover", "reading all of `context`", "once per takeover", "after context compaction", "Guardian launch"):
                 assert phrase in status.description
             assert "takeover_brief" not in tools
 
@@ -158,5 +159,27 @@ def test_write_schema_requires_tags(tmp_path: Path) -> None:
                 assert "anyOf" not in tags
                 assert tags["type"] == "object"
                 assert tags["additionalProperties"] == {"type": "string"}
+
+    anyio.run(check)
+
+
+def test_context_read_takes_no_write_fields(tmp_path: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            read, write = tools["context"], tools["context_write"]
+            assert "remember" not in tools
+            assert set(read.inputSchema["properties"]) == {"page", "tag", "max_tokens"}
+            assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override"}
+            assert set(write.inputSchema["required"]) == {"action", "text"}
+            assert read.annotations is not None
+            assert read.annotations.readOnlyHint is True
+            assert write.annotations is not None
+            assert not write.annotations.readOnlyHint
+            for tool in (read, write):
+                assert not ({"anyOf", "oneOf", "allOf"} & tool.inputSchema.keys())
+            result = await session.call_tool("context", {"text": "write this"})
+            assert result.isError
+            assert any(isinstance(part, TextContent) and "Input validation error" in part.text for part in result.content)
 
     anyio.run(check)

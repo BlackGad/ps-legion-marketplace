@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Optional, TextIO
 
-from legion.core._context import deliver_pack, guardian_text
+from legion.core._context import guardian_text
 from legion.core._home import (
     REQUIRED_FILES,
     find_repo_root,
@@ -78,11 +78,11 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
                 pairing, kind = environment.get(PAIRING, ""), environment.get(PAIRING_KIND, "")
                 guardian = guardian_text(home, launch, pairing, kind)
                 if not environment.get("LEGION_TASK"):
-                    return deliver_pack(home, launch, pairing, kind)
+                    return f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}\nRead your launch context with the context tool or `legion mcp context`. Follow next through every page."
         except PackagedToolsError as error:
             update = f"\n{error}"
         except Exception:
-            pass  # Keep the session-start guidance if the receipt or pack is unavailable.
+            pass  # Keep the session-start guidance if the receipt is unavailable.
     text = f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}{update}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"

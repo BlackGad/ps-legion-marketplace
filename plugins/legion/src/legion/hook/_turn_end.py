@@ -1,4 +1,4 @@
-# The turn-end hook finishes Telegram pairing, reminds the overseer about runs, or refreshes context.
+# The turn-end hook finishes Telegram pairing and reminds the overseer about runs.
 # Anything unclear, late or marked for shutdown allows the turn to end.
 
 import json
@@ -8,35 +8,19 @@ from pathlib import Path
 
 import psutil
 
-from legion.core._context import (
-    ContextFiles,
-    ContextState,
-    overseer_pack,
-    overseer_sources,
-)
-from legion.core._home import (
-    find_repo_root,
-    owner_path_safe,
-    resolve_directory,
-    same_path,
-    settings_path,
-)
+from legion.core._home import find_repo_root, resolve_directory, same_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
     PAIRING_KIND,
-    GuardianLaunch,
     hook_rule,
     read_guardian_launch,
 )
 from legion.core._run import is_member
-from legion.core._settings_io import SettingsError, load_or_empty
-from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
 from legion.services.channels import _channel
 from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
-from legion.services.installation._update import stale_skills
 
 BUDGET_SECONDS = 3.0
 
@@ -82,52 +66,4 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if found.error:
         return {}
     reason = attention_reason(found)
-    if time.monotonic() < deadline:
-        try:
-            answer = _pack_answer(home, launch, environment, deadline, reason)
-            if answer:
-                return answer
-        except (OSError, RuntimeError, ValueError):
-            pass  # A pack failure still permits an attention reminder within the budget.
     return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
-
-
-def _reread_hours(home: Path) -> int:
-    if owner_path_safe(settings_path(home), home):
-        try:
-            return load_or_empty(home, references=False).reread_hours
-        except SettingsError:
-            pass
-    return DEFAULT_REREAD_HOURS
-
-
-def _pack_answer(home: Path, launch: GuardianLaunch, environment: Mapping[str, str], deadline: float, reason: str | None) -> dict[str, str]:
-    files = ContextFiles(home, launch)
-    prior = files.read_state()
-    hours = _reread_hours(home)
-    due = prior is None or (hours > 0 and (time.time() - prior.read_at) / 3600 >= hours)
-    sources = overseer_sources(home, launch)
-    if not due and prior is not None and prior.owner == sources.fingerprints:
-        return {}
-    if time.monotonic() >= deadline:
-        return {}
-    pack = overseer_pack(
-        home,
-        launch,
-        environment.get(PAIRING, ""),
-        environment.get(PAIRING_KIND, ""),
-        sources=sources,
-        prior_owner=prior.owner if prior else None,
-        stale_skills=stale_skills(launch.tool, environment),
-    )
-
-    def within_budget() -> bool:
-        return time.monotonic() < deadline
-
-    pointer = files.pointer()
-    answer = {"decision": "block", "reason": f"{reason}\n{pointer}" if reason else pointer}
-    if not within_budget():
-        return {}
-    files.write_pack(pack, verify=within_budget)
-    files.write_state(ContextState(time.time(), pack.fingerprints), verify=within_budget)
-    return answer

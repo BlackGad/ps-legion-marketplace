@@ -827,15 +827,13 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "text",
     ]
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
-    assert mode_text(repo, environment, event).startswith("legion: read ")
+    assert "context tool or `legion mcp context`" in mode_text(repo, environment, event)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
-    notes = settings_path(tmp_path).with_name("notes.md")
-    notes.parent.mkdir(parents=True, exist_ok=True)
-    notes.write_text("# Changed notes\n", encoding="utf-8")
+    assert reserve(tmp_path, "fixture-run", repo=repo)
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
-    assert json.loads(turn_end(json.dumps(event), tmp_path, environment))["decision"] == "block"
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": "Wait on run fixture-run."}
 
 
 @pytest.mark.parametrize("recorded", [True, False])

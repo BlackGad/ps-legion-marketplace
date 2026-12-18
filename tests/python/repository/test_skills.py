@@ -776,7 +776,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         assert rule in personalisation, rule
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
     overseer = read("legion-overseer/SKILL.md")
-    assert "When the owner tells you a file changed, run `legion context refresh` and read the new pack in full." in overseer
+    assert "When the owner tells you a file changed, read your launch context again in full." in overseer
     assert "legion-overseer/SKILL.md#follow-pack" in personalisation
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):

@@ -64,7 +64,6 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
         assert typed.exit_code == 1, words
         assert json.loads(typed.stdout) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": message}}
     for words in (
-        ["context", "refresh"],
         ["progress", "x"],
         ["wait", "x", "--timeout", "nan"],
         ["inbox", "read"],
@@ -115,13 +114,13 @@ def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypat
 
 
 @pytest.mark.parametrize("pending", [False, True])
-def test_cli_remember_returns_receipt_and_warnings(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_context_write_returns_receipt_and_warnings(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = memory_authority(local, monkeypatch)
     if pending:
         recorded = test_activity.entries(local)[-1]
         test_activity.set_head(local, last=recorded["tag"], pending=recorded)
     hold_activity_log(local, monkeypatch)
-    assert run(["--home", str(home), "remember", "Use short summaries", "--json", "--scope", "team", "--repo", str(local)]) == 0
+    assert run(["--home", str(home), "mcp", "context_write", "-p", "action", "add", "-p", "text", "Use short summaries", "-p", "scope", "team", "-p", "repo", str(local)]) == 0
     output = capsys.readouterr()
     assert json.loads(output.out) == {
         "ok": True,
@@ -167,7 +166,7 @@ def test_cli_json_usage_error_precedes_invalid_home(tmp_path: Path) -> None:
 
 def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LEGION_LAUNCH_ID")
-    result = CliRunner().invoke(main, ["remember", "Keep the agreed rule", "--json", "--repo", str(local)])
+    result = CliRunner().invoke(main, ["mcp", "context_write", "-p", "action", "add", "-p", "text", "Keep the agreed rule", "-p", "repo", str(local)])
 
     assert result.exit_code == 1
     assert result.stderr == ""

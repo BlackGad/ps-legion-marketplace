@@ -75,11 +75,9 @@ class ContextState:
 
 class ContextFiles:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
-        folder = context_path(home, launch.launch_id)
-        self.pack = folder / "pack.md"
-        self.state = folder / "state.json"
-        if any(char in str(self.pack) for char in "\r\n") or not all(owner_path_safe(file, home) for file in (self.pack, self.state)):
-            raise ValueError("unsafe context pack path")
+        self.state = context_path(home, launch.launch_id) / "state.json"
+        if not owner_path_safe(self.state, home):
+            raise ValueError("unsafe context state path")
 
     def read_state(self) -> ContextState | None:
         try:
@@ -99,23 +97,9 @@ class ContextFiles:
         except (OSError, ValueError, OverflowError, RecursionError):
             return None
 
-    def write_pack(self, pack: ContextPack, *, verify: Callable[[], bool] | None = None) -> None:
-        atomic_write_bytes(self.pack, pack.text.encode("utf-8"), keep_mode=False, verify=verify)
-
     def write_state(self, state: ContextState, *, verify: Callable[[], bool] | None = None) -> None:
         record = json.dumps({"read_at": state.read_at, "owner": state.owner}, separators=(",", ":"))
         atomic_write_bytes(self.state, (record + "\n").encode("utf-8"), keep_mode=False, verify=verify)
-
-    def pointer(self) -> str:
-        return f"legion: read {self.pack} now, in full. It replaces any earlier Legion context. If you were about to end your turn, end it again after reading."
-
-
-def deliver_pack(home: Path, launch: GuardianLaunch, pairing: str = "", pairing_kind: str = "", *, stale_skills: tuple[str, str] | None = None) -> str:
-    files = ContextFiles(home, launch)
-    pack = overseer_pack(home, launch, pairing, pairing_kind, stale_skills=stale_skills)
-    files.write_pack(pack)
-    files.write_state(ContextState(time.time(), pack.fingerprints))
-    return files.pointer()
 
 
 def clean_context_folders(home: Path) -> None:

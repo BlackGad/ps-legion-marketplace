@@ -105,10 +105,10 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     view = status_inputs["view"]
     assert view["enum"] == ["overview", "takeover"]
     assert view["default"] == "overview"
-    remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
-    properties = remember["properties"]
-    assert set(properties) == {"text", "scope", "repo", "override"}
-    assert remember["required"] == ["text"]
+    writer = next(tool["inputSchema"] for tool in tools if tool["name"] == "context_write")
+    properties = writer["properties"]
+    assert set(properties) == {"action", "text", "scope", "repo", "override"}
+    assert writer["required"] == ["action", "text"]
     assert properties["scope"]["default"] == "repo"
     assert set(properties["scope"]["enum"]) == {"repo", "global", "team", "knowledge"}
     assert properties["override"]["type"] == "boolean"
@@ -175,7 +175,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "remember", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
+            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "dispatch_close", "progress"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"

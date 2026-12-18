@@ -49,7 +49,7 @@ Each page has these fields in `data`.
 Legion keeps the rendered answer under its tag for ten minutes so every
 page comes from the same snapshot as sources change. Strategy answers
 retain their [per-file tags](coordination.md#tags) inside the rendered JSON.
-Takeover continuations check the Guardian receipt before loading the saved
+Context and takeover continuations check the Guardian receipt before loading the saved
 rendering for that launch.
 
 ## Reading every page
@@ -81,7 +81,7 @@ the last page under one tag.
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
-`goals`, `backlog` and both `status` views. Paging for `context` and `activity` is pending.
+`context`, `goals`, `backlog` and both `status` views. Paging for `activity` is pending.
 
 The takeover brief returns up to 50 items per list with `partial` and
 `full_read` and previews each file up to 16 KiB. `progress` returns the

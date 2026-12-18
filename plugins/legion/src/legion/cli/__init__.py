@@ -29,8 +29,6 @@ from legion.mcp._bridge import (
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
-    from legion.services.status._remember import MemoryScope
-
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
     if not value:
@@ -60,10 +58,10 @@ def main(context: click.Context, home: Optional[Path]) -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     command = context.invoked_subcommand
-    if command in {"validate", "context", "progress", "wait"}:
+    if command in {"validate", "progress", "wait"}:
         _refuse_shell_read(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "remember", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "update", "container", "channel", "inbox", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -762,29 +760,6 @@ def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id:
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
 
 
-@main.group("context", help="Rebuild this launch's context pack")
-def context_group() -> None:
-    pass
-
-
-@context_group.command("refresh", help="Rebuild this launch's context pack and print where to read it")
-@_repo_option
-@click.pass_context
-def context_refresh(context: click.Context, repo: Path | None) -> None:
-    from legion.core._context import deliver_pack
-    from legion.core._launch_record import PAIRING, PAIRING_KIND
-    from legion.services.installation._update import stale_skills
-    from legion.services.repository._repository import require_guardian
-
-    home = _home.legion_home(context.meta["session_home"])
-    try:
-        launch = require_guardian(repo or Path.cwd(), home)
-        click.echo(deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""), stale_skills=stale_skills(launch.tool, os.environ)))
-    except Exception as error:
-        click.echo(f"context pack not built: {' '.join(str(error).split()) or type(error).__name__}", err=True)
-        context.exit(1)
-
-
 def _limit_check_progress(account: str) -> None:
     click.echo(f"Checking limits for {account}...", err=True)
 
@@ -793,22 +768,7 @@ def _activity_warning(message: str) -> None:
     click.echo(f"warning: {' '.join(message.splitlines())}", err=True)
 
 
-@main.command(help="Save a durable owner choice or lesson for later sessions")
-@click.argument("text")
-@click.option("--scope", type=click.Choice(["repo", "global", "team", "knowledge"]), default="repo", show_default=True)
-@click.option("--override", is_flag=True, help="Save an explicit owner override in a personal layer.")
-@click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the shared memory receipt as JSON.")
-@_repo_option
-@click.pass_context
-def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool) -> None:
-    from legion.services.status._remember import remember as save
-
-    _select_home(context, context.obj, as_json=True)
-    warnings: list[str] = []
-    _report_result(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=warnings.append), warnings)
-
-
-def _report_result(context: click.Context, change: Callable[[], "BaseModel"], warnings: list[str] | None = None) -> None:
+def _report_result(context: click.Context, change: Callable[[], "BaseModel"]) -> None:
     from legion.cli._answer import exit_with_error, print_answer
     from legion.services.repository._repository import RepositoryError
     from legion.services.strategy import StrategyError
@@ -816,8 +776,8 @@ def _report_result(context: click.Context, change: Callable[[], "BaseModel"], wa
     try:
         result = change()
     except (RepositoryError, StrategyError, OSError) as error:
-        exit_with_error(context, str(error), warnings=warnings)
-    print_answer(result.model_dump(mode="json"), warnings=warnings)
+        exit_with_error(context, str(error))
+    print_answer(result.model_dump(mode="json"))
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")

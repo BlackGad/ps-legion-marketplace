@@ -7,9 +7,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from collections.abc import Sequence
 
-import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
@@ -17,7 +15,6 @@ from filelock import FileLock
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
-from legion.core._context import ContextFiles, deliver_pack
 from legion.core._home import guardian_profile, guardians_lock, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -25,14 +22,9 @@ from legion.core._launch_record import (
     PAIRING_KIND,
     launch_path,
     publish_launch,
-    read_guardian_launch,
 )
-from legion.core._run import RunResult
 from legion.core._stop_event import raise_stop
-from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
-from legion.services.repository import _repository
-from legion.services.status._remember import remember
 
 LAUNCH = "a" * 32
 SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]
@@ -86,12 +78,6 @@ def make_repo(tmp_path: Path, identity: tuple[str, str] | None = ("claude", "cla
         tool, account = identity or ("claude", "claude-a")
         publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="")
     return home, repo
-
-
-def deliver_initial_pack(home: Path) -> None:
-    receipt = read_guardian_launch(home, LAUNCH)
-    assert receipt is not None
-    deliver_pack(home, receipt)
 
 
 def open_runs(home: Path, repo: Path) -> None:
@@ -237,7 +223,6 @@ def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path
 def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
-    deliver_initial_pack(home)
     open_runs(home, repo)
     assert decision(run_command(key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
 
@@ -247,14 +232,12 @@ def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key:
 def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -> None:
     tool, event = TOOLS[key]
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
-    deliver_initial_pack(home)
     assert decision(run_command(key, home, repo, event)) == {}
 
 
 @pytest.mark.integration
 def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
-    deliver_initial_pack(home)
     open_runs(home, repo)
     blocked = {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
     assert decision(run_command("command", home, repo, STOP)) == blocked
@@ -297,11 +280,8 @@ def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> 
 def test_stop_needs_no_thread_or_holder(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     open_runs(home, repo)
-    receipt = read_guardian_launch(home, LAUNCH)
-    assert receipt is not None
     waits = "Wait on run build-a and collect run build-b."
-    # The first stop has no thread and a due pack, so the reason carries this caller's pointer.
-    assert decision(run_command("command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{ContextFiles(home, receipt).pointer()}"}
+    assert decision(run_command("command", home, repo, STOP)) == {"decision": "block", "reason": waits}
     assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
     assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
     assert decision(run_command("command", home, repo, STOP, {"LEGION_LAUNCH_ID": ""})) == {}
@@ -328,272 +308,9 @@ def test_manifests_stop_a_stalled_turn_end_command() -> None:
     assert SHARED["timeout"] == COPILOT["timeoutSec"] == 5
 
 
-def start_pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: tuple[str, str]) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, identity)
-    monkeypatch.setenv(LAUNCH_ID, LAUNCH)
-    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
-    create_time = psutil.Process.create_time
-    monkeypatch.setattr(psutil.Process, "create_time", lambda process: time.time() if process.pid == os.getpid() else create_time(process))
-    settings_path(home).parent.mkdir(parents=True)
-    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
-    settings_path(home).with_name("notes.md").write_text("# Owner notes\n", encoding="utf-8")
-    deliver_initial_pack(home)
-    return home, repo, launch_path(home, LAUNCH).with_suffix(".context")
-
-
-@pytest.fixture
-def pack_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    return start_pack_session(tmp_path, monkeypatch, ("claude", "claude-a"))
-
-
-@pytest.fixture
-def copilot_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    return start_pack_session(tmp_path, monkeypatch, ("copilot", "copilot-a"))
-
-
-def copilot_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **AGENT_STOP, **event}), home, os.environ))
-
-
-def pack_stop(home: Path, repo: Path, **event: object) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP, **event}), home, os.environ))
-
-
-def age_pack(folder: Path) -> None:
-    state = folder / "state.json"
-    record = json.loads(state.read_text(encoding="utf-8"))
-    record["read_at"] -= 7201
-    state.write_text(json.dumps(record), encoding="utf-8")
-
-
-def test_stop_reads_notes_once_and_reads_the_hub_only_for_a_refresh(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = pack_session
-    settings = settings_path(home)
-    settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
-    hub = home / ".legion/knowledge"
-    config = home / ".config/llm-wiki/config.json"
-    config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"hub_path": str(hub)}), encoding="utf-8")
-    index = hub / "topics/example/_index.md"
-    index.parent.mkdir(parents=True)
-    index.write_text("# Example topic\n", encoding="utf-8")
-    notes = settings.with_name("notes.md")
-    state = folder / "state.json"
-    initial = state.read_bytes()
-    read_text = Path.read_text
-    observed: list[Path] = []
-
-    def observe_read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
-        if path in (notes, index):
-            observed.append(path)
-        return read_text(path, encoding=encoding, errors=errors)
-
-    monkeypatch.setattr(Path, "read_text", observe_read)
-    assert pack_stop(home, repo) == {}
-    assert observed == [notes]
-    assert state.read_bytes() == initial
-
-    observed.clear()
-    notes.write_text("# Updated notes\n", encoding="utf-8")
-    assert pack_stop(home, repo)["decision"] == "block"
-    assert observed.count(notes) == observed.count(index) == 1
-    pack = (folder / "pack.md").read_text(encoding="utf-8")
-    assert "Owner text changed since your last read: global notes." in pack
-    assert "Updated notes" in pack
-    assert "Example topic" in pack
-
-
-def test_due_pack_still_names_owner_changes(pack_session: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pack_session
-    age_pack(folder)
-    settings_path(home).with_name("notes.md").write_text("# Updated notes\n", encoding="utf-8")
-    profile = guardian_profile(home, "guardian-a")
-    profile.parent.mkdir(parents=True)
-    profile.write_text("# Updated profile\n", encoding="utf-8")
-    assert pack_stop(home, repo)["decision"] == "block"
-    pack = (folder / "pack.md").read_text(encoding="utf-8")
-    assert "## Owner changes" in pack
-    assert "global notes, profile.md" in pack
-    assert pack_stop(home, repo) == {}
-
-
-def test_copilot_agent_stop_gets_the_pack_pointer_with_runs(copilot_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = copilot_session
-    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
-    age_pack(folder)
+@pytest.mark.integration
+def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path) -> None:
+    home, repo = make_repo(tmp_path, ("copilot", "copilot-a"))
     open_runs(home, repo)
-    answer = copilot_stop(home, repo)
-    assert answer["decision"] == "block"
-    assert answer["reason"].startswith(f"Wait on run build-a and collect run build-b.\nlegion: read {folder / 'pack.md'}")
-
-
-def test_copilot_agent_stop_gets_the_pack_pointer_without_runs(copilot_session: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = copilot_session
-    settings_path(home).with_name("notes.md").write_text("# Updated notes\n", encoding="utf-8")
-    answer = copilot_stop(home, repo)
-    assert answer["decision"] == "block"
-    assert answer["reason"].startswith(f"legion: read {folder / 'pack.md'}")
-    assert copilot_stop(home, repo) == {}
-
-
-def test_copilot_agent_stop_needs_the_end_turn_reason(copilot_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, _folder = copilot_session
-    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
-    open_runs(home, repo)
-    assert copilot_stop(home, repo)["decision"] == "block"
-    assert copilot_stop(home, repo, stopReason="tool_use") == {}
-
-
-def test_attention_and_due_share_one_stop_reason(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = pack_session
-    # This scenario has no live wait processes.
-    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
-    age_pack(folder)
-    open_runs(home, repo)
-    answer = pack_stop(home, repo)
-    assert answer["decision"] == "block"
-    assert answer["reason"].startswith(f"Wait on run build-a and collect run build-b.\nlegion: read {folder / 'pack.md'}")
-    assert pack_stop(home, repo, stop_hook_active=True) == {}
-
-
-def test_timeout_staging_state_keeps_pack_pending(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = pack_session
-    age_pack(folder)
-    state = folder / "state.json"
-    saved = state.read_bytes()
-    sync_file = os.fsync
-    monotonic = time.monotonic
-    writes = 0
-
-    with monkeypatch.context() as patch:
-
-        def spend_budget(file_descriptor: int) -> None:
-            nonlocal writes
-            sync_file(file_descriptor)
-            writes += 1
-            if writes == 2:
-                patch.setattr(time, "monotonic", lambda: monotonic() + 4)
-
-        patch.setattr(os, "fsync", spend_budget)
-        assert pack_stop(home, repo) == {}
-    assert state.read_bytes() == saved
-    assert writes == 2
-    assert pack_stop(home, repo)["decision"] == "block"
-
-
-@pytest.fixture
-def memory_pack_session(pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    _, repo, _ = pack_session
-
-    def show_root(command: str, arguments: Sequence[str]) -> RunResult:
-        assert command == "git"
-        assert list(arguments) == ["--literal-pathspecs", "-C", str(repo), "rev-parse", "--show-toplevel"]
-        return RunResult(exit_code=0, output=f"{repo}\n", error="", timed_out=False)
-
-    monkeypatch.setattr(_repository, "run_command", show_root)
-    return pack_session
-
-
-def test_remember_refreshes_pack_without_resetting_the_clock(memory_pack_session: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = memory_pack_session
-    state = folder / "state.json"
-    before = json.loads(state.read_text(encoding="utf-8"))
-    assert remember(repo, home, "Keep this preference", "global").status == "saved"
-    after = json.loads(state.read_text(encoding="utf-8"))
-    assert "Keep this preference" in (folder / "pack.md").read_text(encoding="utf-8")
-    assert after["read_at"] == before["read_at"]
-    assert after["owner"] != before["owner"]
-    assert pack_stop(home, repo) == {}
-
-
-def test_remember_leaves_earlier_owner_edits_pending(memory_pack_session: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = memory_pack_session
-    settings_path(home).with_name("notes.md").write_text("# Owner edited directly\n", encoding="utf-8")
-    assert remember(repo, home, "Keep this preference", "global").status == "saved"
-    assert pack_stop(home, repo)["decision"] == "block"
-    assert "Owner text changed since your last read: global notes." in (folder / "pack.md").read_text(encoding="utf-8")
-
-
-def test_remember_leaves_owner_edits_after_the_save_pending(memory_pack_session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = memory_pack_session
-    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":0}', encoding="utf-8")
-    notes = settings_path(home).with_name("notes.md")
-    notes.write_bytes(b"\xef\xbb\xbf# Owner notes\r\n## Working preferences and lessons\r\n- Earlier note\r\n\r\n## Overrides\r\nEarlier override\r\n")
-    deliver_initial_pack(home)
-    replace_file = Path.replace
-
-    def edit_after_replace(path: Path, target: Path) -> Path:
-        result = replace_file(path, target)
-        if target == notes:
-            with notes.open("ab") as stream:
-                stream.write(b"Owner edit after save\r\n")
-        return result
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "replace", edit_after_replace)
-        assert remember(repo, home, "Keep this preference", "global").status == "saved"
-
-    assert pack_stop(home, repo)["decision"] == "block"
-    pack = (folder / "pack.md").read_text(encoding="utf-8")
-    assert "Owner text changed since your last read: global overrides." in pack
-    assert "Owner edit after save" in pack
-    assert pack_stop(home, repo) == {}
-
-
-def test_zero_interval_still_notices_changed_text(pack_session: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pack_session
-    settings_path(home).write_text('{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":0}', encoding="utf-8")
-    age_pack(folder)
-    assert pack_stop(home, repo) == {}
-    settings_path(home).with_name("notes.md").unlink()
-    assert pack_stop(home, repo)["decision"] == "block"
-    assert "Owner text changed since your last read: global notes." in (folder / "pack.md").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize(
-    "corrupt",
-    [
-        "{",
-        '{"read_at":true,"owner":{}}',
-        '{"read_at":1,"owner":[]}',
-        '{"read_at":1,"owner":{"global notes":"broken"}}',
-        '{"read_at":1,"owner":{"unknown source":"0123456789ab"}}',
-        pytest.param("[" * 3000 + "0" + "]" * 3000, id="deeply-nested-json"),
-    ],
-)
-def test_bad_pack_state_is_rebuilt(pack_session: tuple[Path, Path, Path], corrupt: str) -> None:
-    home, repo, folder = pack_session
-    (folder / "state.json").write_text(corrupt, encoding="utf-8")
-    assert pack_stop(home, repo)["decision"] == "block"
-    assert "## Owner changes" not in (folder / "pack.md").read_text(encoding="utf-8")
-    assert pack_stop(home, repo) == {}
-
-
-@pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), (None, False)])
-def test_reread_warns_only_for_a_known_older_plugin(pack_session: tuple[Path, Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str | None, warn: bool) -> None:
-    home, repo, folder = pack_session
-    root = tmp_path / "session-plugin"
-    root.mkdir()
-    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(root))
-    if version is not None:
-        (root / "plugin.json").write_text(json.dumps({"name": "legion", "version": version}), encoding="utf-8")
-    age_pack(folder)
-    assert pack_stop(home, repo)["decision"] == "block"
-    assert ("This session loaded Legion skills 0.1.0" in (folder / "pack.md").read_text(encoding="utf-8")) == warn
-
-
-def test_codex_rereads_and_warns_about_its_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo = make_repo(tmp_path, ("codex", "codex-a"))
-    monkeypatch.setenv(LAUNCH_ID, LAUNCH)
-    create_time = psutil.Process.create_time
-    monkeypatch.setattr(psutil.Process, "create_time", lambda process: time.time() if process.pid == os.getpid() else create_time(process))
-    root = tmp_path / "session-plugin"
-    manifest = root / ".codex-plugin/plugin.json"
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text('{"name":"legion","version":"0.1.0"}', encoding="utf-8")
-    monkeypatch.setenv("PLUGIN_ROOT", str(root))
-    deliver_initial_pack(home)
-    folder = launch_path(home, LAUNCH).with_suffix(".context")
-    age_pack(folder)
-    assert pack_stop(home, repo, session_id="thread-1")["decision"] == "block"
-    assert "This session loaded Legion skills 0.1.0" in (folder / "pack.md").read_text(encoding="utf-8")
+    assert decision(run_command("bash", home, repo, AGENT_STOP))["decision"] == "block"
+    assert decision(run_command("bash", home, repo, {**AGENT_STOP, "stopReason": "tool_use"})) == {}

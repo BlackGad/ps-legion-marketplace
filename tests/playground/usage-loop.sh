@@ -198,13 +198,24 @@ oversee)
     step='enter the demo repository'
     cd "$demo"
     # Unattended oversight is unsupported: a one-shot client (exec, -p) gets no Guardian launch receipt, so
-    # legion context refresh and every repository change refuse it. Only that refusal is probed.
+    # legion mcp context and every repository change refuse it. Only that refusal is probed.
     step='probe the Guardian refusal'
     log="$logs/oversee-refusal.log"
-    if legion context refresh >"$log" 2>&1 </dev/null; then
-        fail 'a plain shell received a Guardian context pack'
+    if legion mcp context >"$log" 2>&1 </dev/null; then
+        fail 'a plain shell received Guardian context'
     fi
-    grep -q 'no Guardian launch for' "$log" || fail 'the refusal did not name the missing Guardian launch'
+    if ! python3 - "$log" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as log:
+    answer = json.load(log)
+error = answer.get("error") or {}
+sys.exit(not (answer.get("ok") is False and error.get("code") == "failed" and "no Guardian launch for" in error.get("message", "")))
+PY
+    then
+        fail 'the refusal did not name the missing Guardian launch'
+    fi
     printf '%s\n' 'oversee: unsupported (unattended oversight gets no Guardian launch); refusal probe ok'
     trap - 0
     exit 2
