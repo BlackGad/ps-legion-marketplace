@@ -592,7 +592,7 @@ def test_context_pointer_pack_holds_owner_text_hub_continuation_and_candidates_p
 
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["Private", "Shared"])
-def test_takeover_brief_parity_and_read_only(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     if mode == "Private":
         git(repo, "rm", "--cached", "-r", ".legion")
