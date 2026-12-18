@@ -171,10 +171,23 @@ def test_input_from_a_file_and_standard_input(capsys: pytest.CaptureFixture[str]
     code, result = mcp_call(capsys, "echo", "--input", str(file), home=tmp_path)
     assert code == 0
     assert result["data"] == {**arguments, "ratio": 1.0}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(arguments)))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(arguments).encode()), encoding="utf-8"))
     code, from_input = mcp_call(capsys, "echo", "--input", "-", home=tmp_path)
     assert code == 0
     assert from_input["data"] == result["data"]
+
+
+@pytest.mark.usefixtures("echo")
+def test_standard_input_is_read_as_utf8_like_a_file(capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = json.dumps({"count": 1, "flag": True, "mode": "fast", "payload": {"text": "café"}, "names": ["z"]}, ensure_ascii=False).encode("utf-8")
+    file = tmp_path / "args.json"
+    file.write_bytes(raw)
+    _, from_file = mcp_call(capsys, "echo", "--input", str(file), home=tmp_path)
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252"))
+    code, from_input = mcp_call(capsys, "echo", "--input", "-", home=tmp_path)
+    assert code == 0
+    assert from_input["data"]["payload"] == {"text": "café"}
+    assert from_input["data"] == from_file["data"]
 
 
 @pytest.mark.usefixtures("echo")

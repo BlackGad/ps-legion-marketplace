@@ -402,9 +402,12 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
 
 def _read_input(source: str) -> JsonObject:
     try:
-        text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+        data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+        text = data.decode("utf-8")
     except OSError as error:
         raise ValueError(f"cannot read the input: {error}") from None
+    except UnicodeDecodeError:
+        raise ValueError("the input is not JSON: it must be UTF-8") from None
     try:
         value = json.loads(text)
     except ValueError as error:
