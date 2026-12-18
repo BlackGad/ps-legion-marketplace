@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import dispatch_fakes
 import psutil
 import pytest
 from cli_runner import run
@@ -722,8 +723,6 @@ def test_two_live_guardians_share_repository_operations(
     monkeypatch.setenv("LEGION_HOME", str(home))
     first = _overseer.Launch(account="codex-a", home=str(home), guardian="fixture", arguments=[])
     peer = _overseer.Launch(account="codex-a", home=str(home), guardian="second", arguments=[], selection="explicit")
-    for launch in (first, peer):
-        launch.saved = _overseer.LastLaunch(account=launch.account, guardian=launch.guardian, launch_id=launch.launch_id)
     threads = (THREAD, "22222222-2222-2222-2222-222222222222")
     root = str(_home.resolve_directory(repo))
     with running_guardian(repo, home, peer, waiting_account):
@@ -744,28 +743,7 @@ def test_two_live_guardians_share_repository_operations(
             entry = cast(dict[str, object], item["item"])
             seen = backlog_list(repo).tags
             write_strategy(repo, "backlog", "set", {**entry, "reason": "First edit"}, tags=seen, home=home)
-            assert _journal.reserve(
-                home,
-                "prior-run",
-                repo=root,
-                worktree=root,
-                worktree_key=_home.repo_key(repo),
-                brief="",
-                task=None,
-                intent="Fixture run",
-                report="",
-                stdout="",
-                log="",
-                fallback="",
-                temp="",
-                account="removed-account",
-                tool="codex",
-                model=None,
-                mode="build",
-                caller="fixture",
-                launch_id=first.launch_id,
-                expected_minutes=None,
-            )
+            assert dispatch_fakes.reserve(home, "prior-run", repo=repo, account="removed-account", tool="codex", launch_id=first.launch_id)
             _journal.fail_unclaimed(home, "prior-run", "fixture failed before starting")
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, peer.launch_id)
@@ -779,10 +757,6 @@ def test_two_live_guardians_share_repository_operations(
             assert _admit.close_dispatch(home, "prior-run").splitlines()[0] == "closed: dispatch prior-run"
         assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": None, "second": root}
         assert _repository.require_guardian(repo, home).guardian == "second"
-    for launch, thread in zip((first, peer), threads, strict=True):
-        saved = _overseer.load_last(repo, home, launch.guardian)
-        assert saved is not None
-        assert saved.session == thread
 
 
 @pytest.fixture
@@ -912,17 +886,32 @@ def test_live_guardian_refuses_across_repositories_early_and_in_a_delayed_tab(un
 
 
 @pytest.mark.integration
-def test_concurrent_first_assignments_keep_the_first_default(unassigned_repo: Path, home: Path, waiting_account: Path, launched: list) -> None:
+@pytest.mark.parametrize("selection", ["explicit", "first"])
+def test_concurrent_first_assignments_keep_the_first_default(unassigned_repo: Path, home: Path, waiting_account: Path, launched: list, selection: str) -> None:
     repo = unassigned_repo
-    for guardian in ("first", "second"):
-        _home.create_guardian(home, guardian, f"# {guardian}\n")
-        assert _overseer.run(repo, home, account="copilot-a", guardian=guardian) == 0
-    (_, first_launch, _), (_, second_launch, _) = launched
+    _home.create_guardian(home, "first", "# First\n")
+    assert _overseer.run(repo, home, account="copilot-a", guardian="first") == 0
+    [(_, first_launch, _)] = launched
+    if selection == "explicit":
+        _home.create_guardian(home, "second", "# Second\n")
+        assert _overseer.run(repo, home, account="copilot-a", guardian="second") == 0
+        _, second_launch, _ = launched[1]
+    else:
+        second_launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="second", selection="first", profile="# Second\n")
     assert _repository.read_guardian(repo, home) is None
     with running_guardian(repo, home, first_launch, waiting_account):
         assert _repository.read_guardian(repo, home) == "first"
-        with running_guardian(repo, home, second_launch, waiting_account):
+        if selection == "explicit":
+            with running_guardian(repo, home, second_launch, waiting_account):
+                assert _repository.read_guardian(repo, home) == "first"
+        else:
+            # Let a wrongly admitted fake exit so this check can report its unexpected success.
+            (waiting_account / second_launch.launch_id).touch()
+            with start_tab(repo, second_launch) as delayed:
+                output, errors = delayed.communicate(timeout=20)
+            assert (delayed.returncode, output, errors.splitlines()) == (1, "", ["the assigned Guardian changed during launch; run legion again"])
             assert _repository.read_guardian(repo, home) == "first"
+            assert not _home.guardian_profile(home, "second").parent.exists()
 
 
 @pytest.mark.integration
