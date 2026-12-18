@@ -264,7 +264,7 @@ Run `legion help` for the full list.
 | --- | --- |
 | `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. When the update plan has changes and detects running members, it warns that they keep their current plugin until they exit. |
-| `legion update --check [--force]` | Check for a newer release; `--force` refreshes the cached result |
+| `legion update --check [--force] [--json]` | Check for a newer release. `--force` refreshes the cached result. JSON puts `installed`, `available` and `newer` in `data` and sends progress to stderr. `--json` requires `--check`. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion setup [--yes]` | Finish Legion setup |
 | `legion setup --knowledge/--no-knowledge` | Choose whether accounts use llm-wiki. See [Knowledge baseline](#knowledge-baseline). |
@@ -307,7 +307,7 @@ A plugin added this way belongs to that account only. `legion update` updates on
 | `legion remote deploy <alias> [--tool claude\|codex\|copilot]... [--ref main] [--yes]` | Preview and prepare or update an SSH worker after approval. Repeat `--tool` once per tool. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Approve a [named container base](#named-container-base) in an interactive owner terminal. |
-| `legion container info [<name>]` | Inspect sources, approval, local images per tool and matching accounts. |
+| `legion container info [<name>] [--json]` | Inspect sources, approval, local images per tool and matching accounts. JSON puts each report line in `data` in the order shown in text. |
 
 To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#remote-workers).
 
@@ -484,7 +484,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 | --- | --- |
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel using interactive Claude. `--kind` defaults to `telegram`. |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
-| `legion channel check --kind telegram --account <account>` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. |
+| `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts each report line in `data` in the order shown in text. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 | `legion telegram menu --channel <id>` | Set the selected channel bot's command menu |
 
