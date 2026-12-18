@@ -63,6 +63,19 @@ def codex_legion_server(servers: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((server for server in servers if server.get("name") == "legion" and server.get("runtimeStatus") == "connected" and "status" in server.get("tools", {})), None)
 
 
+def codex_member_legion_problem(servers: list[dict[str, Any]]) -> str | None:
+    """Explain why a member's Codex listing is not proof of a launch without the legion server; None when legion is absent or disabled."""
+    entry = next((server for server in servers if server.get("name") == "legion"), None)
+    status = entry.get("runtimeStatus") if entry else None
+    if entry is None or status == "disabled" or entry.get("enabled") is False:
+        return None
+    if status == "connected":
+        return "Codex started the legion MCP server in a member launch"
+    if status in (None, "notStarted", "starting"):
+        return "Codex was still starting the legion MCP server in a member launch when the time limit ended"
+    return f"Codex tried to start the legion MCP server in a member launch and it failed ({status})"
+
+
 def stop_process_tree(process: "subprocess.Popen[str]") -> None:
     """Close stdin, give the process a moment to leave, then end its whole process group so an npm shim cannot leave the native app-server running."""
     if process.stdin:
@@ -665,7 +678,8 @@ class Runner:
             member = json.loads(self.run([sys.executable, "-I", str(self.checkout / "plugins/legion/skills/legion-codex/plan.py")], answers=request))["args"]
             servers = probe_codex_mcp([self.command("codex"), *member[: member.index("exec")], "app-server"], env, self.work, CODEX_MEMBER_PROBE_SECONDS)
             self.log.append(json.dumps(servers))
-            require(codex_legion_server(servers) is None, "Codex lists the legion MCP server in a member launch")
+            problem = codex_member_legion_problem(servers)
+            require(problem is None, problem or "")
         finally:
             shutil.rmtree(probe_home, ignore_errors=True)
 
