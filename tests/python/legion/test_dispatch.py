@@ -20,13 +20,14 @@ import psutil
 import pytest
 from cli_runner import run
 from click.testing import CliRunner
-from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
+from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
 from lease_fakes import register_launch
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
+from strategy_fixtures import write_json, write_scaffold
 
 from legion.cli import main
 from legion.core import (
@@ -60,6 +61,7 @@ from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
 )
+from legion.services.strategy import goals_list
 from waiting import WaitTimeoutError, eventually
 
 if sys.platform == "win32":
@@ -351,6 +353,108 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
             active = db.execute("SELECT id FROM dispatches WHERE state = 'running'").fetchall()
         for (id,) in active:
             bench.wait(id, "12")
+
+
+@pytest.fixture
+def orchestrated_repo(dispatch: DispatchBench) -> DispatchBench:
+    write_scaffold(dispatch.repo)
+    write_json(dispatch.repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+    (dispatch.repo / ".legion/state").mkdir()
+    git(dispatch.repo, "add", ".legion")
+    git(dispatch.repo, "commit", "-qm", "Track orchestration scaffold")
+    goals_list(dispatch.repo)
+    return dispatch
+
+
+def test_dispatch_start_logs_inside_the_admission_guard(orchestrated_repo: DispatchBench) -> None:
+    bench = orchestrated_repo
+    assert not bench.admit("run-1").skip
+    bench.wait_for_start()
+    log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
+    assert log["entries"][-1]["what"] == "dispatch: started run-1"
+
+
+def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
+    bench = orchestrated_repo
+    log = bench.repo / ".legion/temp/activity.json"
+    before = log.read_bytes()
+    with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
+        bench.admit("run-1")
+    row = _journal.get(bench.home, "run-1")
+    assert row is not None
+    assert row["state"] == "failed"
+    assert log.read_bytes() == before
+
+
+def test_close_logs_entry(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = orchestrated_repo
+    assert reserve(bench.home, "run-1", repo=bench.repo)
+    _journal.fail_unclaimed(bench.home, "run-1", "fixture terminal run")
+    launch = register_launch(bench.home, "codex", "owner", repo=bench.repo, guardian="close-guardian")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    assert run(["--home", str(bench.home), "lease", "take", "--repo", str(bench.repo)]) == 0
+    assert close_run(bench.home, "run-1").splitlines()[0] == "closed: dispatch run-1"
+    entry = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]
+    assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: closed run-1", "close-guardian", [])
+
+
+def test_repeat_close_logs_nothing(orchestrated_repo: DispatchBench) -> None:
+    bench = orchestrated_repo
+    assert reserve(bench.home, "run-1", repo=bench.repo)
+    _journal.fail_unclaimed(bench.home, "run-1", "fixture terminal run")
+    assert close_run(bench.home, "run-1").splitlines()[0] == "closed: dispatch run-1"
+    log = bench.repo / ".legion/temp/activity.json"
+    before = log.read_bytes()
+    assert json.loads(before)["entries"][-1]["what"] == "dispatch: closed run-1"
+    assert close_run(bench.home, "run-1").splitlines()[0] == "skip: dispatch run-1 (already closed)"
+    assert log.read_bytes() == before
+
+
+@pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
+def test_detached_runner_collect_logs_with_empty_by(orchestrated_repo: DispatchBench, unreadable_log: bool) -> None:
+    bench = orchestrated_repo
+    log = bench.repo / ".legion/temp/activity.json"
+    hold = bench.temp / "hold"
+    hold.touch()
+    try:
+        receipt = bench.admit("run-1")
+        assert not receipt.skip
+        bench.wait_for_start()
+        member = bench.member_records()[0]
+        assert member["role"] == "member"
+        assert member["task"]
+        assert not member["launch"]
+        if unreadable_log:
+            log.unlink()
+            log.mkdir()
+    finally:
+        hold.unlink()
+    result = bench.wait("run-1")
+    assert result.returncode == 0, result.stdout
+    if unreadable_log:
+        warning = "warning: activity log not updated:"
+        assert warning not in result.stdout
+        assert Path(receipt.log).read_text(encoding="utf-8").count(warning) == 1
+    else:
+        entry = json.loads(log.read_bytes())["entries"][-1]
+        assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: collected run-1 done", "", [])
+
+
+def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = orchestrated_repo
+    initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
+    assert not bench.admit("run-1").skip
+    assert bench.wait("run-1").returncode == 0
+    monkeypatch.chdir(bench.repo)
+    cli = CliRunner()
+    assert cli.invoke(main, ["--home", str(bench.home), "dispatch-close", "run-1"]).exit_code == 0
+    result = cli.invoke(main, ["--home", str(bench.home), "activity", initial])
+    assert result.exit_code == 0, result.output
+    assert [line.split(" ", 3)[3] for line in result.stdout.splitlines() if " dispatch: " in line] == [
+        "fixture-guardian dispatch: started run-1",
+        "outside dispatch: collected run-1 done",
+        "fixture-guardian dispatch: closed run-1",
+    ]
 
 
 def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:

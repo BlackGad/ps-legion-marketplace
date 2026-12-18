@@ -5,18 +5,139 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+import test_activity
 from cli_runner import run
 from container_fakes import Containers
+from dispatch_fakes import reserve
+from test_accounts import memory_authority
+from test_dispatch_failures import TOKEN, _seal
 
-from legion.core import _plugin
+from legion.core import _home, _plugin
 from legion.core._home import settings_path
 from legion.services import status as status_service
-from legion.services.dispatch import _contained, container_environments
+from legion.services.dispatch import (
+    _contained,
+    _journal,
+    collect,
+    container_environments,
+)
+from legion.services.dispatch._exchange import CollectError, stream_destinations
 from legion.services.status import StatusReport, status
 
 pytest_plugins = ["status_parity"]
+
+local = test_activity.local
+
+
+def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Path.replace
+
+    def held(path: Path, target: Path) -> Path:
+        if target == local / test_activity.LOG:
+            raise PermissionError("held")
+        return original(path, target)
+
+    monkeypatch.setattr(Path, "replace", held)
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_cli_close_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = memory_authority(local, monkeypatch)
+    assert reserve(home, "run-1", repo=local, account="missing")
+    _journal.fail_unclaimed(home, "run-1", "fixture terminal run")
+    if pending:
+        recorded = test_activity.entries(local)[-1]
+        test_activity.set_head(local, last=recorded["tag"], pending=recorded)
+    hold_activity_log(local, monkeypatch)
+    assert run(["--home", str(home), "dispatch-close", "run-1"]) == 0
+    output = capsys.readouterr()
+    assert output.out == "closed: dispatch run-1\nmissing: unknown (account unavailable)\n"
+    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_cli_remember_prints_one_warning_line(local: Path, pending: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home = memory_authority(local, monkeypatch)
+    if pending:
+        recorded = test_activity.entries(local)[-1]
+        test_activity.set_head(local, last=recorded["tag"], pending=recorded)
+    hold_activity_log(local, monkeypatch)
+    assert run(["--home", str(home), "remember", "Use short summaries", "--json", "--scope", "team", "--repo", str(local)]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"status": "saved", "scope": "team", "path": str(local / ".legion/configuration/workflow.md")}
+    assert output.err == ("" if pending else "warning: activity log not updated: activity log busy; try again\n")
+
+
+@pytest.fixture
+def pending_collect(local: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = memory_authority(local, monkeypatch)
+    output = home / "wt/.legion/temp"
+    output.mkdir(parents=True)
+    assert reserve(home, "run-1", repo=local, launch={"worker": "local", "run_token": TOKEN, "remote": "pending"}, streams=stream_destinations(str(output / "report.md.log")))
+    assert _journal.claim(home, "run-1", os.getpid(), 1)
+    return home
+
+
+@pytest.mark.parametrize(("previous", "code", "state"), [("lost", 0, "done"), ("lost", 7, "failed"), ("stopped", 0, "stopped")])
+def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect: Path, previous: str, code: int, state: str) -> None:
+    if previous == "stopped":
+        assert _journal.finish(pending_collect, "run-1", os.getpid(), "stopped", exit_code=None)
+    _seal(pending_collect, b"", code, has_report=True)
+
+    assert collect(pending_collect, "run-1").startswith("collected: dispatch run-1")
+    entry = test_activity.entries(local)[-1]
+    assert (entry["what"], entry["by"], entry["files"]) == (f"dispatch: collected run-1 {state}", "notes-guardian", [])
+
+
+def test_discard_failure_then_cleanup_retry_and_repeat_log_one_entry(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seal(pending_collect, b"", 0, has_report=True)
+    before = test_activity.entries(local)
+    private_run = _home.run_folder(pending_collect) / "local" / TOKEN
+    original = shutil.rmtree
+
+    def deny_discard(path: Path, **kwargs: Any) -> None:
+        if path == private_run:
+            raise PermissionError("fixture denied discard")
+        original(path, **kwargs)
+
+    with monkeypatch.context() as filesystem:
+        filesystem.setattr(shutil, "rmtree", deny_discard)
+        with pytest.raises(CollectError, match="fixture denied discard"):
+            collect(pending_collect, "run-1")
+    after_record = test_activity.entries(local)
+    assert [entry["what"] for entry in after_record[len(before) :]] == ["dispatch: collected run-1 done"]
+    assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
+    assert not private_run.exists()
+    assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
+    assert test_activity.entries(local) == after_record
+
+
+def test_abandon_logs_entry(local: Path, pending_collect: Path) -> None:
+    assert collect(pending_collect, "run-1", abandon=True) == "abandoned: dispatch run-1; local cleanup done"
+    entry = test_activity.entries(local)[-1]
+    assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: abandoned run-1", "notes-guardian", [])
+
+
+def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path) -> None:
+    _seal(pending_collect, b"", 0, has_report=True)
+    before = test_activity.entries(local)
+    with pytest.raises(CollectError, match="dispatch run-1 has a result ready; run legion collect run-1"):
+        collect(pending_collect, "run-1", abandon=True)
+    assert test_activity.entries(local) == before
+    assert collect(pending_collect, "run-1") == "collected: dispatch run-1"
+    assert [entry["what"] for entry in test_activity.entries(local)[len(before) :]] == ["dispatch: collected run-1 done"]
+
+
+def test_busy_log_does_not_fail_collect(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    _seal(pending_collect, b"", 0, has_report=True)
+    hold_activity_log(local, monkeypatch)
+    assert run(["--home", str(pending_collect), "collect", "run-1"]) == 0
+    output = capsys.readouterr()
+    assert output.out == "collected: dispatch run-1\n"
+    assert output.err == "warning: activity log not updated: activity log busy; try again\n"
 
 
 @pytest.mark.integration

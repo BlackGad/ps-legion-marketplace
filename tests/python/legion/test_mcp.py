@@ -41,6 +41,7 @@ from legion.core._run import run_command
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.mcp.server import build
 from legion.services.dispatch import _attachments
+from legion.services.strategy import backlog_list, goals_list
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]
@@ -130,7 +131,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
         assert "without changing anything" not in next(tool for tool in tools if tool["name"] == name)["description"]
     for name in ("goals_write", "backlog_write"):
         changes = next(tool for tool in tools if tool["name"] == name)
-        assert changes["inputSchema"]["required"] == ["action"]
+        assert changes["inputSchema"]["required"] == ["action", "tags"]
         assert changes["annotations"]["readOnlyHint"] is False
         assert changes["annotations"]["openWorldHint"] is False
     goals_item = next(tool for tool in tools if tool["name"] == "goals_write")["inputSchema"]["properties"]["item"]
@@ -143,7 +144,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
 def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
-            result = await session.call_tool("goals_write", {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1)}})
+            result = await session.call_tool("goals_write", {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1)}, "tags": {}})
             assert result.isError
             assert "Input validation error" in str(result.content)
             assert "is too long" in str(result.content)
@@ -502,8 +503,7 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
     run_git("commit", "--quiet", "-m", "Fixture")
     head = run_git("rev-parse", "HEAD")
     before = {str(path): path.read_bytes() for path in state.rglob("*") if path.is_file()}
-    entry = json.loads((state / f"backlog/{ITEM_ONE}.json").read_text(encoding="utf-8"))
-    write = {"action": "set", "item": {**entry, "reason": "changed"}, "repo": str(repo)}
+    write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 
     async def check(refused: bool) -> None:
         async with create_connected_server_and_client_session(build(home)) as session:
@@ -512,7 +512,7 @@ def test_strategy_write_role_boundary(tmp_path: Path, monkeypatch: pytest.Monkey
             assert annotations is not None
             assert annotations.readOnlyHint is False
             for tool in ("goals_write", "backlog_write"):
-                arguments = write if tool == "backlog_write" else {"action": "reorder", "target": {"kind": "goal", "order": []}, "repo": str(repo)}
+                arguments = write if tool == "backlog_write" else {"action": "add", "item": {"title": "A goal"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
                 result = await session.call_tool(tool, arguments)
                 if refused:
                     assert result.isError
@@ -552,6 +552,7 @@ def test_strategy_write_mcp_applies_tags(tmp_path: Path, tool: str, path: str, t
     failed, refusal = call(repo, tool, {**request, "tags": {path: "none"}})
     assert failed
     assert f"changed since you read it:\n{path} (you saw none)\nread fresh" in refusal
-    failed, result = call(repo, tool, request)
+    old = goals_list(repo).tags if tool == "goals_write" else backlog_list(repo).tags
+    failed, result = call(repo, tool, {**request, "tags": {path: old[path]}})
     assert not failed, result
     assert result["order"] == order

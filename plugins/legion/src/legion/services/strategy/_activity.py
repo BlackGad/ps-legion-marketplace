@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
-    REQUIRED_FILES,
     is_reparse,
     legion_home,
     resolve_directory,
@@ -353,6 +352,47 @@ LINKED_REFUSAL = {
 }
 
 
+def _open(
+    repo: Path,
+    home: Path,
+    guard: Path,
+    operation: Literal["write", "repair", "read", "activity", "note"],
+    conversation: _lease.Conversation = None,
+) -> StrategySession:
+    legion = repo / ".legion"
+    state, temp = legion / "state", legion / "temp"
+    _no_links(legion, state, temp)
+    if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
+        error = UntrackedError if operation in ("read", "note") else StrategyError
+        raise error("this repository is not orchestrated")
+    if operation in ("write", "repair"):
+        _lease.check_writer(repo, conversation)
+    current = _load_session(state, home, guard, temp, repair=operation == "repair")
+    if operation != "repair" and not current.interrupted:
+        current.scan()
+    if operation == "write" and current.interrupted:
+        raise StrategyError(current.interrupted)
+    return current
+
+
+def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
+    # The caller already holds the repository guard.
+    try:
+        if _lease.linked_worktree(repo):
+            return None
+        current = _open(repo, home, guard, "note")
+        if current.interrupted:
+            return None
+        tag = current.next_tag()
+        current.save_head(tag)
+        current.append(ActivityEntry(tag=tag, by=by, what=what, files=[]), {})
+    except UntrackedError:
+        return None
+    except (StrategyError, OSError, RepositoryError, _lease.LeaseError) as error:
+        return f"activity log not updated: {error}"
+    return None
+
+
 @contextmanager
 def session(
     repo: Path,
@@ -371,10 +411,6 @@ def session(
     if is_member(os.environ):
         raise refuse(f"Legion members cannot {MEMBER_REFUSAL.get(operation, '')}")
 
-    def check_orchestrated() -> None:
-        if any(not (repo / ".legion" / name).is_file() for name in REQUIRED_FILES) or repository_mode(repo) == "none":
-            raise refuse("this repository is not orchestrated")
-
     try:
         repo = repo if resolved else code_root(resolve_directory(repo))
     except (OSError, RepositoryError, RuntimeError):
@@ -383,20 +419,10 @@ def session(
         if _lease.linked_worktree(repo):
             raise refuse(LINKED_REFUSAL.get(operation, ""))
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
-        check_orchestrated()
+        if repository_mode(repo) == "none":
+            raise refuse("this repository is not orchestrated")
         with _lease.guard(repo, timeout=LOCK_SECONDS) as guard:
-            legion = repo / ".legion"
-            state, temp = legion / "state", legion / "temp"
-            _no_links(legion, state, temp)
-            check_orchestrated()  # Dismiss can remove the scaffold while this call waits for the guard.
-            if operation in ("write", "repair"):
-                _lease.check_writer(repo, conversation)
-            current = _load_session(state, home, guard, temp, repair=operation == "repair")
-            if operation != "repair" and not current.interrupted:
-                current.scan()
-            if operation == "write" and current.interrupted:
-                raise StrategyError(current.interrupted)
-            yield current
+            yield _open(repo, home, guard, operation, conversation)
     except _lease.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
