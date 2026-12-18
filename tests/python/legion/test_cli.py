@@ -27,6 +27,7 @@ from legion.services.dispatch import (
     container_environments,
 )
 from legion.services.dispatch._exchange import CollectError, stream_destinations
+from legion.services.repository._lease import LeaseError
 from legion.services.status import StatusReport, status
 
 pytest_plugins = ["status_parity"]
@@ -122,6 +123,14 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
     assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
     assert not private_run.exists()
     assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
+    activity_before_close = test_activity.store(local)
+    row_before_close = _journal.get(pending_collect, "run-1")
+    with monkeypatch.context() as caller:
+        caller.delenv("LEGION_LAUNCH_ID")
+        with pytest.raises(LeaseError, match="no Guardian launch for"):
+            close_dispatch(pending_collect, "run-1")
+    assert test_activity.store(local) == activity_before_close
+    assert _journal.get(pending_collect, "run-1") == row_before_close
     assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "closed: dispatch run-1"
     assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "skip: dispatch run-1 (already closed)"
     assert [(entry["what"], entry["by"]) for entry in test_activity.entries(local)[len(before) :]] == [

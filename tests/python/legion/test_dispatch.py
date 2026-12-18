@@ -36,6 +36,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._launch_record import launch_path
 from legion.core._pack import build_member_pack
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import PersonalisationSettings
@@ -145,13 +146,13 @@ class DispatchBench:
         finally:
             connection.close()
 
-    def call(self, id: str, *, server: list[str] | None = None, thread: str | None = SESSION, connection: Connection | None = None, **options: Any) -> dict[str, Any]:
+    def call(self, id: str, *, server: list[str] | None = None, connection: Connection | None = None, **options: Any) -> dict[str, Any]:
         # A caller that makes several calls passes one connection and skips a server start-up per call.
         if connection is not None:
-            send_dispatch(connection, self.arguments(id, **options), 3, thread=thread)
+            send_dispatch(connection, self.arguments(id, **options), 3)
             return connection.receive(3)["result"]
         with self.connect(server) as opened:
-            return self.call(id, thread=thread, connection=opened, **options)
+            return self.call(id, connection=opened, **options)
 
     def start(self, id: str, **options: Any) -> dict[str, Any]:
         result = self.call(id, **options)
@@ -405,7 +406,7 @@ def test_detached_runner_collects_after_guardian_exits(orchestrated_repo: Dispat
         assert member["role"] == "member"
         assert member["task"]
         assert not member["launch"]
-        _home.run_folder(bench.home).joinpath(f"{bench.launch}.launch").unlink()
+        launch_path(bench.home, bench.launch).unlink()
         if unreadable_log:
             log.unlink()
             log.mkdir()
@@ -439,11 +440,8 @@ def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: 
     ]
 
 
-def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int, *, thread: str | None = SESSION) -> None:
-    params = {"name": "dispatch", "arguments": {"request": arguments}}
-    if thread is not None:
-        params["_meta"] = {"threadId": thread}
-    connection.send("tools/call", params, request)
+def send_dispatch(connection: Connection, arguments: dict[str, Any], request: int) -> None:
+    connection.send("tools/call", {"name": "dispatch", "arguments": {"request": arguments}}, request)
 
 
 @pytest.mark.parametrize(
@@ -476,11 +474,8 @@ def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBe
     assert not dispatch.private.exists()
 
 
-def close_dispatch(connection: Connection, id: str, request: int, *, thread: str | None = SESSION) -> dict[str, Any]:
-    params = {"name": "dispatch_close", "arguments": {"id": id}}
-    if thread is not None:
-        params["_meta"] = {"threadId": thread}
-    connection.send("tools/call", params, request)
+def close_dispatch(connection: Connection, id: str, request: int) -> dict[str, Any]:
+    connection.send("tools/call", {"name": "dispatch_close", "arguments": {"id": id}}, request)
     return connection.receive(request)["result"]
 
 
@@ -547,7 +542,7 @@ def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench, mon
         assert unknown["isError"]
         assert "unknown dispatch first" in unknown["content"][0]["text"]
         (dispatch.temp / "hold").touch()
-        send_dispatch(connection, dispatch.arguments("first"), 4, thread=None)
+        send_dispatch(connection, dispatch.arguments("first"), 4)
         assert not connection.receive(4)["result"]["isError"]
         dispatch.wait_for_start()
         running = close_dispatch(connection, "first", 5)
@@ -558,8 +553,8 @@ def test_mcp_close_reconciles_and_remembers_closure(dispatch: DispatchBench, mon
     authorize(dispatch.repo, monkeypatch, "b", home=dispatch.home)
     monkeypatch.setenv("LEGION_HOME", str(dispatch.home))
     with dispatch.connect([sys.executable, "-m", "legion.cli", "mcp"]) as connection:
-        assert not close_dispatch(connection, "first", 8, thread=None)["isError"]
-        assert close_dispatch(connection, "first", 9, thread=None)["content"][0]["text"].splitlines()[0] == "skip: dispatch first (already closed)"
+        assert not close_dispatch(connection, "first", 8)["isError"]
+        assert close_dispatch(connection, "first", 9)["content"][0]["text"].splitlines()[0] == "skip: dispatch first (already closed)"
     assert dispatch.wait("first").returncode == 0
     with dispatch.connect() as connection:
         assert dispatch.start("first", connection=connection)["skip"]
