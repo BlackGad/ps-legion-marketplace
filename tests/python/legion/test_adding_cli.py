@@ -23,7 +23,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from lease_fakes import authorize, register_launch
+from launch_fakes import authorize, register_launch
 from legion.cli import main
 from legion.core import (
     _lifetime,
@@ -38,7 +38,6 @@ from legion.core._home import (
     run_folder,
     settings_path,
 )
-from legion.core._lease_record import read_lease
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
@@ -837,19 +836,6 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
     assert json.loads(turn_end(json.dumps(event), tmp_path, environment))["decision"] == "block"
-
-
-def test_lease_uses_the_skill_environment(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LEGION_HOME", str(tmp_path))
-    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, sample.tool, sample.id))
-    monkeypatch.setenv("CODEX_THREAD_ID", "unrelated")
-    take = ["lease", "take", "--repo", str(tmp_path)]
-    assert CliRunner().invoke(main, take).exit_code == 1
-    monkeypatch.setenv("SAMPLE_ROOM", "room:blue/17")
-    assert CliRunner().invoke(main, take).exit_code == 0
-    lease = read_lease(tmp_path)
-    assert lease is not None
-    assert lease.session == "room:blue/17"
 
 
 @pytest.mark.parametrize("recorded", [True, False])

@@ -481,8 +481,8 @@ if [ -n "$turn" ]; then
     git commit -qm "Park $turn"
 fi
 cat <<'JSONL'
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion lease take"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"lease taken"}]},"tool_use_result":{"stdout":"lease taken","stderr":"","interrupted":false}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_take","name":"Bash","input":{"command":"legion context refresh"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_take","content":"refreshed"}]},"tool_use_result":{"stdout":"refreshed","stderr":"","interrupted":false}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_probe","content":"missing file","is_error":true}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"Done","session_id":"session-1"}
 JSONL
@@ -521,10 +521,10 @@ JSONL
     call, outcome, *_ = [json.loads(line) for line in evidence.splitlines()]
     tool_use = call["message"]["content"][0]
     tool_result = outcome["message"]["content"][0]
-    assert tool_use["input"]["command"] == "legion lease take"
+    assert tool_use["input"]["command"] == "legion context refresh"
     assert tool_result["tool_use_id"] == tool_use["id"]
-    assert tool_result["content"] == "lease taken"
-    assert outcome["tool_use_result"]["stdout"] == "lease taken"
+    assert tool_result["content"] == "refreshed"
+    assert outcome["tool_use_result"]["stdout"] == "refreshed"
     calls = [call.split("\0") for call in (tmp_path / "legion-args").read_text(encoding="utf-8").split("\0\0") if call]
     follow_ups = [call for call in calls if call[0] == "run"]
     assert len(follow_ups) == 10

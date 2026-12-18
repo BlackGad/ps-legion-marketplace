@@ -15,7 +15,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
-from lease_fakes import register_launch
+from launch_fakes import register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from strategy_fixtures import seed

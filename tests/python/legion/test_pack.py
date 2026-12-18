@@ -49,7 +49,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
             "profile.md": "Profile tone\n",
         }.items()
     }
-    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="example"), tool="codex", prior_owner=prior_owner, session="Lease held", knowledge="Hub topics")
+    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="example"), tool="codex", prior_owner=prior_owner, session="Guardian launch", knowledge="Hub topics")
 
     ordered = [
         "Fixed boundaries no override can lift:",
@@ -69,7 +69,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
         "Read `AGENTS.md` if your tool did not load it.",
         "## State",
         f"Handoff: {handoff}",
-        "Lease held",
+        "Guardian launch",
         "Hub topics",
         "knowledge-candidates.md",
         "## Skills",

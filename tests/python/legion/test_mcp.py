@@ -14,7 +14,7 @@ import test_dispatch
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
 from launcher_fakes import only_on_path, write_executable
-from lease_fakes import authorize
+from launch_fakes import authorize
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -188,7 +188,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert run(["--home", str(home), "status", "--json"]) == 0
     expected = json.loads(capsys.readouterr().out)
     assert expected["repository"]["mode"] == "Shared"
-    assert expected["repository"]["lease"] == "free"
+    assert expected["repository"]["newest_tag"] is None
     assert expected["repository"]["handoff"] is False
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}

@@ -326,7 +326,6 @@ def mcp_command(context: click.Context) -> None:
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
     from legion.core._run import is_member
-    from legion.services.repository._lease import LeaseError
 
     member = is_member(os.environ)
     home = context.meta["session_home"] if member else context.obj
@@ -337,10 +336,7 @@ def status(context: click.Context, as_json: bool) -> None:
     from legion.services.status import _status
     from legion.services.status import status as status_report
 
-    try:
-        report = status_report(Path.cwd(), home)
-    except LeaseError as error:
-        raise click.ClickException(str(error)) from None
+    report = status_report(Path.cwd(), home)
     if as_json:
         click.echo(report.model_dump_json())
         return
@@ -496,7 +492,7 @@ def inbox() -> None:
 def inbox_send(context: click.Context, guardian: str | None, target: Path | None, sender: str | None, text: str) -> None:
     from legion.core._launch_record import read_guardian_launch
     from legion.services.channels import _inbox
-    from legion.services.repository import _lease
+    from legion.services.repository._repository import requesting_launch_id
 
     if (guardian is None) == (target is None):
         raise click.UsageError("specify exactly one of --guardian or --to")
@@ -518,7 +514,7 @@ def inbox_send(context: click.Context, guardian: str | None, target: Path | None
         if not exists:
             raise click.UsageError(f"unknown Guardian {guardian}")
         recipient = guardian
-    launch = read_guardian_launch(home, _lease.requesting_launch_id())
+    launch = read_guardian_launch(home, requesting_launch_id())
     origin = f"Guardian {launch.guardian}" if launch else sender or str(_home.resolve_directory(Path.cwd()))
     _inbox.send(recipient, origin, text, home)
 
@@ -537,7 +533,7 @@ def _inbox_guardian(repo: Path, home: Path) -> str | None:
 @click.pass_context
 def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
     from legion.services.channels import _inbox
-    from legion.services.repository import _lease
+    from legion.services.repository._repository import RepositoryError
 
     home = _home.legion_home(context.meta["session_home"])
     if repo is not None:
@@ -548,7 +544,7 @@ def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
         return
     try:
         _inbox.read_caller(home)
-    except _lease.LeaseError as error:
+    except RepositoryError as error:
         click.echo(str(error), err=True)
         context.exit(1)
 
@@ -610,11 +606,6 @@ def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id:
     context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
 
 
-@main.group(help="Take, check or release this repository's overseer lease")
-def lease() -> None:
-    pass
-
-
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
 
 
@@ -630,12 +621,12 @@ def context_refresh(context: click.Context, repo: Path | None) -> None:
     from legion.core._context import deliver_pack
     from legion.core._launch_record import PAIRING, PAIRING_KIND
     from legion.services.installation._update import stale_skills
-    from legion.services.repository._lease import require_guardian
+    from legion.services.repository._repository import require_guardian
 
     home = _home.legion_home(context.meta["session_home"])
     try:
         launch = require_guardian(repo or Path.cwd(), home)
-        click.echo(deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""), stale_skills=stale_skills(launch.lease.tool, os.environ)))
+        click.echo(deliver_pack(home, launch, os.environ.get(PAIRING, ""), os.environ.get(PAIRING_KIND, ""), stale_skills=stale_skills(launch.tool, os.environ)))
     except Exception as error:
         click.echo(f"context pack not built: {' '.join(str(error).split()) or type(error).__name__}", err=True)
         context.exit(1)
@@ -648,7 +639,7 @@ def context_refresh(context: click.Context, repo: Path | None) -> None:
 def takeover_brief(context: click.Context, repo: Path | None) -> None:
     from legion.services.status._takeover import takeover_brief as collect
 
-    _report_lease(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress).model_dump_json())
+    _report_result(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress).model_dump_json())
 
 
 def _limit_check_progress(account: str) -> None:
@@ -669,53 +660,19 @@ def _activity_warning(message: str) -> None:
 def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool) -> None:
     from legion.services.status._remember import remember as save
 
-    _report_lease(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=_activity_warning).model_dump_json())
+    _report_result(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=_activity_warning).model_dump_json())
 
 
-# Prints the lease message, or its refusal on stderr with exit code 1.
-def _report_lease(context: click.Context, change: Callable[[], str]) -> None:
-    from legion.services.repository._lease import LeaseError
+# Prints the result, or its refusal on stderr with exit code 1.
+def _report_result(context: click.Context, change: Callable[[], str]) -> None:
     from legion.services.repository._repository import RepositoryError
     from legion.services.strategy import StrategyError
 
     try:
         click.echo(change())
-    except (LeaseError, RepositoryError, StrategyError, OSError) as error:
+    except (RepositoryError, StrategyError, OSError) as error:
         click.echo(str(error), err=True)
         context.exit(1)
-
-
-@lease.command("take", help="Take the lease for this session, replacing the previous holder")
-@_repo_option
-@click.pass_context
-def lease_take(context: click.Context, repo: Optional[Path]) -> None:
-    from legion.services.repository import _lease
-
-    _report_lease(context, lambda: _lease.take(repo or Path.cwd(), _home.legion_home(context.meta["session_home"])))
-
-
-@lease.command("status", help="Check whether this session holds the lease")
-@_repo_option
-def lease_status(repo: Optional[Path]) -> None:
-    from legion.services.repository import _lease
-
-    try:
-        current = _lease.state(repo or Path.cwd())
-    except _lease.LeaseError as error:
-        raise click.ClickException(str(error)) from None
-    if current.state == "other" and current.lease is not None:
-        click.echo(f"lease belongs to another session: {current.lease.tool} {current.lease.account}")
-    else:
-        click.echo(current.state)
-
-
-@lease.command("release", help="Release the lease if this session holds it")
-@_repo_option
-@click.pass_context
-def lease_release(context: click.Context, repo: Optional[Path]) -> None:
-    from legion.services.repository import _lease
-
-    _report_lease(context, lambda: _lease.release(repo or Path.cwd()))
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
@@ -723,12 +680,11 @@ def lease_release(context: click.Context, repo: Optional[Path]) -> None:
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
     from legion.services.repository import _dismiss
-    from legion.services.repository._lease import LeaseError
     from legion.services.repository._repository import RepositoryError
 
     try:
         context.exit(_dismiss.dismiss(Path.cwd(), _home.legion_home(context.meta["session_home"]), yes))
-    except (RepositoryError, LeaseError, OSError, ValueError) as error:
+    except (RepositoryError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 
@@ -1119,11 +1075,11 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
 def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> None:
     from legion.services.dispatch import DispatchError, collect
     from legion.services.dispatch._exchange import CollectError
-    from legion.services.repository._lease import LeaseError
+    from legion.services.repository._repository import RepositoryError
 
     try:
         result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon, warn=_activity_warning)
-    except (DispatchError, LeaseError, OSError, ValueError) as error:
+    except (DispatchError, RepositoryError, OSError, ValueError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(error.exit_code if isinstance(error, CollectError) else 1)
     click.echo(result)
@@ -1134,11 +1090,11 @@ def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> 
 @click.pass_context
 def dispatch_close_command(context: click.Context, dispatch_id: str) -> None:
     from legion.services.dispatch import DispatchError, close_dispatch
-    from legion.services.repository._lease import LeaseError
+    from legion.services.repository._repository import RepositoryError
 
     try:
         result = close_dispatch(_home.legion_home(context.meta["session_home"]), dispatch_id, progress=_limit_check_progress, warn=_activity_warning)
-    except (DispatchError, LeaseError, OSError, ValueError) as error:
+    except (DispatchError, RepositoryError, OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(result)
 

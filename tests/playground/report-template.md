@@ -37,7 +37,7 @@ and expected line or exit code. Lifecycle tests go in
 | Accounts | | |
 | Account pings | | |
 | Overseer launch | | |
-| Lease taken and held before dispatch | | |
+| Context refreshed before dispatch | | |
 | Handoff written and member dispatched | | |
 | Member commit | | |
 | Member report | | |

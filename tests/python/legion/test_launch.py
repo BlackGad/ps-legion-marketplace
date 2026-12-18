@@ -26,14 +26,12 @@ from launcher_fakes import (
 from legion.core import _home, _stop_event, _validate
 from legion.core._context import clean_context_folders
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._lease_record import lease_path
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
 from legion.services.channels._overseer import Launch, start_launch
 from legion.services.foundry._az import AzAccessToken
-from legion.services.repository import _lease
 from settings_fakes import save_settings
 from waiting import eventually
 
@@ -460,13 +458,13 @@ if launch_id not in ('missing', 'inherited'):
     receipt = Path({str(tmp_path)!r}) / '.legion/run' / f'{{launch_id}}.launch'
     record = json.loads(receipt.read_text(encoding='utf-8'))
     assert record == {{'launchId': launch_id, 'tool': 'claude', 'account': 'claude-a'}}
-    result = subprocess.run([{sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take', '--repo', {str(tmp_path)!r}], capture_output=True, text=True)
-    assert (result.returncode, result.stdout, result.stderr) == (1, '', 'open this repository with legion\\n'), result
+    result = subprocess.run([{sys.executable!r}, '-c', {RUNNER!r}, 'context', 'refresh', '--repo', {str(tmp_path)!r}], capture_output=True, text=True)
+    assert (result.returncode, result.stdout) == (1, ''), result
+    assert 'no Guardian launch for' in result.stderr, result
 """
     first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
     assert first not in ("inherited", "missing", "")
     assert second not in ("inherited", "missing", "", first)
-    assert not lease_path(tmp_path).exists()
     monkeypatch.setenv("LEGION_ROLE", "member")
     assert subprocess.check_output(command, input=script, text=True, timeout=20).strip() == "missing"
 
@@ -539,28 +537,6 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     assert start_launch(tmp_path, launch, in_place=True) == 0
 
 
-@pytest.mark.integration
-def test_lease_persists_after_the_launcher_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], pwsh_path: Path) -> None:
-    script = tmp_path / "fake-client.ps1"
-    runner = RUNNER.replace("'", "''")
-    script.write_text(
-        f"& '{sys.executable}' -c '{runner}' lease take --repo '{tmp_path}'\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n$env:LEGION_LAUNCH_ID\n",
-        encoding="utf-8",
-    )
-    git = shutil.which("git")
-    assert git
-    launch = guardian_launch(tmp_path, "claude-a", [])
-    only_on_path(monkeypatch, pwsh_path.parent, Path(git).parent)
-    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=str(script)))
-    assert start_launch(tmp_path, launch, in_place=True) == 0
-    assert _lease.state(tmp_path).state == "other"
-    output = capfd.readouterr().out.splitlines()
-    assert output[0] == "lease taken"
-    assert output[1].startswith("legion: read ")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", output[2])
-    assert _lease.release(tmp_path) == "lease released"
-
-
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--help"]) == 0
     lines = [line for line in capsys.readouterr().out.split("Commands:")[1].splitlines() if line.strip()]
@@ -605,7 +581,7 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 
 @pytest.mark.parametrize("explicit_home", [False, True])
 @pytest.mark.integration
-def test_lease_take_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
+def test_context_refresh_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
@@ -613,51 +589,48 @@ import json, os, shlex, subprocess, sys
 from pathlib import Path
 launch_id = os.environ['LEGION_LAUNCH_ID']
 receipt = json.loads((Path({str(tmp_path)!r}) / '.legion/run' / f'{{launch_id}}.launch').read_text(encoding='utf-8'))
-assert receipt['guardian'] == 'fixture-guardian', receipt
+assert receipt == {{'tool': 'claude', 'account': 'codex-a', 'launchId': launch_id, 'guardian': 'fixture-guardian', 'repo': receipt['repo'], 'channel': ''}}, receipt
 assert Path(receipt['repo']) == Path.cwd().resolve(), receipt
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
 command = [
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'lease', 'take',
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'context', 'refresh',
 ]
 words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
     assert start_launch(tmp_path, launch, in_place=True) == 0
-    result, pointer = capfd.readouterr().out.splitlines()
-    assert result == "lease taken"
+    [pointer] = capfd.readouterr().out.splitlines()
     assert pointer.startswith("legion: read ")
-    lease = json.loads(lease_path(tmp_path).read_text(encoding="utf-8"))
-    assert (lease["tool"], lease["account"]) == ("claude", "codex-a")
 
 
-def test_lease_take_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_context_refresh_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     result = subprocess.run(
-        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "lease", "take"],
+        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "context", "refresh"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
         timeout=30,
     )
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "open this repository with legion\n")
-    assert not lease_path(tmp_path).exists()
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "no Guardian launch for" in result.stderr
 
 
 @pytest.mark.integration
-def test_lease_take_from_a_direct_wrapper_requires_guardian_launch(tmp_path: Path) -> None:
+def test_context_refresh_from_a_direct_wrapper_requires_guardian_launch(tmp_path: Path) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     code = f"""
 import os, subprocess, sys
 assert os.environ['LEGION_LAUNCH_ID']
-raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'lease', 'take'], cwd={str(tmp_path)!r}, timeout=20))
+raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'context', 'refresh'], cwd={str(tmp_path)!r}, timeout=20))
 """
     arguments = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--", "-c", code]
     result = subprocess.run(arguments, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=30)
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "open this repository with legion\n")
-    assert not lease_path(tmp_path).exists()
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "no Guardian launch for" in result.stderr
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"

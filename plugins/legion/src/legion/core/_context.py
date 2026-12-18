@@ -28,7 +28,7 @@ _OWNER_SOURCES = {"repository overrides", "repository notes", "global overrides"
 def guardian_text(home: Path, launch: GuardianLaunch, pairing: str = "", pairing_kind: str = "") -> str:
     if launch.channel:
         channel = f"Connected channel: {launch.channel}."
-    elif all(re.fullmatch(NAME_PATTERN, value) for value in (pairing, pairing_kind)) and launch.lease.tool == channel_pairing_tool(pairing_kind):
+    elif all(re.fullmatch(NAME_PATTERN, value) for value in (pairing, pairing_kind)) and launch.tool == channel_pairing_tool(pairing_kind):
         channel = f"Pairing channel {pairing}. Use legion-{pairing_kind} to finish pairing."
     else:
         channel = "Console only: no channel connected."
@@ -55,10 +55,10 @@ def overseer_pack(
     if sources is None:
         sources = overseer_sources(home, launch)
     hub = knowledge_hub(str(home))
-    session = f"Guardian launch: {launch.lease.tool}/{launch.lease.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
+    session = f"Guardian launch: {launch.tool}/{launch.account}.\n{guardian_text(home, launch, pairing, pairing_kind)}"
     return build_pack(
         sources,
-        tool=launch.lease.tool,
+        tool=launch.tool,
         channel=launch.channel_kind or None,
         session=session,
         knowledge=hub_block(hub).text if hub is not None else "",
@@ -75,7 +75,7 @@ class ContextState:
 
 class ContextFiles:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
-        folder = context_path(home, launch.lease.launch_id)
+        folder = context_path(home, launch.launch_id)
         self.pack = folder / "pack.md"
         self.state = folder / "state.json"
         if any(char in str(self.pack) for char in "\r\n") or not all(owner_path_safe(file, home) for file in (self.pack, self.state)):

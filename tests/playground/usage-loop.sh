@@ -186,8 +186,7 @@ owner_turn() {
         request="$request
 
 Continue this owner-approved run in /work/demo with local delivery only. Use the
-installed Legion skills. For handoff edits take the overseer lease first, and
-release it before returning from this one-shot process. Save evidence paths and
+installed Legion skills. Save evidence paths and
 commit IDs in the reply. Keep credentials out of evidence."
     fi
     if [ "$overseer" = codex ]; then
@@ -270,10 +269,8 @@ oversee)
     request=$(cat <<PROMPT
 This is the owner's approved one-time usage playground. Continue as the Legion
 overseer in /work/demo. Read the installed overseer skill and owner notes.
-Follow the overseer skill's lease acquisition step for a Legion-launched session
-before touching the handoff or dispatching the member. Use Legion from PATH. Show
-the output of legion lease status before taking the lease, before dispatching, and
-after releasing it. Release the lease at the end of the run.
+Run legion context refresh for a Legion-launched session before touching the
+handoff or dispatching the member. Use Legion from PATH.
 Run one ad hoc Legion task with member-a. Ask it to explicitly read its role instructions at
 /work/legion/plugins/legion/skills/legion-member/SKILL.md and to add slugify(text)
 to text_helpers.py, using
@@ -290,7 +287,7 @@ dispatch a reviewer.
 Review the member's commit, test and report yourself. Record the verdict in
 handoff. If accepted, put exactly this line under State: $accepted
 Clear the running row to 'none' and commit the handoff. Check the gate and that
-there are no Git remotes. Release the lease before returning. Before the task,
+there are no Git remotes. Before the task,
 import the shipped knowledge baseline following legion-knowledge "Baseline".
 Report the import result.
 Report each
@@ -300,8 +297,7 @@ PROMPT
 )
     if [ "$overseer" = codex ]; then
         request="$request
-You are account overseer-a (tool codex). Keep this task within 60 tool calls.
-Use your Codex exec process as the lease owner."
+You are account overseer-a (tool codex). Keep this task within 60 tool calls."
         run_logged "$logs/overseer.log" legion run --account overseer-a -- exec --dangerously-bypass-approvals-and-sandbox \
             -C "$demo" --json "$request"
     else

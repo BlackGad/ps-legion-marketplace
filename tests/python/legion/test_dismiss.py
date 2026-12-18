@@ -11,7 +11,7 @@ import click
 import pytest
 from click.testing import CliRunner, Result
 from filelock import FileLock
-from lease_fakes import authorize, register_launch
+from launch_fakes import authorize, register_launch
 import test_repository
 
 from legion.cli import main

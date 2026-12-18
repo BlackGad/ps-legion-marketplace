@@ -38,7 +38,6 @@ from legion.core._launch_record import (
     read_registered_guardian_launch,
     read_thread,
 )
-from legion.core._lease_record import Lease
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -626,7 +625,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 return 0
             registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
-        context = GuardianLaunch(Lease(agent.tool, agent.id, launch.launch_id), guardian, _home.resolve_directory(repo), channel, channel_kind)
+        context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind)
         _announce_context_size(home, context, launch.pairing)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)

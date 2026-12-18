@@ -38,7 +38,7 @@ from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import DispatchError
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits import check_account, limit_reached_line
-from legion.services.repository import _guard, _lease
+from legion.services.repository import _guard, _repository
 from legion.services.runs._named_run import RunRefusalError
 from legion.services.strategy import _activity
 from legion.services.workers._setup import enrolled_worker
@@ -408,7 +408,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
     with _exchange.settlement_lock(home, id) as directory:
         repo = _repo(_row(home, id))
         with _guard.guard(repo):
-            _lease.require_guardian(repo, home)
+            _repository.require_guardian(repo, home)
             _journal.reconcile(home, recover_contained=False, dispatch_id=id)
             row = _row(home, id)
         launch = json.loads(row["launch"])
@@ -431,7 +431,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; legion collect {id} --abandon gives it up.")
 
         with _guard.guard(repo) as guard:
-            caller = _lease.require_guardian(repo, home)
+            caller = _repository.require_guardian(repo, home)
 
             def note(what: str) -> None:
                 warning = _activity.note(repo, home, guard, what, caller.guardian)
