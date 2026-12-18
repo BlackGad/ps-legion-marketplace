@@ -182,7 +182,7 @@
           "type": "string"
         },
         "threadEvidence": {
-          "description": "Event field, matching value, and conversation field for launch history.",
+          "description": "Launch thread for resume and inbox nudges (event field, matching value, and ID field).",
           "items": {
             "minLength": 1,
             "type": "string"
