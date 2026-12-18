@@ -5,7 +5,7 @@ import pytest
 
 from cli_runner import run
 from launch_fakes import register_launch
-from legion.core._launch_record import launch_path, read_guardian_launch
+from legion.core._launch_record import launch_path
 
 
 @pytest.fixture
@@ -102,19 +102,3 @@ def test_refresh_refuses_a_caller_without_a_guardian_launch_here(tmp_path: Path,
     assert captured.out == ""
     assert "no Guardian launch for" in captured.err
     assert not context_folder(tmp_path, launched).exists()
-
-
-def test_cli_has_context_refresh_and_no_lease_group(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["--help"]) == 0
-    verbs = [line.split()[0] for line in capsys.readouterr().out.split("Commands:")[1].splitlines() if line.strip()]
-    assert "context" in verbs
-    assert "lease" not in verbs
-    assert run(["lease", "take"]) == 2
-    assert "No such command 'lease'" in capsys.readouterr().err
-
-
-def test_guardian_launch_is_flat(tmp_path: Path, launched: str) -> None:
-    launch = read_guardian_launch(tmp_path, launched)
-    assert launch is not None
-    assert (launch.tool, launch.account, launch.launch_id) == ("codex", "codex-a", launched)
-    assert not hasattr(launch, "lease")

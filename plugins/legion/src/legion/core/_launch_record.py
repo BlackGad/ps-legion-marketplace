@@ -34,14 +34,9 @@ class GuardianLaunch:
     channel_kind: str = ""
 
 
-def turn_end_rule(tool: str) -> list[str]:
-    hooks = json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
-    return hooks.get("turnEnd") or []
-
-
-def conversation_id(evidence: Mapping[str, object], field: str) -> str:
-    value = evidence.get(field) if field else None
-    return value if isinstance(value, str) else ""
+# A hook rule from the tool's descriptor, such as "turnEnd" or "threadEvidence"; empty when the tool declares none.
+def hook_rule(tool: str, name: str) -> list[str]:
+    return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"].get(name) or []
 
 
 def launch_path(home: Path, launch_id: str) -> Path:
@@ -56,11 +51,11 @@ def context_path(home: Path, launch_id: str) -> Path:
 
 def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> None:
     with suppress(OSError, ValueError):
-        hooks = json.loads(tool_file(launch.tool, "tool.json").read_bytes())["hooks"]
-        if not (rule := hooks.get("threadEvidence")):
+        if not (rule := hook_rule(launch.tool, "threadEvidence")):
             return
         field, expected, session_field = rule
-        if event.get(field) != expected or not (thread := conversation_id(event, session_field)):
+        thread = event.get(session_field)
+        if event.get(field) != expected or not isinstance(thread, str) or not thread:
             return
         path = context_path(home, launch.launch_id) / "thread.json"
         if owner_path_safe(path, home):
