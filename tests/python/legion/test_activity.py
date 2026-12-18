@@ -311,6 +311,16 @@ def test_hand_edit_gets_one_outside_entry(local: Path) -> None:
     assert entries(local)[-1] == {"tag": tag, "by": "", "what": "changed outside Legion", "files": ["a.md", "b.md"]}
 
 
+def test_first_handoff_creation_is_logged_as_outside_edit(local: Path) -> None:
+    scan(local)
+    (local / STATE / "handoff").mkdir()
+    (local / STATE / "handoff" / "codex-a.md").write_bytes(b"first")
+    scan(local)
+    assert entries(local)[-1]["what"] == "changed outside Legion"
+    assert entries(local)[-1]["files"] == ["handoff/codex-a.md"]
+    assert entries(local)[-1]["by"] == ""
+
+
 def test_removed_file_leaves_table_in_outside_entry(local: Path) -> None:
     path = local / STATE / "a.md"
     path.write_bytes(b"a")

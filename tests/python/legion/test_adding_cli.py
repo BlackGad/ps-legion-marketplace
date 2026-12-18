@@ -33,7 +33,12 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._home import create_guardian, run_folder, settings_path
+from legion.core._home import (
+    REQUIRED_FILES,
+    create_guardian,
+    run_folder,
+    settings_path,
+)
 from legion.core._lease_record import read_lease
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
@@ -806,7 +811,9 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     (repo / ".legion/state").mkdir(parents=True)
-    (repo / ".legion/state/handoff.md").touch()
+    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
+        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / ".legion" / name).touch()
     launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
     event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
     hooks = json.loads((packaged_fixture / "plugins/legion/hooks/sample-hooks.json").read_bytes())
@@ -889,9 +896,9 @@ def test_dispatch_mcp_uses_only_the_skill_request_metadata(sample: Agent, tmp_pa
 def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool) -> None:
     home = tmp_path
     repo = tmp_path / "repo"
-    project = repo / _repository.PROJECT_FILE
-    project.parent.mkdir(parents=True)
-    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    for name in REQUIRED_FILES:
+        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     (repo / _repository.GUARDIAN_FILE).write_text("sample\n", encoding="utf-8")
     create_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)

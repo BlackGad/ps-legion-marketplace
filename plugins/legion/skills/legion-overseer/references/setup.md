@@ -6,7 +6,7 @@ Preserve unrelated orchestration files, including installed skills and plugins.
 
 Offer these once for a fresh setup. Put Private first and recommend it:
 
-- **Private (default):** Orchestration notes, the handoff and history stay on this PC in `.legion/`, with their own Git history. Nothing appears in the repo or on GitHub. To keep them on other machines, you can later push `.legion/` to a private repo.
+- **Private (default):** Orchestration notes, the handoffs and history stay on this PC in `.legion/`, with their own Git history. Nothing appears in the repo or on GitHub. To keep them on other machines, you can later push `.legion/` to a private repo.
 - **Shared:** Orchestration notes are committed with the code. Teammates and other machines see them. Use this for private or team repos.
 
 For an existing or incomplete setup, follow [storage and ignores](layout.md#storage-and-ignores) for Git evidence and when to ask the owner again.
@@ -28,11 +28,11 @@ One run does the whole fresh setup, `--mode shared` for the other choice (Privat
 legion repository setup --repo <repo> [--mode shared] [--gate '<command>'] [--rules-file <file>]
 ```
 
-It creates `project.json`, `workflow.md` with the rules block (Private) or the rules file block (Shared), the script index, handoff, history and local docs from the templates in this folder, applies the ignore rules in [layout.md](layout.md), and commits only the setup files it wrote or left pending, plus `.gitignore` and the rules file (Private in the inner repository); the owner's other files stay out. `--gate` also writes `check-task.ps1` and its index row. Existing files stay byte-identical; a partial setup prints a `skip:` line for each one it keeps. A setup path that has both staged and unstaged changes stops setup with a one-line message; it never commits the unstaged part, and the owner's untracked files stay out. It stops before any change when a file it must edit has uncommitted edits. It validates `project.json`; a repeat prints `skip: <Mode> orchestration (already done)`.
+It creates `project.json`, `workflow.md` with the rules block (Private) or the rules file block (Shared), the script index, the handoff folder, history and local docs from the templates in this folder, applies the ignore rules in [layout.md](layout.md), and commits only the setup files it wrote or left pending, plus `.gitignore` and the rules file (Private in the inner repository); the owner's other files stay out. `--gate` also writes `check-task.ps1` and its index row. Existing files stay byte-identical; a partial setup prints a `skip:` line for each one it keeps. A setup path that has both staged and unstaged changes stops setup with a one-line message; it never commits the unstaged part, and the owner's untracked files stay out. It stops before any change when a file it must edit has uncommitted edits. It validates `project.json`; a repeat prints `skip: <Mode> orchestration (already done)`.
 
 Setup checks the packaged tools' rules files and import syntax offline. With several known files, it uses the one all others import directly. Imports in prose and list items count. Pass `--rules-file` when the choice is ambiguous or the repository uses a different file.
 
-Setup seeds a new `handoff.md` with LF line endings from the [handoff template](handoff-template.md). The Design choice in `workflow.md` gives the home for product specs, and the plan path gives the home for local plans. Add strategy items through the [overseer's work cycle](roadmap.md). New scratch output belongs in `.legion/temp/`. Follow [takeover.md](takeover.md) for later state commits.
+Each Guardian creates its own `<guardian>.md` from the [handoff template](handoff-template.md) at its first takeover. The Design choice in `workflow.md` gives the home for product specs, and the plan path gives the home for local plans. Add strategy items through the [overseer's work cycle](roadmap.md). New scratch output belongs in `.legion/temp/`. Follow [takeover.md](takeover.md) for later state commits.
 
 For container members that need custom repository tools, follow the [container environment setup and qualification guide](contained.md).
 

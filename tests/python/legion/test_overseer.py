@@ -80,9 +80,9 @@ def initialized_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def repo(tmp_path: Path, home: Path, initialized_repo: Path) -> Path:
     repo = tmp_path / "my project"
     shutil.copytree(initialized_repo, repo)
-    project = repo / ".legion/configuration/project.json"
-    project.parent.mkdir(parents=True)
-    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    for name in _home.REQUIRED_FILES:
+        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     _home.create_guardian(home, "fixture", "# Fixture\n")
     _repository.write_guardian(repo, "fixture")
     return repo
@@ -1071,9 +1071,6 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
         before_start(environment)
         if scenario == "pairing":
-            handoff = repo / ".legion/state/handoff.md"
-            handoff.parent.mkdir(parents=True, exist_ok=True)
-            handoff.touch()
             assert "Pairing channel main. Use legion-telegram to finish pairing." in mode_text(repo, environment).splitlines()
         events.append("started account")
         return 0

@@ -825,8 +825,8 @@ def run(
         _pairing_state(settings, pair, pairing_kind, home)
         _check_pairing_account(settings, pairing_kind, account, tool)
     project = repo / _repository.PROJECT_FILE
-    needs_setup = not project.exists()
-    if not needs_setup:
+    needs_setup = any(not (repo / ".legion" / name).is_file() for name in _home.REQUIRED_FILES)
+    if project.exists():
         _validate_project(project)
     assigned = _repository.read_guardian(repo, home)
     assign = guardian is not None
