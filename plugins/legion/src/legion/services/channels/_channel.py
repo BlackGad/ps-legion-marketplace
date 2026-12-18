@@ -15,6 +15,7 @@ from legion.core._home import (
     home_path,
     settings_path,
 )
+from legion.core._launch_record import read_registered_guardian_launch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -100,10 +101,12 @@ def remove(home: Path, channel_id: str) -> str:
         kept = [channel for channel in settings.channels if channel.id != channel_id]
         if len(kept) == len(settings.channels):
             return f"skip: channel remove {channel_id} (already done)"
-        awake = dict(_stop_event.awake_guardians(home))
-        for channel in settings.channels:
-            if channel.id == channel_id and channel.guardian in awake:
-                raise ChannelError(f"Guardian {channel.guardian} is awake in {awake[channel.guardian]}; close that session first")
+        guardians = {channel.guardian for channel in settings.channels if channel.id == channel_id}
+        for guardian, key, launch_id in _stop_event.awake_launches(home):
+            if guardian in guardians:
+                receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
+                where = f" in {receipt.repo}" if receipt else ""
+                raise ChannelError(f"Guardian {guardian} is awake{where}; close that session first")
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
         return f"removed: channel {channel_id}"
 
