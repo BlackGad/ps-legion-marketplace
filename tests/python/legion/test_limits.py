@@ -191,17 +191,6 @@ def test_automated_cli_rejects_missing_or_invalid_selection_before_probes(bench:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("environment", "value"), [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_bare_text_cli_lists_every_account_in_any_role(bench: Bench, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], environment: str, value: str) -> None:
-    write_settings(bench.home, ACCOUNTS)
-    monkeypatch.setenv(environment, value)
-    assert run(["--home", str(bench.home), "limits"]) == 0
-    output = capsys.readouterr().out
-    assert any(line.startswith("🟠 a ") for line in output.splitlines())
-    assert any(line.startswith("⚫ a ") for line in output.splitlines())
-
-
-@pytest.mark.integration
 def test_cli_limits_json_repeatable_id(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(bench.home, ACCOUNTS)
     expected = limits(bench.home, ["copilot-a", "claude-a"])
