@@ -211,7 +211,7 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
             if cwd is not None:
                 invocation.chdir(cwd)
             if env is not None:
-                for name in CONFIG.values():
+                for name in (*CONFIG.values(), "PATH"):
                     if name in env:
                         invocation.setenv(name, env[name])
             if tool == "uv":
@@ -2604,12 +2604,14 @@ def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh runs on macOS and Linux")
+@pytest.mark.parametrize("empty_path", [False, True])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_repeat_install_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_repeat_install_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, empty_path: bool) -> None:
     lifecycle.install()
     log = lifecycle.uv.with_suffix(".log")
     log.unlink()
-    monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.home))
+    original_path = "" if empty_path else str(lifecycle.home)
+    monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", original_path)
     preview = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
     ordered(preview.output, "tool update-shell", "Nothing changed (dry run).")
     declined = lifecycle.install(answer="n\n")
@@ -2619,6 +2621,7 @@ def test_repeat_install_repairs_only_the_original_shell_path(lifecycle: Lifecycl
     approved = lifecycle.install()
     ordered(approved.output, QUESTION, "not on PATH in this terminal.", "Open a new terminal.")
     assert calls(log).count(["tool", "update-shell"]) == 1
+    assert lifecycle.uv.with_suffix(".path").read_text(encoding="utf-8") == original_path
 
     monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.bin_dir))
     assert lifecycle.install().output.splitlines() == ["Nothing to do. Legion is already installed for the available targets."]
