@@ -75,7 +75,7 @@ sequenceDiagram
     participant L as Legion
     participant P as plan.py
     participant M as Unattended run (Quill)
-    C->>L: Dispatch request (MCP, conversation key in threadMeta)
+    C->>L: Dispatch request (MCP)
     L->>L: Check quota and admission
     L->>P: stdin {brief, report, worktree, run, model, resume}
     P-->>L: {args, stdin, fallback, session}
@@ -128,7 +128,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
   *Test:* `test_modes` with a `shipped_tool` account and `run_account_result`.
 - [ ] **Launch plan.** `plan.py` reads the stdin request (`brief`, `report`, `worktree`, `run`, `model`, `resume`; the last two may be `null`) and prints `args` without the executable, `stdin` (`"brief"` or `"none"`) and `fallback` (the report fallback path). It runs isolated: no sibling imports, no `PYTHONPATH`. See the [Codex plan](../plugins/legion/skills/legion-codex/plan.py) for brief input and the [Copilot plan](../plugins/legion/skills/legion-copilot/plan.py) for file input.
   *Test:* `test_fixture_prepares_local_member`, plus the process test `test_dispatch_plans.py`.
-- [ ] **Conversation identity.** Configure `hooks.threadEnv`, `hooks.threadMeta` and `hooks.turnEnd` for the client's conversation ID.
+- [ ] **Turn end.** Configure `hooks.turnEnd` with the event field and the value the client sends when a turn ends.
   *Test:* `test_conversation`.
 - [ ] **Launch thread evidence.** If the client reports its thread on session start, declare `hooks.threadEvidence` and verify a second event leaves the first ID intact. Use `inboxQueueArgs` if the tool can notify that thread.
 - [ ] **Resume.** For resume, `plan.py` echoes the ID in `session` and passes it to the client. Supply a fresh `session` only for a client with caller-supplied UUIDs and set `memberResume`. A local interactive ID can be opaque. Set `overseerNameArgs` if supported.
@@ -192,7 +192,7 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv` | Versioned or nested cache | `installedRoot` is the cache path relative to the profile, for example `plugins/cache/marketplace/legion`. Each copy, including a version subfolder such as `1.2.3`, holds the manifest at `manifestPath` relative to that copy (`plugin.json` by default). `rootEnv` is the root variable the hook uses. |
 | `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested or split listings | Paths to nested arrays, such as `workspace.extensions`; the source root where reported; the marketplace column when plugin ID and marketplace come back separately. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Client reads a rules file | The rules filename and literal import prefix, including the trailing space. |
-| `hooks.threadEnv`, `hooks.threadMeta`, `hooks.turnEnd` | Turn-end reminders | `threadEnv` and `threadMeta` name the shell variable and optional MCP metadata key for the conversation ID. `turnEnd` holds the event key, required value and conversation key. For example, `"threadEnv": "QUILL_THREAD_ID"` and `"turnEnd": ["hook_event_name", "Stop", "session_id"]` match `{"hook_event_name": "Stop", "session_id": "room-17", "stop_hook_active": false}` when the recorded conversation ID is `room-17`. |
+| `hooks.turnEnd` | Turn-end reminders | `turnEnd` holds the event key and the required value. For example, `"turnEnd": ["hook_event_name", "Stop"]` matches `{"hook_event_name": "Stop", "stop_hook_active": false}`. |
 | `hooks.threadEvidence` | Session-start hook supplies the thread ID | Give the event field, its required value and the field containing the thread ID, in that order. Legion records the first matching nonempty ID per Guardian launch for resume and live inbox nudges. Omit this when the launch plan supplies the ID up front. |
 | `install.container`, `install.sshSystems` | Placement beyond local | Enable containers only after real guest checks pass. List only SSH systems with evidence. |
 

@@ -26,7 +26,7 @@ from legion.core._launch_record import (
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
-    hook_rules,
+    turn_end_rule,
     read_guardian_launch,
 )
 from legion.core._run import is_member
@@ -63,7 +63,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     launch = read_guardian_launch(home, launch_id)
     if launch is None or stop_raised(home):
         return {}
-    _, _, rule = hook_rules(launch.tool)
+    rule = turn_end_rule(launch.tool)
     if not rule or event.get(rule[0]) != rule[1]:
         return {}
     cwd = event.get("cwd")

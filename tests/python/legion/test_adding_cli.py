@@ -826,7 +826,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "--format",
         "text",
     ]
-    environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch, "SAMPLE_ROOM": event["room"]}
+    environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
     assert mode_text(repo, environment, event).startswith("legion: read ")
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())

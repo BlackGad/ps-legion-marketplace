@@ -425,7 +425,7 @@ def scaffold(repo: Path) -> Path:
     return legion
 
 
-# Status output, settings, PATH, ownership, tracking, leases and read-only behavior.
+# Status output, settings, PATH, ownership, tracking and read-only behavior.
 def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
@@ -594,6 +594,50 @@ def test_status_has_no_newest_tag_when_the_head_is_empty_interrupted_or_damaged(
     report = status(repo, home)
     assert report.repository.newest_tag is None
     assert any("tag record" in warning for warning in report.warnings) is warned
+
+
+def tracked_repo(path: Path) -> None:
+    scaffold(path)
+    git(path, "init", "--quiet")
+    git(path, "add", "--", *[f".legion/{file}" for file in REQUIRED])
+
+
+def test_status_warns_and_has_no_tag_when_the_git_marker_is_not_text(tmp_path: Path) -> None:
+    legion = scaffold(tmp_path)
+    git(legion, "init", "--quiet")
+    git(legion, "add", "--", *REQUIRED)
+    (tmp_path / ".git").write_bytes(b"\xff\xfe")
+    report = status(tmp_path, tmp_path / "home")
+    assert report.repository.mode == "Private"
+    assert report.repository.newest_tag is None
+    assert any("not readable text" in warning for warning in report.warnings)
+
+
+def test_status_warns_and_has_no_tag_when_the_head_is_a_link(tmp_path: Path) -> None:
+    tracked_repo(tmp_path)
+    target = write(tmp_path / "elsewhere.json", '{"last":"0abcdefghi","pending":null}')
+    head = head_file(tmp_path)
+    head.parent.mkdir(parents=True)
+    try:
+        head.symlink_to(target)
+    except OSError:
+        pytest.skip("links are unavailable")
+    report = status(tmp_path, tmp_path / "home")
+    assert report.repository.newest_tag is None
+    assert "links are not followed" in report.warnings
+
+
+def test_a_linked_checkout_shows_no_tag_while_the_main_head_has_one(tmp_path: Path) -> None:
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    tracked_repo(main)
+    git(main, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "scaffold")
+    git(main, "worktree", "add", "--quiet", str(linked))
+    write(head_file(main), '{"last":"0abcdefghi","pending":null}')
+    assert status(main, tmp_path / "home").repository.newest_tag == "0abcdefghi"
+    report = status(linked, tmp_path / "home")
+    assert report.repository.mode == "Shared"
+    assert report.repository.newest_tag is None
 
 
 def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

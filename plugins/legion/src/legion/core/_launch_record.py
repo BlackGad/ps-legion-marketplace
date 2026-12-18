@@ -34,9 +34,9 @@ class GuardianLaunch:
     channel_kind: str = ""
 
 
-def hook_rules(tool: str) -> tuple[str, str, list[str]]:
+def turn_end_rule(tool: str) -> list[str]:
     hooks = json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
-    return hooks.get("threadEnv") or "", hooks.get("threadMeta") or "", hooks.get("turnEnd") or []
+    return hooks.get("turnEnd") or []
 
 
 def conversation_id(evidence: Mapping[str, object], field: str) -> str:
