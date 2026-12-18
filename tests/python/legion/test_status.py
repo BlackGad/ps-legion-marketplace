@@ -43,7 +43,7 @@ def test_status_shows_no_saved_quota_even_when_a_reading_file_exists(parity_home
     assert "limits" not in output
     assert "left" not in output
     assert run([*args, "--json"]) == 0
-    [account] = [row for row in json.loads(capsys.readouterr().out)["accounts"] if row["id"] == "codex-a"]
+    [account] = [row for row in json.loads(capsys.readouterr().out)["data"]["accounts"] if row["id"] == "codex-a"]
     assert "limits" not in account
     assert path.read_bytes() == before
 
@@ -53,7 +53,7 @@ def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: t
     _, home = parity_home
     args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = json.loads(capsys.readouterr().out)["data"]
     assert report["dispatches"] == report["recent_dispatches"] == []
     assert run(args) == 0
     assert "dispatches" not in capsys.readouterr().out.splitlines()
@@ -69,7 +69,7 @@ def test_status_reports_a_malformed_dispatch_without_losing_the_report(parity_ho
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE dispatches SET request = ?", (request_json,))
     assert run(["--home", str(home), "status", "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = json.loads(capsys.readouterr().out)["data"]
     assert report["dispatches"] == []
     assert report["warnings"] == [f"{path} is not a readable journal; move it aside"]
 
@@ -86,7 +86,7 @@ def test_status_reports_busy_when_sqlite_needs_write_access_to_recover(parity_ho
 
     monkeypatch.setattr(sqlite3, "connect", recovery_required)
     assert run(["--home", str(home), "status", "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = json.loads(capsys.readouterr().out)["data"]
     assert report["dispatches"] == []
     assert report["warnings"] == ["dispatch journal is busy; try again"]
 
@@ -100,7 +100,9 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     path.write_text(json.dumps(saved), encoding="utf-8")
     args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
-    rows = {row["id"]: row for row in json.loads(capsys.readouterr().out)["accounts"]}
+    answer = json.loads(capsys.readouterr().out)
+    rows = {row["id"]: row for row in answer.pop("data")["accounts"]}
+    assert answer == {"ok": True, "warnings": [], "error": None}
     assert sorted(rows) == ["claude-a", "claude-remote", "codex-a", "copilot-box"]
     remote = rows["claude-remote"]
     assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
@@ -174,7 +176,7 @@ def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_
         )
     before = snapshot(home)
     assert run([*args, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = json.loads(capsys.readouterr().out)["data"]
     [recent] = report["recent_dispatches"]
     assert recent["id"] == "closed"
     assert recent["intent"] == JOURNAL_INTENT
@@ -260,7 +262,7 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
     assert run(["--home", str(home), "status"]) == 0
     assert "channels main (telegram) -> keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
     assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
+    assert json.loads(capsys.readouterr().out)["data"]["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
 
 
 @pytest.mark.integration
@@ -275,7 +277,7 @@ def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home:
     location = str(repo.resolve())
     with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
         assert run(["--home", str(home), "status", "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
+        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
         assert run(["--home", str(home), "status"]) == 0
         choice = f"channel {channel}" if channel else "console only"
         assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
@@ -286,7 +288,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
     _, home = parity_home
     args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
-    keys = json.loads(capsys.readouterr().out).keys()
+    keys = json.loads(capsys.readouterr().out)["data"].keys()
     path = home / ".legion/configuration/personalisation.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["channels"] = [{"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude-a"]}]
@@ -300,7 +302,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
     assert "repo Shared" in output.out
     assert "guardians: none" in output.out
     assert run([*args, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = json.loads(capsys.readouterr().out)["data"]
     assert report.keys() == keys
     assert report["settings"]["state"] == "outdated"
     assert path.read_bytes() == before
@@ -353,7 +355,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
     with registration:
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
-        report = json.loads(capsys.readouterr().out)
+        report = json.loads(capsys.readouterr().out)["data"]
         assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": "" if awake_in else None}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
@@ -486,7 +488,7 @@ def test_status_warns_about_removed_project_security_level(tmp_path: Path, monke
     write(tmp_path / _repository.PROJECT_FILE, json.dumps({"schemaVersion": 1, "securityLevel": value}))
 
     assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["warnings"] == ["Remove securityLevel from project.json. Choose where a member runs with its account's worker."]
+    assert json.loads(capsys.readouterr().out)["data"]["warnings"] == ["Remove securityLevel from project.json. Choose where a member runs with its account's worker."]
 
 
 def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:

@@ -805,7 +805,7 @@ class Runner:
         upgrade.wait_tool_version(version, handover=WINDOWS)
         upgrade.check_tool(version)
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")
-        status = json.loads(upgrade.legion("status", "--json", owner=True))
+        status = json.loads(upgrade.legion("status", "--json", owner=True))["data"]
         require(Path(status["settings"]["path"]).resolve() == (upgrade.home / ".legion/configuration/personalisation.json").resolve(), "status used the wrong home")
 
         # Run the MCP client in the original checkout's project environment.
@@ -1280,7 +1280,7 @@ asyncio.run(main())
         self.check_wiki(WIKI_TAG)
         require(json.loads(pointer.read_text(encoding="utf-8"))["hub_path"] == "~/.legion/knowledge", "wrong wiki hub pointer")
         require((hub / "topics").is_dir() and all((hub / name).is_file() for name in ("wikis.json", "_index.md", "log.md")), "wiki hub files missing")
-        status = json.loads(self.legion("status", "--json"))["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
         require(status == {"state": "on", "hub": "ready", "hub_repository": True, "missing_accounts": []}, f"unexpected wiki status: {status}")
         return output
 
@@ -1313,7 +1313,7 @@ asyncio.run(main())
         require(hub.is_dir(), "disabling knowledge removed the wiki hub")
         require(pointer.read_bytes() == pointer_before, "disabling knowledge changed the wiki pointer")
         self.check_wiki_removed()
-        status = json.loads(self.legion("status", "--json"))["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
         require(status["state"] == "declined", f"wiki choice was not declined: {status}")
         return output
 
@@ -1334,7 +1334,7 @@ asyncio.run(main())
             self.restore_wiki_accounts()
             self.legion("setup", "--no-knowledge", "--yes")
             self.manual_wiki()
-        status = json.loads(self.legion("status", "--json"))["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
         require(status["state"] == "declined", f"wiki choice was not declined: {status}")
         output = self.legion("uninstall", "--yes")
         for tool, folder in self.wiki_accounts():

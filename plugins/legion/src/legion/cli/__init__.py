@@ -20,6 +20,8 @@ from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._plugin import DEFAULT_SOURCE
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from legion.services.status._remember import MemoryScope
 
 
@@ -50,11 +52,27 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
-    selected_home = _resolve_home(home)
-    context.obj = selected_home if home is not None else None
-    context.meta["session_home"] = selected_home
+    # These commands select the home after Click has parsed the leaf command and its JSON flag.
+    if context.invoked_subcommand in {"status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember"}:
+        context.obj = home
+        return
+    _select_home(context, home)
     if context.invoked_subcommand is None:
         _report_overseer(context, Path.cwd())
+
+
+def _select_home(context: click.Context, home: Path | None, *, as_json: bool = False) -> None:
+    try:
+        selected_home = _resolve_home(home)
+    except click.ClickException as error:
+        if not as_json:
+            raise
+        from legion.cli._answer import print_answer
+
+        print_answer(context, error=error.format_message())
+        return
+    context.obj = selected_home if home is not None else None
+    context.meta["session_home"] = selected_home
 
 
 def _resolve_home(home: Path | None) -> Path | None:
@@ -333,6 +351,7 @@ def mcp_command(context: click.Context) -> None:
 def status(context: click.Context, as_json: bool) -> None:
     from legion.core._run import is_member
 
+    _select_home(context, context.obj, as_json=as_json)
     member = is_member(os.environ)
     home = context.meta["session_home"] if member else context.obj
     if not as_json and not member:
@@ -342,11 +361,10 @@ def status(context: click.Context, as_json: bool) -> None:
     from legion.services.status import _status
     from legion.services.status import status as status_report
 
-    report = status_report(Path.cwd(), home)
     if as_json:
-        click.echo(report.model_dump_json())
+        _report_result(context, lambda: status_report(Path.cwd(), home))
         return
-    for line in _status.status_lines(report):
+    for line in _status.status_lines(status_report(Path.cwd(), home)):
         click.echo(line)
 
 
@@ -362,19 +380,18 @@ def status(context: click.Context, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
-    from pydantic import TypeAdapter
-
+    from legion.cli._answer import print_answer
     from legion.core._plugin import PackagedToolsError
     from legion.services.dispatch._remote_run import probe_worker_account
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
-        AccountLimits,
         bars_lines,
         configured_accounts,
         limits as limits_report,
         report_lines,
     )
 
+    _select_home(context, context.obj, as_json=as_json)
     try:
         # A bare text call lists every account; --json and the MCP tool name their accounts.
         if not accounts and not as_json:
@@ -386,24 +403,31 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         reports = limits_report(context.obj, accounts, progress=None if as_json else _limit_check_progress, remote_probe=probe_worker_account)
         lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
     except (LimitsError, PackagedToolsError) as error:
+        if as_json:
+            print_answer(context, error=str(error))
         click.echo(str(error), err=True)
         context.exit(1)
     if as_json:
-        click.echo(TypeAdapter(list[AccountLimits]).dump_json(reports).decode("utf-8"))
+        print_answer(context, [report.model_dump(mode="json") for report in reports])
         return
     for line in lines:
         click.echo(line)
 
 
 def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
+    from legion.cli._answer import print_answer
     from legion.services.strategy import StrategyError
 
+    context = click.get_current_context()
+    _select_home(context, context.obj, as_json=as_json)
     try:
         report = read()
     except StrategyError as error:
+        if as_json:
+            print_answer(context, error=str(error))
         raise click.ClickException(str(error)) from None
     if as_json:
-        click.echo(report.model_dump_json(by_alias=True))
+        print_answer(context, report.model_dump(mode="json", by_alias=True))
         return
     for line in lines(report):
         click.echo(line)
@@ -645,7 +669,8 @@ def context_refresh(context: click.Context, repo: Path | None) -> None:
 def takeover_brief(context: click.Context, repo: Path | None) -> None:
     from legion.services.status._takeover import takeover_brief as collect
 
-    _report_result(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress).model_dump_json())
+    _select_home(context, context.obj, as_json=True)
+    _report_result(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress))
 
 
 def _limit_check_progress(account: str) -> None:
@@ -666,19 +691,22 @@ def _activity_warning(message: str) -> None:
 def remember(context: click.Context, text: str, scope: "MemoryScope", repo: Path | None, override: bool) -> None:
     from legion.services.status._remember import remember as save
 
-    _report_result(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=_activity_warning).model_dump_json())
+    _select_home(context, context.obj, as_json=True)
+    warnings: list[str] = []
+    _report_result(context, lambda: save(repo or Path.cwd(), context.meta["session_home"], text, scope, override=override, warn=warnings.append), warnings)
 
 
-# Prints the result, or its refusal on stderr with exit code 1.
-def _report_result(context: click.Context, change: Callable[[], str]) -> None:
+def _report_result(context: click.Context, change: Callable[[], "BaseModel"], warnings: list[str] | None = None) -> None:
+    from legion.cli._answer import print_answer
     from legion.services.repository._repository import RepositoryError
     from legion.services.strategy import StrategyError
 
     try:
-        click.echo(change())
+        result = change()
     except (RepositoryError, StrategyError, OSError) as error:
-        click.echo(str(error), err=True)
-        context.exit(1)
+        print_answer(context, warnings=warnings, error=str(error))
+        return
+    print_answer(context, result.model_dump(mode="json"), warnings=warnings)
 
 
 @main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")

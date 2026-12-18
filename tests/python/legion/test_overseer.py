@@ -385,7 +385,7 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
     args = ["--home", str(home)]
 
     assert run([*args, "status", "--json"]) == 0
-    warnings = json.loads(capsys.readouterr().out)["warnings"]
+    warnings = json.loads(capsys.readouterr().out)["data"]["warnings"]
     token_warnings = [line for line in warnings if "holds a bot token outside Legion" in line]
     assert len(token_warnings) == len(tokens)
     assert all(any(line.startswith(str(token)) for line in token_warnings) for token in tokens)

@@ -67,7 +67,11 @@ def test_takeover_limits_refresh_at_five_minutes(overseer: tuple[Path, Path], mo
     monkeypatch.setattr(limits, "probe", probe)
     command = ["takeover-brief", "--json", "--repo", str(repo)]
     assert run(command) == 0
-    first = json.loads(capsys.readouterr().out)["limits"]
+    output = capsys.readouterr()
+    assert sorted(output.err.splitlines()) == ["Checking limits for claude-a...", "Checking limits for codex-a..."]
+    answer = json.loads(output.out)
+    first = answer.pop("data")["limits"]
+    assert answer == {"ok": True, "warnings": [], "error": None}
     assert len(first) == 2
     assert first[0].startswith("codex-a: weekly 85% left")
     assert first[1].startswith("claude-a: weekly 85% left")
@@ -75,12 +79,12 @@ def test_takeover_limits_refresh_at_five_minutes(overseer: tuple[Path, Path], mo
 
     now = observed + 299.999
     assert run(command) == 0
-    assert json.loads(capsys.readouterr().out)["limits"] == first
+    assert json.loads(capsys.readouterr().out)["data"]["limits"] == first
     assert sorted(probes) == ["claude", "codex"]
 
     now = observed + 300
     assert run(command) == 0
-    refreshed = json.loads(capsys.readouterr().out)["limits"]
+    refreshed = json.loads(capsys.readouterr().out)["data"]["limits"]
     assert refreshed[0].startswith("codex-a: weekly 15% left")
     assert refreshed[1].startswith("claude-a: weekly 15% left")
     assert sorted(probes) == ["claude", "claude", "codex", "codex"]
@@ -101,13 +105,13 @@ def test_signin_refreshes_only_that_accounts_reading(overseer: tuple[Path, Path]
     monkeypatch.setattr("legion.services.accounts._launch.run_account_result", lambda *_: LaunchResult(code=0, session_id=None, stop_reason=None))
     brief = ["takeover-brief", "--json", "--repo", str(repo)]
     assert run(brief) == 0
-    assert json.loads(capsys.readouterr().out)["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 85% left"]
+    assert json.loads(capsys.readouterr().out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 85% left"]
     probes.clear()
 
     used = "75%"
     assert run(["--home", str(home), "account", "signin", "claude-a"]) == 0
     assert run(brief) == 0
-    assert json.loads(capsys.readouterr().out)["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 25% left (low)"]
+    assert json.loads(capsys.readouterr().out)["data"]["limits"] == ["codex-a: weekly 85% left", "claude-a: weekly 25% left (low)"]
     assert probes == ["claude"]
 
 

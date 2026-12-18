@@ -1,6 +1,5 @@
 import _thread
 import contextlib
-import json
 import os
 import shutil
 import subprocess
@@ -20,9 +19,15 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import Field, TypeAdapter
+from pydantic import (
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+)
 
 from legion.cli import _resolve_home
+from legion.cli._answer import Answer
 from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
@@ -70,17 +75,28 @@ async def _run_cli(
     cwd: Optional[Path] = None,
     *,
     budget: float = CALL_BUDGET,
-) -> bytes:
+) -> JsonValue:
     deadline = anyio.current_time() + budget
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
         environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
-        return await _run_child(arguments, home, cwd, environment, deadline)
+        returncode, output, errors = await _run_child(arguments, home, cwd, environment, deadline)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
+    try:
+        answer = Answer.model_validate_json(output)
+    except ValidationError:
+        if returncode == 0:
+            raise
+    else:
+        if not answer.ok and answer.error is not None:
+            raise ValueError(answer.error["message"])
+        if answer.ok and returncode == 0:
+            return answer.data
+    raise ValueError(errors.decode("utf-8", errors="replace").strip() or f"legion exited with {returncode}")
 
 
-async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[Path], environment: dict[str, str], deadline: float) -> bytes:
+async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[Path], environment: dict[str, str], deadline: float) -> tuple[int, bytearray, bytearray]:
     # -I keeps a repository-local module in the working folder from shadowing the installed package.
     command = [sys.executable, "-I", "-m", "legion.cli", *(["--home", str(home)] if home is not None else []), *arguments]
     output = bytearray()
@@ -99,7 +115,7 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
                 assert process.stderr is not None
                 group.start_soon(collect, process.stdout, output)
                 group.start_soon(collect, process.stderr, errors)
-            await process.wait()
+            returncode = await process.wait()
     except TimeoutError:
         raise ValueError("MCP call deadline exceeded") from None
     finally:
@@ -110,9 +126,7 @@ async def _run_child(arguments: list[str], home: Optional[Path], cwd: Optional[P
                     await anyio.to_thread.run_sync(_process.end_tree, child.identity)
             finally:
                 await process.aclose()
-    if process.returncode != 0:
-        raise ValueError(errors.decode("utf-8", errors="replace").strip() or f"legion exited with {process.returncode}")
-    return bytes(output)
+    return returncode, output, errors
 
 
 # Starting is short; shielding it means a started child is always known to the cleanup of its caller.
@@ -154,7 +168,7 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         override_args = ["--override"] if override else []
         arguments = ["remember", "--scope", scope, "--json", *repo_args, *override_args, "--", text]
         report = await _run_cli(arguments, home)
-        return MemoryReceipt.model_validate_json(report)
+        return MemoryReceipt.model_validate(report)
 
 
 def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
@@ -206,7 +220,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     async def status(repo: Optional[str] = None) -> StatusReport:
         _refuse_member()
         report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
-        return StatusReport.model_validate_json(report)
+        return StatusReport.model_validate(report)
 
     _add_takeover_tools(server, home)
 
@@ -219,7 +233,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
-        return TypeAdapter(list[AccountLimits]).validate_json(await _run_cli(arguments, home, budget=CALL_BUDGET + 2 * PROBE_SECONDS * len(accounts)))
+        return TypeAdapter(list[AccountLimits]).validate_python(await _run_cli(arguments, home, budget=CALL_BUDGET + 2 * PROBE_SECONDS * len(accounts)))
 
     _add_dispatch_tools(server, home)
 
@@ -227,17 +241,18 @@ def build(home: Optional[Path] = None) -> FastMCP:
         if (action == "show") != (identifier is not None):
             raise ValueError("id is required for show and not allowed for list")
         arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
-        return json.loads(await _run_cli(arguments, home, Path(repo) if repo is not None else None))
+        data = await _run_cli(arguments, home, Path(repo) if repo is not None else None)
+        return TypeAdapter(dict[str, object]).validate_python(data)
 
     @server.tool(
-        description="List goals, or show one by id or unique title part, in the same JSON as legion goals, with the tag of each file read. all=true adds closed items from history.",
+        description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
         return await read_strategy("goals", action, id, all, repo)
 
     @server.tool(
-        description="List the backlog, or show one item by id, in the same JSON as legion backlog, with the tag of each file read. all=true adds closed items from history.",
+        description="List the backlog, or show one item by id, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
@@ -249,7 +264,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     )
     async def activity(since: str, repo: Optional[str] = None) -> ActivityLog:
         _refuse_member("Legion members cannot read the activity log")
-        return ActivityLog.model_validate_json(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
+        return ActivityLog.model_validate(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(

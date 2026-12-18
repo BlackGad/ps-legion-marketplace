@@ -1392,7 +1392,7 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     after = [calls(log) for log in logs]
     assert after[0][len(before[0]) :] == [["plugin", "list", "--json"], ["plugin", "marketplace", "list", "--json"]]
     assert after[1:] == before[1:]
-    report = json.loads(lifecycle.invoke("status", "--json").output)
+    report = json.loads(lifecycle.invoke("status", "--json").output)["data"]
     assert [row["tool"] for row in report["outlanders"]] == ["claude", "codex"]
     assert [calls(log) for log in logs] == after
     assert not any(folder.exists() for folder in overrides.values())
@@ -1473,7 +1473,7 @@ def test_account_command_off_path_does_not_create_an_outlander(lifecycle: Lifecy
     lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
     lifecycle.install()
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
-    report = json.loads(lifecycle.invoke("status", "--json").output)
+    report = json.loads(lifecycle.invoke("status", "--json").output)["data"]
     assert report["outlanders"] == []
     assert not lifecycle.outlander("claude").exists()
 
@@ -2152,7 +2152,7 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle, args: tuple[st
     if args[0] == "validate":
         assert result.output == ""
     else:
-        assert json.loads(result.output)["accounts"] == []
+        assert json.loads(result.output)["data"]["accounts"] == []
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()
 
@@ -2343,7 +2343,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
     status = lifecycle.invoke("status")
     assert status.stderr == ""
     assert status.stdout.splitlines().count(OLD_CHANNEL_ROWS) == 1
-    assert json.loads(lifecycle.invoke("status", "--json").stdout)["settings"]["state"] == "outdated"
+    assert json.loads(lifecycle.invoke("status", "--json").stdout)["data"]["settings"]["state"] == "outdated"
     assert_owner_data_unchanged(old_channel_rows)
     assert not (configured_repo / ".legion/guardian").exists()
     assert not (lifecycle.home / ".legion/state/overseer-launches.json").exists()

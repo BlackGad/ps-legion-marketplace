@@ -224,9 +224,11 @@ Legion uses `LEGION_HOME` for the session, otherwise your login home. Set the ho
 
 Run `legion status`. It reads local plugin versions from disk without launching CLIs.
 
+For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
+
 - **`accounts` and `outlanders`.** A remote row includes the worker, for example `claude-remote  claude  worker build-box`. The separate outlanders heading appears when a stock command is available.
-- **Guardians and channels.** Status lists valid Guardians, where each awake Guardian is registered, and this repository's assignment (`none` if missing). JSON and MCP include `outlanders`, `guardians` and `repository.guardian`. JSON flags settings with account-bound channel rows as `outdated`.
-- **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON returns `dispatches: []`. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
+- **Guardians and channels.** Status lists valid Guardians, where each awake Guardian is registered, and this repository's assignment (`none` if missing). CLI `data` and the MCP result include `outlanders`, `guardians` and `repository.guardian`. The status report flags settings with account-bound channel rows as `outdated`.
+- **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON has an empty `data.dispatches` array. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `data.recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
 
 Before setup, outside an orchestrated repository with no stock CLI on PATH, status prints
 
@@ -316,9 +318,9 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
-| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack (MCP `takeover_brief`). |
+| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack. JSON puts the brief in `data`, which matches MCP `takeover_brief`. |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
-| `legion status` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. |
+| `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. JSON puts the status report in `data`. |
 
 #### Set up or dismiss a repository
 
@@ -395,7 +397,7 @@ If close asks you to remove leftover files, find the run's attachment folder und
 
 #### Account limits
 
-`legion limits [--id <id>]... [--details] [--json]` checks quota and counts live members. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs. `--details` applies to text output.
+`legion limits [--id <id>]... [--details] [--json]` checks quota and counts live members. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs and puts the account readings in `data`. `--details` applies to text output.
 
 The default readout shows five-cell bars and percentages left. Any positive percentage fills at least one cell. The 5 hours and week columns show the five-hour and all-models weekly windows for 🟠 Claude and 🔵 Codex. For ⚫ Copilot, the 5 hours, week and month columns show its Session, Weekly and monthly included budgets. A missing window in a tool's readout shows `—`, and an unknown reading shows `?` with a short reason for a failed check. Columns that do not apply to a tool stay blank. A paid line appears when there is a paid percentage. An account-wide block shows `out until` with the reset time in local 24-hour time.
 
@@ -425,11 +427,11 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 
 | Command | What it does |
 | --- | --- |
-| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap, or look up one goal with its milestones and queue. |
-| `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. |
-| `legion activity <tag>` | List roadmap changes, dispatch activity and note saves since a tag, oldest first, with who made each one (`outside` when no Guardian is recorded). A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. The MCP equivalent is `activity`. |
+| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap or look up one goal with its milestones and queue. JSON puts the result in `data`. |
+| `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. JSON puts the result in `data`. |
+| `legion activity <tag> [--json]` | List roadmap changes, dispatch activity and note saves since a tag, oldest first, with who made each one (`outside` when no Guardian is recorded). JSON puts the entries and interruption field in `data`. A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. The MCP equivalent is `activity`. |
 | `legion repair [--repo <path>]` | Repair the strategy activity record after reconciling interrupted writes in Git, or rebuild a lost tag record. Run from the main checkout in a session opened through Legion for the repository, as for a strategy write. |
-| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. The MCP equivalent is `remember`. |
+| `legion remember TEXT [--scope repo\|global\|team\|knowledge] [--override] [--repo <path>] --json` | Save a durable owner choice or record a lesson candidate for Reflect. JSON puts the receipt in `data` and any activity logging warning in `warnings`. The MCP equivalent is `remember`. |
 
 ##### Read the queue or find a receipt
 
@@ -443,7 +445,7 @@ Goal and backlog reads also say the tag of each state file they read, taken from
 
 Run `legion activity hp5ydxf1da` with a tag from a roadmap read to see entries such as `dispatch: started review-login`, `dispatch: collected review-login done`, `dispatch: closed review-login` or `dispatch: abandoned review-build`.
 
-The MCP read tools `goals` and `backlog` return the same JSON as the corresponding commands. Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds archived summaries from the history indexes. For a closed task, find its receipt in `goals list --all`. For a closed goal, milestone or backlog item, use `show <id> --all`.
+The MCP read tools `goals` and `backlog` return the same result as `data` from the corresponding commands. Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds archived summaries from the history indexes. For a closed task, find its receipt in `goals list --all`. For a closed goal, milestone or backlog item, use `show <id> --all`.
 
 ##### Track or park a request
 
@@ -461,7 +463,7 @@ Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 ch
 
 If Legion reports an interrupted write, commit or restore the listed files in the state Git repository, then run `legion repair`. A clean state checkout rebuilds a missing tag record automatically. If repair is still needed, follow the message. Read the affected items again before retrying a write.
 
-**Milestone stage.** Read the stage with `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
+**Milestone stage.** Read the stage in `data` from `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write` with action `set` and `target.kind` set to `milestone`. Send the full milestone at its read revision with `stage` set to a name from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
 **Move.** Send the item's ID, revision and requested status, plus any move-specific fields. The tool refuses other fields from the read item. Planned work can move straight to `done` when nothing under it, at any depth, is unfinished; the write cannot also change its goal. Add a new goal first if extracting a milestone. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed. [Move payload](../AI.md#dispatch-and-strategy)
 

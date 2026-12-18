@@ -1322,7 +1322,7 @@ def test_dispatch_limits_probe_records_subscription_pool(dispatch: DispatchBench
     fixture.unlink()
     result = CliRunner().invoke(main, ["--home", str(dispatch.home), "limits", "--id", "codex-a", "--json"])
     assert result.exit_code == 0
-    [report] = json.loads(result.stdout)
+    [report] = json.loads(result.stdout)["data"]
     assert (report["pool"], report["plan"], report["state"], report["rows"][0]["left"]) == (["codex-a"], "plus", "unknown", "unknown")
 
 

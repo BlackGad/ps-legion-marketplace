@@ -296,7 +296,9 @@ def test_knowledge_setup_restores_checkout_after_uninstall(tmp_path: Path, step:
             installed.update(accounts)
         if args == ("setup", choice, "--yes"):
             assert installed == set(accounts), "setup would install missing Legion copies from GitHub"
-        return json.dumps({"knowledge": {"state": "declined"}}) if args[0] == "status" else ""
+        if args[0] == "status":
+            return json.dumps({"ok": True, "data": {"knowledge": {"state": "declined"}}, "warnings": [], "error": None})
+        return ""
 
     instance.legion = legion
     instance.listing = lambda tool, folder: (tool, folder) in installed
@@ -430,7 +432,8 @@ def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Pa
         child.version = Mock(side_effect=[current] * len(runner.TOOLS) + [candidate] * len(runner.TOOLS))
         child.stage_candidate = Mock(return_value=candidate)
         update_result = "Legion command replacement scheduled. Check the log before restarting." if runner.WINDOWS else "Legion updated."
-        child.legion = Mock(side_effect=[update_result, json.dumps(status), runner.UPDATE_NO_CHANGES, "removed"])
+        answer = {"ok": True, "data": status, "warnings": [], "error": None}
+        child.legion = Mock(side_effect=[update_result, json.dumps(answer), runner.UPDATE_NO_CHANGES, "removed"])
         child.uv_tool_snapshot = Mock(return_value={"state": "candidate"})
         child.check_tool = Mock()
         child.wait_tool_version = Mock()

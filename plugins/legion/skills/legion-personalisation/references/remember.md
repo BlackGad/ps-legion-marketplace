@@ -19,7 +19,7 @@ legion remember "<owner's words>" [--scope repo|global|team|knowledge] [--overri
 - Use `--override` or MCP `override: true` for an explicit ruling the owner gave in their channel. It goes under `## Overrides` in `repo` or `global`. Legion refuses overrides for `team` and `knowledge`.
 - Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words is saved as `- YYYY-MM-DD — <text>`. Repeating the same line in the same section returns `skipped` and keeps the first date.
-- The result says `saved` or `skipped`, the scope and the file. Report that to the owner in plain words.
+- The result says `saved` or `skipped`, the scope and the file. With the CLI fallback, check `ok`, read the receipt in `data` and report any `warnings`. Use `error.message` if the save fails. Report the outcome to the owner in plain words.
 - A refusal (no Guardian launch for this repository, a member session, a changed launch receipt) stops the save. The overseer follows the takeover checks in [legion-overseer](../../legion-overseer/SKILL.md) before retrying. Use that skill's Reflect flow to remove handled candidates.
 - Nothing reaches the knowledge hub from `knowledge` without the owner's yes at Reflect.
 - Tone, persona and message format stay in the Guardian's `profile.md`, not here. Handoff state stays in the handoff.
