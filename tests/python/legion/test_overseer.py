@@ -1155,7 +1155,9 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
         before_start(environment)
         if scenario == "pairing":
-            assert "Pairing channel main. Use legion-telegram to finish pairing." in mode_text(repo, environment).splitlines()
+            pack = home / ".legion/run" / f"{launch_id}.context" / "pack.md"
+            assert mode_text(repo, environment).startswith(f"legion: read {pack}")
+            assert "Pairing channel main. Use legion-telegram to finish pairing." in pack.read_text(encoding="utf-8").splitlines()
         events.append("started account")
         return 0
 

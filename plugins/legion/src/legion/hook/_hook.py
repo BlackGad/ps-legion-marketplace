@@ -1,9 +1,8 @@
 # The session-start hook: tells a new session whether it is a legion member or in an orchestrated repo.
-# Every session waits for it, so it uses only the standard library and the stdlib-only launch and lease modules.
+# Every session waits for it, so it uses only the standard library and the stdlib-only launch modules.
 
 import json
 import os
-import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -24,14 +23,7 @@ from legion.core._launch_record import (
     read_guardian_launch,
     record_thread,
 )
-from legion.core._lease_record import (
-    Lease,
-    LeaseUnreadableError,
-    hook_conversation,
-    hook_rules,
-    read_lease,
-)
-from legion.core._plugin import NAME_PATTERN, PackagedToolsError
+from legion.core._plugin import PackagedToolsError
 
 MEMBER = (
     "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
@@ -42,10 +34,6 @@ MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
 ASK_PLAINLY = "Ask the owner in plain messages; never use a blocking question dialog."
 NO_GUARDIAN = "No Guardian: this session was not started by legion here."
-LEASE_NOTES = {
-    "holder": " An overseer lease names `{tool}/{account}`.",
-    "unreadable": " Overseer lease file unreadable.",
-}
 MEMBER_KNOWLEDGE = "Before you start, open only the notes whose titles match your task; do not read the whole hub."
 FAILURE = "legion: mode detection failed; continuing without mode context."
 
@@ -78,12 +66,6 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
     repo = find_repo_root(folder)
     if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
         return ""
-    try:
-        lease = read_lease(repo)
-        notice = lease_note(lease)
-    except LeaseUnreadableError:
-        lease, notice = None, LEASE_NOTES["unreadable"]
-
     guardian = NO_GUARDIAN
     update = ""
     if launch_id := environment.get(LAUNCH_ID):
@@ -95,26 +77,15 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
                     record_thread(home, launch, event)
                 pairing, kind = environment.get(PAIRING, ""), environment.get(PAIRING_KIND, "")
                 guardian = guardian_text(home, launch, pairing, kind)
-                if not environment.get("LEGION_TASK") and lease is not None and lease.matches_launch(launch.lease):
-                    thread_env, _, turn_end = hook_rules(lease.tool)
-                    if lease.matches_conversation(thread_env, hook_conversation(turn_end, event or {})):
-                        return deliver_pack(home, launch, pairing, kind)
+                if not environment.get("LEGION_TASK"):
+                    return deliver_pack(home, launch, pairing, kind)
         except PackagedToolsError as error:
             update = f"\n{error}"
         except Exception:
             pass  # Keep the session-start guidance if the receipt or pack is unavailable.
-    text = f"{ORCHESTRATED}{notice}\n{ASK_PLAINLY}\n{guardian}{update}"
+    text = f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}{update}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"
-
-
-def lease_note(lease: Lease | None) -> str:
-    if lease is None:
-        return ""
-    # Only render identifiers in session context, where arbitrary lease text could act as instructions.
-    if not all(re.fullmatch(NAME_PATTERN, value) for value in (lease.tool, lease.account)):
-        return LEASE_NOTES["unreadable"]
-    return LEASE_NOTES["holder"].format(tool=lease.tool, account=lease.account)
 
 
 # Hook runners pass the session as JSON on stdin; its cwd is the session folder, which may differ from ours.

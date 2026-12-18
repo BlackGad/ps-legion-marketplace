@@ -11,7 +11,7 @@ legion inbox send --guardian <id> --text <message>
 legion inbox send --to <its repo path> --text <message>
 ```
 
-`read` uses this session's Guardian from any folder, even without a lease. From the owner's shell, pass `--repo <root>` to read the repository's assigned Guardian's inbox.
+`read` uses this session's Guardian from any folder, with no other state needed. From the owner's shell, pass `--repo <root>` to read the repository's assigned Guardian's inbox.
 
 `send` takes exactly one address. Use `--guardian <id>` for a specific Guardian or `--to <repo path>` for a repository's assigned Guardian. A Guardian session sends as `Guardian <id>`. To reply to that sender, use the ID with `--guardian`. An owner shell can label its messages with `--from`, which defaults to the current folder. The Telegram bridge sends as `telegram`. The CLI refuses `--from telegram`.
 

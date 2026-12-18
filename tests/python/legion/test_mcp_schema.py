@@ -87,13 +87,13 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
     assert requests == [Request.model_validate(arguments), Request.model_validate({**arguments, "attachments": [str(attachment)]})]
 
 
-def test_takeover_brief_advertises_when_to_take_the_lease(tmp_path: Path) -> None:
+def test_takeover_brief_advertises_the_context_refresh_first(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             brief = next(tool for tool in (await session.list_tools()).tools if tool.name == "takeover_brief")
             assert brief.description is not None
-            assert "legion lease take" in brief.description
-            assert "every takeover" in brief.description
+            assert "legion context refresh" in brief.description
+            assert "once per takeover" in brief.description
             assert "after context compaction" in brief.description
 
     anyio.run(check)

@@ -37,7 +37,8 @@ from test_strategy_writes import (
 from legion.cli import main
 from legion.core._run import RunResult
 from legion.services.dispatch import DispatchError, _admit, close_dispatch
-from legion.services.repository import _guard, _lease, _repository
+from legion.services.repository import _guard, _repository
+from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
 from legion.services.strategy import (
     StrategyError,
@@ -204,7 +205,7 @@ def test_member_public_calls_append_nothing(orchestrated_repo: test_dispatch.Dis
         bench.admit("run-1")
     with pytest.raises(DispatchError, match="a member cannot close a dispatch"):
         close_dispatch(bench.home, "run-1")
-    with pytest.raises(_lease.LeaseError, match="Legion members cannot save shared memory"):
+    with pytest.raises(RepositoryError, match="Legion members cannot save shared memory"):
         remember(bench.repo, bench.home, "Use short summaries", "team")
     assert (bench.repo / LOG).read_bytes() == before
 
