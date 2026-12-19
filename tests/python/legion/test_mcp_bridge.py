@@ -80,6 +80,15 @@ def mcp_call(capsys: pytest.CaptureFixture[str], *words: str, home: Path | None 
     return code, answer(capsys)
 
 
+def test_dispatch_collect_refuses_missing_runs_and_other_actions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, result = mcp_call(capsys, "dispatch", "-p", "action", "collect", "-p", "id", "missing", home=tmp_path)
+    assert (code, result["error"]) == (1, {"code": "failed", "message": "unknown dispatch missing"})
+    for action in ("start", "progress", "close", "forget"):
+        code, result = mcp_call(capsys, "dispatch", "-p", "action", action, "-p", "id", "missing", "-p", "abandon", "false", home=tmp_path)
+        assert (code, result["error"]["code"]) == (2, "usage")
+    assert run(["--home", str(tmp_path), "collect", "missing"]) == 2
+
+
 DEFAULTS = {"count": "1", "flag": "true", "mode": "fast", "payload": "{}", "names": "[]"}
 
 

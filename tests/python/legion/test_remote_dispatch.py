@@ -37,6 +37,7 @@ from legion.cli import main
 from legion.core import _home, _plugin, _stop_event
 from legion.core._pack import build_member_pack
 from legion.services.dispatch import (
+    CollectResult,
     DispatchError,
     Request,
     _attachments,
@@ -250,8 +251,11 @@ class Bench:
             )
             snapshot.reserved = True
 
-    def collect(self) -> str:
+    def collect(self) -> CollectResult:
         return collect(self.home, ID)
+
+    def collect_cli(self, *options: str) -> Result:
+        return self.cli("mcp", "dispatch", "-p", "action", "collect", "-p", "id", ID, *options)
 
     def cli(self, *words: str) -> Result:
         return CliRunner().invoke(main, ["--home", str(self.home), *words])
@@ -550,14 +554,16 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     assert git is not None
     author = subprocess.check_output([git, "-C", str(worktree), "log", "-1", "--format=%an <%ae>"], text=True).strip()
     assert author == "Target Author <target@example.invalid>"
-    bench.wait_for(Path(receipt.log), "to finish cleanup.")
-    refused = bench.cli("collect", ID)
-    assert refused.exit_code == 4, refused.output
-    assert "cannot be reached" in refused.stderr, refused.output
+    bench.wait_for(Path(receipt.log), f"legion mcp dispatch -p action collect -p id {ID} to finish cleanup.")
+    unreachable = bench.collect_cli()
+    assert unreachable.exit_code == 0, unreachable.output
+    data = json.loads(unreachable.stdout)["data"]
+    assert data["state"] == "unreachable"
+    assert "cannot be reached" in data["message"]
     (bench.workers.state / "drop-reply-discard").unlink()
-    collected = bench.cli("collect", ID)
+    collected = bench.collect_cli()
     assert collected.exit_code == 0, collected.output
-    assert f"skip: dispatch {ID}" in collected.stdout, collected.output
+    assert json.loads(collected.stdout)["data"] == {"state": "settled", "message": f"skip: dispatch {ID} (already collected)"}
 
     connection = Connection(bench.home)
     try:
@@ -756,7 +762,7 @@ def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     assert bench.row()["state"] == "failed"
     assert bench.row()["reason"] == f"Could not send inputs to worker {WORKER}: cannot connect."
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
-    assert bench.collect() == f"skip: dispatch {ID} (failed)"
+    assert bench.collect().message == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]
     assert _journal.unsettled(bench.home) == []
     assert not bench.run.exists()
@@ -770,14 +776,19 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
     assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
     assert bench.verbs() == ["probe", "stage", "start"]
     assert bench.remote.state() == "staged"
-    assert wait(bench.home, ID, 0).lines[0].startswith(f"lost: {ID}: no heartbeat from worker build-box since ")
+    waited = wait(bench.home, ID, 0).lines[0]
+    retry = f"legion mcp dispatch -p action collect -p id {ID}"
+    assert waited.startswith(f"lost: {ID}: no heartbeat from worker build-box since ")
+    assert f"{retry} later, or {retry} -p abandon true" in waited
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
-    result = bench.cli("collect", ID)
+    result = bench.collect_cli()
     assert result.exit_code == 1, result.output
-    assert "--abandon" in result.stderr, result.output
-    abandoned = bench.cli("collect", ID, "--abandon")
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "failed"
+    assert f"{retry} -p abandon true" in error["message"]
+    abandoned = bench.collect_cli("-p", "abandon", "true")
     assert abandoned.exit_code == 0, abandoned.output
-    assert "remote cleanup done" in abandoned.stdout, abandoned.output
+    assert json.loads(abandoned.stdout)["data"] == {"state": "abandoned", "message": f"abandoned: dispatch {ID}; remote cleanup done"}
     assert not bench.run.exists()
 
 
@@ -836,9 +847,11 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     heartbeat = bench.run / "heartbeat"
     reply = bench.remote.state()
     assert reply.startswith("running ")
-    running = bench.cli("collect", ID)
-    assert running.exit_code == 5, running.output
-    assert "still running" in running.stderr, running.output
+    running = bench.collect_cli()
+    assert running.exit_code == 0, running.output
+    data = json.loads(running.stdout)["data"]
+    assert data["state"] == "active"
+    assert "still running" in data["message"]
     # A jump in the worker's wall clock leaves the counter used by the host unchanged.
     wall_time = time.time()
     for stamp in (wall_time + 3600, wall_time - 3600):
@@ -846,7 +859,7 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
         assert bench.remote.state() == reply
     (bench.run / "release").touch()
     bench.wait_for(bench.run / "result/result.json")
-    assert bench.collect() == f"collected: dispatch {ID}"
+    assert bench.collect().message == f"collected: dispatch {ID}"
     assert bench.row()["state"] == "done"
     assert bench.row()["session_id"] is None
     assert "collected later" in bench.row()["reason"]
@@ -921,7 +934,7 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
     assert ("result" in bench.verbs()) == sealed
     assert json.loads(row["launch"]).get("remote") == (None if sealed else "pending")
     if not sealed:
-        assert row["reason"].endswith("The member may still run on worker build-box; legion collect task-1 settles it.")
+        assert row["reason"].endswith(f"The member may still run on worker build-box; legion mcp dispatch -p action collect -p id {ID} settles it.")
 
 
 @pytest.mark.integration
@@ -959,7 +972,7 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
 
     if timing == "late-collection":
         (bench.workers.state / "drop-request-state").unlink()
-        assert bench.collect() == f"collected: dispatch {ID}"
+        assert bench.collect().message == f"collected: dispatch {ID}"
     outcome = wait(bench.home, ID, 0)
     assert outcome.code == 3
     assert bench.row()["exit_code"] == 0

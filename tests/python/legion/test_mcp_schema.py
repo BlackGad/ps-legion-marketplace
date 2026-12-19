@@ -63,6 +63,7 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         {"action": "start"},
         {"action": "start", "request": None},
         {"action": "start", "request": request, "id": None},
+        {"action": "start", "request": request, "abandon": False},
         {"action": "progress"},
         {"action": "progress", "id": None},
         {"action": "progress", "id": "fixture", "request": request},
@@ -102,7 +103,7 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            assert set(schema["properties"]) == {"action", "request", "id"}
+            assert set(schema["properties"]) == {"action", "request", "id", "abandon"}
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]

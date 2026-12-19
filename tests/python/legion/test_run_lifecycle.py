@@ -33,6 +33,7 @@ from test_remote_dispatch import bench as ssh_bench_fixture
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.services.dispatch import (
+    CollectResult,
     DispatchError,
     Request,
     _exchange,
@@ -127,17 +128,16 @@ class Placement:
             eventually(lambda: self.phase(id) != "cleanup", f"dispatch {id} to finish cleaning up", timeout=30)
         return Waited(result.exit_code, result.output)
 
-    def collect(self, *, abandon: bool = False) -> str:
+    def collect(self, *, abandon: bool = False) -> CollectResult:
         return collect(self.home, ID, abandon=abandon)
 
     def collect_when_sealed(self) -> str:
         def collect() -> str:
-            try:
-                return self.collect()
-            except CollectError as error:
-                if error.exit_code != 5:
-                    raise
+            result = self.collect()
+            if result.state == "active":
                 return ""
+            assert result.state == "settled", result.message
+            return result.message
 
         return eventually(collect, "dispatch to seal its result")
 
@@ -169,14 +169,14 @@ class Placement:
         self.admit(mode, id=NEXT)
         waited = self.wait(NEXT)
         assert waited.code in (0, 1), waited.text
-        assert "legion collect" not in waited.text
+        assert "legion mcp dispatch -p action collect -p id" not in waited.text
         assert self.phase(NEXT) is None
 
     def assert_held(self) -> None:
         row = self.row()
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is not None
         assert _journal.reserved_outputs(self.home)
-        with pytest.raises(DispatchError, match=f"legion collect {ID}"):
+        with pytest.raises(DispatchError, match=f"legion mcp dispatch -p action collect -p id {ID}"):
             close_dispatch(self.home, ID)
 
 
@@ -289,7 +289,7 @@ def test_a_successful_build_returns_its_report_and_commit(placement: Placement) 
     waited = placement.wait()
     assert (waited.code, placement.row()["state"]) == (0, "done")
     assert f"report: {placement.report} (present)" in waited.text
-    assert "legion collect" not in waited.text
+    assert "legion mcp dispatch -p action collect -p id" not in waited.text
     assert placement.imported()
     placement.assert_released()
 
@@ -300,7 +300,7 @@ def test_a_failed_build_returns_evidence_and_keeps_its_commit_for_review(placeme
     waited = placement.wait()
     assert (waited.code, placement.row()["state"]) == (1, "failed")
     assert f"report: {placement.report} (present)" in waited.text
-    assert "legion collect" not in waited.text
+    assert "legion mcp dispatch -p action collect -p id" not in waited.text
     assert git(placement.worktree, "rev-parse", "HEAD") == admitted
 
     bundle = placement.report.with_name(f"{placement.report.name}.{ID}.unimported.bundle")
@@ -341,11 +341,11 @@ def test_a_lost_runner_keeps_the_target_until_the_result_is_collected(placement:
     try:
         waited = placement.wait()
         assert (waited.code, placement.row()["state"]) == (4, "lost")
-        assert f"legion collect {ID}" in waited.text
+        assert f"legion mcp dispatch -p action collect -p id {ID}" in waited.text
         placement.assert_held()
-        with pytest.raises(CollectError, match="still running") as active:
-            placement.collect()
-        assert active.value.exit_code == 5
+        active = placement.collect()
+        assert active.state == "active"
+        assert "still running" in active.message
     finally:
         placement.release()
     placement.collect_when_sealed()
@@ -391,13 +391,13 @@ def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placeme
             assert str(progress) in str(refused.value)
             assert placement.row()["state"] == "done"
             assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "cleanup")
-        assert placement.collect() == f"skip: dispatch {ID} (already collected)"
+        assert placement.collect().message == f"skip: dispatch {ID} (already collected)"
     else:
         assert placement.collect_when_sealed() == f"collected: dispatch {ID}"
     assert placement.row()["state"] == "done"
     assert placement.row()["session_id"] is None
     assert placement.imported()
-    assert placement.collect() == f"skip: dispatch {ID} (already collected)"
+    assert placement.collect().message == f"skip: dispatch {ID} (already collected)"
     placement.assert_released()
 
 
@@ -513,10 +513,10 @@ def test_abandoning_an_unreachable_run_is_final_and_releases_the_target(placemen
         placement.kill_runner()
         placement.kill_supervisor()
         assert placement.wait().code == 4
-        assert placement.collect(abandon=True).startswith(f"abandoned: dispatch {ID}")
+        assert placement.collect(abandon=True).state == "abandoned"
     finally:
         placement.release()
     assert placement.row()["state"] == "lost"
-    assert placement.collect() == f"skip: dispatch {ID} (already abandoned)"
+    assert placement.collect() == CollectResult(state="abandoned", message=f"skip: dispatch {ID} (already abandoned)")
     assert not placement.imported()
     placement.assert_released()
