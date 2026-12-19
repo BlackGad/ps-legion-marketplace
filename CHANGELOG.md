@@ -1,5 +1,96 @@
 # Changelog
 
+## [0.50.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.49.1...v0.50.0) (2026-12-19)
+
+
+### Features
+
+* **activity:** log dispatch collection and abandonment ([#396](https://github.com/BlackGad/ps-legion-marketplace/issues/396)) ([3b11e73](https://github.com/BlackGad/ps-legion-marketplace/commit/3b11e73fe50f12253b9fd82b461288a4b2acf221))
+* **activity:** log dispatch start, dispatch close and saved notes ([#394](https://github.com/BlackGad/ps-legion-marketplace/issues/394)) ([a51383a](https://github.com/BlackGad/ps-legion-marketplace/commit/a51383af585c9b929d4c767488685e8207e5ec8c))
+* **channel:** owner messages through a channel queue ([#441](https://github.com/BlackGad/ps-legion-marketplace/issues/441)) ([cf0b969](https://github.com/BlackGad/ps-legion-marketplace/commit/cf0b96968fb47959186187a4fddc9cfc5dbae9aa))
+* **channel:** save voice and files from the owner ([#443](https://github.com/BlackGad/ps-legion-marketplace/issues/443)) ([0e03c5a](https://github.com/BlackGad/ps-legion-marketplace/commit/0e03c5a08be791cddf896ddfe95fe2cda1e41e16))
+* **channel:** send and react through channel_write ([#440](https://github.com/BlackGad/ps-legion-marketplace/issues/440)) ([5bcfea5](https://github.com/BlackGad/ps-legion-marketplace/commit/5bcfea5206cc1a7b46c5d8f55473ac088fb507a5))
+* **channels:** remember Codex threads per repository and Guardian ([#403](https://github.com/BlackGad/ps-legion-marketplace/issues/403)) ([5a71b34](https://github.com/BlackGad/ps-legion-marketplace/commit/5a71b344be5bdc851760cfe0eb69dc24cd4b4ff6))
+* **cli:** JSON answers for update --check, container info and channel check ([#420](https://github.com/BlackGad/ps-legion-marketplace/issues/420)) ([2afa5e1](https://github.com/BlackGad/ps-legion-marketplace/commit/2afa5e15a0ba191290651941c7b434964cb703e1))
+* **cli:** list accounts and channels ([#449](https://github.com/BlackGad/ps-legion-marketplace/issues/449)) ([12e318e](https://github.com/BlackGad/ps-legion-marketplace/commit/12e318e09811cdace5b946d29be8b9d1cbd4bec8))
+* **cli:** one JSON answer shape for --json reads ([#414](https://github.com/BlackGad/ps-legion-marketplace/issues/414)) ([c70e48e](https://github.com/BlackGad/ps-legion-marketplace/commit/c70e48e75e1a928d8bf34bb2b8bbe88643f8bc13))
+* **cli:** show only the commands a person types ([#450](https://github.com/BlackGad/ps-legion-marketplace/issues/450)) ([2043085](https://github.com/BlackGad/ps-legion-marketplace/commit/2043085066c7bde394f4889258128094813c1d9a))
+* **context:** refresh Guardian context without taking ownership ([#406](https://github.com/BlackGad/ps-legion-marketplace/issues/406)) ([5113949](https://github.com/BlackGad/ps-legion-marketplace/commit/5113949f6f6f402a28655a272295dc5a0de4288b))
+* **context:** serve Guardian context and durable choices through MCP ([#433](https://github.com/BlackGad/ps-legion-marketplace/issues/433)) ([972790b](https://github.com/BlackGad/ps-legion-marketplace/commit/972790bccb9e466e704956702dfe5135421b7265))
+* **dispatch:** collect results through MCP and update recovery commands ([#434](https://github.com/BlackGad/ps-legion-marketplace/issues/434)) ([8a57806](https://github.com/BlackGad/ps-legion-marketplace/commit/8a5780606906a52d2260f8bda9b172e175537a3b))
+* **dispatch:** group start progress and close under one tool ([#429](https://github.com/BlackGad/ps-legion-marketplace/issues/429)) ([800abe0](https://github.com/BlackGad/ps-legion-marketplace/commit/800abe0d74b9548d99cf68b23a2ce49c1881e326))
+* **dispatch:** let any repository Guardian settle a run ([#405](https://github.com/BlackGad/ps-legion-marketplace/issues/405)) ([74f4069](https://github.com/BlackGad/ps-legion-marketplace/commit/74f4069b3531866f6d1d15fa8dfba3d4e9389619))
+* **dispatch:** refuse a second dispatch for a task that is taken ([#398](https://github.com/BlackGad/ps-legion-marketplace/issues/398)) ([78f8ae4](https://github.com/BlackGad/ps-legion-marketplace/commit/78f8ae40f9f4a1057b2fab405d13ea8a2bc750fd))
+* **handoff:** give each Guardian its own handoff file ([#397](https://github.com/BlackGad/ps-legion-marketplace/issues/397)) ([2f5268f](https://github.com/BlackGad/ps-legion-marketplace/commit/2f5268f206d58505b9836dd9cfdd088aa642f917))
+* **inbox:** give each Guardian its own inbox ([#399](https://github.com/BlackGad/ps-legion-marketplace/issues/399)) ([627363b](https://github.com/BlackGad/ps-legion-marketplace/commit/627363b4d17213a36aa6fd6a61149094ab97e628))
+* **inbox:** send and read Guardian messages through MCP tools ([#439](https://github.com/BlackGad/ps-legion-marketplace/issues/439)) ([0f543f3](https://github.com/BlackGad/ps-legion-marketplace/commit/0f543f3e03fd2c8667624f2e9e6a34c23b95fff1))
+* **inbox:** show which repository a message was sent for ([#446](https://github.com/BlackGad/ps-legion-marketplace/issues/446)) ([fb67b6e](https://github.com/BlackGad/ps-legion-marketplace/commit/fb67b6e65b75c8fb919746ebb7f9ae1ebb9c351c))
+* **install:** finish setup in one plan ([#447](https://github.com/BlackGad/ps-legion-marketplace/issues/447)) ([459db52](https://github.com/BlackGad/ps-legion-marketplace/commit/459db527a4afa841e10dd7735679474eae9f2c14))
+* **mcp:** call any MCP tool from the shell ([#419](https://github.com/BlackGad/ps-legion-marketplace/issues/419)) ([2f905dc](https://github.com/BlackGad/ps-legion-marketplace/commit/2f905dcb88ff596fc9636d86b56bb662a45aa5fc))
+* **mcp:** page both status views ([#430](https://github.com/BlackGad/ps-legion-marketplace/issues/430)) ([34eca1f](https://github.com/BlackGad/ps-legion-marketplace/commit/34eca1fd25645c26d16dc7807ee430c69f7bfd5f))
+* **mcp:** page strategy reads from saved renderings ([#427](https://github.com/BlackGad/ps-legion-marketplace/issues/427)) ([8c17d3a](https://github.com/BlackGad/ps-legion-marketplace/commit/8c17d3a1440a1fb8b70d22bc339cd7d04ee1b9d8))
+* **mcp:** serve paged activity without a shell twin ([#432](https://github.com/BlackGad/ps-legion-marketplace/issues/432)) ([066aa7b](https://github.com/BlackGad/ps-legion-marketplace/commit/066aa7bb103357cf873c78e39118e72a17e8cf57))
+* **mcp:** serve takeover through the status view ([#426](https://github.com/BlackGad/ps-legion-marketplace/issues/426)) ([83b85b7](https://github.com/BlackGad/ps-legion-marketplace/commit/83b85b754c1f1218818a97f4aeb072b2732fcb4e))
+* **overseer:** align plans with the design specs ([#424](https://github.com/BlackGad/ps-legion-marketplace/issues/424)) ([9d59603](https://github.com/BlackGad/ps-legion-marketplace/commit/9d596038f9e8f05923f531791631965b92a3ae4f))
+* **overseer:** allow several Guardians in one repository ([#409](https://github.com/BlackGad/ps-legion-marketplace/issues/409)) ([eecb39d](https://github.com/BlackGad/ps-legion-marketplace/commit/eecb39d5c6f31633021c72d5eb50c64670211804))
+* **status:** show every problem with its fix ([#448](https://github.com/BlackGad/ps-legion-marketplace/issues/448)) ([8dceca8](https://github.com/BlackGad/ps-legion-marketplace/commit/8dceca8a43ceab01f961fac3f62dd9cc883177e4))
+* **strategy:** activity log, head and legion repair ([#390](https://github.com/BlackGad/ps-legion-marketplace/issues/390)) ([ed4d382](https://github.com/BlackGad/ps-legion-marketplace/commit/ed4d382ead2688af1b739af586ac755879d7198a))
+* **strategy:** one guard and safe removals for roadmap writes ([#387](https://github.com/BlackGad/ps-legion-marketplace/issues/387)) ([7e70671](https://github.com/BlackGad/ps-legion-marketplace/commit/7e7067170dad32936ca894e726d45918430ab572))
+* **strategy:** per-file tags in reads and the activity read ([#391](https://github.com/BlackGad/ps-legion-marketplace/issues/391)) ([e132ed1](https://github.com/BlackGad/ps-legion-marketplace/commit/e132ed1ced4d2a863d3ab0f5a7817b9d504156ea))
+* **strategy:** refuse roadmap writes whose tags are stale ([#392](https://github.com/BlackGad/ps-legion-marketplace/issues/392)) ([9a4ed8c](https://github.com/BlackGad/ps-legion-marketplace/commit/9a4ed8cb0e53a7edf81f016ab781fc9a2f22dbf0))
+* **strategy:** require a Guardian receipt for repository writes ([#404](https://github.com/BlackGad/ps-legion-marketplace/issues/404)) ([3986d83](https://github.com/BlackGad/ps-legion-marketplace/commit/3986d833cbda41c957cbb1641ebc744a0bb750bf))
+* **strategy:** require tags on every roadmap write ([#395](https://github.com/BlackGad/ps-legion-marketplace/issues/395)) ([919a552](https://github.com/BlackGad/ps-legion-marketplace/commit/919a552dd89537cbb6db1814eb762d3e133cb62a))
+
+
+### Fixes
+
+* **channels:** use one repository key for Guardian registrations ([#400](https://github.com/BlackGad/ps-legion-marketplace/issues/400)) ([8505d82](https://github.com/BlackGad/ps-legion-marketplace/commit/8505d827b89fa5e49c0e838d293de5d7808d34e0))
+* **channel:** warn on the channel when the listener stops ([#442](https://github.com/BlackGad/ps-legion-marketplace/issues/442)) ([43c9cc4](https://github.com/BlackGad/ps-legion-marketplace/commit/43c9cc47b9093ca6f85fb0b50a63c334c3660f7d))
+* **cli:** refuse every legion command for members ([#436](https://github.com/BlackGad/ps-legion-marketplace/issues/436)) ([75b96f1](https://github.com/BlackGad/ps-legion-marketplace/commit/75b96f1092fa267d45ee6972b4e8cc9d41509059))
+* **dispatch:** omit the Legion server from member launches ([#431](https://github.com/BlackGad/ps-legion-marketplace/issues/431)) ([cd1d8ee](https://github.com/BlackGad/ps-legion-marketplace/commit/cd1d8ee364100925750077b3cd771f6a327660a5))
+* **dispatch:** wait briefly for the repository guard ([#401](https://github.com/BlackGad/ps-legion-marketplace/issues/401)) ([c3e94f1](https://github.com/BlackGad/ps-legion-marketplace/commit/c3e94f1136cca1b7d1a4c1a6ec65c5d5f2d7c6f7))
+* **hook:** give every member the same start ([#455](https://github.com/BlackGad/ps-legion-marketplace/issues/455)) ([d6d3d3b](https://github.com/BlackGad/ps-legion-marketplace/commit/d6d3d3be42dfdf656724a42912b29552d4b05fb5))
+* **install:** allow a slow first start in the CLI version check ([#428](https://github.com/BlackGad/ps-legion-marketplace/issues/428)) ([5b097b5](https://github.com/BlackGad/ps-legion-marketplace/commit/5b097b5d241f38e027fd420a61475530757ec046))
+* **install:** check the original shell PATH during Unix bootstrap ([#412](https://github.com/BlackGad/ps-legion-marketplace/issues/412)) ([c0dd49a](https://github.com/BlackGad/ps-legion-marketplace/commit/c0dd49aeb41f8365d06496a22e5e5261f4aad157))
+* **install:** keep a repeat install quiet ([#421](https://github.com/BlackGad/ps-legion-marketplace/issues/421)) ([559d15e](https://github.com/BlackGad/ps-legion-marketplace/commit/559d15ed93f528598459b4166f891fc482ea052e))
+* **install:** scope the Unix PATH snapshot to install and update ([#416](https://github.com/BlackGad/ps-legion-marketplace/issues/416)) ([0cd2546](https://github.com/BlackGad/ps-legion-marketplace/commit/0cd25467333309baae8fff108af87b95460e8733))
+* **install:** verify stock CLI versions before planning plugin work ([#411](https://github.com/BlackGad/ps-legion-marketplace/issues/411)) ([593c1b2](https://github.com/BlackGad/ps-legion-marketplace/commit/593c1b2e934087c521efb75d1adcab6d94d6f2ad))
+* **mcp:** refuse Legion access for member sessions ([#425](https://github.com/BlackGad/ps-legion-marketplace/issues/425)) ([bb1e718](https://github.com/BlackGad/ps-legion-marketplace/commit/bb1e71835c013b990c62c5137fef1a1db901b5aa))
+* **repository:** refuse dismissal while another Guardian is awake ([#407](https://github.com/BlackGad/ps-legion-marketplace/issues/407)) ([c47bf08](https://github.com/BlackGad/ps-legion-marketplace/commit/c47bf08a79ed2f8cb9dc7cb26b07ddba35a8d265))
+* **tests:** build test repositories with the per-Guardian layout ([#402](https://github.com/BlackGad/ps-legion-marketplace/issues/402)) ([d94b47c](https://github.com/BlackGad/ps-legion-marketplace/commit/d94b47cb7e33bc0b9e9aa570d5279cd5bc35f28c))
+* **tests:** restore the process tests on Linux and macOS ([#410](https://github.com/BlackGad/ps-legion-marketplace/issues/410)) ([48c6879](https://github.com/BlackGad/ps-legion-marketplace/commit/48c6879dcd7f62860aa3ebbeee34017abbcfa903))
+
+
+### Documentation
+
+* design MCP tools by noun ([#423](https://github.com/BlackGad/ps-legion-marketplace/issues/423)) ([b2c2ea4](https://github.com/BlackGad/ps-legion-marketplace/commit/b2c2ea486652cf78fd3823ae02be10b4bb389dae))
+* design one channel path ([#437](https://github.com/BlackGad/ps-legion-marketplace/issues/437)) ([c96aea8](https://github.com/BlackGad/ps-legion-marketplace/commit/c96aea8948ef577ce33a2e3b11f261c2b5d366d7))
+* design short owner commands ([#445](https://github.com/BlackGad/ps-legion-marketplace/issues/445)) ([5b36012](https://github.com/BlackGad/ps-legion-marketplace/commit/5b3601230e99c76377cdac879a74f826412a1eaf))
+* **overseer:** attach host records to the Judge's brief ([#413](https://github.com/BlackGad/ps-legion-marketplace/issues/413)) ([81dc6d6](https://github.com/BlackGad/ps-legion-marketplace/commit/81dc6d6d191e8e4b1b7251730bd1b35eec3a5de0))
+* **skills:** align how the overseer runs work ([#456](https://github.com/BlackGad/ps-legion-marketplace/issues/456)) ([4dd258b](https://github.com/BlackGad/ps-legion-marketplace/commit/4dd258b6d08e577bb4080007d0615ab9d5e22807))
+* **skills:** align personalisation and knowledge ([#454](https://github.com/BlackGad/ps-legion-marketplace/issues/454)) ([9750b86](https://github.com/BlackGad/ps-legion-marketplace/commit/9750b863baf5960ec1dc251f88591371aad0008c))
+* **skills:** align planning, reviews and publishing ([#457](https://github.com/BlackGad/ps-legion-marketplace/issues/457)) ([3dfd59e](https://github.com/BlackGad/ps-legion-marketplace/commit/3dfd59e3413b187380dd2f6d8dbbd7bb94ad7109))
+* **skills:** align the Claude, Codex and Copilot skills ([#458](https://github.com/BlackGad/ps-legion-marketplace/issues/458)) ([d407291](https://github.com/BlackGad/ps-legion-marketplace/commit/d4072911290f30060ca5626c6e1b9b387cbe2b41))
+* **skills:** align the member skill ([#453](https://github.com/BlackGad/ps-legion-marketplace/issues/453)) ([ef3b54b](https://github.com/BlackGad/ps-legion-marketplace/commit/ef3b54bd7060b130bcb1234905de37e9d62b6511))
+* **skills:** align the Telegram and voice skills ([#459](https://github.com/BlackGad/ps-legion-marketplace/issues/459)) ([7fe1ed5](https://github.com/BlackGad/ps-legion-marketplace/commit/7fe1ed5039e280bf429b6ba15a0112d278f314bc))
+* **skills:** keep the normal case on each page ([#460](https://github.com/BlackGad/ps-legion-marketplace/issues/460)) ([f88c80d](https://github.com/BlackGad/ps-legion-marketplace/commit/f88c80d9872c57ac43bca24ba70db3fb093b9849))
+
+
+### Refactoring
+
+* **channel:** give each channel rule one home ([#444](https://github.com/BlackGad/ps-legion-marketplace/issues/444)) ([e7294a0](https://github.com/BlackGad/ps-legion-marketplace/commit/e7294a0eb458bafe3503dd10128dac20d7989f16))
+* **cli:** give every command one look ([#451](https://github.com/BlackGad/ps-legion-marketplace/issues/451)) ([b0ee0f0](https://github.com/BlackGad/ps-legion-marketplace/commit/b0ee0f01c44c9a79adb2aa35b3cb541666961114))
+* **cli:** simplify status, setup checks and their tests ([#452](https://github.com/BlackGad/ps-legion-marketplace/issues/452)) ([ad40271](https://github.com/BlackGad/ps-legion-marketplace/commit/ad40271a633afb4a5147296f130dc3d9042aef63))
+* **context:** say in one line that the context changed ([#438](https://github.com/BlackGad/ps-legion-marketplace/issues/438)) ([50bfa50](https://github.com/BlackGad/ps-legion-marketplace/commit/50bfa50de76b48be2c6a5e6e5a36c81255510238))
+* **mcp:** emit the bridge answer once ([#422](https://github.com/BlackGad/ps-legion-marketplace/issues/422)) ([be8cbbd](https://github.com/BlackGad/ps-legion-marketplace/commit/be8cbbd45573c9a1bfd7b20c31750f679ad5a1c8))
+* **mcp:** render paged answers in one place ([#435](https://github.com/BlackGad/ps-legion-marketplace/issues/435)) ([29079d5](https://github.com/BlackGad/ps-legion-marketplace/commit/29079d5b16248287618b45a9d068e0597c7dc548))
+* **repository:** remove lease commands and report the newest tag ([#408](https://github.com/BlackGad/ps-legion-marketplace/issues/408)) ([3f9c92f](https://github.com/BlackGad/ps-legion-marketplace/commit/3f9c92f886468e6da789c014779a7856dfc1ea9b))
+
+
+### Tests
+
+* **contained:** identify the supervised writer by start time, not a reusable pid ([#415](https://github.com/BlackGad/ps-legion-marketplace/issues/415)) ([eb6364a](https://github.com/BlackGad/ps-legion-marketplace/commit/eb6364ae82cf4204ca46326fab05c7f110dd6ce1))
+
 ## [0.49.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.49.0...v0.49.1) (2026-12-17)
 
 
