@@ -1426,9 +1426,18 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("send_fails", [False, True])
-def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
-    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], send_fails: bool
+@pytest.mark.parametrize(
+    ("exit_code", "send_fails", "expected_starts", "reason"),
+    [
+        (1, False, 6, "the bridge stopped 6 times in 10 minutes"),
+        (1, True, 6, "the bridge stopped 6 times in 10 minutes"),
+        (_bridge.CONFLICT, False, 1, "another receiver is polling this bot"),
+        (_bridge.UNAUTHORIZED, True, 1, "the bot token was rejected"),
+        (_bridge.STOPPED, False, 1, ""),
+    ],
+)
+def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionally(
+    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exit_code: int, send_fails: bool, expected_starts: int, reason: str
 ) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
@@ -1443,7 +1452,7 @@ def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
 
     def crashed(*_args: object) -> SimpleNamespace:
         starts.append(1)
-        return SimpleNamespace(pid=os.getpid() + 1_000_000, poll=lambda: 1, kill=lambda: None, wait=lambda **_: 1)
+        return SimpleNamespace(pid=os.getpid() + 1_000_000, poll=lambda: exit_code, kill=lambda: None, wait=lambda **_: exit_code)
 
     def post(_token, method, fields, files, **options):
         if method in ("getMyCommands", "setMyCommands"):
@@ -1458,10 +1467,14 @@ def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
     monkeypatch.setattr(_telegram, "call_bot", post)
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "--account", "codex-a"]) == 0
-    assert len(starts) == 6
-    assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+    assert len(starts) == expected_starts
     lines = capsys.readouterr().err.splitlines()
-    assert lines.count("telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session") == 1
+    if not reason:
+        assert not sends
+        assert not lines
+        return
+    assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+    assert lines.count(f"telegram: {reason}; close and reopen this session") == 1
     assert len(timeouts) == 1
     assert timeouts[0] is not None
     assert 0 < timeouts[0] <= _overseer.WARNING_SECONDS

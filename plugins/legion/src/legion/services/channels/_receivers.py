@@ -11,11 +11,14 @@ MAX_RESTARTS = 5
 RECEIVER_START_TIMEOUT = 60
 RECEIVER_EXIT_GRACE = 3
 POLL_INTERVAL = 0.2
-FINISHED = {_bridge.STOPPED, _bridge.CONFLICT, _bridge.UNAUTHORIZED, _bridge.REFUSED}
+STOP_REASONS = {
+    _bridge.CONFLICT: "another receiver is polling this bot",
+    _bridge.UNAUTHORIZED: "the bot token was rejected",
+}
 
 
 # Run the initial bridge cycle, then retry crashes while its registration lives. After the last attempt it warns on the
-# console and calls on_exhausted once.
+# console and calls on_warning once. A permanent provider failure warns without retrying.
 def supervise_bridge(
     start: Callable[[], int],
     registration_live: Callable[[], bool],
@@ -23,11 +26,18 @@ def supervise_bridge(
     *,
     wait: Callable[[float], bool],
     clock: Callable[[], float],
-    on_exhausted: Callable[[], None],
+    on_warning: Callable[[], None],
 ) -> None:
     restarts: deque[float] = deque()
-    while start() not in FINISHED:
-        if stop() or not registration_live() or wait(RESTART_DELAY):
+    while True:
+        code = start()
+        if code in {_bridge.STOPPED, _bridge.REFUSED} or stop() or not registration_live():
+            return
+        if reason := STOP_REASONS.get(code):
+            print(f"telegram: {reason}; close and reopen this session", file=sys.stderr)
+            on_warning()
+            return
+        if wait(RESTART_DELAY):
             return
         now = clock()
         while restarts and now - restarts[0] >= RESTART_WINDOW:
@@ -36,7 +46,7 @@ def supervise_bridge(
             return
         if len(restarts) == MAX_RESTARTS:
             print(f"telegram: the bridge stopped {len(restarts) + 1} times in 10 minutes; close and reopen this session", file=sys.stderr)
-            on_exhausted()
+            on_warning()
             return
         restarts.append(now)
 

@@ -354,7 +354,7 @@ def _bridge_worker(
     stop: threading.Event,
     cleanup: ExitStack,
     filename: str,
-    on_exhausted: Callable[[], None],
+    on_warning: Callable[[], None],
 ) -> Callable[[], None] | None:
     registration = _stop_event.guardian_registration(home, launch.launch_id)
     if registration is None:
@@ -396,7 +396,7 @@ def _bridge_worker(
         return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
 
     def supervise() -> None:
-        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_exhausted=on_exhausted)
+        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_warning=on_warning)
 
     cleanup.callback(clean_pending)
     return supervise
