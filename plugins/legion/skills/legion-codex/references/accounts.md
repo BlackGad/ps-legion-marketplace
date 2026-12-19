@@ -20,6 +20,6 @@ For a requested provider configuration change:
 legion account models --id <id> --deployment gpt-x --default gpt-x
 ```
 
-Start it with `legion --account <id>` or `legion pick`. Legion sets `CODEX_HOME`; the provider config supplies the endpoint and token command. Resume only with the same agent and folder. A missing CLI stops with `codex is not installed; run legion tool install --tool codex`. Verify an actual GPT response before reporting this path as working.
+Start it with `legion --account <id>` or `legion pick`. Legion sets `CODEX_HOME`; the provider config supplies the endpoint and token command. Resume only with the same agent and folder. A missing stock CLI stops with `codex is not installed; run legion install`; a missing registered `command` says to restore it or correct it in personalisation.json. Verify an actual GPT response before reporting this path as working.
 
 Use [legion-personalisation](../../legion-personalisation/SKILL.md) for launcher selection and launch-field examples. The base `codex` executable may be the `command` for a separately named account such as `agent-a`. Account IDs must not shadow commands on PATH.

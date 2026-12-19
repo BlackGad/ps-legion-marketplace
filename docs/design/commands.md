@@ -284,10 +284,6 @@ Commands that skills, hooks, other machines or Legion itself call stay
 callable but out of that list. Every command looks and answers the same
 way, so learning one teaches the rest.
 
-**Not built:** the list below is the intended `legion --help`. Today it
-also shows `help`, `check`, `tool`, `wait`,
-`forget-container`, `repository`, `dismiss` and `repair`.
-
 ### What a person sees
 
 | Group | Commands | For |
@@ -326,24 +322,12 @@ The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Two commands go away because a visible one covers them. **Not built.**
-
-| Gone | Covered by |
-| --- | --- |
-| `help` | `legion --help`. |
-| `check push` | A plain Git step in the skills that commit or push. |
-
-No program calls these commands. Older Legion output and cached skills can
-still mention them as words for a person or agent; after an update the new
-hints and skills replace them, and an old spelling gets the usual unknown
-command error with exit 2.
-
 Public hints point to a command the owner types. A missing coding CLI
-points to `legion account add <tool>`, which offers to install it. A
+points to `legion install` when an account on this machine uses it,
+otherwise to `legion account add <tool>`, which offers to install it. A
 missing helper tool is named in plain words with "open `legion` and ask to
 install it"; the skill then previews the hidden `tool install` and runs it
-after the owner's yes. **Not built:** today these hints print
-`legion tool install --tool <id>`.
+after the owner's yes.
 
 ### One look
 
@@ -448,8 +432,8 @@ look for `Co-Authored-By` trailers with Git's own trailer reading, and
 search the commits and the pull request body for a `Generated with`
 footer. Git runs the same way in every shell, so the step needs no Legion
 command and a member reaches no Legion command at all. The exact commands
-live in the skills' references. **Not built:** today the skills run
-`legion check push`.
+are in the [member task reference](../../plugins/legion/skills/legion-member/references/task.md#check-commit-attribution)
+and the [overseer forge reference](../../plugins/legion/skills/legion-overseer/references/forge.md#check-commit-attribution).
 
 The agent reads Git's output and judges it; no program compares the
 addresses or stops a push. A repository that needs a hard stop adds a check

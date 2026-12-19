@@ -206,7 +206,10 @@ def test_copilot_account_removal_keeps_the_binding_if_the_pin_cannot_be_deleted(
 def test_new_account_without_the_stock_cli_is_refused(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     only_on_path(monkeypatch, world.base / "empty")
     assert add(world) == 1
-    assert says(capsys) == ("", "codex is not installed; run legion tool install --tool codex\n")
+    out, err = says(capsys)
+    assert out == ""
+    assert err.startswith("codex is not installed; run legion --home ")
+    assert err.endswith(" account add codex\n")
     assert not settings_path(world.home).exists()
 
 

@@ -105,7 +105,7 @@ def add_subscription(home: Path, account: str, tool_id: str) -> None:
         if os.path.lexists(folder):
             raise AccountError(f"Account folder {folder} is occupied.")
         agent = Agent.model_construct(id=account, tool=tool_id, config_dir=str(folder))
-        _launchers.target(agent, tool, home)
+        _launchers.target(agent, tool, home, registered=False)
         settings.agents.append(agent)
         _settings_io.save_locked(home, settings)
         folder.mkdir(parents=True, exist_ok=True)

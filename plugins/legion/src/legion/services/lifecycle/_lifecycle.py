@@ -232,7 +232,7 @@ def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected
         if platform == "windows" and tool.install.windows is None:
             continue
         if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview.", "Add `--yes` to install the CLI.", retry]
+            return [message, f"Next: open a new terminal and run `legion account add {tool.id}`, which offers to install the CLI.", retry]
     hints = [hint for tool in candidates if (hint := _install_hint(tool))]
     if not hints:
         return [message]
@@ -818,7 +818,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         if existing is None or not folder.is_dir():
 
             def prepare_local() -> None:
-                _launchers.target(agent, tool, home)
+                _launchers.target(agent, tool, home, registered=existing is not None)
                 folder.mkdir(parents=True, exist_ok=True)
 
             action = f"Create account folder {folder}" + (f" and record {account} {location}" if existing is None else "") + "."

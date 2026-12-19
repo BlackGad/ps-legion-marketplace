@@ -1,5 +1,7 @@
 # Pending results
 
+Before an authorized push, use the [Git attribution check](forge.md#check-commit-attribution).
+
 The overseer who promises a future result owns it until the outcome is collected, acted on within the owner's authorization, and reported in the console and every connected channel. This applies to a background worker, hosted CI, an external job, a review, or any other result that may arrive later. A progress notice or a process exit is not the outcome. A failed check is not resolved by telling the owner it failed.
 
 Before starting, pushing, or promising a result, record what is pending, where to obtain its result, and the exact `Next action` in the handoff. Use the existing `Legion running` row for a worker, with its dispatch ID, and `Activity` and `Next action` for CI or another job; do not invent a separate tracker. Include the branch or run identifier and the expected evidence, without secrets. For hosted CI, identify the run after the push and follow it through a terminal result. A watch may end early once a failure is certain. A worker that hits an account limit follows the [account limit and resume rules](task-loop.md#when-an-account-hits-a-limit), and the watch continues.
