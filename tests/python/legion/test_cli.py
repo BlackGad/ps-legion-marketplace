@@ -30,7 +30,7 @@ from legion.services.dispatch import (
     collect,
     container_environments,
 )
-from legion.services.dispatch._exchange import CollectError, stream_destinations
+from legion.services.dispatch._exchange import CollectError, settlement_lock, stream_destinations
 from legion.services.repository._repository import RepositoryError
 from legion.services.status import StatusReport, status
 
@@ -214,6 +214,14 @@ def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect
     assert (entry["what"], entry["by"], entry["files"]) == (f"dispatch: collected run-1 {state}", "guardian-a", [])
 
 
+def test_dispatch_collect_reports_busy_settlement_as_active(pending_collect: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with settlement_lock(pending_collect, "run-1"):
+        code = run(["--home", str(pending_collect), "mcp", "dispatch", "-p", "action", "collect", "-p", "id", "run-1"])
+    answer = json.loads(capsys.readouterr().out)
+    assert code == 0, answer
+    assert answer["data"] == {"state": "active", "message": "The result for dispatch run-1 is still being collected. Try again shortly."}
+
+
 def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     authorize(local, monkeypatch, "b", home=pending_collect)
     _seal(pending_collect, b"", 0, has_report=True)
@@ -232,7 +240,6 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
             collect(pending_collect, "run-1")
     assert collect(pending_collect, "run-1").model_dump() == {"state": "settled", "message": "skip: dispatch run-1 (already collected)"}
     assert not private_run.exists()
-    assert collect(pending_collect, "run-1").message == "skip: dispatch run-1 (already collected)"
     activity_before_close = test_activity.store(local)
     row_before_close = _journal.get(pending_collect, "run-1")
     with monkeypatch.context() as caller:

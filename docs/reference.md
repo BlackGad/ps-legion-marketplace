@@ -794,7 +794,7 @@ On success, read `data.state` and `data.message` in the JSON reply.
 | `settled` | Settlement and cleanup are complete. |
 | `abandoned` | The owner gave up the result and the reservations were released. |
 | `unreachable` | The worker could not be reached or the Docker stop or cleanup could not be confirmed. Keep the reservations and retry after recovery. |
-| `active` | The run is still active. Keep the reservations and wait before retrying. |
+| `active` | The run is still active or another call is collecting it. Keep the reservations and wait before retrying. |
 
 A refusal or publication failure returns exit 1 with the reason in `error.message`.
 

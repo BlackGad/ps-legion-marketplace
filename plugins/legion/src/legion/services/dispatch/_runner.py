@@ -422,7 +422,7 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
 
 
 def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
-    with _exchange.settlement_lock(home, id) as directory:
+    with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
         repo = _repo(_row(home, id))
         with _guard.guard(repo):
             _repository.require_guardian(repo, home)
