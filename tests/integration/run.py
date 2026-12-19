@@ -39,6 +39,7 @@ WIKI_COMMIT = "35d37c5591c7585643196333edd83922e7bbc757"
 ENDPOINT = "https://example-resource.cognitiveservices.azure.com"
 WINDOWS = sys.platform == "win32"
 CODEX_PROBE_SECONDS = 120
+CODEX_MEMBER_PROBE_SECONDS = 20
 INSTALLATION_NO_CHANGES = "Nothing to do. Legion is already installed for the available targets."
 UPDATE_NO_CHANGES = "Legion is already up to date."
 
@@ -60,6 +61,19 @@ class Case:
 def codex_legion_server(servers: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Return the connected legion server that lists the status tool, from a Codex mcpServerStatus/list reply."""
     return next((server for server in servers if server.get("name") == "legion" and server.get("runtimeStatus") == "connected" and "status" in server.get("tools", {})), None)
+
+
+def codex_member_legion_problem(servers: list[dict[str, Any]]) -> str | None:
+    """Explain why a member's Codex listing is not proof of a launch without the legion server; None when legion is absent or disabled."""
+    entry = next((server for server in servers if server.get("name") == "legion"), None)
+    status = entry.get("runtimeStatus") if entry else None
+    if entry is None or status == "disabled" or entry.get("enabled") is False:
+        return None
+    if status == "connected":
+        return "Codex started the legion MCP server in a member launch"
+    if status in (None, "notStarted", "starting"):
+        return "Codex was still starting the legion MCP server in a member launch when the time limit ended"
+    return f"Codex tried to start the legion MCP server in a member launch and it failed ({status})"
 
 
 def stop_process_tree(process: "subprocess.Popen[str]") -> None:
@@ -666,10 +680,17 @@ class Runner:
         env = {**self.env, self.catalog["codex"]["configEnv"]: str(probe_home)}
         try:
             servers = probe_codex_mcp([self.command("codex"), "app-server"], env, self.work, CODEX_PROBE_SECONDS)
+            self.log.append(json.dumps(servers))
+            require(codex_legion_server(servers) is not None, "Codex does not list a connected legion MCP server with the status tool")
+            # A member launch carries the pairs the skill plans before its subcommand, and the same probe finds no legion server.
+            request = json.dumps({"brief": "b", "report": "r", "worktree": "w", "run": "d", "model": None, "resume": None})
+            member = json.loads(self.run([sys.executable, "-I", str(self.checkout / "plugins/legion/skills/legion-codex/plan.py")], answers=request))["args"]
+            servers = probe_codex_mcp([self.command("codex"), *member[: member.index("exec")], "app-server"], env, self.work, CODEX_MEMBER_PROBE_SECONDS)
+            self.log.append(json.dumps(servers))
+            problem = codex_member_legion_problem(servers)
+            require(problem is None, problem or "")
         finally:
             shutil.rmtree(probe_home, ignore_errors=True)
-        self.log.append(json.dumps(servers))
-        require(codex_legion_server(servers) is not None, "Codex does not list a connected legion MCP server with the status tool")
 
     def install_repeat(self) -> str:
         output = self.install_targets(repeat=True)
