@@ -62,6 +62,7 @@ from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
 from legion.services.strategy import StrategyError, Target
+from legion.services.strategy import activity as read_activity
 from legion.services.strategy import write as write_strategy
 from legion.services.strategy._write import BacklogAction, GoalAction
 
@@ -346,8 +347,23 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def activity(since: str, repo: Optional[str] = None) -> ActivityLog:
-        return ActivityLog.model_validate(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
+    async def activity(
+        since: str,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> ActivityLog | Page:
+        folder = Path(repo) if repo is not None else Path.cwd()
+        owner_home = legion_home(_resolve_home(home))
+        scope = json.dumps([since, os.path.normcase(str(resolve_directory(folder)))])
+
+        async def produce() -> dict[str, object]:
+            log = await anyio.to_thread.run_sync(read_activity, folder, since, owner_home)
+            return log.model_dump(mode="json", by_alias=True)
+
+        result = await paged("activity", produce, home=owner_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+        return result if isinstance(result, Page) else ActivityLog.model_validate(result)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(

@@ -420,7 +420,7 @@ def test_detached_runner_collects_after_guardian_exits(orchestrated_repo: Dispat
         assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: collected run-1 done", "", [])
 
 
-def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_activity_bridge_shows_dispatch_start_collect_and_close(orchestrated_repo: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     bench = orchestrated_repo
     initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
     assert not bench.admit("run-1").skip
@@ -428,12 +428,13 @@ def test_activity_cli_shows_dispatch_start_collect_and_close(orchestrated_repo: 
     monkeypatch.chdir(bench.repo)
     cli = CliRunner()
     assert cli.invoke(main, ["--home", str(bench.home), "dispatch-close", "run-1"]).exit_code == 0
-    result = cli.invoke(main, ["--home", str(bench.home), "activity", initial])
+    result = cli.invoke(main, ["--home", str(bench.home), "mcp", "activity", "-p", "since", initial])
     assert result.exit_code == 0, result.output
-    assert [line.split(" ", 3)[3] for line in result.stdout.splitlines() if " dispatch: " in line] == [
-        "guardian-a dispatch: started run-1",
-        "outside dispatch: collected run-1 done",
-        "guardian-a dispatch: closed run-1",
+    entries = json.loads(result.stdout)["data"]["entries"]
+    assert [(entry["by"], entry["what"]) for entry in entries if entry["what"].startswith("dispatch:")] == [
+        ("guardian-a", "dispatch: started run-1"),
+        ("", "dispatch: collected run-1 done"),
+        ("guardian-a", "dispatch: closed run-1"),
     ]
 
 
