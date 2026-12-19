@@ -33,7 +33,7 @@ Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.cod
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
 - **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Nothing to do. Legion is already up to date.`
 - **Missing command** — install offers to install a missing CLI used by a registered local account. A broken custom command needs repair. Update reports missing commands, and uninstall skips their folders.
-- **Install and uninstall results** — targets that need no changes show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show the plan and end with `Nothing changed (dry run).`
+- **Install and uninstall results** — targets that need no changes show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show the plan and end with `Nothing changed (dry run).` Install names any known failure in the plan and its dry run exits 1 when it finds one.
 
 Each CLI skill supplies the listing and installed manifest formats. Legion checks the marketplace source and the installed copies before reusing them. The default release source refuses an unverified marketplace. With a selected checkout, explicit repository or main ref, Legion can replace an unverified registration after approval. A malformed listing, a linked root or ambiguous copies can stop the affected target.
 
@@ -190,7 +190,7 @@ Install, update, uninstall and `legion account add` show their plans and ask `Ap
 
 - **After a version change.** Launching the overseer or requesting text status checks for pending work. A Finish plan appears only when needed. It applies steps needing no new approval (such as restoring notes) and directs you to `legion install` for the rest.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
-- **Version record.** Install records the installed command version in `~/.legion/version`. When Windows schedules replacement, the next launch or text status checks the version. A failed first-run check prints the error, continues the requested command and retries on the next eligible invocation.
+- **Version record.** Install records the installed command version in `~/.legion/version` after all steps succeed and the command is ready. The next launch or text status checks again when work remains, a Windows replacement is scheduled, or the command is unavailable on PATH. A failed first-run check prints the error and continues the requested command.
 
 #### Command installation and PATH
 

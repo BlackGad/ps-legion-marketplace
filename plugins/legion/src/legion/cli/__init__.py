@@ -322,6 +322,8 @@ def _run_lifecycle(
             tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
+            if intent == "install" and results.applied:
+                _lifecycle.finish_install(home, ready=code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets)
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line)

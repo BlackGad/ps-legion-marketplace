@@ -421,7 +421,9 @@ entry, and the home's version record. One plan, one yes, safe to run again.
 
 The bare launcher and text `status` keep finishing the steps that need no
 yes, such as restoring missing notes, then say `Some steps need approval.
-Run legion install.` when more remains.
+Run legion install.` when approval can finish pending work. They report
+the reason for any blocked step. Install shows known failures in the plan,
+and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 

@@ -168,7 +168,7 @@ Each packaged skill's `plan.py` describes its profile edits, using values from t
 
 Worker apply uses the bootstrap's packaged Legion with uv's tool folder pinned to `~/.local/bin`. It refreshes plugins in the worker's registered accounts and records the applied track in `~/.legion/uv-source` so later accounts use the same marketplace. The SSH entry prepends its executable folder to PATH and includes the saved PATH folders on Windows. The supervisor and members inherit this PATH.
 
-Install plans local plugins and profile repairs, first settings and notes, knowledge, and command maintenance together. It records the home version once the command is ready. A Windows replacement scheduled after exit leaves the version check to the next launch or text status.
+Install plans local plugins and profile repairs, first settings and notes, knowledge, and command maintenance together. A known failure appears in the plan and makes a dry run exit 1. An approved install continues with independent work. The home version record requires a successful plan and a ready command. An approved install clears the record if work fails, the command is unavailable on PATH, or Windows schedules replacement. On launch and text status, the check applies steps that need no approval, prints any blockers, and records the version once the command is ready and the work is complete.
 
 The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 

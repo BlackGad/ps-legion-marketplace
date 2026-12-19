@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 The release track uses `stable`. For an installed CLI, put `--home <home>` before the verb. Use `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` to prepare the selected account, then have the owner sign in using the printed login command. Use `legion install [--knowledge/--no-knowledge] [--yes]` to finish setup and optionally set the knowledge choice. Install creates missing settings and notes, repairs eligible local accounts, and records the installed command version. [Installer options](docs/reference.md)
 
-The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
+The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. Install shows known failures in the plan and returns exit 1 when a dry run finds one. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
 
 In tool descriptors, `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 

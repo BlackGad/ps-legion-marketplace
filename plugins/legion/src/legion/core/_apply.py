@@ -34,6 +34,11 @@ class Step:
 class Failure:
     target: str
     reason: str
+    folder: Path | None = None
+
+    @property
+    def location(self) -> str:
+        return f"{self.target} in {self.folder}" if self.folder is not None else self.target
 
 
 @dataclass
@@ -53,6 +58,7 @@ class Plan:
 class Results:
     failures: list[Failure]
     ready_targets: set[str] = field(default_factory=set)
+    applied: bool = False
 
     @property
     def exit_code(self) -> int:
@@ -79,14 +85,14 @@ def apply(
         say(notice)
     if changes.name == "update":
         return _apply_update(changes, yes, say, errors)
-    if not changes.steps:
+    if not (changes.steps or changes.failures):
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
         return Results([], set() if changes.dry_run else changes.current_targets.copy())
     if not approve_plan(changes, yes=yes, say=say):
         return Results([])
     if changes.dry_run and changes.name == "install":
         say("Nothing changed (dry run).")
-        return Results([])
+        return Results(list(changes.failures))
     return apply_steps(changes, say=say, errors=errors)
 
 
@@ -94,9 +100,11 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     say(f"{changes.name.capitalize()} plan:")
     if changes.source_label:
         say(f"  Source: {changes.source_label}")
+    for failure in changes.failures:
+        say(f"  Cannot install {failure.location}. {failure.reason}")
     for step in changes.steps:
         say(f"  {step.line}")
-    needs_yes = changes.name == "install" or any(step.needs_yes for step in changes.steps)
+    needs_yes = (changes.name == "install" and bool(changes.steps)) or any(step.needs_yes for step in changes.steps)
     if not (yes or changes.dry_run) and needs_yes and not _approved():
         flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
         say(f"Nothing changed. Run again with {flag} to apply.")
@@ -105,8 +113,9 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
 
 
 def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
-    results = Results([], changes.current_targets.copy())
+    results = Results(list(changes.failures), changes.current_targets.copy(), applied=bool(changes.steps) and not changes.dry_run)
     rows = [("Target", "Folder", "Result")]
+    rows.extend((failure.target, str(failure.folder or ""), f"failed: {failure.reason}") for failure in changes.failures)
     summary = changes.summary
     for step in changes.steps:
         say(step.line)
@@ -157,6 +166,7 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
     if not yes and not _approved():
         say("Update declined. Nothing changed.")
         return results
+    results.applied = True
     updated = False
     relaunch = False
     scheduled = None
