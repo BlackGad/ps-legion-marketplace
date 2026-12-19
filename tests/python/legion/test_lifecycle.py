@@ -1406,7 +1406,7 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     ordered(
         result.output,
         "accounts\n",
-        f"claude1  claude  local  {account}  legion {lifecycle.version}",
+        f"claude1  claude  local  legion {lifecycle.version}  {account}",
         "outlanders\n",
         f"claude  {claude}  legion {lifecycle.version}",
         f"codex   {codex}   legion {lifecycle.version}",
@@ -1651,10 +1651,10 @@ def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifec
     approval = "Some steps need approval. Run legion install."
     if missing == "legion":
         assert result.stderr.splitlines()[-1] == approval
-        ordered(result.output, "Finish plan:", "Install legion for claude", approval)
+        ordered(result.stderr, "Finish plan:", "Install legion for claude", approval)
     elif missing == "wiki":
         assert result.stderr.splitlines()[-1] == approval
-        ordered(result.output, "Ensure llm-wiki", approval)
+        ordered(result.stderr, "Ensure llm-wiki", approval)
     else:
         assert "Finish plan:" not in result.output
         assert approval not in result.output
@@ -2186,7 +2186,9 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     folder = lifecycle.account("claude")
     (plugin_root("claude", folder) / "plugin.json").unlink()
     result = lifecycle.invoke("status")
-    ordered(result.output, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.", "accounts")
+    ordered(result.stderr, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.")
+    assert "Finish plan" not in result.stdout
+    assert "accounts" in result.stdout
     assert QUESTION not in result.output
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
@@ -2363,10 +2365,11 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
     stamp.write_text("0.0.1\n", encoding="utf-8")
     result = lifecycle.invoke("status")
     assert "First-run check:" in result.stderr
+    assert "Error:" not in result.stderr
     assert "accounts" in result.stdout
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
-    assert "Finish plan" in lifecycle.invoke("status").output
+    assert "Finish plan" in lifecycle.invoke("status").stderr
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
@@ -2557,22 +2560,24 @@ def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
     ],
     ids=["changed", "partial", "failed", "no-change", "scheduled"],
 )
-def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | Exception], last: str, reminder: str | None) -> None:
-    lines: list[str] = []
+def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | Exception], last: str, reminder: str | None, capsys: pytest.CaptureFixture[str]) -> None:
     steps = [update_step(f"target{number}", outcome) for number, outcome in enumerate(outcomes)]
-    apply(Plan("update", steps), yes=True, say=lines.append, progress=lines.append)
+    result = apply(Plan("update", steps), yes=True)
+    output = capsys.readouterr()
+    lines = (output.err if result.exit_code else output.out).splitlines()
     assert lines[-1] == last
-    assert (reminder in lines) is bool(reminder)
-    if reminder:
-        assert lines.index(reminder) == len(lines) - 2
-    assert not any(line.startswith("Relaunch") for line in lines if line != reminder)
+    assert [line for line in output.err.splitlines() if line.startswith("Error:")] == ([last] if result.exit_code else [])
+    if result.exit_code:
+        assert lines[-2] == f"target{len(steps) - 1} failed: boom."
+    reminders = [line for line in output.out.splitlines() if "relaunch" in line.lower()]
+    assert reminders == ([reminder] if reminder else [])
 
 
 @pytest.mark.parametrize(("dry_run", "answer", "last"), [(True, "", "Preview complete. Nothing changed."), (False, "n\n", "Update declined. Nothing changed.")], ids=["preview", "declined"])
-def test_update_that_changes_nothing_does_not_remind(dry_run: bool, answer: str, last: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_that_changes_nothing_does_not_remind(dry_run: bool, answer: str, last: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
-    lines: list[str] = []
-    apply(Plan("update", [update_step("target", "updated")], dry_run=dry_run), say=lines.append, progress=lines.append)
+    apply(Plan("update", [update_step("target", "updated")], dry_run=dry_run))
+    lines = capsys.readouterr().out.splitlines()
     assert lines[-1] == last
     assert not any(line.startswith("Relaunch") for line in lines)
 

@@ -368,7 +368,7 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path, re
         if refused:
             output = f"Installing the Codex plugin for {instance.folder('codex')}...\n" if len(owner_calls) == 1 else ""
             raise RuntimeError(
-                f"legion exited 1\n{output}Error: Claude (stock) failed: this tool does not support this local marketplace. Use its published source.\n"
+                f"legion exited 1\n{output}Claude (stock) failed: this tool does not support this local marketplace. Use its published source.\n"
                 "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again."
             )
         if len(owner_calls) == 1:

@@ -1176,9 +1176,9 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
             if pending:
                 if not changes.steps:
-                    click.echo("Finish plan:")
+                    click.echo("Finish plan:", err=True)
                     for step in pending:
-                        click.echo(f"  {step.line}")
+                        click.echo(f"  {step.line}", err=True)
                 click.echo(NEEDS_INSTALL, err=True)
             failures = result.failures if result else []
             for failure in failures:

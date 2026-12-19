@@ -333,15 +333,15 @@ def test_check_reports_bun_and_each_account_plugin(home: Path, monkeypatch: pyte
     bun = fake_bun(home / "fake-bin")
     monkeypatch.setenv("PATH", str(bun.parent))
     assert _channel.check(home, "telegram", ["claude1", "codex1", "copilot1"]) == [
-        "bun        found",
-        "claude1    telegram plugin not found",
-        "codex1     telegram plugin not needed",
-        "copilot1   not supported (telegram supports: claude, codex)",
+        "  bun       found",
+        "  claude1   telegram plugin not found",
+        "  codex1    telegram plugin not needed",
+        "  copilot1  not supported (telegram supports: claude, codex)",
     ]
     (home / "claude1-config/plugins/cache/claude-plugins-official/telegram").mkdir(parents=True)
     bun.unlink()
-    assert _channel.check(home, "telegram", ["codex1"]) == ["codex1     telegram plugin not needed"]
-    assert _channel.check(home, "telegram", ["claude1"]) == ["bun        not found", "claude1    telegram plugin found"]
+    assert _channel.check(home, "telegram", ["codex1"]) == ["  codex1  telegram plugin not needed"]
+    assert _channel.check(home, "telegram", ["claude1"]) == ["  bun      not found", "  claude1  telegram plugin found"]
 
 
 def test_rejects_non_telegram_listener(tmp_path: Path) -> None:
@@ -364,13 +364,12 @@ def test_channel_check_json(home: Path, monkeypatch: pytest.MonkeyPatch, capsys:
     monkeypatch.setenv("PATH", str(bun.parent))
     words = ["check", "--kind", "telegram", "--account", "claude1", "--account", "codex1"]
     assert legion(home, *words) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "telegram check",
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
         "  bun      found",
         "  claude1  telegram plugin not found",
         "  codex1   telegram plugin not needed",
     ]
-    lines = ["bun        found", "claude1    telegram plugin not found", "codex1     telegram plugin not needed"]
     assert legion(home, *words, "--json") == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"ok": True, "data": lines, "warnings": [], "error": None}
@@ -437,7 +436,7 @@ def test_check_reports_each_bot_folder_without_opening_the_token(home: Path, mon
     capsys.readouterr()
     folder = home / ".legion/channels/telegram/my-telegram"
     token = folder / ".env"
-    missing = f"my-telegram bot folder: missing token ({SETUP})"
+    missing = f"  my-telegram  bot folder: missing token ({SETUP})"
     assert _channel.check(home, "telegram", ["claude1"])[-1] == missing
     folder.mkdir(parents=True)
     assert _channel.check(home, "telegram", ["claude1"])[-1] == missing

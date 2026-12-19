@@ -158,7 +158,7 @@ def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[
 
 
 # Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
-def check(home: Path, kind: str, accounts: list[str], *, aligned: bool = False) -> list[str]:
+def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
     rows: list[tuple[str, str]] = []
@@ -188,6 +188,4 @@ def check(home: Path, kind: str, accounts: list[str], *, aligned: bool = False) 
                 token = channel_folder(state.folder, row.id, home) / state.token_file
                 detail = "ready" if token.is_file() else f"missing token ({state.setup})"
                 rows.append((row.id, f"bot folder: {detail}"))
-    if aligned:
-        return list_lines(f"{kind} check", rows)
-    return [f"{name:<10} {detail}" for name, detail in rows]
+    return list_lines(None, rows)

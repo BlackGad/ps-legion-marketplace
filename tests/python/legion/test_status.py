@@ -327,8 +327,8 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
     assert _status.status_lines(report) == [
         "accounts",
-        "  claude-a     claude   local      ~/.claude  legion missing",
-        "  codex-a      codex    local      ~/.codex  legion missing",
+        "  claude-a     claude   local      legion missing        ~/.claude",
+        "  codex-a      codex    local      legion missing        ~/.codex",
         "  copilot-box  copilot  container  login checked at run",
         *(["outlanders", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  legion missing" for row in report.outlanders)] if report.outlanders else []),
         "channels",
@@ -899,8 +899,8 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "accounts",
-        "  claude-a  claude  local  ~/.claude  legion 0.6.0",
-        "  codex-a   codex   local  ~/.codex-work  legion missing",
+        "  claude-a  claude  local  legion 0.6.0    ~/.claude",
+        "  codex-a   codex   local  legion missing  ~/.codex-work",
         "channels",
         "  my-telegram  telegram  keeper  supports: claude, codex",
         "guardians",

@@ -472,6 +472,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def limits(accounts: list[str]) -> list[AccountLimits]:
+        if not accounts:
+            raise ValueError("name at least one account")
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]

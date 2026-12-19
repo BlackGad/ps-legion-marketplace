@@ -230,7 +230,7 @@ def test_cli_limits_help_describes_metadata_read(capsys: pytest.CaptureFixture[s
         "--details",
         "--json",
         "bare text call selects all accounts",
-        "MCP tool require explicit",
+        "all MCP calls require account IDs",
     ):
         assert text in output
     assert "--ping" not in output
@@ -1198,7 +1198,7 @@ def test_claude_member_stream_leaves_readable_fallback_and_saves_no_limits(bench
 @pytest.mark.parametrize(
     ("agents", "words", "message"),
     [
-        (None, [], 'No legion settings yet at "{path}". Run legion account add <tool> to add an account.'),
+        (None, ["--id", "claude-a"], 'No legion settings yet at "{path}". Run legion account add <tool> to add an account.'),
         (ACCOUNTS, ["--id", "nobody"], "unknown account 'nobody'"),
         (ACCOUNTS, ["--id", "Claude-A"], "unknown account 'Claude-A'"),
     ],
@@ -1219,10 +1219,18 @@ def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.
     assert capsys.readouterr().err.startswith("Error: legion settings are not valid: ")
 
 
-def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
-    write_settings(bench.home, [])
-    assert run(["--home", str(bench.home), "limits"]) == 0
-    assert capsys.readouterr().out == "No accounts yet. Add one: legion account add <tool>\n"
+@pytest.mark.parametrize("fresh", [True, False])
+@pytest.mark.parametrize("as_json", [True, False])
+def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.CaptureFixture[str], fresh: bool, as_json: bool) -> None:
+    if not fresh:
+        write_settings(bench.home, [])
+    assert run(["--home", str(bench.home), "limits", *(["--json"] if as_json else [])]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    if as_json:
+        assert json.loads(output.out) == {"ok": True, "data": [], "warnings": [], "error": None}
+    else:
+        assert output.out == "No accounts yet. Add one: legion account add <tool>\n"
 
 
 @pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])

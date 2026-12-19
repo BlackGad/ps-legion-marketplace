@@ -77,30 +77,24 @@ def _approved() -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def apply(
-    changes: Plan,
-    *,
-    yes: bool = False,
-    say: Say = click.echo,
-    progress: Say = _progress,
-    errors: tuple[type[Exception], ...] = (OSError,),
-) -> Results:
+def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
     for notice in changes.notices:
-        say(notice)
+        click.echo(notice, err=changes.name == "finish")
     if changes.name == "update":
-        return _apply_update(changes, yes, say, progress, errors)
+        return _apply_update(changes, yes, errors)
     if not (changes.steps or changes.failures):
-        say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
+        click.echo("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.", err=changes.name == "finish")
         return Results([], set() if changes.dry_run else changes.current_targets.copy())
-    if not approve_plan(changes, yes=yes, say=say):
+    if not approve_plan(changes, yes=yes):
         return Results([])
     if changes.dry_run and changes.name == "install":
-        say("Nothing changed (dry run).")
+        click.echo("Nothing changed (dry run).")
         return Results(list(changes.failures))
-    return apply_steps(changes, say=say, progress=progress, errors=errors)
+    return apply_steps(changes, errors=errors)
 
 
-def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
+def approve_plan(changes: Plan, *, yes: bool) -> bool:
+    say = _progress if changes.name == "finish" else click.echo
     say(f"{changes.name.capitalize()} plan:")
     if changes.source_label:
         say(f"  Source: {changes.source_label}")
@@ -116,15 +110,16 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     return True
 
 
-def apply_steps(changes: Plan, *, say: Say = click.echo, progress: Say = _progress, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
+def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
+    say = _progress if changes.name == "finish" else click.echo
     results = Results(list(changes.failures), changes.current_targets.copy())
     rows = [("Target", "Folder", "Result")]
     rows.extend((failure.target, str(failure.folder or ""), f"failed: {failure.reason}") for failure in changes.failures)
     summary = changes.summary
-    step_output = say if changes.dry_run else progress
+    step_output = say if changes.dry_run else _progress
     for step in changes.steps:
         if not changes.dry_run:
-            progress(step.line)
+            _progress(step.line)
         try:
             outcome = step.run(step_output)
         except errors as error:
@@ -144,45 +139,45 @@ def apply_steps(changes: Plan, *, say: Say = click.echo, progress: Say = _progre
     if not changes.dry_run or results.failures:
         for line in list_lines("Results:", rows):
             say(line)
-        if results.failures:
-            progress(error_line(f"{changes.name.capitalize()} failed."))
-        else:
+        if not results.failures:
             say(summary or f"{changes.name.capitalize()} completed.")
+        elif changes.name != "finish":
+            _progress(error_line(f"{changes.name.capitalize()} failed."))
     else:
         say("Nothing changed (dry run).")
     return results
 
 
-def _apply_update(changes: Plan, yes: bool, say: Say, progress: Say, errors: tuple[type[Exception], ...]) -> Results:
+def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...]) -> Results:
     results = Results(list(changes.failures))
     if changes.steps:
-        say("Planned changes")
+        click.echo("Planned changes")
         for step in changes.steps:
             if step.needs_yes:
-                say(f"  {step.line}")
+                click.echo(f"  {step.line}")
     if changes.dry_run or not changes.steps:
         if results.failures:
-            progress(error_line("Update failed. Nothing changed."))
+            _progress(error_line("Update failed. Nothing changed."))
         elif changes.dry_run:
-            say("Preview complete. Nothing changed.")
+            click.echo("Preview complete. Nothing changed.")
         else:
-            say("Legion is already up to date.")
+            click.echo("Legion is already up to date.")
         return results
     if not yes and not _approved():
-        say("Update declined. Nothing changed.")
+        click.echo("Update declined. Nothing changed.")
         return results
     updated = False
     relaunch = False
     scheduled = None
     for step in changes.steps:
         if step.progress:
-            progress(step.progress)
+            _progress(step.progress)
         try:
-            outcome = step.run(progress)
+            outcome = step.run(_progress)
         except errors as error:
             reason = " ".join(str(error).split())
             results.failures.append(Failure(step.target, reason))
-            progress(error_line(f"{step.target} failed: {reason.rstrip('.')}."))
+            _progress(f"{step.target} failed: {reason.rstrip('.')}.")
             if step.stop_on_failure:
                 break
         else:
@@ -193,20 +188,20 @@ def _apply_update(changes: Plan, yes: bool, say: Say, progress: Say, errors: tup
             changed = outcome not in ("already done", "off", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills)
-    _finish_update(say, progress, results, updated, relaunch, scheduled)
+    _finish_update(results, updated, relaunch, scheduled)
     return results
 
 
-def _finish_update(say: Say, progress: Say, results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
+def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
     if relaunch:
         when = "After the command replacement succeeds, relaunch" if scheduled else "Relaunch"
         targets = "for the updated targets " if results.failures else ""
-        say(f"{when} open Legion sessions {targets}to load the new skills.")
+        click.echo(f"{when} open Legion sessions {targets}to load the new skills.")
     if scheduled:
         if results.failures:
-            progress("Some targets failed. Run legion update again after the command replacement.")
-        say(scheduled)
+            _progress("Error: Update incomplete. Run legion update again after the command replacement.")
+        click.echo(scheduled)
     elif results.failures:
-        progress(error_line("Update incomplete. Earlier steps may have succeeded. Run legion update again."))
+        _progress(error_line("Update incomplete. Earlier steps may have succeeded. Run legion update again."))
     else:
-        say("Legion updated." if updated else "Legion is already up to date.")
+        click.echo("Legion updated." if updated else "Legion is already up to date.")

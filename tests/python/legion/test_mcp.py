@@ -302,6 +302,14 @@ def test_invalid_limits_never_start_probes(connection: Connection, bench: Bench,
     assert not list(bench.logs.iterdir())
 
 
+def test_mcp_limits_requires_ids_on_a_fresh_home(connection: Connection, bench: Bench) -> None:
+    (bench.home / ".legion/configuration/personalisation.json").unlink()
+    connection.send("tools/call", {"name": "limits", "arguments": {"accounts": []}}, 3)
+    result = connection.receive(3)["result"]
+    assert result["isError"]
+    assert "name at least one account" in str(result["content"])
+
+
 def test_default_single_account_is_usable(connection: Connection, bench: Bench) -> None:
     connection.send("tools/call", {"name": "limits", "arguments": {"accounts": ["copilot-a"]}}, 3)
     result = connection.receive(3)["result"]

@@ -474,12 +474,12 @@ def status(context: click.Context, as_json: bool) -> None:
     short_help="Check account quota",
     help=(
         "Read account quota live without a model turn, with one check per account. Each call shows that call's reading, or unknown with the reason, and live member counts. "
-        "A bare text call selects all accounts. JSON and the MCP tool require explicit account IDs."
+        "A bare text call selects all accounts. JSON reads with configured accounts and all MCP calls require account IDs."
     ),
 )
 @click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
 @click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text table.")
-@click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
+@click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON. Use --id to name accounts.")
 @click.pass_context
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from legion.cli._answer import exit_with_error, print_answer
@@ -495,12 +495,16 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
 
     _select_home(context, context.obj, as_json=as_json)
     try:
-        # A bare text call lists every account; --json and the MCP tool name their accounts.
-        if not accounts and not as_json:
-            accounts = tuple(agent.id for agent in configured_accounts(context.obj))
-            if not accounts:
-                click.echo(NO_ACCOUNTS)
+        if not accounts:
+            configured = configured_accounts(context.obj)
+            if not configured:
+                if as_json:
+                    print_answer([])
+                else:
+                    click.echo(NO_ACCOUNTS)
                 return
+            if not as_json:
+                accounts = tuple(agent.id for agent in configured)
 
         reports = limits_report(context.obj, accounts, progress=_limit_check_progress, remote_probe=probe_worker_account)
         lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
@@ -741,7 +745,7 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
 def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], as_json: bool) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts), aligned=not as_json), as_json=as_json)
+    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
 
 
 @main.group(help="List, add, sign in to, rename or remove accounts")

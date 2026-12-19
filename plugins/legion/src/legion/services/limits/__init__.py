@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import time
@@ -145,7 +146,7 @@ def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
 
 
 def configured_accounts(home: Optional[Path]) -> list[Agent]:
-    return _configured_settings(home).agents
+    return _configured_settings(home).agents if os.path.lexists(settings_path(legion_home(home))) else []
 
 
 def limits(

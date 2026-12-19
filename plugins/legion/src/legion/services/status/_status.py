@@ -41,9 +41,8 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
             detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
-            if show_folder:
-                detail = f"{agent.config_dir or 'unknown'}  {detail}"
-        rows.append([agent.id, agent.tool, agent.placement, detail])
+        folder = (agent.config_dir or "unknown") if show_folder and agent.placement == "local" else ""
+        rows.append([agent.id, agent.tool, agent.placement, detail, folder])
     return report.accounts, list_lines("accounts", rows)
 
 

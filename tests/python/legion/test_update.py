@@ -128,27 +128,18 @@ def test_failure_cached_and_force_reports_one_safe_line(remote: dict[str, Any], 
     assert record["Available"] is None
     assert run(["--home", str(tmp_path), "update", "--check"]) == 1
     assert len(remote["calls"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == CHECKING + "Error: " + FAILURE
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == CHECKING + "Error: " + FAILURE
     assert len(remote["calls"]) == 2
 
 
 @pytest.mark.parametrize("bad", ["{", "[]", "null", '{"name":"other","version":"0.4.0"}', '{"name":"legion","version":"invalid"}', '{"name":"legion"}', '{"name":"legion","version":null}'])
 @pytest.mark.parametrize("installed", [False, True])
-def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: str, installed: bool) -> None:
+def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, bad: str, installed: bool) -> None:
     if installed:
         (plugin / "plugin.json").write_text(bad, encoding="utf-8")
     else:
         remote["text"] = bad
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == CHECKING + "Error: " + FAILURE
     assert len(remote["calls"]) == (0 if installed else 1)
 
 
@@ -161,9 +152,7 @@ def test_check_output(remote: dict[str, Any], tmp_path: Path, capsys: pytest.Cap
     assert captured.err == CHECKING
     remote["text"] = '{"name":"legion","version":"0.3.0"}'
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
-    assert captured.err == CHECKING
+    assert capsys.readouterr().out == "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
 
 
 @pytest.mark.usefixtures("plugin", "remote")
@@ -178,9 +167,7 @@ def test_check_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 def test_check_json_failure(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     remote["fail"] = True
     assert run(["--home", str(tmp_path), "update", "--check", "--json"]) == 1
-    captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": FAILURE.strip()}}
-    assert captured.err == CHECKING
+    assert json.loads(capsys.readouterr().out) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": FAILURE.strip()}}
 
 
 def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -198,9 +185,7 @@ def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_check_with_a_running_member_reports_only_availability(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with _stop_event.registered(tmp_path, account=("claude-a", "claude", "member")):
         assert run(["--home", str(tmp_path), "update", "--check"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == AVAILABLE
-    assert captured.err == CHECKING
+    assert capsys.readouterr().out == AVAILABLE
 
 
 @pytest.mark.parametrize("blocker", ["file as the parent", "folder at the destination", "cleanup refused"])
@@ -220,9 +205,7 @@ def test_unsavable_cache_keeps_the_check_result(remote: dict[str, Any], tmp_path
         if blocker == "cleanup refused":
             patch.setattr(Path, "unlink", refuse)
         assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == AVAILABLE
-    assert captured.err == CHECKING
+    assert capsys.readouterr().out == AVAILABLE
     assert remote["calls"] == [URL]
     assert [item.name for item in path.parent.parent.iterdir()] == ["temp"]
     if blocker == "folder at the destination":

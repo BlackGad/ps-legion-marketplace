@@ -67,7 +67,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits` | Add `--json`. For `limits`, name at least one account with `--id`. |
+| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare read with no accounts returns an empty array. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
@@ -344,8 +344,9 @@ after the owner's yes.
 ```text
 $ legion status
 accounts
+  claude-a  claude  local      legion missing      ~/.claude-a
   claude-b  claude  container  login file present
-  codex-a   codex   local      ~/.codex-a  legion 0.48.1
+  codex-a   codex   local      legion 0.48.1       ~/.codex-a
 channels
   my-telegram  telegram  guardian-a  supports: claude, codex
 guardians
@@ -396,11 +397,11 @@ account profile repairs, the first settings and notes when missing, the knowledg
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH
 entry, and the home's version record. One plan, one yes, safe to run again.
 
-The bare launcher and text `status` keep finishing the steps that need no
-yes, such as restoring missing notes, then say `Some steps need approval.
-Run legion install.` when approval can finish pending work. They report
-blockers once per version. Install shows known failures in the plan,
-and its dry run exits 1 when it finds one.
+The bare launcher and text `status` finish safe steps, such as restoring missing
+notes. The finish plan, its results and any approval notice go to standard
+error. A failed finish step gives a `First-run check:` diagnostic and leaves
+the check due. The launcher or status report can still succeed. Install shows
+known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
@@ -447,6 +448,8 @@ that change things print text only. Every command uses the same exit codes.
 `wait` keeps its own codes, listed under [the answer](#the-answer).
 
 ### When something goes wrong
+
+An update shows each failed step's reason on standard error, then gives one final `Error:` line if it fails.
 
 | Case | What happens |
 | --- | --- |
