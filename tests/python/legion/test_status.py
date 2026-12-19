@@ -397,20 +397,6 @@ def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, 
     assert "repo Shared   newest tag: none   handoff: yes" in _status.status_lines(report)
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("broken", ["invalid", "unreadable"])
-def test_status_report_broken_settings_names_file_without_content(tmp_path: Path, broken: str) -> None:
-    file = tmp_path / ".legion/configuration/personalisation.json"
-    if broken == "invalid":
-        write(file, '{"private-sentinel":')
-    else:
-        file.mkdir(parents=True)
-    report = status(tmp_path, tmp_path)
-    assert report.settings.state == broken
-    assert report.settings.path == str(file)
-    assert "private-sentinel" not in report.model_dump_json()
-
-
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -836,6 +822,11 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert output.err == ""
     assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
     assert "private-sentinel" not in output.out + output.err
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    answer = capsys.readouterr().out
+    settings = json.loads(answer)["data"]["settings"]
+    assert (settings["state"], settings["path"]) == ("unreadable" if broken == "unreadable" else "invalid", str(file))
+    assert "private-sentinel" not in answer
 
 
 @pytest.mark.parametrize("guest", [True, False])

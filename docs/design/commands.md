@@ -399,8 +399,9 @@ entry, and the home's version record. One plan, one yes, safe to run again.
 
 The bare launcher and text `status` finish safe steps, such as restoring missing
 notes. The finish plan, its results and any approval notice go to standard
-error. A failed finish step gives a `First-run check:` diagnostic and leaves
-the check due. The launcher or status report can still succeed. Install shows
+error. A failed finish step gives a `First-run check:` diagnostic and stops
+there: blocked or approval work shows after the first pass where the safe
+steps succeed, together with the version record. The launcher or status report can still succeed. Install shows
 known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems

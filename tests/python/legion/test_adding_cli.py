@@ -421,7 +421,7 @@ def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent,
         "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}],
         "channels": [],
     }
-    issues = _validate.validate_text("personalisation", json.dumps(settings))
+    issues = [_validate.problem_line(problem) for problem in _validate.check_text(PersonalisationSettings, json.dumps(settings))[1]]
     assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
 
 

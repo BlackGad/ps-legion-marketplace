@@ -43,7 +43,8 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     Placement,
     ToolDescriptor,
-    resolve_worker,
+    placement,
+    ssh_alias,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
@@ -179,7 +180,7 @@ def _channel_token_warnings(home: Path, settings: PersonalisationSettings | None
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
         for agent in settings.agents:
-            if _targets.is_host_account(settings, agent):
+            if placement(agent) == "local":
                 config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -283,13 +284,12 @@ def _channel_status(
             # Keep bindings to a known Guardian whose profile needs repair.
             with suppress(OSError, ValueError):
                 known = guardian_profile(home, channel.guardian).parent.is_dir()
-            owner = f"Guardian {channel.guardian} has no usable profile" if known else "no usable Guardian profile"
-            problems.append(
-                finding(
-                    f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}",
-                    "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
-                )
-            )
+            owner = "no usable Guardian profile"
+            fix = f"Set guardian to the ID of an existing Guardian, or run legion channel remove --id {channel.id}"
+            if known:
+                owner = f"Guardian {channel.guardian} has no usable profile"
+                fix = "Restore this Guardian's profile.md"
+            problems.append(finding(f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}", fix))
         if show_rows and known:
             kind = channel.kind if kinds is not None else "unknown"
             channels.append(ChannelStatus(id=channel.id, kind=kind, guardian=channel.guardian, tools=support.get(kind, [])))
@@ -304,14 +304,14 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     descriptors = {tool.id: tool for tool in tools}
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if settings.knowledge_enabled and tools else None
     for agent in settings.agents:
-        worker = resolve_worker(settings, agent.worker)
+        kind = placement(agent)
         tool = descriptors.get(agent.tool)
         name = tool.id if tool else "unknown"
-        if worker.kind == "ssh":
-            accounts.append(AccountStatus(id=agent.id, tool=name, placement=worker.kind, worker=worker.alias))
-        elif worker.kind == "container":
+        if kind == "ssh":
+            accounts.append(AccountStatus(id=agent.id, tool=name, placement=kind, worker=ssh_alias(agent)))
+        elif kind == "container":
             ready = _container_login_file(home, agent, settings, tool)
-            accounts.append(AccountStatus(id=agent.id, tool=name, placement=worker.kind, config_dir=agent.config_dir if tool else None, login_file_present=ready))
+            accounts.append(AccountStatus(id=agent.id, tool=name, placement=kind, config_dir=agent.config_dir if tool else None, login_file_present=ready))
         elif tool is not None:
             config = _targets.account_folder(home, agent)
             version = _targets.installed_version(config, tool)

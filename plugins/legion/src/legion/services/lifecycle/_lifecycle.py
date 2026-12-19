@@ -22,6 +22,8 @@ from legion.core._apply import (
     StepResult,
     _approved,
     apply,
+    apply_steps,
+    approve_plan,
 )
 from legion.core import (
     _generated,
@@ -50,6 +52,7 @@ from legion.core._settings_models import (
     NAME_PATTERN,
     container_name,
     parse_worker,
+    placement,
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
@@ -190,7 +193,7 @@ def _source_label(source: _plugins.Source) -> str:
 
 def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in settings.agents if agent.tool == entry.id and _targets.is_host_account(settings, agent) and same_path(_targets.account_folder(home, agent), folder)),
+        (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
@@ -253,7 +256,7 @@ def _installation_steps(
         account_folders: dict[str, bool] = {}
         if not updating:
             for agent in settings.agents:
-                if agent.tool == entry.id and _targets.is_host_account(settings, agent):
+                if agent.tool == entry.id and placement(agent) == "local":
                     key = _targets.folder_key(_targets.account_folder(home, agent))
                     account_folders[key] = account_folders.get(key, False) or agent.command is None
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
@@ -461,7 +464,7 @@ def _plan_install_command(
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
     wiki_folders = set()
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.is_host_account(settings, agent)}
+        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
@@ -1053,7 +1056,7 @@ def _knowledge_steps(
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in (agent for agent in agents if _targets.is_host_account(settings, agent)):
+    for agent in (agent for agent in agents if placement(agent) == "local"):
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:
@@ -1155,6 +1158,10 @@ def finish_install(home: Path) -> None:
         _write_version(home, version)
 
 
+def _stderr(line: str) -> None:
+    click.echo(line, err=True)
+
+
 def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
@@ -1166,25 +1173,23 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
         with saved_path():
             changes = plan(home, "install", finishing=True)
             pending = [step for step in changes.steps if step.needs_yes]
-            changes.steps = [step for step in changes.steps if not step.needs_yes]
-            changes.notices.clear()
-            changes.name = "finish"
-            changes.source_label = None
-            blocked, changes.failures = changes.failures, []
-            result = apply(changes, yes=True, errors=INSTALL_ERRORS) if changes.steps else None
-            for failure in blocked:
+            safe = Plan("finish", [step for step in changes.steps if not step.needs_yes])
+            if safe.steps:
+                approve_plan(safe, yes=True, say=_stderr)
+                failures = apply_steps(safe, errors=INSTALL_ERRORS, say=_stderr).failures
+                for failure in failures:
+                    click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
+                if failures:
+                    return
+            for failure in changes.failures:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
             if pending:
-                if not changes.steps:
+                if not safe.steps:
                     click.echo("Finish plan:", err=True)
                     for step in pending:
                         click.echo(f"  {step.line}", err=True)
                 click.echo(NEEDS_INSTALL, err=True)
-            failures = result.failures if result else []
-            for failure in failures:
-                click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
-            if not failures:
-                _write_version(home, version)
+            _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
     except INSTALL_ERRORS as error:

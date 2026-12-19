@@ -59,12 +59,12 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
         text = _validate.read_text(path)
     except (OSError, ValueError) as error:
         raise SettingsError(" ".join(str(error).split())) from None
-    issues = _validate.validate_text("personalisation", text, references=references)
-    if issues and issues[0] == _validate.OLD_CHANNEL_ROWS:
+    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references)
+    if problems and problems[0]["fix"] == _validate.OLD_CHANNEL_FIX:
         raise OldChannelRowsError(_validate.OLD_CHANNEL_ROWS)
-    if issues:
-        raise SettingsError("; ".join(issues))
-    return PersonalisationSettings.model_validate_json(text)
+    if problems or settings is None:
+        raise SettingsError("; ".join(_validate.problem_line(problem) for problem in problems))
+    return settings
 
 
 # Adding the first account starts from empty settings.

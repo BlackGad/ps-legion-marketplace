@@ -82,6 +82,7 @@ PURGE = "legion command removal scheduled, followed by Legion data removal." if 
 NO_CLI = "No coding CLI that can host a Legion Guardian was found."
 NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion account add claude`, which offers to install the CLI.\nThen run `legion install` again to install the plugin.\n"
 QUESTION = "Apply? [y/N]"
+NEEDS_APPROVAL = "need approval. Run legion install."
 UPDATED = "987.6.5"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion status."
 
@@ -2236,10 +2237,16 @@ def test_install_applies_home_and_plugin_with_one_approval(lifecycle: Lifecycle)
     assert "Nothing to do." in repeat.output
 
 
+@pytest.mark.parametrize("accounts", ["stock only", "stock first", "stock second"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_install_offers_a_missing_registered_cli_before_installing_it(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_install_offers_a_missing_cli_when_any_account_in_the_folder_can_use_it(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, accounts: str) -> None:
     folder = lifecycle.account("claude")
-    save_settings(lifecycle.home, settings_for(agent("claude1", folder, "claude")))
+    registered = [agent("claude1", folder, "claude")]
+    if accounts != "stock only":
+        registered.append(agent("claude2", folder, "claude", command=str(lifecycle.home / "missing.cmd")))
+    if accounts == "stock second":
+        registered.reverse()
+    save_settings(lifecycle.home, settings_for(*registered))
 
     def install_cli(installer: _tool_install.ToolInstaller, tool: str) -> int:
         assert installer.yes
@@ -2249,35 +2256,17 @@ def test_install_offers_a_missing_registered_cli_before_installing_it(lifecycle:
 
     monkeypatch.setattr(_tool_install.ToolInstaller, "install", install_cli)
     args = ("install", "--source", str(lifecycle.source))
-    declined = lifecycle.invoke(*args, answer="n\n")
-    ordered(declined.output, "Install claude", QUESTION, "Nothing changed.")
-    assert not folder.exists()
-    assert shutil.which("claude") is None
+    if accounts == "stock only":
+        declined = lifecycle.invoke(*args, answer="n\n")
+        ordered(declined.output, "Install claude", QUESTION, "Nothing changed.")
+        assert not folder.exists()
+        assert shutil.which("claude") is None
 
     applied = lifecycle.invoke(*args, answer="y\n")
     assert applied.output.count(QUESTION) == 1
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
-    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
-
-
-@pytest.mark.parametrize("stock_first", [True, False])
-@pytest.mark.usefixtures("recorded_tool_commands")
-def test_install_offers_a_cli_when_either_account_in_a_shared_folder_can_use_it(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, stock_first: bool) -> None:
-    folder = lifecycle.account("claude")
-    accounts = [agent("claude1", folder, "claude"), agent("claude2", folder, "claude", command=str(lifecycle.home / "missing.cmd"))]
-    if not stock_first:
-        accounts.reverse()
-    save_settings(lifecycle.home, settings_for(*accounts))
-
-    def install_cli(installer: _tool_install.ToolInstaller, tool: str) -> int:
-        assert installer.yes
-        lifecycle.enable(tool)
-        return 0
-
-    monkeypatch.setattr(_tool_install.ToolInstaller, "install", install_cli)
-    output = lifecycle.install().output
-    assert output.count(QUESTION) == 1
-    lifecycle.assert_plugin("claude", folder, lifecycle.version)
+    if accounts == "stock only":
+        lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
 
 
 @pytest.mark.parametrize(("failure", "previous"), [("plugin", b"0.0.1\n"), ("not on PATH", None), ("scheduled", b"0.0.1\n")])
@@ -2371,6 +2360,29 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
     notes.rmdir()
     assert "Finish plan" in lifecycle.invoke("status").stderr
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+
+
+@pytest.mark.integration
+def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    lifecycle.install()
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.unlink()
+    notes.mkdir()
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    (plugin_root("claude", lifecycle.account("claude")) / "plugin.json").unlink()
+    for _ in range(2):
+        failed = lifecycle.invoke("status")
+        assert "First-run check:" in failed.stderr
+        assert NEEDS_APPROVAL not in failed.stderr
+        assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
+    notes.rmdir()
+    repaired = lifecycle.invoke("status")
+    assert NEEDS_APPROVAL in repaired.stderr
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+    assert NEEDS_APPROVAL not in lifecycle.invoke("status").stderr
 
 
 @pytest.fixture

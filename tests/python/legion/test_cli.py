@@ -134,11 +134,12 @@ def test_cli_context_write_returns_receipt_and_warnings(local: Path, pending: bo
     assert output.err == ""
 
 
+@pytest.mark.parametrize("words", [["status"], ["account", "list"], ["channel", "list"]])
 @pytest.mark.parametrize("selected_by", ["flag", "environment"])
-def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str) -> None:
+def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str, words: list[str]) -> None:
     selected = tmp_path / ".legion"
     (selected / "configuration").mkdir(parents=True)
-    args = ["status", "--json"]
+    args = [*words, "--json"]
     if selected_by == "flag":
         args[:0] = ["--home", str(selected)]
         source = "--home"

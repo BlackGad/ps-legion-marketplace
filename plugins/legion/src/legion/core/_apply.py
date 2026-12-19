@@ -79,22 +79,24 @@ def _approved() -> bool:
 
 def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
     for notice in changes.notices:
-        click.echo(notice, err=changes.name == "finish")
+        click.echo(notice)
     if changes.name == "update":
         return _apply_update(changes, yes, errors)
     if not (changes.steps or changes.failures):
-        click.echo("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.", err=changes.name == "finish")
+        click.echo("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
         return Results([], set() if changes.dry_run else changes.current_targets.copy())
     if not approve_plan(changes, yes=yes):
         return Results([])
     if changes.dry_run and changes.name == "install":
         click.echo("Nothing changed (dry run).")
         return Results(list(changes.failures))
-    return apply_steps(changes, errors=errors)
+    results = apply_steps(changes, errors=errors)
+    if results.failures:
+        _progress(error_line(f"{changes.name.capitalize()} failed."))
+    return results
 
 
-def approve_plan(changes: Plan, *, yes: bool) -> bool:
-    say = _progress if changes.name == "finish" else click.echo
+def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     say(f"{changes.name.capitalize()} plan:")
     if changes.source_label:
         say(f"  Source: {changes.source_label}")
@@ -110,8 +112,7 @@ def approve_plan(changes: Plan, *, yes: bool) -> bool:
     return True
 
 
-def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
-    say = _progress if changes.name == "finish" else click.echo
+def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError,), say: Say = click.echo) -> Results:
     results = Results(list(changes.failures), changes.current_targets.copy())
     rows = [("Target", "Folder", "Result")]
     rows.extend((failure.target, str(failure.folder or ""), f"failed: {failure.reason}") for failure in changes.failures)
@@ -141,8 +142,6 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
             say(line)
         if not results.failures:
             say(summary or f"{changes.name.capitalize()} completed.")
-        elif changes.name != "finish":
-            _progress(error_line(f"{changes.name.capitalize()} failed."))
     else:
         say("Nothing changed (dry run).")
     return results

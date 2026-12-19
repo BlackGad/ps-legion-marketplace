@@ -33,9 +33,10 @@ def project_settings(repo: Path) -> ProjectSettings:
         text = _validate.read_text(path)
     except (OSError, ValueError) as error:
         raise SecurityError(" ".join(str(error).split())) from None
-    if issues := _validate.validate_text("project", text):
-        raise SecurityError("project.json is not valid: " + "; ".join(issues))
-    return ProjectSettings.model_validate_json(text)
+    settings, problems = _validate.check_text(ProjectSettings, text)
+    if problems or settings is None:
+        raise SecurityError("project.json is not valid: " + "; ".join(_validate.problem_line(problem) for problem in problems))
+    return settings
 
 
 def _overlap(left: Path, right: Path) -> bool:

@@ -222,7 +222,7 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
             problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
         tool = tools.get(agent.tool) if tools is not None else None
         if tools is not None and tool is None:
-            problems.append(finding(f"{label} uses an unknown tool", "Set tool to a supported tool ID for this account's placement and provider"))
+            problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError:
@@ -379,12 +379,6 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
         for problem in _semantic_problems(settings):
             problems.append(problem if problem == DESCRIPTOR_PROBLEM else {**problem, "problem": f"{file}: {problem['problem']}"})
     return settings, problems
-
-
-def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]:
-    model = PersonalisationSettings if kind == "personalisation" else ProjectSettings
-    _, problems = check_text(model, text, references=references)
-    return [OLD_CHANNEL_ROWS if problem["fix"] == OLD_CHANNEL_FIX else problem_line(problem) for problem in problems]
 
 
 def settings_issues(settings: PersonalisationSettings) -> list[str]:
