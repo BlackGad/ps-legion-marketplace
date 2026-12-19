@@ -931,11 +931,7 @@ asyncio.run(main())
             require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
-<<<<<<< HEAD
-        for verb in ("channel", "setup", "status", "account", "remote", "container"):
-=======
-        for verb in ("channel", "validate", "install", "status", "account", "remote", "container"):
->>>>>>> feat/install-finishes-setup
+        for verb in ("channel", "install", "status", "account", "remote", "container"):
             contains(help_text, f"  {verb} ")
         self.state["snapshot"] = self.home_snapshot()
         return output + "\n" + help_text

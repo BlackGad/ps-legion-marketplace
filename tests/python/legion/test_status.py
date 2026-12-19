@@ -808,20 +808,18 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
         write(file, json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "private-sentinel": "private-sentinel"}))
     else:
         (file / "private-sentinel").mkdir(parents=True)
+    stamp = home / ".legion/version"
+    write(stamp, "0.0.1\n")
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
-<<<<<<< HEAD
     expected = {"invalid": "invalid JSON", "extra": "unexpected setting", "unreadable": "cannot be read"}[broken]
     problem, count = output.out.splitlines()[-2:]
     assert "personalisation.json" in problem
     assert expected in problem
     assert "Fix:" in problem
     assert count == "1 problem found."
-=======
-    problem = "cannot be read" if broken == "unreadable" else "are not valid"
-    expected = f"legion settings {problem}: {file}; run legion install"
-    assert output.out.splitlines() == [expected, "guardians: none", "knowledge: off (not asked)", "repo none", "assigned Guardian: none"]
->>>>>>> feat/install-finishes-setup
+    assert output.err == ""
+    assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
     assert "private-sentinel" not in output.out + output.err
 
 
@@ -1091,7 +1089,6 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
     report = status(tmp_path, home)
     [problem] = report.problems
     if broken == "settings":
-<<<<<<< HEAD
         assert report.settings.state == "invalid"
         assert "invalid JSON" in problem["problem"]
     else:
@@ -1101,10 +1098,6 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         assert "clean copy from a trusted release" in problem["fix"]
     lines = _status.status_lines(report)
     assert lines[lines.index("repo none") + 1] == "assigned Guardian: none"
-=======
-        assert lines[0] == f"legion settings are not valid: {home / '.legion/configuration/personalisation.json'}; run legion install"
-    assert lines[-2:] == ["repo none", "assigned Guardian: none"]
->>>>>>> feat/install-finishes-setup
     assert any(line.startswith("knowledge:") for line in lines)
     if broken in ("tool", "channel"):
         write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))

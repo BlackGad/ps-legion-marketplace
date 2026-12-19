@@ -34,11 +34,7 @@ legion status
 
 Status also checks Guardian profiles, including the owner of each channel, and the current repository's project file when present. To select a different home, run `legion --home <home> status`. With `--json`, check `data.problems` after reading the report. A successful exit means status built the report.
 
-<<<<<<< HEAD
-Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Remove unsupported fields. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
-=======
 Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Explain unknown fields and make only corrections the owner requests. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
->>>>>>> feat/install-finishes-setup
 
 For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 

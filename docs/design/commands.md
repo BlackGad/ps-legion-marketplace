@@ -285,11 +285,7 @@ callable but out of that list. Every command looks and answers the same
 way, so learning one teaches the rest.
 
 **Not built:** the list below is the intended `legion --help`. Today it
-<<<<<<< HEAD
-also shows `help`, `check`, `setup`, `tool`, `wait`,
-=======
-also shows `help`, `check`, `validate`, `tool`, `wait`,
->>>>>>> feat/install-finishes-setup
+also shows `help`, `check`, `tool`, `wait`,
 `forget-container`, `repository`, `dismiss` and `repair`.
 
 ### What a person sees
@@ -330,12 +326,11 @@ The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Three commands go away because a visible one covers them. **Not built.**
+Two commands go away because a visible one covers them. **Not built.**
 
 | Gone | Covered by |
 | --- | --- |
 | `help` | `legion --help`. |
-| `validate` | `status`, which shows every problem it found with the fix. |
 | `check push` | A plain Git step in the skills that commit or push. |
 
 No program calls these commands. Older Legion output and cached skills can

@@ -173,7 +173,7 @@ def _load_settings(home: Path, notices: list[str] | None = None, *, references: 
         if notices is None:
             if isinstance(error, _settings_io.OldChannelRowsError):
                 raise
-            raise LifecycleError(f"Fix invalid settings in {file}: {error}") from error
+            raise LifecycleError(f"Fix invalid settings in {file}: {str(error).rstrip('.')}. Run legion status for settings checks.") from error
         reason = " ".join(str(error).split()).split("; ", 1)[0]
         notices.append(f"skip: account folders (settings invalid: {reason})")
         return PersonalisationSettings.model_validate_json(_settings_io.EMPTY)
@@ -1130,22 +1130,7 @@ def _plan_wiki_update(changes: Plan, home: Path, agent: Agent, entry: CatalogToo
         return None
 
 
-<<<<<<< HEAD
-def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: PluginPin) -> bool:
-    try:
-        prepared = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
-    except _plugins.PluginError:
-        # A broken Legion copy can also break the wiki listing.
-        if changes.name == "setup" and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):
-            return False
-        raise
-    return bool(prepared.commands)
-
-
-def first_run(home: Path, *, setup_completed: bool = False, report_settings_errors: bool = True) -> None:
-=======
 def _version_path(home: Path) -> Path:
->>>>>>> feat/install-finishes-setup
     stamp = home / ".legion/version"
     if not owner_path_safe(stamp, home):
         raise LifecycleError(f"version stamp path contains a link: {stamp}")
@@ -1168,7 +1153,7 @@ def finish_install(home: Path) -> None:
         _write_version(home, version)
 
 
-def first_run(home: Path) -> None:
+def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
         return
@@ -1200,14 +1185,7 @@ def first_run(home: Path) -> None:
                 _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
-<<<<<<< HEAD
-    except SETUP_ERRORS as error:
-        if setup_completed:
-            raise
+    except INSTALL_ERRORS as error:
         settings_error = isinstance(error, _settings_io.SettingsError) or isinstance(error.__cause__, _settings_io.SettingsError)
         if report_settings_errors or not settings_error:
             click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
-=======
-    except INSTALL_ERRORS as error:
-        click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
->>>>>>> feat/install-finishes-setup

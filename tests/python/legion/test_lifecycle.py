@@ -2345,6 +2345,7 @@ def test_install_preserves_unrelated_settings_validation(lifecycle: Lifecycle) -
     lifecycle.settings.write_bytes(original)
     result = lifecycle.invoke("install", "--yes", code=1)
     assert "Fix invalid settings" in result.stderr
+    assert "Run legion status" in result.stderr
     assert not (lifecycle.home / ".legion/guardians").exists()
     assert lifecycle.settings.read_bytes() == original
 
