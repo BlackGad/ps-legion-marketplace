@@ -218,11 +218,11 @@ An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when
 
 ### Read status before making changes
 
-Run `legion status`. It reads local plugin versions from disk without launching CLIs. Set the home with `legion --home <folder> status`. Otherwise Legion uses `LEGION_HOME` when set or your login home.
+For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Put `--home <folder>` before the verb to select a home. Otherwise Legion uses `LEGION_HOME` when set or your login home. Text status can finish pending setup.
 
 Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem has a line with its fix and identifies affected records by their IDs. The last line gives the count.
 
-For scripts, `legion status --json` exits 0 when it can build the report. Check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
+`legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
 
 For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
@@ -508,7 +508,7 @@ Claude sessions can download incoming Telegram attachments through their plugin.
 
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). For incoming voice messages, the overseer checks for usable audio before asking to set up transcription. When audio is unavailable, it uses a usable caption or asks for text or a caption. The overseer sets up voice with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
-The console and each connected channel are equal; the rules are in the [personalisation skill](../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules).
+The console and each connected channel have equal priority. A Guardian posts each question to the console and sends a copy through each connected channel. Each send uses one channel admitted by the live Guardian launch. [Owner communication rules](../plugins/legion/skills/legion-personalisation/references/communication.md)
 
 ## Modes
 
@@ -550,7 +550,7 @@ Use `--override` for an explicit owner override in either personal layer. It fil
 
 The overseer follows your recorded review preferences. The reviewer is separate from the agent that wrote the change. For task and ad hoc reviews your notes leave open, the overseer prefers another provider when you have an eligible account there. Otherwise it uses a distinct eligible account on the builder's provider. The milestone Judge uses another provider where one is eligible. For the remaining choices, the overseer picks among eligible accounts by task, capacity and cost, and says which account it chose. Runs pass no model flag by default; a flag is passed only when owner notes name a model or allow a tier ([model tiers](../plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers)). See [default routing](../plugins/legion/skills/legion-overseer/references/task-loop.md#default-routing).
 
-Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Model preferences for work remain in notes.
+Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Verify the saved mapping on the affected account. Use install when setup or repairs are pending. Model preferences for work remain in notes.
 
 The tool's packaged skill supplies its provider configuration and standard mapping preference. Legion removes any temporary provider file when the launch ends, including when the tool fails to start.
 
@@ -865,11 +865,13 @@ Run `legion install --knowledge` to enable knowledge or `legion install --no-kno
 ### Import the shipped checkpoint
 
 1. With knowledge enabled, the overseer uses the wiki plugin to verify the public checkpoint. It skips checkpoints already active or failing verification. A blocked import remains pending.
-2. Import and compile a verified new checkpoint into `legion-baseline-<12 hex>`, archive the previous active baseline if present, then record the new topic in `<hub>/.legion-baseline.json`. Codex and Copilot can read it as Markdown.
+2. Use the installed wiki skill to import and compile a verified new checkpoint into `legion-baseline-<12 hex>` and archive the previous active baseline if present. Then record the new topic in `<hub>/.legion-baseline.json`. Sessions can read it as Markdown.
 
 ### Apply methods and contribute a lesson
 
 The overseer consults the hub before planning and when a failure looks familiar. During planning, backlog entry and milestone naming or startup, it checks the method index, reads applicable methods and makes their instructions concrete. The baseline includes Milestone finalisation, Repository Topology, Documentation Stratification, Constructive Dissent and System Coherence.
+
+Members use note text supplied with their task. They report missing excerpts to the overseer.
 
 - **Precedence.** Your notes and topics take priority within their stated scope. The baseline fills gaps. For conflicts the overseer cites both and identifies the applicable lesson.
 - **Dissent.** The overseer places one `LEGION WARNING GATE - Constructive Dissent` at the start of its reply. Work continues and the owner decides. Members report material discoveries with evidence and consequence in ordinary prose.
@@ -881,7 +883,7 @@ The overseer consults the hub before planning and when a failure looks familiar.
 The overseer explains both ways when asked and acts only after the owner's yes.
 
 - **Whole hub, same owner:** the hub is a git repository (setup creates it). Push it to a private remote and clone it as the hub on the other machine. Never push it to a public remote.
-- **Checkpoint, another person or project:** the wiki's `checkpoint create` writes a sealed bundle into a repository after a mandatory privacy scan, with an audience of `private`, `team` or `public`. The other side runs `checkpoint import --wiki <name>` and receives it as source evidence; local articles are never overwritten.
+- **Checkpoint, another person or project.** Ask the wiki skill to create a sealed bundle in a repository after a privacy scan, for a private, team or public audience. The recipient uses the wiki skill to import it as source evidence and keeps their own articles.
 
 ## Skills
 

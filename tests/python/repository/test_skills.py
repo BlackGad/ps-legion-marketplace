@@ -133,19 +133,27 @@ def test_personalisation_and_launcher_rules() -> None:
     launcher = read("legion-personalisation/references/launcher.md")
     assert "use `legion <verb>`" in launcher
     assert "finish setup first" in launcher
-    for rule in (
-        "exactly one question per message",
-        "Save preferences, rulings and lessons that must persist in shared legion files",
-        "independent channels with the same priority",
-        "first acknowledge it there at once",
-    ):
-        assert rule in personalisation
+    assert "## Completion checklist" in personalisation
+    assert "`legion` or `legion pick`" in launcher
+    assert "`legion run --account <id> -- <tool arguments>`" in launcher
     pending = read("legion-overseer/references/pending-results.md")
     assert "will not respond for a while" in pending
     assert "Keep the main session responsive" in pending
     assert "Only the owner logs in" in read("legion-personalisation/references/fields.md")
     for tool in ("claude", "codex", "copilot"):
         assert "## Foundry agent" in read(f"legion-{tool}/references/accounts.md")
+
+
+def test_personalisation_checks_settings_without_finishing_setup() -> None:
+    fields = read("legion-personalisation/references/fields.md")
+    for phrase in ("`legion status --json`", "`ok`", "`data.problems`", "`legion account list`", "`legion channel list`"):
+        assert phrase in fields
+
+
+def test_member_knowledge_requires_supplied_note_text() -> None:
+    knowledge = read("legion-knowledge/SKILL.md")
+    assert "only the note text supplied" in knowledge
+    assert "a title or index entry alone" in knowledge
 
 
 def test_setup_request_routes_before_the_orchestrated_repo_guard() -> None:
@@ -449,7 +457,8 @@ def test_foundry_limits() -> None:
 
 def test_knowledge_installation_needs_owner_approval() -> None:
     knowledge = read("legion-knowledge/references/llm-wiki-setup.md")
-    assert "never run" in knowledge
+    assert "The owner runs the command" in knowledge
+    assert "never install it or its dependencies" in knowledge
     assert "only when" in knowledge
     assert "A summoned unit cannot summon" in read("legion-member/SKILL.md")
 
@@ -795,18 +804,22 @@ VOICE_FILES = (
 
 def test_owner_messages_follow_the_guardians_profile() -> None:
     personalisation = read("legion-personalisation/SKILL.md")
+    communication = read("legion-personalisation/references/communication.md")
     for rule in (
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
         "Every owner-facing message follows it on the console and every channel.",
         "Never show the profile path to the owner.",
         'In a "No Guardian" session',
-        "awake Guardian's `profile.md`",
+        "exactly one question per message",
+        "one admitted channel per call",
+        "the console and each connected channel",
+        "first acknowledge it there at once",
     ):
-        assert rule in personalisation, rule
+        assert rule in communication, rule
     takeover = read("legion-overseer/references/takeover.md")
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in takeover
     assert "When the owner tells you a file changed, read your launch context again in full." in takeover
-    assert "legion-overseer/SKILL.md#follow-pack" in personalisation
+    assert "legion-overseer/SKILL.md#follow-pack" in communication
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):
         assert stale not in personalisation
