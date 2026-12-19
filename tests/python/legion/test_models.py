@@ -313,9 +313,13 @@ def test_container_selector_is_preserved_without_an_ssh_alias(selector: str, nam
 )
 def test_settings_refuse_reserved_named_container_selectors(selector: str, message: str) -> None:
     data = personalisation([LOCAL_ACCOUNT | {"worker": selector}])
+<<<<<<< HEAD
     [issue] = validate_text("personalisation", json.dumps(data))
     assert "agents[0].worker" in issue
     assert message in issue
+=======
+    assert validate_text("personalisation", json.dumps(data)) == [f"$: agents[0].worker: Value error, {message}; run legion install to update your settings"]
+>>>>>>> feat/install-finishes-setup
     assert schema_problems(data) == 1
 
 

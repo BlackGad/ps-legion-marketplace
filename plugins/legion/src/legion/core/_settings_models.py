@@ -463,8 +463,14 @@ class Plugin(ToolModel):
     listing: JsonListing
 
 
-class Hooks(ToolModel):
+class CatalogHooks(ToolModel):
+    # Lifecycle commands read catalogs from other Legion releases.
+    model_config = ConfigDict(extra="ignore")
     hint: str
+
+
+class Hooks(CatalogHooks):
+    model_config = ConfigDict(extra="forbid")
     rules_file: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.md$")] | None = None
     import_prefix: Text | None = None
     thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Launch thread for resume and inbox nudges (event field, matching value, and ID field).")] | None = None
@@ -643,7 +649,7 @@ class CatalogTool(ToolModel):
     command: Executable
     config_env: EnvironmentName
     plugin: Plugin
-    hooks: Hooks
+    hooks: CatalogHooks
     install_hint: str
 
 

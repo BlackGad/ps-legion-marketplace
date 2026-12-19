@@ -38,8 +38,13 @@ from legion.core._settings_models import (
 from legion.core._skill_limits import load_limits, tool_label
 from legion.core._text import decode_text
 
+<<<<<<< HEAD
 OLD_CHANNEL_FIX = "Replace accounts in each channel row with its guardian in personalisation.json"
 OLD_CHANNEL_ROWS = f"{OLD_CHANNEL_FIX}, then run legion status."
+=======
+FRAME = "$: {}; run legion install to update your settings"
+OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
+>>>>>>> feat/install-finishes-setup
 
 
 class Problem(TypedDict):

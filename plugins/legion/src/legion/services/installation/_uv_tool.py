@@ -287,6 +287,8 @@ def _path_result(uv: str, *, update_shell: bool) -> str | None:
 def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False) -> bool:
     if installed_version(uv, updating=updating) != plugin_version(root):
         return True
+    if not updating and not reachable() and (folder := bin_directory(uv)) is not None and shutil.which(TOOL, path=str(folder)) is None:
+        return True
     if receipt is None:
         return False
     path = home / SOURCE_RECEIPT
@@ -301,7 +303,7 @@ def _check_install_home(home: Path) -> None:
             _settings_io.load(home)
 
 
-# Replaces legion with the plugin at `plugin_root`. A repeat only repairs PATH if needed and approved.
+# Replaces legion with the plugin at `plugin_root` or repairs its PATH entry after approval.
 # The stop event precedes replacement. On Windows a helper waits for the running tool to exit
 # before replacing it. `update_shell` also runs `uv tool update-shell`,
 # which edits the owner's shell profile or user PATH: callers pass it only inside the owner's yes.

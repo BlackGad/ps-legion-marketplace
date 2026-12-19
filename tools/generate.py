@@ -97,7 +97,7 @@ def render_tools_index(skills: Path) -> str:
             "command": tool.command,
             "configEnv": tool.config_env,
             "plugin": source["plugin"],
-            "hooks": source["hooks"],
+            "hooks": {"hint": tool.hooks.hint},
             "installHint": tool.install.hint,
         }
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.

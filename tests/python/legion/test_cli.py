@@ -660,7 +660,11 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
+<<<<<<< HEAD
     for verb in ("channel", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
+=======
+    for verb in ("channel", "validate", "install", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
+>>>>>>> feat/install-finishes-setup
         assert f"  {verb} " in output
 
 
@@ -669,7 +673,11 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     output = capsys.readouterr().out
     assert "Wait for a dispatched member and print its result" in output
     assert "_dispatch-run" not in output
+<<<<<<< HEAD
     for verb in ("dispatch", "dispatch-close", "progress", "collect", "validate"):
+=======
+    for verb in ("dispatch", "dispatch-close", "progress", "collect", "setup"):
+>>>>>>> feat/install-finishes-setup
         assert f"  {verb} " not in output
         assert run([verb, "--help"]) == 2
         assert f"No such command {verb!r}" in capsys.readouterr().err
