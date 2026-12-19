@@ -188,7 +188,7 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
-- **After a version change.** Launch or text status finishes safe work and reports blockers once. Pending approval or a failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
+- **After a version change.** Launch or text status finishes safe work and names what needs `legion install` or a repair, once. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
 - **Version record.** Install updates `~/.legion/version` after all steps succeed and the command is ready.
 

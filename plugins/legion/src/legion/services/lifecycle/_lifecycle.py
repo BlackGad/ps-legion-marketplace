@@ -1181,7 +1181,7 @@ def first_run(home: Path) -> None:
             failures = result.failures if result else []
             for failure in failures:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
-            if not (pending or failures):
+            if not failures:
                 _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return

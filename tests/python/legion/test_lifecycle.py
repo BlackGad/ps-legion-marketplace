@@ -1657,7 +1657,7 @@ def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifec
     else:
         assert "Finish plan:" not in result.output
         assert approval not in result.output
-    assert stamp.read_text(encoding="utf-8").strip() == ("0.0.1" if missing else lifecycle.version)
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
 
 
 @pytest.mark.parametrize("answer", ["n\n", ""], ids=["no", "eof"])
@@ -2188,11 +2188,9 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     ordered(result.output, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.", "accounts")
     assert QUESTION not in result.output
     assert notes.is_file()
-    assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
-    repeat = lifecycle.invoke("status")
-    assert "Create notes" not in repeat.output
-    assert "Some steps need approval. Run legion install." in repeat.output
+    assert "Finish plan" not in lifecycle.invoke("status").output
 
 
 @pytest.mark.parametrize("args", [("validate",), ("status", "--json")])
