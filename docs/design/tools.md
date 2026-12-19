@@ -96,7 +96,7 @@ exist. "Not supported" means the current design rules it out.
 | Profile | The account's folder. The tool finds it through the variable named in `configEnv`. |
 | Overseer | The interactive session that talks to the owner, plans and dispatches. |
 | Member | An unattended run that does one task in a private checkout and writes a report ([member boundary](members.md)). |
-| Guardian | A named overseer seat for one repository. Only the Guardian that holds the repository may change it. |
+| Guardian | A named overseer, with its own profile and handoff. Several can oversee one repository; each needs its own launch there to change the roadmap or dispatch. |
 | Launch ID | A random ID Legion gives one overseer launch, in `LEGION_LAUNCH_ID`. |
 | Receipt | A file under Legion's home, named by the launch ID, that proves the launch is the Guardian's. It exists while the launched process runs. |
 | Conversation ID | The tool's own ID for a session, saved to reopen it later. For members it is called the session ID. |
