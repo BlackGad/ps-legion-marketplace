@@ -7,6 +7,7 @@ import stat
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Literal, Optional
 
@@ -76,21 +77,23 @@ class Chat(BaseModel):
     type: str
 
 
+class ReplyParameters(BaseModel):
+    message_id: int
+
+
 class Message(BaseModel):
     message_id: int
     chat: Chat
+    date: datetime | None = None
     sender: Optional[User] = Field(None, alias="from")
     text: Optional[str] = None
     caption: Optional[str] = None
+    reply_to_message: ReplyParameters | None = None
 
 
 class Update(BaseModel):
     update_id: int
     message: Optional[Message] = None
-
-
-class ReplyParameters(BaseModel):
-    message_id: int
 
 
 class EmojiReaction(BaseModel):

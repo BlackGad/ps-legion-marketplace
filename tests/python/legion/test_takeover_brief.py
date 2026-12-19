@@ -45,7 +45,7 @@ def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) ->
     config.write_text(json.dumps(settings), encoding="utf-8")
     launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
     receipt = launch_path(home, launch)
-    receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main"}), encoding="utf-8")
+    receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("LEGION_HOME", str(home))
     return repo, home
@@ -692,6 +692,22 @@ def test_brief_inbox_pending_is_per_guardian(launched: tuple[Path, Path], capsys
         new.mkdir(parents=True)
         (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
         assert read_brief(capsys, "-p", "repo", str(repo))["inbox_pending"] is pending
+
+
+@pytest.mark.integration
+def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    for channel in ("other", "main"):
+        new = home / ".legion/messages" / channel / "new"
+        new.mkdir(parents=True)
+        (new / "001.json").write_text('{"id":"17","from":"owner","text":"hello","at":"now","reply_to":null,"files":[]}', encoding="utf-8")
+        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is (channel == "main")
+    with registered(home, account=("codex", "codex-a"), launch_id=os.environ["LEGION_LAUNCH_ID"], guardian="keeper", repo=repo_key(repo)):
+        assert run(["mcp", "channel"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["messages"][0]["id"] == "17"
+    assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper"))
+    assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
 
 
 @pytest.mark.integration

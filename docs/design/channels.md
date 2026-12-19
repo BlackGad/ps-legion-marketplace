@@ -19,11 +19,9 @@ both, for every channel kind and every CLI that has a channel.
 
 ## The tools
 
-**Not built:** `channel`.
-
 | Tool | What it does |
 | --- | --- |
-| `channel` | Returns the launch's channel (ID, kind, whether its receiver runs) and its unread owner messages, then marks them read. |
+| `channel` | Returns the launch's channel (ID, kind, whether its receiver runs) and a batch of unread owner messages, then marks the returned messages read. Call again while `more` is true. |
 | `channel_write` | `action` is `send` (`text`, optional `format`, `reply_to` and `files`) or `react` (`message`, `emoji`). Returns the sent message IDs. |
 | `inbox` | Returns an oldest-first batch of the calling Guardian's unread messages and marks the returned messages read. Call again while `more` is true. |
 | `inbox_write` | `action` is `send`, with nonempty `text` and exactly one of `guardian` or `repo`. Returns the message ID and recipient Guardian. |
@@ -58,7 +56,7 @@ flowchart LR
         Plugin["Claude channel plugin"] -->|push into the session| CG["Claude Guardian"]
     end
     subgraph Codex
-        Listener["Legion listener"] -->|text and saved files| Queue["Channel queue"]
+        Listener["Legion listener"] -->|text and captions| Queue["Channel queue"]
         Listener -.->|wake pointer| XG["Codex Guardian"]
         XG -->|channel| Queue
     end
@@ -73,15 +71,15 @@ flowchart LR
   on request. Legion only watches that the plugin's receiver stays alive.
 - **Codex** receives through the Legion listener, which the launcher starts
   and supervises for the launch. The listener writes each approved message
-  to the channel's own queue and saves voice and files beside it. A queued
-  pointer then wakes the Codex thread, and the Guardian reads with
-  `channel`. **Not built:** the queue, saved files and the `channel` read.
+  to the channel's own queue at `<home>/.legion/messages/<channel>/`. Each
+  record uses the Telegram update ID as its filename. The offset advances
+  after saving the batch. A wake pointer prompts the Codex Guardian to
+  read with `channel`. **Not built:** downloading voice and files.
 - **Copilot** has no channel. A bare launch skips Copilot's bindings and an
   explicit `--channel` request fails before launch.
 - **Guardian messages** go to the recipient's inbox. The recipient can be asleep when the
   message is saved. Codex gets a wake pointer for a live thread. Every
-  Guardian checks its inbox at takeover and after each task. The Telegram
-  bridge delivers owner text to this queue with `from: telegram`.
+  Guardian checks its inbox at takeover and after each task.
 
 ## How a reply goes out
 
@@ -110,7 +108,7 @@ about a stopped receiver use the same sender.
 | --- | --- |
 | The server resolves the channel from the launch receipt; no tool takes a channel or chat. | A message reaches only the chat the owner bound, whatever text the session reads. |
 | A call needs a live Guardian launch that owns and admitted the channel. A shell without that launch is refused. | Another terminal or another Guardian cannot speak with this Guardian's bot. |
-| Owner messages arrive only through the channel (or the Claude push); Guardian messages only through the inbox. **Not built:** until the channel queue is built, the Telegram bridge saves owner text in the inbox as `telegram`. | A peer's message can never pass as the owner's approval. |
+| Owner messages arrive only through the channel (or the Claude push); Guardian messages only through the inbox. | A peer's message can never pass as the owner's approval. |
 | The server sets the sender of an inbox message from the launch. | A Guardian cannot sign as someone else. |
 | Message text is a field, never a header line. | Text cannot fake a sender or a second message. |
 | Reading marks a message read; nothing unread expires. | The owner's words are not lost while a session is busy. |
@@ -119,7 +117,7 @@ about a stopped receiver use the same sender.
 
 ## What a message looks like
 
-**Not built.** `channel` returns the channel and a list of messages:
+`channel` returns the channel, receiver state and a batch of messages.
 
 ```json
 {
@@ -133,18 +131,17 @@ about a stopped receiver use the same sender.
       "at": "2026-12-19T08:30:00+00:00",
       "text": "Ship it after the review",
       "reply_to": null,
-      "files": [
-        {"kind": "voice", "path": "<queue>/files/812-voice.ogg", "size": 48213},
-        {"kind": "document", "name": "big.zip", "size": 73400320, "skipped": "too large to download"}
-      ]
+      "files": []
     }
-  ]
+  ],
+  "more": false
 }
 ```
 
 - `id` is the kind's own message ID as text. Pass it as `reply_to` or as
   `message` in `react`.
-- `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`. A
+- **Not built:** saving incoming files. `files` is currently empty.
+  `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`. A
   saved file has a `path`; a file Legion could not fetch has `skipped`
   with the reason.
 - The session transcribes a voice file offline with the voice skill. A
@@ -163,7 +160,8 @@ the ID. Both inbox tools require a live Guardian launch.
 | The provider cannot be reached | The listener waits and retries with growing pauses. Messages wait at the provider. `channel_write` fails with a plain message, and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
 | The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and on the channel. **Not built:** the channel warning for Codex. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
 | The bot token is rejected, or another program polls the bot | The listener stops and says why on the console. The owner fixes the token or closes the other poller. |
-| A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. **Not built:** the channel part. |
+| A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
+| A queue write fails or the queue is busy | The listener keeps its offset and tries again on the next poll. A redelivered update is saved once. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. A Telegram bot can download files up to 20 MB. The session asks the owner for a smaller file or another route. |
 | An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
@@ -178,7 +176,8 @@ the ID. Both inbox tools require a live Guardian launch.
   queue and files live outside the folder that holds the token. Members,
   console-only sessions and probes get an empty state folder.
 - **Allowed chats.** Incoming messages count only from a private chat that
-  is the binding's target and is still approved in the bot's allowlist.
+  is the binding's target, with a sender still approved in the bot's allowlist
+  and direct messages enabled.
   Pairing approves exactly one chat. Replies go only to the binding's
   target.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
@@ -196,8 +195,7 @@ the ID. Both inbox tools require a live Guardian launch.
 Setup stays with the owner: `legion channel list`, `add`, `remove` and
 `check`, and pairing with `legion --guardian <g> --pair <id>`. The
 launcher starts the listener through a hidden `legion channel listen`.
-**Not built:** `channel list`, `channel listen`, and the removal of the
-`legion telegram` command group.
+**Not built:** `channel list`.
 
 ## Channel skill files
 

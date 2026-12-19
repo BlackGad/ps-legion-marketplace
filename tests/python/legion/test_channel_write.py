@@ -106,7 +106,8 @@ def test_channel_write_schema_names_no_chat_or_channel() -> None:
 
 
 @pytest.mark.parametrize("case", ["no-launch", "console-only", "row-removed", "other-guardian", "other-kind", "dead-registration", "other-repository", "linked-receipt"])
-def test_channel_write_refusals(bound: Path, bot: Bot, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str) -> None:
+@pytest.mark.parametrize("tool", ["channel", "channel_write"])
+def test_channel_refusals(bound: Path, bot: Bot, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str, tool: str) -> None:
     expected = "does not own channel main"
     if case == "no-launch":
         monkeypatch.delenv("LEGION_LAUNCH_ID")
@@ -136,9 +137,10 @@ def test_channel_write_refusals(bound: Path, bot: Bot, monkeypatch: pytest.Monke
         except OSError as error:
             pytest.skip(f"symlinks unavailable: {error}")
         expected = "channel_write needs a Guardian launch"
-    code, result = call(capsys, bound, "-p", "action", "send", "-p", "text", "hi")
-    assert code == 1
-    assert expected in result["error"]["message"]
+    args = ["-p", "action", "send", "-p", "text", "hi"] if tool == "channel_write" else []
+    code, result = mcp_call(capsys, tool, *args, home=bound)
+    assert (code, result["error"]["code"]) == (1, "failed")
+    assert expected.replace("channel_write", tool) in result["error"]["message"]
     assert bot.requests == []
 
 
@@ -285,6 +287,5 @@ def test_unknown_kind_cannot_send(bound: Path) -> None:
         _outgoing.send(bound, row, text="hi", fmt=None, reply_to=None, files=[], deadline=time.monotonic() + 5)
 
 
-@pytest.mark.parametrize("verb", ["send", "react"])
-def test_the_old_commands_are_gone(verb: str) -> None:
-    assert run(["telegram", verb]) == 2
+def test_the_telegram_group_is_gone() -> None:
+    assert run(["telegram"]) == 2
