@@ -32,11 +32,11 @@ The description is the purpose in one or two plain sentences, then the numbered 
 | Azure DevOps | `az repos pr update --id <pr> --description "$(cat <page>)"` |
 | Azure DevOps (PowerShell) | `az repos pr update --id <pr> --description (Get-Content -Raw <page>)` |
 
-This is an edit, never a push, so it starts no CI run. Task commits stay local until the next authorized push, as [pending results](pending-results.md) says. [Check the commits and page](#check-commit-attribution) before every write.
+This is an edit, never a push, so it starts no CI run. Task commits stay local until the next authorized push, as [pending results](pending-results.md) says. Before every write, read the whole page for the [footer](#check-commit-attribution); the commits need a new check only when there are new ones.
 
 ## Check commit attribution
 
-Run these in the repository you are publishing. Replace `<base>` with the last commit excluded from the check.
+Run these in the repository you are publishing. Replace `<base>` with the fetched target branch, normally `origin/main`; for a stacked branch, use the branch below it.
 
 ```text
 git config user.email

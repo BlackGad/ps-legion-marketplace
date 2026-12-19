@@ -34,7 +34,7 @@ Before committing, inspect `git diff --check` and the changed-file list against 
 
 ## Check commit attribution
 
-Run these in the assigned checkout. Replace `<base>` with the admitted commit, the last commit excluded from the check.
+Run these in the assigned checkout. Replace `<base>` with the commit `HEAD` pointed to when your run started, before your first commit.
 
 ```text
 git config user.email
