@@ -855,7 +855,7 @@ async def main():
     server = StdioServerParameters(command=sys.argv[1], args=["mcp"], env=env)
     async with asyncio.timeout(60), stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
-        result = await session.call_tool("status")
+        result = await session.call_tool("status", {"max_tokens": 0})
         if result.isError or result.structuredContent is None:
             raise RuntimeError(str(result))
         print(json.dumps(result.structuredContent["result"]))

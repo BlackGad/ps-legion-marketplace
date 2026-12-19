@@ -57,7 +57,7 @@ Strategy reads (goals and backlog list and show, and the takeover brief) return 
 
 Members use attached whole JSON dumps for strategy evidence. See [the member boundary](members.md).
 
-For paged goals and backlog reads, collect the whole [saved answer](paged-answers.md) before using its per-file tags.
+For paged goals, backlog and takeover reads, collect the whole [saved answer](paged-answers.md) before using its per-file tags.
 
 `activity` (CLI `legion activity <tag>` and MCP `activity`) returns the log entries from a given tag onward. If the tag is older than the log, it answers "read fresh".
 

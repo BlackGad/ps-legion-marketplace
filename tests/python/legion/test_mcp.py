@@ -97,9 +97,12 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert limits["annotations"]["openWorldHint"] is True
     assert status["annotations"]["readOnlyHint"] is True
     assert status["annotations"]["openWorldHint"] is True
-    assert set(status["inputSchema"]["properties"]) == {"view", "repo"}
+    status_inputs = status["inputSchema"]["properties"]
+    assert set(status_inputs) == {"view", "repo", "page", "tag", "max_tokens"}
+    assert status_inputs["page"]["minimum"] == status_inputs["page"]["default"] == 1
+    assert status_inputs["max_tokens"]["anyOf"] == [{"minimum": 0, "type": "integer"}, {"type": "null"}]
     assert not status["inputSchema"].get("required")
-    view = status["inputSchema"]["properties"]["view"]
+    view = status_inputs["view"]
     assert view["enum"] == ["overview", "takeover"]
     assert view["default"] == "overview"
     remember = next(tool["inputSchema"] for tool in tools if tool["name"] == "remember")
