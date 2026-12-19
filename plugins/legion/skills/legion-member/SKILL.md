@@ -43,13 +43,13 @@ Do not start interactive programs or real agent CLIs. Keep credentials out of fi
 
 Stop if the brief is missing or unreadable or you cannot resolve its report destination. Use [report-format.md](references/report-format.md) to pass the reason to the overseer.
 
-Stop and put the question in the assigned report if a needed file is outside scope, the plan does not imply a needed new public API, or the plan appears wrong. Stay within the boundary while waiting.
+Stop and put the question in the assigned report if a needed file is outside scope, a required tool is missing or the wrong version, the plan does not imply a needed new public API, or the plan appears wrong. Documents that describe the contract you change are in scope unless the brief excludes them. Stay within the boundary while waiting.
 
 ## Verification
 
 - [ ] Changed files match the task scope; the handoff and unrelated modules are untouched.
 - [ ] Tests used repository fakes and fenced tool configuration. Scratch stayed under `.legion/temp/`.
 - [ ] Build: tests were observed failing for the intended reason, then passing; required checks are recorded. If no tests were added or changed, the report says so and that only the checks the brief allows were run.
-- [ ] Build: the changed work is committed locally, or the report explains the unchanged head.
+- [ ] Build: the changed work is committed locally, or the report explains the unchanged head. Nothing was pushed or rewritten.
 - [ ] Review: the checkout and Git state are unchanged at the requested commit. The staged report records any permitted checks and their results, or why none ran.
 - [ ] The assigned report has every required section.

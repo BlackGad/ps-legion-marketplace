@@ -2,7 +2,7 @@
 
 Read the staged brief named by `LEGION_TASK`. It opens with the context pack, which gives the fixed boundaries, safety defaults and skills to load in every placement. The task and repository rules come from the brief and checkout. Follow the report destination in the brief's `## Member report` section.
 
-Resolve checkout paths from the checkout root. Read named attachments by basename from the read-only inbox beside the checkout, given by `LEGION_INBOX`. On a resume, use the attachments supplied with the current brief. For strategy and other host records, use the attached whole JSON dumps. Leave MCP configuration unchanged.
+Resolve checkout paths from the checkout root. Read named attachments by basename from the read-only inbox beside the checkout, given by `LEGION_INBOX`. On a resume, use the attachments supplied with the current brief. For strategy and other host records, use the attached whole JSON dumps. Leave MCP configuration unchanged. Your checkout is private: follow [Private checkout members](#private-checkout-members) for its history and commits.
 
 If a tool refuses to read a file in the run folder, report the refused path and the tool's refusal as evidence. For any missing input, state exactly what the overseer must supply. Only stop the affected work if the evidence is essential.
 
@@ -21,7 +21,7 @@ Local runs use the owner's host rights. Container runs use a private checkout an
 - Read installed skills and plugin files in place, including those under the current account.
 - Replace external tools in tests with the repository's fakes. Point every tool configuration environment variable at a temporary home.
 - End a process only by the PID your own test started. Never stop processes by name.
-- If a required tool is missing or the wrong version, stop the task and report the tool, required version, observed version or absence, and blocked check. Leave the machine setup as it is, including tools in the checkout, so the overseer can ask the owner how to proceed.
+- If a required tool is missing or the wrong version, stop the task and report the tool, required version, observed version or absence, and blocked check. Do not fetch a replacement, a portable copy in the checkout included, or change the machine setup to make a check pass. The overseer asks the owner how to proceed.
 - Keep task file access, edits, and reports inside the assigned repository or worktree and within the assigned scope, except when writing to the report destination named in the staged brief. The attachment rule under [Task inputs and checks](#task-inputs-and-checks) also applies. Keep all scratch files, including temporary test homes, logs, and check output, under `.legion/temp/`. Use allowed installed tools in place and leave these locations unchanged. If other task inputs are outside the worktree or a check needs to write elsewhere, stop and report it. The overseer must supply the inputs or resolve the check before another run.
 - Commit only locally with the repository's normal Git identity. Never set a name or email or use an isolated `HOME` for a task commit. Never add an attribution trailer. Never push through any command or service, and never amend, rebase, or rewrite commits.
 
