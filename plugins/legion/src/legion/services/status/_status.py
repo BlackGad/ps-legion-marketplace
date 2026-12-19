@@ -6,7 +6,12 @@ from legion.core._settings_io import missing_settings_message
 from legion.core._validate import problem_line
 
 if TYPE_CHECKING:
-    from legion.services.status import AccountStatus, RepositoryStatus, StatusReport
+    from legion.services.status import (
+        AccountStatus,
+        ChannelStatus,
+        RepositoryStatus,
+        StatusReport,
+    )
     from legion.services.strategy import StrategySummary
 
 
@@ -32,6 +37,42 @@ def _account_line(agent: AccountStatus) -> str:
         login = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
         return f"  {agent.id}  {agent.tool}  container  {login}"
     return f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"
+
+
+def _aligned(section: str, rows: list[list[str]]) -> list[str]:
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]) - 1)]
+    lines = [section]
+    for row in rows:
+        cells = [cell.ljust(widths[column]) for column, cell in enumerate(row[:-1])]
+        lines.append("  " + "  ".join([*cells, row[-1]]))
+    return lines
+
+
+def account_list(report: StatusReport) -> tuple[list[AccountStatus], list[str]]:
+    if not report.accounts:
+        return [], ["No accounts yet. Add one: legion account add <tool>"]
+    rows = []
+    for agent in report.accounts:
+        if agent.placement == "ssh":
+            detail = f"worker {agent.worker}"
+        elif agent.placement == "container":
+            detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
+        else:
+            detail = f"legion {agent.legion_version or 'missing'}"
+        rows.append([agent.id, agent.tool, agent.placement, detail])
+    return report.accounts, _aligned("accounts", rows)
+
+
+def channel_list(report: StatusReport) -> tuple[list[ChannelStatus], list[str]]:
+    if not report.channels:
+        return [], ["No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"]
+    rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in report.channels]
+    return report.channels, _aligned("channels", rows)
+
+
+def problem_note(report: StatusReport) -> str | None:
+    count = len(report.problems)
+    return f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else None
 
 
 def status_lines(report: StatusReport) -> list[str]:

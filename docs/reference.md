@@ -270,6 +270,7 @@ Run `legion help` for the full list.
 | Command | What it does |
 | --- | --- |
 | `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Prepare an account and print its sign-in command. |
+| `legion account list [--json]` | List account IDs, tools, placement and plugin version, without starting a coding CLI or reading quota. |
 | `legion account signin <id>` | Sign in interactively where the account was set up. |
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
@@ -338,7 +339,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
 3. Run `legion` for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. Close a Guardian's session before reopening that Guardian here or moving it to another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
 
-The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion status` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
+The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
@@ -483,6 +484,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel using interactive Claude. `--kind` defaults to `telegram`. |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts each report line in `data` in the order shown in text. |
+| `legion channel list [--json]` | List channel IDs, kinds, Guardians and supported tools. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 
 On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion uses the Guardian ID when the profile has no name heading. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.

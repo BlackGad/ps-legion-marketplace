@@ -12,7 +12,7 @@ Use `data.dispatches` in CLI JSON status for this repository's active runs and f
 
 ## Placement and system
 
-In `data.accounts` from `legion status --json`, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
+To look up an account or channel name, run `legion account list --json` or `legion channel list --json`; their `data` holds those rows, the same as `data.accounts` and `data.channels` in `legion status --json`. In an account row, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
 
 ## Account limits
 

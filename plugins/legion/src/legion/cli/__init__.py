@@ -4,7 +4,7 @@ import math
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import (
@@ -28,6 +28,8 @@ from legion.mcp._bridge import (
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
+
+    from legion.services.status import StatusReport
 
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
@@ -643,9 +645,45 @@ def repository_setup(context: click.Context, repo: Optional[Path], mode: Literal
     _report_lines(context, lambda: _repository.setup(repo or Path.cwd(), mode, gate, rules_file), (_repository.RepositoryError,))
 
 
-@main.group(help="Add, remove or check the owner's channel bindings")
+@main.group(help="List, add, remove or check the owner's channel bindings")
 def channel() -> None:
     pass
+
+
+def _list_registered(context: click.Context, as_json: bool, view: Callable[["StatusReport"], tuple[Sequence["BaseModel"], list[str]]]) -> None:
+    # Reads the report `status` builds. The coding CLIs are not started, no SSH opens and no quota is read.
+    from legion.cli._answer import exit_with_error, print_answer
+    from legion.services.repository._repository import RepositoryError
+    from legion.services.status import _status
+    from legion.services.status import status as status_report
+    from legion.services.strategy import StrategyError
+
+    _select_home(context, context.obj, as_json=as_json)
+    try:
+        report = status_report(Path.cwd(), context.meta["session_home"])
+    except (RepositoryError, StrategyError, OSError) as error:
+        if as_json:
+            exit_with_error(context, str(error))
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
+    rows, lines = view(report)
+    note = _status.problem_note(report)
+    if as_json:
+        print_answer([row.model_dump(mode="json") for row in rows])
+    elif rows or not note:  # A setup problem can hide registered rows, so do not say there are none.
+        for line in lines:
+            click.echo(line)
+    if note:
+        click.echo(note, err=True)
+
+
+@channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
+@click.option("--json", "as_json", is_flag=True, help="Print the channel rows as JSON.")
+@click.pass_context
+def channel_list(context: click.Context, as_json: bool) -> None:
+    from legion.services.status import _status
+
+    _list_registered(context, as_json, _status.channel_list)
 
 
 @channel.command("listen", hidden=True)
@@ -706,7 +744,8 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], 
 @main.group(help="Add, sign in to, rename or remove accounts")
 @click.pass_context
 def account(context: click.Context) -> None:
-    _select_home(context, context.obj)
+    if context.invoked_subcommand != "list":  # `list` resolves the home itself, so --json can answer in JSON.
+        _select_home(context, context.obj)
 
 
 def _report_account(context: click.Context, change: Callable[[], list[str]]) -> None:
@@ -719,6 +758,15 @@ def _report_account(context: click.Context, change: Callable[[], list[str]]) -> 
 
 
 _account_id_option = click.option("--id", "account_id", required=True, help="the account id")
+
+
+@account.command("list", help="List the accounts: ID, tool, placement and plugin version")
+@click.option("--json", "as_json", is_flag=True, help="Print the account rows as JSON.")
+@click.pass_context
+def account_list(context: click.Context, as_json: bool) -> None:
+    from legion.services.status import _status
+
+    _list_registered(context, as_json, _status.account_list)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")
