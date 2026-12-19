@@ -30,17 +30,17 @@ flowchart LR
 | --- | --- |
 | Channel kind | One sort of outside service, such as one chat product. Each kind is a skill, `plugins/legion/skills/legion-<kind>/`, with a `channel.json` and one reference file per supported tool. |
 | Tool | The agent program the Guardian runs in. See [Tools, roles and accounts](tools.md). |
-| Binding | A row in the owner's settings, `channels[]` in `personalisation.json`: `id`, `kind`, `target` (the one chat or address on the kind's side) and `guardian`. One row per kind for a Guardian. |
-| Channel folder | `<home>/.legion/<state.folder>/<channel id>`: the kind's private state for one binding, including its credential file. |
-| Receiver | The process that takes the owner's messages from the kind's service: either the tool's own part (for push) or Legion's listener (for queue and wake). It writes its process ID into a file in the channel folder so Legion can tell whether it runs. |
+| Binding | A row in the owner's settings, `channels[]` in `personalisation.json`: `id`, `kind`, `target` (the one chat or address on the kind's side) and `guardian`. A channel ID is unique across all kinds; a Guardian has one row per kind. |
+| Channel folder | `<home>/.legion/<state.folder>/<channel id>`, where `state` comes from the tool's reference file or else from `channel.json`. It holds the binding's credential file and receiver files. A kind without `state` has no channel folder. |
+| Receiver | The process that takes the owner's messages from the kind's service: either the tool's own part (for push) or Legion's listener (for queue and wake). When the reference file names a `receiverPidFile` and the kind has a channel folder, the receiver writes its process ID there so Legion can tell whether it runs. |
 | Queue | Legion's saved copies of a binding's owner messages, waiting to be read: `<home>/.legion/messages/<guardian>/<channel id>/`. |
 | Inbox | Legion's saved Guardian messages for one Guardian: `<home>/.legion/inbox/<guardian>/`. |
 | Wake | A short pointer Legion sends into a running session, saying "there is post, read it". It carries no message text. |
 | Read | A call to the `channel` or `inbox` tool. It returns a batch of unread messages and marks exactly that batch read. |
 
-The session never names a channel or a chat. Legion finds both from the
-launch: the Guardian, the binding it admitted at launch, and that
-binding's kind and target.
+The session never names a channel or a chat. The launch receipt records
+the binding's ID and kind; each call then reads the current settings row
+with that ID, kind and Guardian, and uses its current `target`.
 
 ## Which way fits?
 
@@ -49,36 +49,38 @@ the tool and the kind can both support.
 
 | Way | Pick it when | The tool must provide | The kind must provide | Status |
 | --- | --- | --- | --- | --- |
-| [Push](#push) | The tool has its own part for this kind that puts messages into the live session | Launch arguments that attach that part; the part writes its process ID to a file | Nothing beyond a send for answers | Built |
-| [Queue and wake](#queue-and-wake) | The tool cannot take messages in by itself, but a running session can be told to read | A command that queues a pointer into a running session (`inboxQueueArgs`) and a known conversation ID | A Legion receiver: fetch new messages, redeliver until confirmed | Built for the inbox; for channels built only for the kind that ships with Legion |
-| [Pull](#pull) | Nothing can reach a running session | Nothing beyond the `channel` and `inbox` tools | As for queue and wake | Built; the session reads at set moments |
+| [Push](#push) | The tool has its own part for this kind that puts messages into the live session | Launch arguments in `attach` that start that part | A send for answers | Built |
+| [Queue and wake](#queue-and-wake) | The tool cannot take messages in by itself, but a running session can be told to read | `inboxQueueArgs`, and a conversation ID recorded by its startup hook (`hooks.threadEvidence`) | Legion's listener for the kind, and a service that keeps unconfirmed messages and sends them again | Built for the inbox. For channels, only the kind that ships with Legion has a listener; a new kind needs new listener code first |
+| [Pull](#pull) | Nothing can reach a running session | Nothing beyond the `channel` and `inbox` tools | As for queue and wake | Built for the inbox. For channels, the same listener limit as queue and wake |
 
 What each way needs, required and optional:
 
 | Item | Push | Queue and wake | Pull |
 | --- | --- | --- | --- |
 | A reference file for the tool in the kind's skill | Required | Required | Required |
-| `attach` in that file | Required, nonempty | Required, may be empty | Required, may be empty |
-| `receiverPidFile` | Optional; without it Legion cannot tell whether the receiver runs and gives no warning when it stops | Required | Required |
+| `attach` in that file | Required; the schema accepts `[]`, but push needs the arguments that start the part | Required, may be empty | Required, may be empty |
+| `state` (channel folder and credential file) | Required for Legion to send answers and for monitoring or pairing | Required | Required |
+| `receiverPidFile` | Optional; see [Push without a receiver file](#push) | Required | Required |
 | `listener: true` | No | Required | Required |
-| `state` (channel folder and credential file) | Optional; required for pairing | Required | Required |
-| `inboxQueueArgs` in the tool's `tool.json` | No | Required | No |
-| A saved conversation ID for the launch | No | Required | No |
-| The channel's `send` (and `react`) in Legion | Required for answers | Required | Required |
+| `inboxQueueArgs` and `hooks.threadEvidence` in the tool's `tool.json` | No | Required | No |
+| The kind's send (and react) in Legion | Required for answers | Required | Required |
 
 Owner messages today arrive by push or by queue and wake, as the kind's
-reference file for the tool says. Guardian messages always go to the inbox
-and arrive by wake when the recipient's tool has `inboxQueueArgs` and is
-awake with a known conversation; otherwise by pull. Every session also
-reads at the [pull moments](#pull), so a lost wake only delays a message.
+reference file for the tool says. Guardian messages always go to the inbox,
+whatever the channel kinds, and arrive by wake when the recipient's tool
+has `inboxQueueArgs` and is awake with a recorded conversation; otherwise
+by pull. The skills also tell every session to read at the
+[pull moments](#pull), so a lost wake only delays a message.
 
 ## If it does not fit
 
 A tool with no reference file for a kind cannot use that kind. A bare
-launch then skips the binding and starts console-only for it; an explicit
-`--channel <id>` is refused before launch with "channel '<id>' does not
-support tool '<tool>'". The owner works at the console. An account on a
-third-party model provider never gets a channel.
+launch skips the binding. A `--channel <id>` with an account or tool that
+does not support the kind is refused before launch with "channel '<id>'
+does not support tool '<tool>'"; without an account or tool, the launcher
+picks only among supporting accounts and says "no account fits" when
+there is none. The owner works at the console. An account on a third-party
+model provider never gets a channel.
 
 When a tool or a kind needs a way that is not built:
 
@@ -101,32 +103,44 @@ sequenceDiagram
     participant S as Session
     participant L as Legion launcher
     L->>S: start with the attach arguments
-    P->>P: write its process ID to receiverPidFile
+    P-->>P: optional: write its process ID to receiverPidFile
     O->>K: message
     K->>P: message
     P->>S: message into the live turn
-    L-->>P: watch the process ID
+    L-->>P: optional: watch the process ID
 ```
 
 The tool's own part receives, checks the sender against its own access
 list and puts the message into the session. Legion does not see the
 message and saves nothing; the `channel` tool returns only queued
-messages. Legion's part is the launch and the watch:
+messages. Legion's part is the launch and, when it can, the watch:
 
 - It adds the reference file's `attach` arguments and, if set,
   `promptSeparator` before the prompt `continue as the overseer`.
 - When the kind has `state` for the tool, it sets the state variable to
-  the channel folder, so the part finds its credential there.
-- It waits up to 60 seconds for `receiverPidFile` to name a live process,
-  then follows that process. If the receiver never starts, or stops while
-  the session stays open for three more seconds, Legion warns once on the
-  console and tries once to warn the bound chat. It does not restart the
-  part; the owner closes and reopens the session.
+  the channel folder, so the part finds its credential there, and launch
+  admission refuses a missing credential file.
+- When the kind has `state` and the reference file names a
+  `receiverPidFile`, admission refuses a folder whose file names a live
+  process, and Legion waits up to 60 seconds for the file to name a live
+  process, then follows that process. If the receiver never starts, or
+  stops while the session stays open for three more seconds, Legion warns
+  once on the console and, for the shipped kind, tries once to warn the
+  bound chat. It does not restart the part; the owner closes and reopens
+  the session.
+
+**Push without a receiver file.** Without `receiverPidFile`, or without
+`state`, Legion has no admission check for a second receiver, no warning
+when the part stops, and `channel` reports the receiver as `stopped`
+because it cannot see one.
 
 What can go wrong: the part's own access list decides who counts as the
-owner, so it must allow only the binding's target. Answers still go
-through `channel_write`; a push part's own reply tools stay unused, as the
-reference file says.
+owner. The owner must approve only the binding's target there, including
+after a binding added by hand, since `legion channel add` saves the target
+without asking the service. Legion keeps no copy of pushed messages:
+whatever the service and the part do not keep while the part is not
+running is lost. Answers still go through `channel_write`; a push part's
+own reply tools stay unused, as the reference file says.
 
 ### Queue and wake
 
@@ -140,35 +154,42 @@ sequenceDiagram
     O->>K: message
     R->>K: fetch new messages
     K-->>R: batch
+    R->>R: check ownership again
     R->>Q: save files, then records
-    R->>K: confirm the batch (next fetch)
     R-->>S: wake pointer (inboxQueueArgs)
+    R->>K: next fetch confirms the batch
     S->>Q: channel (read and mark read)
 ```
 
 The launcher starts Legion's listener for the launch and supervises it.
 The listener:
 
-1. Checks before every fetch that the launch is still registered, still
-   owns the binding and runs in the same repository.
-2. Keeps only messages from the binding's target, in a private chat, from
-   a sender the kind's access list still allows. Everything else is
-   dropped.
+1. Checks before and after every fetch that the launch is still
+   registered, still owns the binding and runs in the same repository.
+2. Saves only messages from the binding's target, in a private chat, from
+   a sender the kind's access list allows, when that list allows direct
+   messages. Other messages are not saved, and the listener moves past
+   them. An access list with invalid content allows nobody, so a batch
+   fetched then is passed over too.
 3. Saves each message's files first, then the record. A record is named
-   by the kind's own update number, so a redelivered update is saved once.
-4. Confirms the batch to the service only after the whole batch is saved.
-   If saving fails, it keeps its place and retries with growing pauses
-   (up to one minute), so the service redelivers.
-5. Sends a wake when it saved something: "New owner message on channel
-   `<id>`; read it with the channel tool."
+   by the kind's own update number; while a record with that name is
+   still in `new/` or `done/`, a redelivered update is not saved again.
+4. Moves past a batch only after the whole batch was processed. If the
+   access list cannot be read or a save fails, it keeps its place and
+   retries with growing pauses (up to one minute), so the service sends
+   the batch again.
+5. Sends a wake when the batch saved something: "New owner message on
+   channel `<id>`; read it with the channel tool." The service learns that
+   the batch arrived from the next fetch, after the wake.
 
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
 and a 15 second budget. It goes to the Guardian's awake launch, and only
-when Legion knows that launch's conversation ID. On Windows a pointer
-that a second command-shell pass could change (`%`, `!`, `^`, `"`) is not
-sent. A failed or skipped wake changes nothing saved; the session finds
-the message at its next read.
+when the tool's startup hook recorded that launch's conversation ID
+through `hooks.threadEvidence`. On Windows no wake is sent when any final
+argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
+could change. A failed or skipped wake changes nothing saved; the session
+finds the message at its next read.
 
 The session reads with `channel` and calls again while `more` is true.
 Any launch of the same Guardian and binding can read the queue, whatever
@@ -192,10 +213,11 @@ sequenceDiagram
 ```
 
 The message is saved as in queue and wake, and nobody tells the session.
-The session reads at set moments that the overseer skill gives every
-Guardian: at takeover (the brief shows `inbox_pending` and
-`channel_pending`), after each finished task, and at the end of each wait
-cycle. A wake, where it exists, only makes a read come sooner.
+The overseer skill and the kind's reference file tell the session when to
+read: at takeover (the brief's `inbox_pending` and `channel_pending` say
+whether this Guardian's inbox and its recorded channel hold unread
+messages), after each finished task, and at the end of each wait cycle. A
+wake, where it exists, only makes a read come sooner.
 
 What can go wrong: a session busy in one long step reads late. Nothing
 unread expires, so the message waits.
@@ -219,15 +241,17 @@ sequenceDiagram
 ```
 
 - `send` takes `text`, `files` or both, with optional `format` and
-  `reply_to`. Text longer than the kind's limit is split. `react` takes
-  `message` and `emoji`. The kind's own rejection of an emoji comes back
-  as a plain error.
+  `reply_to`. `format` is plain `text` by default; `markdown` is passed
+  through in the kind's own markup as written. Text longer than the kind's
+  limit is split. `react` takes `message` and `emoji`. The kind's own
+  rejection of an emoji comes back as a plain error.
 - Nothing names a channel or a chat; Legion sends only to the binding's
-  `target`.
+  current `target`. A send works whether or not the receiver runs.
 - One 25 second budget covers all service calls of one `channel_write`.
   It is checked before each call and caps each network wait, so a
   transfer that keeps moving can finish after it.
-- Legion's own warnings about a stopped receiver use the same sender.
+- Legion's own warnings about a stopped receiver use the same sender, with
+  five seconds for each network wait.
 - Guardians answer each other with `inbox_write`, addressed to the
   sender's Guardian ID.
 
@@ -246,6 +270,8 @@ its `from` field.
   sending launch, so no Guardian signs as another, and none as the owner.
 - Owner messages enter only through the channel; Guardian messages only
   through the inbox. The two never share a queue, a tool or a record.
+- On the channel, Legion's listener checks the sender; for push, the
+  tool's part does, with the access list the owner approved.
 - Message text is a field of the record, never a header line, so text
   cannot fake a sender or a second message.
 
@@ -253,14 +279,14 @@ its `from` field.
 
 | Rule | Protects |
 | --- | --- |
-| The server finds the channel from the launch receipt; no tool takes a channel or a chat. | A message reaches only the chat the owner bound, whatever text the session reads. |
-| `channel` and `channel_write` need a live Guardian launch that owns and admitted the binding; `inbox` and `inbox_write` need a live Guardian launch. A shell outside that launch is refused. | Another terminal or another Guardian cannot speak through this Guardian's channel or read its post. |
+| No tool takes a channel or a chat. The receipt names the binding; the call uses that row's current target. | A message reaches only the chat the owner bound, whatever text the session reads. |
+| `channel` and `channel_write` need the launch ID of a live Guardian registration with a matching receipt that admitted the binding, and a settings row that still matches it. `inbox` and `inbox_write` need the live registration and receipt. A shell without that launch ID is refused. | Another terminal or another Guardian cannot speak through this Guardian's channel or read its post. |
 | Owner messages only by channel, Guardian messages only by inbox, sender set by Legion. | A peer's message never passes as the owner's approval. |
-| Reads and writes are separate tools: `channel`, `channel_write`, `inbox`, `inbox_write`. | The owner can let a session read freely while sending stays on ask; sending reaches the owner's phone or another Guardian's work. |
+| Reads and writes are separate MCP tools: `channel`, `channel_write`, `inbox`, `inbox_write`. | A client's permissions can let a session read freely while sending stays on ask; sending reaches the owner's phone or another Guardian's work. |
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
-| Read messages and their files are deleted seven days after they were read. | The queue does not grow without end. |
-| One receiver per binding. Launch admission refuses a channel folder whose receiver files name a live process; a process whose details cannot be read counts as live. The listener claims its file under a lock. | Two receivers would split the owner's messages between them. |
-| A channel row is removed only while its Guardian is asleep. | A running session does not lose its channel halfway. |
+| A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
+| Admission refuses a channel folder whose receiver files name a live process; a process whose details cannot be read counts as live. The listener claims its file under a lock. Use a separate service account for each binding: nothing compares credentials across bindings. | Two receivers would split the owner's messages between them. |
+| `legion channel remove` refuses while the row's Guardian is awake. | A running session does not lose its channel halfway. |
 
 ## When something goes wrong
 
@@ -268,43 +294,50 @@ its `from` field.
 | --- | --- |
 | The service cannot be reached | The listener retries with growing pauses; messages wait at the service. `channel_write` fails with a plain message and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
 | The listener stops unexpectedly | The launcher restarts it after five seconds, up to five restarts in any ten minutes, while the same launch stays registered. Then it warns once on the console and tries once to warn the bound chat. |
-| The listener refuses the channel, the credential is rejected, or another program reads the same bot | The listener stops without restarting. If the launch is still registered and no stop was asked for, the launcher says why on the console and tries once to warn the bound chat. A normal exit stays silent. |
-| A push receiver does not start or stops | One console warning and one try to warn the bound chat; no restart. Close and reopen the session. |
+| The listener refuses the channel, the credential is rejected, or another program reads the same service account | The listener stops without restarting. If the launch is still registered and no stop was asked for, the launcher gives a short reason on the console and tries once to warn the bound chat. A normal exit stays silent. |
+| A monitored push receiver does not start or stops | One console warning and, for the shipped kind, one try to warn the bound chat; no restart. Close and reopen the session. |
 | A warning to the chat fails | The console shows the reason; the session goes on. |
 | A message stays unread | It stays saved. The takeover brief reports pending channel and inbox messages. |
-| Saving a record or file fails, the queue is busy, or the access list cannot be read | The listener keeps its place and retries; a redelivered update is saved once. A busy read answers "channel is busy; try again" or "inbox is busy; try again". |
+| Saving a record or file fails, or the access list cannot be read | The listener keeps its place and retries; the service sends the batch again. |
+| The access list has invalid content | Nobody is allowed; the listener moves past that batch without saving it. |
+| A read finds the queue or inbox busy | It answers "channel is busy; try again" or "inbox is busy; try again". |
 | Settings cannot be read or are invalid | At start the listener refuses. While running it keeps its place and saves nothing from the current fetch until it can prove ownership again. |
 | A wake fails | The message is already saved; the session finds it at its next read. The sender of an inbox message sees "message saved; `<tool>` nudge failed." |
-| A saved record cannot be read | It is set aside under the name `.invalid-<name>` and the read reports it. |
-| An incoming file is too large or too slow | The message still arrives, with the file marked `skipped` and the reason. The size limit counts the bytes received, not the size the service announced. Each file has one time budget for lookup and transfer. |
+| A saved record has invalid content | The read warns and tries to set it aside as `.invalid-<name>`. A record that cannot be read from disk is reported and left in place. |
+| An incoming file is too large or too slow | The message still arrives, with the file marked `skipped` and the reason. Both the size the service announces and the bytes received are checked against the kind's limit. Lookup and transfer share one deadline, checked between blocks, so a network wait already underway can end after it. |
 | An outgoing file is not allowed or too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the limit. |
-| A send ends without a clear answer | The error says the message may have arrived and names the IDs already sent. This is a best-effort hint. The session asks the owner before sending again. |
+| A send fails partway | The error names the IDs already sent, if any. When a request went out and no valid answer came back, it also says the message may have arrived; this hint depends on the service's reply. The session asks the owner before sending again. |
 | A session closes after the listener saved a batch and before the service got the confirmation | The service sends that batch again later; a push receiver in a reopened session can show those messages a second time. |
 | A read is cancelled | Its batch can be marked read before the answer reaches the caller. |
 
 ## Security
 
 - **Credential.** Only Legion's sender and listener read the binding's
-  credential, and for push only the tool's own part. No answer, message,
-  log or error shows it. Every account program starts with each kind's
-  state variable and `remove` names cleared from its inherited
-  environment. A connected launch gets its channel folder; console-only
-  sessions, direct runs, members, probes and wakes get an empty `.none`
-  folder. Queues and saved files live outside the channel folders.
-- **Stray credentials.** `legion status` warns about a credential file in
-  a tool's default place, `<profile>/<state.folder>/<tokenFile>`, where a
+  credential, and for push only the tool's own part. Legion keeps it out
+  of answers, saved records, file names, logs and errors. Every account
+  program starts with the state variable and `remove` names of every kind
+  cleared from its inherited environment. For each kind with `state` for
+  its tool, a connected launch or a pairing launch gets its channel
+  folder; console-only sessions, direct runs, members, probes and wakes
+  get an empty `.none` folder. Queues and saved files live outside the
+  channel folders.
+- **Stray credentials.** `legion status` warns about a credential file at
+  `<folder>/<state.folder>/<tokenFile>`, where `<folder>` is each tool's
+  default profile folder and each local account's profile folder. A
   session outside Legion could use it and take the owner's messages.
 - **Allowed senders.** Legion's listener saves a message only from a
   private chat that is the binding's target, from a sender the kind's
-  access list still allows, with direct messages enabled. Answers go only
-  to the target.
+  access list allows, when that list allows direct messages. Answers go
+  only to the target.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
   server, the shell bridge and the `legion` command group refuse it, as
   the [member boundary](members.md) describes.
-- **Outgoing files.** A session never sends a file inside Legion's channel
-  folders, through a followed link, or named like any kind's credential
-  file, wherever it lies. Each file needs an absolute path and is opened
-  once before the first send; the checked handle is the one uploaded.
+- **Outgoing files.** Each file needs an absolute path. Legion follows
+  links to the real file, refuses it when that file lies inside
+  `<home>/.legion/channels/` or its name matches any kind's credential
+  file name, and refuses anything that is not a regular file. It opens
+  each file once before the first send; the checked handle is the one
+  uploaded.
 - **Saved files are untrusted data.** The session reads them and never
   runs them.
 
@@ -313,11 +346,12 @@ its `from` field.
 The running example is a made-up kind, Beacon: ID `beacon`, skill
 `legion-beacon`, credential variable `BEACON_STATE_DIR`. Copy the offline
 [fixture channel](../../tests/fixtures/channels/legion-fixture-channel/channel.json)
-for tests.
+for tests. Work through the steps in order; a step that cannot be done
+says so where it happens.
 
-The smallest kind is a skill folder with three files.
+**1. The skill.** Three files in `plugins/legion/skills/legion-beacon/`.
 
-`plugins/legion/skills/legion-beacon/channel.json`:
+`channel.json`:
 
 ```json
 {
@@ -337,46 +371,61 @@ The smallest kind is a skill folder with three files.
 with `Use when`, holding the conversation: using a channel, setting one
 up, and a delivery test. Its `references/` hold the kind's facts.
 
-`references/tools/<tool>.md` for each supported tool; see
-[Connect a tool to a kind](#connect-a-tool-to-a-kind).
+`references/tools/<tool>.md` for each supported tool: do
+[Connect a tool to a kind](#connect-a-tool-to-a-kind) now, then come back
+to step 2.
 
-Then Legion needs the kind's service side. Not built: a neutral provider
-interface. The shipped kind's provider is one module in
+**2. The service side.** Not built: a neutral provider interface. The
+shipped kind's provider is one module in
 `plugins/legion/src/legion/services/channels/`, and the shared code calls
-it by name at these points, so a new kind adds its own module and a branch
-at each:
+it by name at these points. A new kind adds its own module and a branch at
+each point it needs:
 
 | Part | Where it is called | Without it |
 | --- | --- | --- |
-| Send: text split to the kind's limit, `format` `text` or `markdown` in the kind's own markup, `reply_to`, files with the outgoing-file checks above | `channel_write` in `mcp/server.py` | No answers. Required. |
+| Send: text split to the kind's limit, `format` `text` or `markdown`, `reply_to`, and files through the outgoing-file checks (today inside the shipped provider, with the outgoing file model `mcp/server.py` imports from it) | `channel_write` in `mcp/server.py` | No answers. Required. |
+| Credential lookup: the shipped provider reads `state` from `channel.json` (not a tool's own `state`) and parses its credential file | The provider module | No send, no listener. Required. |
 | React, passing back the kind's own rejection | `channel_write` in `mcp/server.py` | `react` fails. |
-| Listener: fetch, filter, save files then records, confirm after saving | `run` in `_listener.py`, started by `start_listener` in `_receivers.py`; `read_channel` in `core/_validate.py` refuses `listener` for other kinds | Only push. |
+| Listener: fetch, filter, save files then records, confirm after saving | `run` in `_listener.py`, started by `start_listener` in `_receivers.py`; `read_channel` in `core/_validate.py` refuses `listener: true` for other kinds | Push only. Stop here for queue and wake or pull until this code exists. |
 | Warning to the bound chat when a receiver stops | `warn_stopped` in `_receivers.py` | The warning goes to the console only. |
 | Command menu from Legion's list of owner commands | The menu refresh in `_overseer.py` | No menu in the outside app. |
-| Pairing finish at turn end | `hook/_turn_end.py` | The owner binds with `legion channel add`. |
+| Pairing finish at turn end | `hook/_turn_end.py` | No pairing; bind by hand in step 3. |
+
+**3. The binding and its credential.** Without pairing, the owner binds
+with `legion channel add --id <id> --kind beacon --target <target> --guardian <g>`.
+The Guardian must exist and the ID must be new across all kinds; the
+target is saved as given, without asking the service. The owner then
+creates the channel folder, `<home>/.legion/channels/beacon/<id>/`, and
+saves the credential privately in `token.env` there. A launch with a tool
+that has `state` refuses a missing file and shows `setup`. Not built: any
+other credential source, such as a system secret store; a kind without
+`state` has no place Legion can read a credential from, so Legion cannot
+send for it.
 
 Checklist:
 
 - [ ] **Names.** `id` uses the settings name pattern; the folder is
   `legion-<id>` and holds `SKILL.md`. The generator refuses a mismatch.
-- [ ] **State** *(optional for push only)*. `state.folder` is relative;
-  `tokenFile` is a plain file name; `remove` lists every variable the
-  kind's tools read a credential from, so no session inherits one.
-  `setup` is the plain-words step shown when the credential is missing.
-  A tool's reference file can set its own `state` instead.
+- [ ] **State.** Put it in `channel.json`, where the sender reads it.
+  Keep `folder` relative and under `channels/`, so the outgoing-file check
+  covers it; `tokenFile` is a plain file name; `remove` lists every
+  variable the kind's tools read a credential from, so no session inherits
+  one; `setup` is the plain-words step shown when the credential is
+  missing. A tool's own `state` changes only what that tool's session sees.
 - [ ] **Kind facts in the skill.** Message and file limits, markup,
   message ID form, the access list and its file, the credential format,
   supported emoji, and what the service redelivers. None go in this spec.
-- [ ] **Service side.** The parts in the table above, with the tests of
-  the shipped kind as the model. Credentials never reach an answer, log or
+- [ ] **Service side.** The parts in step 2, with the tests of the shipped
+  kind as the model. Credentials never reach an answer, record, log or
   error.
-- [ ] **Binding without pairing.** The owner binds with
-  `legion channel add --id <id> --kind beacon --target <target> --guardian <g>`
-  and places the credential in the channel folder.
-- [ ] **Pairing** *(optional)*. See the `pairing` field below.
+- [ ] **Binding.** Step 3, or pairing.
+- [ ] **Pairing** *(optional)*. Not built for a new kind: only the shipped
+  kind finishes pairing at turn end. The `pairing` field below describes
+  the shipped contract.
 - [ ] **Tests.** With the fixture channel: descriptor load, launch
-  arguments, admission refusing a live receiver, and a send with a fake
-  service. Then `tools/generate.py --check` and `tools/check.py`.
+  arguments, admission refusing a live receiver (needs `state` and
+  `receiverPidFile`), and a send with a fake service. Then
+  `tools/generate.py --check` and `tools/check.py`.
 - [ ] **Docs.** A [Skills](../reference.md#skills) row in
   `docs/reference.md`, the channel lines in [AI.md](../../AI.md), and
   "Channels" in [DESIGN.md](../../DESIGN.md).
@@ -385,42 +434,53 @@ Checklist:
 
 Add one `references/tools/<tool>.md` to the kind's skill. The file name is
 the tool ID, and the generator refuses an ID that is not a packaged tool.
-The file starts with one JSON block fenced by `~~~json` and `~~~`,
-followed by plain-words instructions for the session: how messages arrive,
-when to read, and how to answer.
+The file must start with a line `~~~json`, then the JSON, then a line
+`~~~`; after it come plain-words instructions for the session: how
+messages arrive, when to read, and how to answer.
 
 Smallest push file:
 
-```json
+```markdown
+~~~json
 {
   "attach": ["--with-channel", "beacon"],
   "receiverPidFile": "receiver.pid"
 }
+~~~
+
+# Beacon with Quill
 ```
 
-Smallest queue-and-wake or pull file:
+Smallest queue-and-wake or pull file, which works only for a kind with a
+listener (see step 2 above):
 
-```json
+```markdown
+~~~json
 {
   "attach": [],
   "receiverPidFile": "listener.pid",
   "listener": true
 }
+~~~
+
+# Beacon with Quill
 ```
 
-For a wake, the tool's `tool.json` also needs `inboxQueueArgs` and a way to
-record the conversation ID (`overseer_session` or `hooks.threadEvidence`);
+For a wake, the tool's `tool.json` also needs `inboxQueueArgs` and
+`hooks.threadEvidence`, so its startup hook records the conversation ID;
 see [Tools, roles and accounts](tools.md#descriptor-fields). Without them
 the same file gives pull.
 
 Checklist:
 
 - [ ] **Way.** Choose with [Which way fits?](#which-way-fits).
-- [ ] **Arguments.** `attach` lists literal arguments, possibly empty.
-  `promptSeparator` goes before the overseer prompt when the tool needs one.
+- [ ] **Arguments.** `attach` lists literal arguments: for push, those
+  that start the tool's part; otherwise possibly empty. `promptSeparator`
+  goes before the overseer prompt when the tool needs one.
 - [ ] **Receiver file.** `receiverPidFile` is a plain file name in the
   channel folder; give each tool its own name so admission checks them
-  all.
+  all. It works only when the kind has `state`. Without it, see
+  [Push without a receiver file](#push).
 - [ ] **Readiness** *(optional)*. `command` (an executable that
   `legion channel check` looks for) and `pluginFolder` (a folder relative
   to the account's profile). They are shown by the check and do not block
@@ -432,16 +492,23 @@ Checklist:
 - [ ] **Tests.** The launch arguments, receiver admission and the
   catalog round trip.
 
+Then return to step 2 of [Add a channel kind](#add-a-channel-kind).
+
 ## Reference
 
 ### Tools
 
 | Tool | Input | Answer |
 | --- | --- | --- |
-| `channel` | Optional `max_tokens` (default about 20,000) | `{channel, kind, receiver, messages, more}`; `receiver` is `running` or `stopped`. Oldest first. |
+| `channel` | Optional `max_tokens` | `{channel, kind, receiver, messages, more}`; `receiver` is `running`, or `stopped` when Legion cannot see a live receiver. Oldest first. |
 | `channel_write` | `action` `send`: `text`, `format` (`text` or `markdown`), `reply_to`, `files`; at least `text` or `files`. `action` `react`: `message`, `emoji`. | `{ids}`: sent message IDs, empty for `react`. |
 | `inbox` | Optional `max_tokens` | `{messages, more}`, oldest first. |
 | `inbox_write` | `action` `send`, nonempty `text`, exactly one of `guardian` or `repo` | `{id, to}`: the message ID and recipient Guardian. |
+
+Through MCP a read returns about 20,000 tokens by default (a positive
+`max_tokens` below 1,000 counts as 1,000), and always at least one
+message. Through the shell, a read returns every unread message unless
+`max_tokens` is given.
 
 From the launch's shell, without MCP:
 
@@ -469,7 +536,7 @@ A channel message:
 ```
 
 - `id` is the kind's own message ID as text; pass it as `reply_to` or as
-  `message` in `react`.
+  `message` in `react`. A record without an `id` uses its file name.
 - `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`. A
   saved file has `path`; a file Legion could not fetch has `skipped` with
   the reason. `size` is the bytes saved, or for a skipped file the size the
@@ -489,9 +556,9 @@ An inbox message has `id`, `from` (`Guardian <id>`), `at` and `text`, and
 | `promptSeparator` | Optional | Argument placed before the overseer prompt. |
 | `receiverPidFile` | Required for a listener | Plain file name in the channel folder that holds the receiver's process ID. |
 | `listener` | Optional, default `false` | `true` starts Legion's listener. Only the kind that ships with Legion may set it today. |
-| `state` | Optional | The same object as in `channel.json`, for this tool only. |
+| `state` | Optional | The same object as in `channel.json`, for this tool's session only. |
 | `command`, `pluginFolder` | Optional | Readiness checks for `legion channel check`. |
-| `pairing` | Optional, one tool per kind, needs `state` | `label`: the fast start menu text. `steps`: one setup line each; `{token_path}` becomes the credential path and `{command}` the command to run again. The tool must be able to oversee. |
+| `pairing` | Optional, one tool per kind, needs `state` | `label`: the fast start menu text. `steps`: one setup line each; `{token_path}` becomes the credential path and `{command}` the command to run again. Pairing runs on a local account of that tool that can oversee and has no third-party provider; the tool's turn-end hook finishes it, for the shipped kind only. |
 
 ### Files on disk
 
@@ -512,22 +579,28 @@ one. A menu warning does not stop the launch.
 
 ## Not built
 
-The post service design decides these; nothing here designs them.
+Nothing here designs these; a later design for a common post decides them.
 
-- Several channels in one session: a launch records and serves one channel.
-- One-way channels, which only send or only receive.
+- Several channels in one session: a launch can attach the arguments and
+  folders of several kinds, but the receipt, the tools and receiver
+  supervision serve only the first binding.
+- One-way bindings: there is no send-only or receive-only mode. Sending
+  already works while the receiver is down.
 - Broadcast and public messages, to several people or a group chat.
 - Pairing without a given tool: pairing runs in the one tool whose
   reference file declares `pairing`, and finishes only for the shipped kind.
-- A kind that cannot redeliver: Legion's listener relies on the service
-  keeping unconfirmed messages.
+- A kind that cannot redeliver, for queue and wake or pull: Legion's
+  listener relies on the service keeping unconfirmed messages. Push works
+  with such a kind but loses what arrives while its receiver is not
+  running.
+- A credential source other than the file in the channel folder.
 - A common post for every sender, including outside senders and
   broadcasts, in place of the two roads.
 
 ## Related designs
 
-- [Tools, roles and accounts](tools.md) for `inboxQueueArgs`, conversation
-  IDs and adding a tool.
+- [Tools, roles and accounts](tools.md) for `inboxQueueArgs`,
+  `hooks.threadEvidence` and adding a tool.
 - [Commands and answers](commands.md) for the shell bridge, the answer
   shape and tools by noun.
 - [The member boundary](members.md) for who may call Legion's tools.
