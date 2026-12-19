@@ -30,13 +30,13 @@ def strategy_line(strategy: StrategySummary) -> str:
     return "strategy: " + " | ".join(parts)
 
 
-def _account_lines(agent: AccountStatus) -> list[str]:
+def _account_line(agent: AccountStatus) -> str:
     if agent.placement == "ssh":
-        return [f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"]
+        return f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"
     if agent.placement == "container":
         login = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
-        return [f"  {agent.id}  {agent.tool}  container  {login}"]
-    return [f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"]
+        return f"  {agent.id}  {agent.tool}  container  {login}"
+    return f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"
 
 
 def _aligned(section: str, rows: list[list[str]], empty: str) -> list[str]:
@@ -71,13 +71,14 @@ def problem_note(report: StatusReport) -> str | None:
 
 def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
-    lines = []
     if settings.state == "ok":
-        lines.extend(["accounts", *(line for agent in report.accounts for line in _account_lines(agent))])
+        lines = ["accounts", *(_account_line(agent) for agent in report.accounts)]
+        if not report.accounts:
+            lines.append("  No accounts yet. Run legion account add <tool> to add an account.")
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
     else:
-        lines.append(f"settings: {settings.path}")
+        lines = [f"settings: {settings.path}"]
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(f"channels {channel.id} ({channel.kind}) -> {channel.guardian}  supports: {', '.join(channel.tools) or 'none'}" for channel in report.channels)

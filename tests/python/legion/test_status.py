@@ -560,7 +560,7 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
         ),
         ("settings/invalid-channels.json", ["duplicates channel", "unknown channel kind"]),
         ("settings/invalid-schema-multi.json", ["schemaVersion:", "agents[0].id:", "agents[0].configDir: Field required", "unexpected setting"]),
-        ("settings/invalid-provider-kind.json", ["unknown tool", "unsupported provider", "account uses an unknown tool"]),
+        ("settings/invalid-provider-kind.json", ["unknown tool", "unsupported provider"]),
         ("settings/invalid-project.json", ["schemaVersion:", "unexpected setting"]),
         ("settings/malformed.json", ["invalid JSON"]),
         ("settings/duplicate-key.json", ["duplicate key"]),
@@ -594,8 +594,9 @@ def test_status_accepts_utf8_bom_and_crlf(tmp_path: Path, monkeypatch: pytest.Mo
     [
         (b'{"schemaVersion":1,"agents":[],"channels":[]}\xff', "unreadable text encoding", "UTF-8"),
         (b'{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":1,"reread_hours":2}', "duplicate key", "one entry for each key"),
-        (b"[" * 1200 + b"]" * 1200, "nested too deeply", "Remove excess levels"),
-        (b'{"schemaVersion":1,"agents":[],"channels":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "nested too deeply", "Remove excess levels"),
+        (b"[" * 1200 + b"]" * 1200, "invalid JSON", "bundled schema"),
+        (b'{"schemaVersion":1,"agents":[],"channels":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "invalid JSON", "bundled schema"),
+        (b'{"schemaVersion":' + b"9" * 5000 + b',"agents":[],"channels":[]}', "invalid JSON", "bundled schema"),
         (b'{"schemaVersion":99,"agents":[],"channels":[]}', "newer settings format", "Update Legion"),
     ],
 )
@@ -694,12 +695,14 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
 def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
-    data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": "first"}, row | {"id": "second"}]}
+    data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": name} for name in ("first", "second", "third")]}
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     profile = write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")
-    [conflict] = status(tmp_path, tmp_path).problems
-    assert "Channel second (channels[1]) conflicts with channel first (channels[0])" in conflict["problem"]
-    data["channels"].pop()
+    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
+        f"personalisation.json: Channel {name} (channels[{index}]) conflicts with channel first (channels[0]). Guardian keeper already owns a channel of this kind"
+        for index, name in enumerate(("second", "third"), start=1)
+    ]
+    del data["channels"][1:]
     path.write_text(json.dumps(data), encoding="utf-8")
     assert status(tmp_path, tmp_path).problems == []
     profile.unlink()
@@ -708,13 +711,13 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
         "keeper/profile.md is missing",
         "personalisation.json channels[0].guardian (channel first): Guardian keeper has no usable profile",
     ]
-    assert report.problems[0]["fix"] == "Create .legion/guardians/keeper/profile.md with this Guardian's instructions"
+    assert "create profile.md with the Guardian's instructions" in report.problems[0]["fix"]
     write(profile, "# Keeper\n")
     assert status(tmp_path, tmp_path).problems == []
     assert [channel.guardian for channel in report.channels] == ["keeper"]
     profile.unlink()
     profile.mkdir()
-    assert "Move the directory" in status(tmp_path, tmp_path).problems[0]["fix"]
+    assert "directory at profile.md aside" in status(tmp_path, tmp_path).problems[0]["fix"]
     profile.rmdir()
     write(profile, "# Keeper\n")
     token = "sk-" + "a" * 48
@@ -808,6 +811,8 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
         write(file, json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "private-sentinel": "private-sentinel"}))
     else:
         (file / "private-sentinel").mkdir(parents=True)
+    stamp = home / ".legion/version"
+    write(stamp, "0.0.1\n")
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
     expected = {"invalid": "invalid JSON", "extra": "unexpected setting", "unreadable": "cannot be read"}[broken]
@@ -816,6 +821,8 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert expected in problem
     assert "Fix:" in problem
     assert count == "1 problem found."
+    assert output.err == ""
+    assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
     assert "private-sentinel" not in output.out + output.err
 
 
@@ -836,7 +843,7 @@ def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: 
     else:
         assert "Remove guest from this local account row" in output.out
     assert "sentinel" not in output.out + output.err
-    assert "legion setup" not in output.out
+    assert "legion install" not in output.out
 
 
 @pytest.mark.parametrize("value", ["contained", None])

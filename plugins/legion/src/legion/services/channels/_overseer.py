@@ -173,7 +173,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
     if not settings.agents:
         raise OverseerError("No accounts yet. Add one: legion account add claude")
     if not eligible:
-        raise OverseerError("no account fits; run legion setup first")
+        raise OverseerError("no account fits. Run legion status to see your accounts or use legion account add <tool> to add a suitable local account.")
     if len(eligible) == 1:
         return eligible[0]
     if not interactive():

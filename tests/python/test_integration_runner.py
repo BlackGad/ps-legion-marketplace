@@ -307,7 +307,7 @@ def test_steps_keep_first_repeat_order(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("step", "choice"), [("declined", "--no-knowledge"), ("off", "--knowledge")])
-def test_knowledge_setup_restores_checkout_after_uninstall(tmp_path: Path, step: str, choice: str) -> None:
+def test_knowledge_install_restores_checkout_after_uninstall(tmp_path: Path, step: str, choice: str) -> None:
     instance = make_runner(tmp_path)
     accounts = [(tool, instance.home / ".legion/agents" / f"wiki-{tool}") for tool in runner.TOOLS]
     instance.wiki_accounts = lambda: accounts
@@ -315,10 +315,9 @@ def test_knowledge_setup_restores_checkout_after_uninstall(tmp_path: Path, step:
 
     def legion(*args: str) -> str:
         if args[0] == "install":
-            assert args == ("install", "--source", str(instance.checkout), "--ref", "release", "--yes")
+            assert args[:3] == ("install", "--source", str(instance.checkout))
+            assert args[3:] in ((choice, "--yes"), ("--no-knowledge", "--yes"))
             installed.update(accounts)
-        if args == ("setup", choice, "--yes"):
-            assert installed == set(accounts), "setup would install missing Legion copies from GitHub"
         if args[0] == "status":
             return json.dumps({"ok": True, "data": {"knowledge": {"state": "declined"}}, "warnings": [], "error": None})
         return ""

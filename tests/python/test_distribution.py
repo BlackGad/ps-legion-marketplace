@@ -83,7 +83,7 @@ def test_cli_lists_every_command_from_cli_package() -> None:
     result = CliRunner().invoke(main, ["help"])
     assert result.exit_code == 0, result.output
     names = {name for name, command in main.commands.items() if not command.hidden}
-    assert {"install", "uninstall", "status", "setup", "help"} <= names
+    assert {"install", "uninstall", "status", "help"} <= names
     command_section = result.output.partition("Commands:\n")[2].partition("\n\n")[0]
     assert {line.split()[0] for line in command_section.splitlines()} == names
 

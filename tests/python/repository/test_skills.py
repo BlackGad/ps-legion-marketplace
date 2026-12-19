@@ -124,7 +124,7 @@ def read(relative: str) -> str:
 def test_personalisation_and_launcher_rules() -> None:
     create = read("legion-personalisation/references/create.md")
     assert "Preview `legion account add <tool> [<id>]`" in create
-    assert "Use `legion setup` for whole-home repairs" in create
+    assert "Use `legion install` for whole-home repairs" in create
     assert "For `install failed` or `installed: open a new terminal`" not in create
     assert not re.search(r"\birm\b", "\n".join(map(read, OWNED)), re.IGNORECASE)
     personalisation = read("legion-personalisation/SKILL.md")
