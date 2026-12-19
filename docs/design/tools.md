@@ -203,10 +203,10 @@ sequenceDiagram
     participant P as plan.py
     participant M as Member process
     C->>L: dispatch (MCP)
-    L->>L: Role, placement, resume record and version checks
+    L->>L: Role, resume record, local or SSH version checks
     L->>P: stdin {brief, report, worktree, run, model, resume}
     P-->>L: {args, stdin, fallback, session}
-    L->>L: Check the fallback, stage attachments, start the runner
+    L->>L: Container checks, stage attachments,<br/>check the fallback, start the runner
     L->>L: Runner: sign-in and quota checks, then stage<br/>the brief and private checkout
     L->>M: command + args, cwd = checkout, profile in configEnv,<br/>LEGION_ROLE=member, LEGION_TASK, LEGION_INBOX
     M->>M: Optional startup hook prints member text
@@ -219,11 +219,12 @@ sequenceDiagram
 ```
 
 A plan that cannot serve a request (an unsupported resume or model) exits
-nonzero; dispatch refuses with `<tool> plan failed:` and the first error
-line, cut at 200 characters, or `exit <code>` without one. Resume names a
-settled earlier dispatch with a recorded session, on the same account,
-worker and checkout, and not a review checkout Legion created. Nothing
-falls back to a fresh run silently.
+nonzero; dispatch refuses with `<tool> plan failed:` and the first line
+of its error output, up to 200 characters, or `exit <code>` when there is
+none. Resume names a settled earlier dispatch with a recorded UUID
+session, on the same account, worker and checkout, and not a review
+checkout Legion created; it keeps that dispatch's task key. Nothing falls
+back to a fresh run silently.
 
 ### How tools may differ
 
@@ -236,7 +237,7 @@ falls back to a fresh run silently.
 | Hooks are approved automatically, or by a one-time owner step | Legion shows `hooks.hint` during setup. |
 | Limits come from a usage request, a server mode or a headless session | Legion runs the skill's reader under its own deadline. |
 | A limit hit shows on standard output or on error output | `OUTPUT_STREAM` or `stderr_hit` recognizes it. |
-| A sign-in is proven by a login file or by a live identity check | Legion checks the file, or checks and pins the identity before each container or worker run. |
+| A sign-in is proven by a login file or by a live identity check | For a container or worker account, Legion checks the file, or pins the identity at sign-in and compares it before each run. |
 | The tool reads one rules file and imports another | Repository setup picks the authoritative file from the descriptors. |
 
 ## Accounts
@@ -265,9 +266,11 @@ not copy, store or print a login, and never answers the tool's questions
 about where to keep one. A quota check may use the account's own login to
 ask its provider for usage. On this machine only the quota check shows a
 signed-out account; a launch is not blocked by it. For a container
-account Legion requires the `loginFiles.ready` file when declared. Where
-the skill has a live check (`check_login_stdio`), sign-in pins the
-identity and the runner compares it before each container or worker run.
+account Legion requires the `loginFiles.ready` file when declared.
+Container and worker sign-in records the identity from the skill's live
+check (`check_login_stdio`), and the runner compares it before each run,
+unless the tool proves sign-in by file presence alone
+(`identityEnvironment.localPresenceOnly` with `loginFiles.ready`).
 
 **Shared limits.** Accounts signed in to the same subscription share its
 limits. Legion groups accounts whose quota checks report the same
@@ -319,19 +322,19 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
-| Tool too old | With a version banner, install and update check the command on `PATH` and fail its accounts when it is older than the minimum. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
+| Tool too old | With a version banner, install and update check the command on `PATH`; when it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
-| Signed out | A limits check shows the reason. Where the skill has a live check, the runner stops before staging and names `legion account signin <id>`. |
+| Signed out | A limits check shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
 | Limit reached | A spent window with a known reset stops the run before the member starts: "limit reached on `<account>`, resets `<time>`". A hit during a run is recorded on that run only, with reset `unknown` when the tool gives none. |
-| Plan refuses | Dispatch refuses with `<tool> plan failed:` and the plan's first error line. |
+| Plan refuses | Dispatch refuses with `<tool> plan failed:` and the first line of the plan's error output, as under [Member](#member). |
 
 ## Add a tool
 
 Pick the path for the roles you declare; for both, do both paths. Each
 path starts from the smallest skill that works, then a checklist. Items
-marked *optional* say what happens when you leave them out. The examples
-below are tested as written (see [Tests](#tests)). Copy the
+marked *optional* say what happens when you leave them out. Tests build
+the examples below as written (see [Tests](#tests)). Copy the
 offline Sample Studio fixture:
 [descriptor](../../tests/fixtures/tools/legion-fixture/tool.json),
 [plan](../../tests/fixtures/tools/legion-fixture/plan.py),
@@ -346,7 +349,8 @@ and a short `README.md`: the version and systems, every command you use
 with its exit code and sanitized reply, and the features it lacks. Tests
 read two keys: `listings` (replies keyed by the space-joined arguments
 without the executable) and `event` (a startup event). Keep everything
-else in the README.
+else in the README. Then write `tests/python/legion/test_quill.py`
+failing, and make it pass one checklist item at a time.
 
 ### Shared part (both paths)
 
@@ -424,7 +428,7 @@ Shared checklist:
   The generator rejects a duplicate ID or a
   [helper](../../plugins/legion/helpers.json) ID. Check by hand that no
   other tool in the [catalog](../../plugins/legion/tools.json) uses your
-  `command` or `configEnv`; nothing checks it for you.
+  `command` or `configEnv`, ignoring case; nothing checks it for you.
 - [ ] **Install.** `install.check` must exit 0 without opening a window. A
   system with empty `commands` shows its `docs` as a manual install;
   `windows: null` says "no Windows install". Not supported: declaring a
@@ -435,10 +439,13 @@ Shared checklist:
 - [ ] **Plugin.** Fill `plugin` from the recorded replies. Legion must
   find the installed copy: set `plugin.installedRoot`, or export
   `installed_manifests`. Each marketplace row must show its source: a
-  `path` to the checkout, or `owner/repo` with a `ref`. If the tool reads
-  none of the existing [plugin manifests](../../plugins/legion), add its
-  own manifest there pointing at `skills/`, the generated hooks and
-  `.mcp.json`, and set `plugin.manifestPath`.
+  `path` to the checkout, or `owner/repo` with a `ref`, which
+  `marketplace_ref` can supply. Reuse the repository's marketplace
+  registration of `./plugins/legion` and the existing
+  [plugin manifests](../../plugins/legion) when the tool accepts their
+  format. Add a marketplace or plugin manifest only for another path or
+  format, pointing at `skills/`, the generated hooks and `.mcp.json`, and
+  set `plugin.manifestPath`.
 - [ ] **Profile** *(optional)*. Export `PROFILE = None` from `plan.py`
   unless setup must edit a file in the profile; see
   [plan.py exports](#planpy-exports).
@@ -456,9 +463,11 @@ Shared checklist:
   `hooks.importPrefix` when the tool reads one by itself.
 - [ ] **Startup hook** *(optional)*. Without it, ship no template.
   With it, follow [Hook payloads](#hook-payloads) and set `hooks.hint` to
-  any first-run approval step. The generator publishes hook templates
-  in the plugin's `hooks/` folder. Not built: publishing them anywhere
-  else, such as the plugin root.
+  any first-run approval step. Name the template like
+  `quill-hooks.json`: lowercase letters, digits and hyphens, starting with
+  a letter, and unique across all skills. The generator publishes it in
+  the plugin's `hooks/` folder. Not built: publishing it anywhere else,
+  such as the plugin root.
 - [ ] **Docs.** See [Docs to update](#docs-to-update).
 
 ### Overseer only
@@ -571,7 +580,9 @@ Run from the repository root:
 1. Set an absolute `UV_PROJECT_ENVIRONMENT` outside the plugin, such as
    `$env:UV_PROJECT_ENVIRONMENT = Join-Path $PWD '.legion/temp/python/env'`.
 2. `uv run --project plugins/legion python tools/generate.py`, then the
-   same with `--check`. This updates `tools.json` and copies any hook.
+   same with `--check`. This updates `tools.json`, copies any hook and
+   regenerates the editor schemas; review schema changes when you edit a
+   descriptor model.
 3. `uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov tests/python/legion/test_quill.py`.
 4. `uv run --no-project python tools/check.py`.
 5. The process tests that apply ([Tests](#tests)), with the same
@@ -582,7 +593,8 @@ Run from the repository root:
 7. The same `pytest -m wheel tests/python/test_wheel.py`.
 8. For a real tool, add [installed-client cases](../../tests/integration/run.py)
    and [CI](../../.github/workflows/integration.yml) entries for each
-   supported system. Not built: installed-client cases for a desktop app.
+   supported system, covering the plugin lifecycle, skill and hook
+   discovery, plugin-root expansion and every supported run path. Not built: installed-client cases for a desktop app.
    Until they exist, a desktop tool is ready to submit when steps 1 to 7
    pass and the fixture README records, for each supported system, one
    real launch through `legion` that reads `context` and dispatches, plus
@@ -637,10 +649,10 @@ imports nothing from Legion or beside it.
 | Export | Called | Contract |
 | --- | --- | --- |
 | `INTERACTIVE_MODES: tuple[str, ...]` | Every direct run | First arguments that get a receipt. Example: `("chat",)`. |
-| `NONINTERACTIVE_MODES: set[str]` | Every direct run | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
+| `NONINTERACTIVE_MODES: set[str]` | Direct and overseer launches | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
 | `PROFILE: tuple \| None` | Account setup | `None`, or `(scope, filename, encoding, read_error, describe)`. `scope` is `"local"` (this machine only) or `"worker"` (container and SSH only). `filename` is a bare name in the profile, not a login file. `describe(path, text, tool)` gets the decoded text or `None`, and returns `(new_bytes or None, actions, notices)`. |
 | `overseer_session(saved, folder, tool)` | Overseer launch | The only way to reopen. Returns `(conversation_id, args)`. `args` reopen `saved`, or start fresh with a chosen ID; `("", [])` starts plain. Example: `return (saved, ["--resume", saved]) if saved else ("", [])`. |
-| `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins, and an `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
+| `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the plan supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
 | `LAUNCH_OVERRIDES: tuple[str, ...]` | Receipt launches | Argument templates put first, formatted with `{LEGION_LAUNCH_ID}` and `{LEGION_HOME}` as JSON strings. Example: `("--mcp-env=LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",)`. |
 | `installed_manifests(folder, cache, plugin_id, manifest)` | Plugin checks | Returns `(root, manifest paths)`, or `None` to search `installedRoot`. |
 | `marketplace_ref(folder, marketplace) -> str` | Plugin checks | The ref the tool recorded, when its marketplace row has none. |
@@ -671,8 +683,7 @@ Standard output:
 - `session`: on resume, echo `resume`, and pass it as an argument (with
   `memberResume`, as `argumentPrefix + session`). On a fresh run, set it
   only with `memberResume`, as a new UUID.
-- A nonzero exit is a refusal: `<tool> plan failed:` and the first error
-  line.
+- A nonzero exit is a refusal, worded as under [Member](#member).
 
 The member's environment adds `LEGION_ROLE=member`, `LEGION_TASK` (the
 brief), `LEGION_PRIVATE_CHECKOUT=1` and `LEGION_INBOX` when there are
@@ -688,8 +699,8 @@ from `legion.services.limits.limit_probes`.
 | --- | --- | --- |
 | `LABEL, TITLE, ICON: str` | Status and limits view | Short and full name, one-character icon. |
 | `BAR_WINDOWS: tuple` | Status bars | Three entries (short window, week, month), each a tuple of row window names or `None`. Example: `(("5h",), ("weekly",), None)`. |
-| `BAR_SCOPES: dict` | Status bars | Limit IDs to allowed windows, `None` for all windows of that ID. Rows without a limit ID always count; `{}` keeps only those. |
-| `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command; the probe runs in the profile with identity prefixes cleared. |
+| `BAR_SCOPES: dict` | Status bars | Limit IDs to allowed windows, `None` for all windows of that ID. Rows without a limit ID always pass; `{}` keeps only those. `BAR_WINDOWS` then picks the bars. |
+| `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command. A local probe runs in a scratch folder with the account's profile selected and identity prefixes cleared. |
 | `FRAMED: bool` | Probe | `True` for `Content-Length` framed JSON, `False` for one JSON object per line. |
 | `read_pipe(pipe) -> Measurement` | Probe | `pipe.send(obj)` and `pipe.receive()` exchange JSON on standard output; error output is discarded. Raise `ProbeError(reason)`. |
 | `PROBE_IDENTITY_PREFIXES: tuple[str, ...]` | Probe | Extra prefixes to clear. |
@@ -768,7 +779,7 @@ patches with `pytest.MonkeyPatch.context()`.
 | Recorded replies | O, M | `write_shim` from [fake_cli.py](../../tests/python/legion/fake_cli.py) with `FAKE_CLI_LISTING_FORMATS` set to your `formats.json`. |
 | Plugin lifecycle | O, M | `test_discovery` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py). |
 | Catalog and hook round trip | O, M | `test_fixture_generation_round_trip` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py), with the `generator` fixture from [test_tools_index.py](../../tests/python/legion/test_tools_index.py). |
-| The examples on this page | O, M | `test_page_overseer_example` and `test_page_member_example` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py) build Quill from the code blocks above. Keep them passing when you change an example. |
+| The examples on this page | O, M | `test_page_overseer_example` and `test_page_member_example` in [test_adding_cli.py](../../tests/python/legion/test_adding_cli.py) build Quill from the code blocks above. Both check generation, plugin install with a fake tool, the unknown quota result and refusal of the other role. The overseer test checks the launch arguments and launch ID before the child starts; the member test checks dispatch admission of the fresh arguments, stdin and report, and the resume refusal. Keep them passing when you change an example. |
 | Startup hook process test | O, M, with a hook | [test_hook_commands.py](../../tests/python/legion/test_hook_commands.py). |
 | Turn-end process test | O, with turn end | [test_turn_end_hook.py](../../tests/python/legion/test_turn_end_hook.py). |
 | Member plan process test | M | [test_dispatch_plans.py](../../tests/python/legion/test_dispatch_plans.py): fresh arguments, stdin, fallback, and resume or its refusal. |
