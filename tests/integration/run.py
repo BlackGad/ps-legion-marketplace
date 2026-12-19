@@ -825,9 +825,9 @@ async def main():
     async with asyncio.timeout(60), stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         result = await session.call_tool("status")
-        if result.isError:
+        if result.isError or result.structuredContent is None:
             raise RuntimeError(str(result))
-        print(json.dumps(result.structuredContent))
+        print(json.dumps(result.structuredContent["result"]))
 
 asyncio.run(main())
 """
