@@ -167,7 +167,7 @@ def run(repo: Path, script: Script, sleeps: list[float] | None = None) -> int:
 
 
 def saved_messages(home: Path) -> list[dict[str, Any]]:
-    return [json.loads(path.read_bytes()) for path in sorted((home / ".legion/messages/main/new").glob("*.json"))]
+    return [json.loads(path.read_bytes()) for path in sorted((home / ".legion/messages/fixture/main/new").glob("*.json"))]
 
 
 @pytest.mark.usefixtures("bot_folder")
@@ -269,6 +269,24 @@ def test_disabled_policy_delivers_nothing(bot_folder: Path, tmp_path: Path) -> N
     (bot_folder / "access.json").write_text(json.dumps({"dmPolicy": "disabled", "allowFrom": ["42"], "groups": {}}), encoding="utf-8")
     assert run(tmp_path, Script([update(1)], KeyboardInterrupt())) == 0
     assert not saved_messages(tmp_path)
+
+
+def test_unreadable_access_retries_without_advancing(bot_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    read_text = Path.read_text
+    sleeps: list[float] = []
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == bot_folder / "access.json" and len(sleeps) < 2:
+            raise PermissionError("fixture file is held open")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    batch = [update(1)]
+    script = Script(batch, batch, batch, KeyboardInterrupt())
+    assert run(tmp_path, script, sleeps) == 0
+    assert sleeps == [1, 2]
+    assert [call.get("offset") for call in script.calls] == [None, None, None, "2"]
+    assert [message["id"] for message in saved_messages(tmp_path)] == ["10"]
 
 
 def test_pid_file_is_claimed_exclusively(tmp_path: Path, bot_folder: Path) -> None:

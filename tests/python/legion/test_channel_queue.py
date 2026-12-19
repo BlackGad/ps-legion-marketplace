@@ -32,7 +32,7 @@ def test_listener_saves_owner_message_and_channel_reads_it(tmp_path: Path, monke
     own_launch(tmp_path, tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
     assert _bridge.run("main", tmp_path, LAUNCH_ID, post=Script([update(1)], KeyboardInterrupt()), home=tmp_path) == 0
-    assert (tmp_path / ".legion/messages/main/new/00000000000000000001.json").is_file()
+    assert (tmp_path / ".legion/messages/fixture/main/new/00000000000000000001.json").is_file()
     code, response = mcp_call(capsys, "channel", home=tmp_path)
     assert code == 0
     assert response["data"] == {
@@ -59,26 +59,28 @@ def test_listener_ignores_allowlisted_chat_that_is_not_the_target(tmp_path: Path
 def test_offset_advances_only_after_the_batch_is_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write = _inbox.atomic_write_bytes
     attempts: list[str] = []
+    sleeps: list[float] = []
 
-    def fail_once(path: Path, data: bytes, *, keep_mode: bool) -> None:
+    def fail_write(path: Path, data: bytes, *, keep_mode: bool) -> None:
         attempts.append(path.stem)
-        if len(attempts) == 3:
+        if len(attempts) in (3, 4):
             raise OSError("fixture write failed")
         write(path, data, keep_mode=keep_mode)
 
-    monkeypatch.setattr(_inbox, "atomic_write_bytes", fail_once)
+    monkeypatch.setattr(_inbox, "atomic_write_bytes", fail_write)
     batch = [update(4), update(5)]
-    script = Script([update(3)], batch, batch, KeyboardInterrupt())
+    script = Script([update(3)], batch, batch, batch, KeyboardInterrupt())
     # Fail after saving part of the second batch, then redeliver that batch.
-    assert run(tmp_path, script) == 0
-    assert [call.get("offset") for call in script.calls] == [None, "4", "4", "6"]
-    assert [int(stem) for stem in attempts] == [3, 4, 5, 5]
+    assert run(tmp_path, script, sleeps) == 0
+    assert [call.get("offset") for call in script.calls] == [None, "4", "4", "4", "6"]
+    assert sleeps == [1, 2]
+    assert [int(stem) for stem in attempts] == [3, 4, 5, 5, 5]
     assert [message["id"] for message in saved_messages(tmp_path)] == ["30", "40", "50"]
 
 
 @pytest.mark.usefixtures("bot_folder")
 def test_busy_folder_retries_at_the_next_poll(tmp_path: Path) -> None:
-    folder = tmp_path / ".legion/messages/main"
+    folder = tmp_path / ".legion/messages/fixture/main"
     folder.mkdir(parents=True)
     lock = FileLock(folder / ".messages.lock")
 
@@ -105,7 +107,7 @@ def test_listener_dedupes_a_redelivered_update(tmp_path: Path, monkeypatch: pyte
     assert mcp_call(capsys, "channel", home=tmp_path)[0] == 0
     assert run(tmp_path, Script([item], KeyboardInterrupt())) == 0
     assert not saved_messages(tmp_path)
-    assert len(list((tmp_path / ".legion/messages/main/done").glob("*.json"))) == 1
+    assert len(list((tmp_path / ".legion/messages/fixture/main/done").glob("*.json"))) == 1
 
 
 @pytest.mark.usefixtures("bot_folder")
@@ -127,7 +129,7 @@ def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytes
     thread.write_text('"fixture-thread"', encoding="utf-8")
     # A live launch has a thread, but the settings fixture has no account to run the pointer command.
     assert run(tmp_path, Script([update(1)], KeyboardInterrupt())) == 0
-    assert "channel message saved; Codex nudge failed." in caplog.messages
+    assert "message saved; Codex nudge failed." in caplog.messages
     code, result = mcp_call(capsys, "channel", home=tmp_path)
     assert (code, result["data"]["messages"][0]["id"]) == (0, "10")
 
@@ -140,21 +142,9 @@ def test_channel_read_reports_receiver_state(tmp_path: Path, bot_folder: Path, m
     (bot_folder / filename).write_text(str(os.getpid()), encoding="utf-8")
     code, result = mcp_call(capsys, "channel", home=tmp_path)
     assert (code, result["data"]["receiver"]) == (0, "running")
-    assert [message["id"] for message in result["data"]["messages"]] == (["10"] if tool == "codex" else [])
-    if tool == "claude":
-        assert len(saved_messages(tmp_path)) == 1
-        assert result["data"]["more"] is False
+    assert [message["id"] for message in result["data"]["messages"]] == ["10"]
     (bot_folder / filename).unlink()
     assert mcp_call(capsys, "channel", home=tmp_path)[1]["data"]["receiver"] == "stopped"
-
-
-@pytest.mark.usefixtures("bot_folder")
-def test_owner_messages_never_reach_the_inbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
-    assert run(tmp_path, Script([update(1)], KeyboardInterrupt())) == 0
-    assert not (tmp_path / ".legion/inbox").exists()
-    code, result = mcp_call(capsys, "inbox", home=tmp_path)
-    assert (code, result["data"]) == (0, {"messages": [], "more": False})
 
 
 @pytest.mark.usefixtures("bot_folder")

@@ -195,6 +195,6 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         handoff_peers=_handoff_peers(repo, own_handoff),
         inbox_pending=has_pending(receipt.guardian, home),
-        channel_pending=receipt.tool != "claude" and _queue.has_pending(home, receipt.channel),
+        channel_pending=_queue.has_pending(home, receipt.guardian, receipt.channel),
         warnings=dispatch_warnings,
     )

@@ -829,7 +829,7 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     bridge = _bridge.run("main", alias, launch.launch_id, home=home, post=poll_once)
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
-    assert len(list((_home.message_folder(home, "main") / "new").glob("*.json"))) == 2
+    assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
     assert not _inbox.has_pending("fixture", home)
     _inbox.send("fixture", "repo-a", "hello", home)
     [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()

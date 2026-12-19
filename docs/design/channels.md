@@ -71,10 +71,12 @@ flowchart LR
   on request. Legion only watches that the plugin's receiver stays alive.
 - **Codex** receives through the Legion listener, which the launcher starts
   and supervises for the launch. The listener writes each approved message
-  to the channel's own queue at `<home>/.legion/messages/<channel>/`. Each
+  to `<home>/.legion/messages/<guardian>/<channel>/`. Each
   record uses the Telegram update ID as its filename. The offset advances
   after saving the batch. A wake pointer prompts the Codex Guardian to
-  read with `channel`. **Not built:** downloading voice and files.
+  read with `channel`. Any launch for that Guardian and channel can read
+  the queue. Binding the channel to another Guardian leaves the first
+  Guardian's messages in its own queue.
 - **Copilot** has no channel. A bare launch skips Copilot's bindings and an
   explicit `--channel` request fails before launch.
 - **Guardian messages** go to the recipient's inbox. The recipient can be asleep when the
@@ -140,7 +142,7 @@ about a stopped receiver use the same sender.
 
 - `id` is the kind's own message ID as text. Pass it as `reply_to` or as
   `message` in `react`.
-- **Not built:** saving incoming files. `files` is currently empty.
+- `files` is empty until file saving is built.
   `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`. A
   saved file has a `path`; a file Legion could not fetch has `skipped`
   with the reason.
@@ -161,12 +163,14 @@ the ID. Both inbox tools require a live Guardian launch.
 | The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and on the channel. **Not built:** the channel warning for Codex. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
 | The bot token is rejected, or another program polls the bot | The listener stops and says why on the console. The owner fixes the token or closes the other poller. |
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
-| A queue write fails or the queue is busy | The listener keeps its offset and tries again on the next poll. A redelivered update is saved once. |
+| A queue write fails, the queue is busy or the access file cannot be read | The listener keeps its offset and retries with growing pauses. A redelivered update is saved once. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. A Telegram bot can download files up to 20 MB. The session asks the owner for a smaller file or another route. |
 | An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
 | A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived, so nobody resends blindly; it also names the IDs already sent. |
 | An emoji the kind does not accept | `react` passes the kind's rejection back as a plain error, since the accepted set varies by chat and kind. |
+
+A session that closes after saving a batch and before Telegram confirms its offset can receive those messages again through the Claude plugin when it reopens. A cancelled read can mark its batch read before the answer reaches the caller.
 
 ## Security
 

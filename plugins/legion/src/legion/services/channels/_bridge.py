@@ -97,7 +97,7 @@ def _claim_pid_file(pid_file: Path, paths: list[Path], home: Path, require_owner
 def _allow_from(path: Path) -> list[str]:
     try:
         access = Access.model_validate_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except ValueError:
         return []
     if access.dm_policy == "disabled":
         return []
@@ -135,7 +135,6 @@ def _poll(
     sleep: Callable[[float], None],
     require_owner: Callable[[], tuple[GuardianLaunch, Channel]],
 ) -> int:
-    queue = message_folder(root, channel)
     offset: int | None = None
     backoff = 1
     stored = False
@@ -154,28 +153,25 @@ def _poll(
             if error.code == 401:
                 print(f"telegram: {error}", file=sys.stderr)
                 return UNAUTHORIZED
-            sleep(backoff)
-            backoff = min(backoff * 2, MAX_BACKOFF)
-            continue
-        launch, row = require_owner()
-        _require_real_file(access, root)
-        backoff = 1
-        try:
-            for name, message in _owner_messages(updates, _allow_from(access), row.target):
-                stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
-        except (OSError, Timeout):
-            continue
-        if updates:
-            offset = max(item.update_id for item in updates) + 1
-        if stored:
-            _inbox.nudge(
-                launch.guardian,
-                f"New owner message on channel {channel}; read it with the channel tool.",
-                root,
-                logging.warning,
-                saved="channel message saved",
-            )
-            stored = False
+        else:
+            launch, row = require_owner()
+            _require_real_file(access, root)
+            queue = message_folder(root, launch.guardian, channel)
+            try:
+                for name, message in _owner_messages(updates, _allow_from(access), row.target):
+                    stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
+            except (OSError, Timeout):
+                pass
+            else:
+                if updates:
+                    offset = max(item.update_id for item in updates) + 1
+                if stored:
+                    _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                    stored = False
+                backoff = 1
+                continue
+        sleep(backoff)
+        backoff = min(backoff * 2, MAX_BACKOFF)
 
 
 def run(
@@ -197,15 +193,7 @@ def run(
         except _channel.ChannelError:
             raise TelegramError(refusal) from None
         ref = descriptor.tools.get(launch.tool)
-        if (
-            registration is None
-            or _stop_event.guardian_registration(root, launch_id) != registration
-            or not ref
-            or not ref.bridge
-            or row.kind != "telegram"
-            or row.id != channel
-            or not same_path(launch.repo, repo)
-        ):
+        if _stop_event.guardian_registration(root, launch_id) != registration or not ref or not ref.bridge or row.kind != "telegram" or row.id != channel or not same_path(launch.repo, repo):
             raise TelegramError(refusal)
         return launch, row
 
