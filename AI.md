@@ -299,6 +299,7 @@ For the CLI commands in the JSON table, exit 0 means success, including when `wa
 | `resume cannot add task key <key>; start a fresh dispatch` | Resume with the key omitted, or start a fresh dispatch to assign it. |
 | `invalid order`, `already exists` or `not found` after a write | Another overseer may have changed a file. Reread the affected work before correcting the request. |
 | `strategy is busy; try again` | Another Legion command holds the repository guard. Retry shortly. |
+| `inbox is busy; try again` | Another Legion operation holds the message folder lock. Retry shortly. |
 | `activity log busy; try again` | A file in the activity store is busy. Retry shortly. |
 | `an earlier write was interrupted: …` or `Legion's tag record is missing or unreadable; run legion repair` | Show the owner the message and follow the [repair instructions](docs/reference.md#write-move-or-close-work) before retrying the write. |
 | `no usable tag evidence; restore head.json …` | Show the owner the message. Restore a valid record or follow the owner's decision about removing the damaged log. |

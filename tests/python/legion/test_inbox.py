@@ -144,11 +144,84 @@ def test_store_refuses_a_duplicate_before_and_after_read(tmp_path: Path) -> None
 
 def test_message_file_round_trips_through_the_model(inbox_home: Path) -> None:
     identifier = _inbox.send(RECIPIENT, "repo-a", "Привіт 👋", inbox_home.parent)
-    text = (inbox_path(inbox_home) / "new" / f"{identifier}.json").read_text(encoding="utf-8")
-    message = InboxMessage.model_validate_json(text)
+    folder = inbox_path(inbox_home)
+    file = folder / "new" / f"{identifier}.json"
+    data = json.loads(file.read_bytes())
+    assert set(data) == {"from", "text", "at"}
+    file.write_text(json.dumps({**data, "id": ["ignored"]}), encoding="utf-8")
+    messages, more = _inbox.take(folder, InboxMessage, 0)
+    [message] = messages
+    assert not more
+    assert message.id == identifier
     assert (message.sender, message.text) == ("repo-a", "Привіт 👋")
-    assert list(json.loads(text)) == ["id", "from", "text", "at"]
-    assert InboxMessage.model_validate_json(message.model_dump_json(by_alias=True)) == message
+
+
+@pytest.mark.parametrize("operation", ["timestamp", "mark read", "set aside"])
+def test_read_skips_a_file_it_cannot_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
+    record = {"from": "Guardian sender", "at": "now", "text": "x" * 500}
+    good = json.dumps(record).encode()
+    stuck = b"broken" if operation == "set aside" else json.dumps({**record, "text": "x" * 1250}).encode()
+    for name, data in [("001.json", good), ("002.json", stuck), ("003.json", good)]:
+        assert _inbox.store(tmp_path, name, data)
+
+    rename, utime = Path.rename, os.utime
+
+    def rename_file(source: Path, target: Path) -> Path:
+        if source.name == "002.json" and operation != "timestamp":
+            raise PermissionError("held open")
+        return rename(source, target)
+
+    def timestamp(file: Path, times: tuple[float, float]) -> None:
+        if file.name == "002.json":
+            raise PermissionError("held open")
+        utime(file, times)
+
+    monkeypatch.setattr(Path, "rename", rename_file)
+    if operation == "timestamp":
+        monkeypatch.setattr(_inbox.os, "utime", timestamp)
+    warnings: list[str] = []
+    messages, more = _inbox.take(tmp_path, InboxMessage, 1, warn=warnings.append)
+    assert [message.id for message in messages] == ["001", "003"]
+    assert sorted(file.stem for file in (tmp_path / "done").iterdir()) == [message.id for message in messages]
+    assert [file.name for file in (tmp_path / "new").iterdir()] == ["002.json"]
+    assert len(warnings) == 1
+    assert "message file 002.json" in warnings[0]
+    assert not more
+
+
+@pytest.mark.parametrize("stuck", ["old.json", "old-note.txt", "stat"])
+def test_read_continues_when_prune_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stuck: str) -> None:
+    assert _inbox.store(tmp_path, "new.json", b'{"from":"Guardian sender","at":"now","text":"hello"}')
+    old = tmp_path / "done" / "old.json"
+    old.touch()
+    stale = (datetime.now(UTC) - timedelta(days=8)).timestamp()
+    os.utime(old, (stale, stale))
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "old-note.txt").touch()
+    unlink, stat = Path.unlink, Path.stat
+
+    def unlink_file(file: Path, missing_ok: bool = False) -> None:
+        if file.name == stuck:
+            raise PermissionError("held open")
+        unlink(file, missing_ok=missing_ok)
+
+    def stat_file(file: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if file == old:
+            raise PermissionError("held open")
+        return stat(file, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        if stuck == "stat":
+            patch.setattr(Path, "stat", stat_file)
+        else:
+            patch.setattr(Path, "unlink", unlink_file)
+        messages, more = _inbox.take(tmp_path, InboxMessage, 0)
+    assert [message.id for message in messages] == ["new"]
+    assert not more
+    assert old.is_file()
+    assert _inbox.take(tmp_path, InboxMessage, 0) == ([], False)
+    assert not old.exists()
 
 
 CODEX_HOME = "codex-a home"
@@ -386,7 +459,7 @@ def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Pat
     timed_out.assert_called_once_with(str(fake_command(inbox_home.parent)), ["queue", "--thread", "fixture-thread", "--message", message("repo-a")], timeout=ANY, env=ANY)
     assert warnings == ["inbox message saved; Codex nudge failed."]
     saved = inbox_path(inbox_home) / "new" / f"{identifier}.json"
-    assert InboxMessage.model_validate_json(saved.read_text(encoding="utf-8")).text == "hello"
+    assert json.loads(saved.read_bytes())["text"] == "hello"
 
 
 @pytest.mark.integration
@@ -444,12 +517,13 @@ def test_read_skips_bad_files_with_one_warning_each(inbox_home: Path) -> None:
     (new / "002-incomplete.json").write_text(json.dumps({"from": "repo-a"}), encoding="utf-8")
     (new / "003-list.json").write_text("[1]", encoding="utf-8")
     (new / "004-number.json").write_text(json.dumps({"from": "repo-a", "at": "t", "text": 1}), encoding="utf-8")
+    (new / "004-unicode.json").write_bytes(rb'{"from":"repo-a","at":"t","text":"\ud800"}')
     (new / "005-good.json").write_text(json.dumps({"from": "repo-a", "at": "t", "text": "ok"}), encoding="utf-8")
     warnings: list[str] = []
     messages, more = _inbox.take(root, InboxMessage, None, warn=warnings.append)
     assert [(item.id, item.text) for item in messages] == [("005-good", "ok")]
     assert not more
-    assert warnings == [f"skipped unreadable inbox file {name}" for name in ("001-broken.json", "002-incomplete.json", "003-list.json", "004-number.json")]
+    assert warnings == [f"skipped unreadable message file {name}" for name in ("001-broken.json", "002-incomplete.json", "003-list.json", "004-number.json", "004-unicode.json")]
     assert sorted(path.name for path in new.iterdir()) == [f".invalid-{warning.split()[-1]}" for warning in warnings]
     assert [path.name for path in (root / "done").iterdir()] == ["005-good.json"]
 

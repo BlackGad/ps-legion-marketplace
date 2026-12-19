@@ -226,7 +226,11 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             _meta={"warnings": warnings} if warnings else None,
         )
 
-    for name in ("context", "context_write"):
+    _close_tool_schemas(server, "context", "context_write")
+
+
+def _close_tool_schemas(server: FastMCP, *names: str) -> None:
+    for name in names:
         registered = server._tool_manager.get_tool(name)
         assert registered is not None
         registered.parameters["additionalProperties"] = False
@@ -292,10 +296,7 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         progress = _progress_sender(ctx)
         return await _finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, repo, _call_warnings.get().append, progress))
 
-    for name in ("inbox", "inbox_write"):
-        registered = server._tool_manager.get_tool(name)
-        assert registered is not None
-        registered.parameters["additionalProperties"] = False
+    _close_tool_schemas(server, "inbox", "inbox_write")
 
 
 def _folder_key(folder: Path) -> str:

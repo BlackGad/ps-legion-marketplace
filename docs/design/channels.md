@@ -110,7 +110,7 @@ about a stopped receiver use the same sender.
 | --- | --- |
 | The server resolves the channel from the launch receipt; no tool takes a channel or chat. | A message reaches only the chat the owner bound, whatever text the session reads. |
 | A call needs a live Guardian launch that owns and admitted the channel. A shell without that launch is refused. | Another terminal or another Guardian cannot speak with this Guardian's bot. |
-| Guardian messages arrive in the inbox with a `Guardian <id>` sender set by Legion. Owner text through the Telegram bridge has the sender `telegram`, and Claude receives owner messages through its plugin. | A peer's message can never pass as the owner's approval. |
+| Owner messages arrive only through the channel (or the Claude push); Guardian messages only through the inbox. **Not built:** until the channel queue is built, the Telegram bridge saves owner text in the inbox as `telegram`. | A peer's message can never pass as the owner's approval. |
 | The server sets the sender of an inbox message from the launch. | A Guardian cannot sign as someone else. |
 | Message text is a field, never a header line. | Text cannot fake a sender or a second message. |
 | Reading marks a message read; nothing unread expires. | The owner's words are not lost while a session is busy. |
@@ -152,8 +152,8 @@ about a stopped receiver use the same sender.
   `document`; by default the suffix decides.
 - `format` is `text` or `markdown`; the provider renders it for the kind.
 
-An inbox message has `id`, `from`, `at` and `text`. Both inbox tools
-require a live Guardian launch.
+An inbox message has `id`, `from`, `at` and `text`. The file name supplies
+the ID. Both inbox tools require a live Guardian launch.
 
 ## When something goes wrong
 

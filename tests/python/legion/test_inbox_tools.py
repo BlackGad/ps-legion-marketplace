@@ -180,3 +180,20 @@ def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
     assert read.annotations is not None
     assert read.annotations.readOnlyHint
     assert set(read.inputSchema["properties"]) == {"max_tokens"}
+    for name in ("context", "context_write", "inbox", "inbox_write"):
+        assert tools[name].inputSchema["additionalProperties"] is False
+
+
+@pytest.mark.parametrize(("guardian", "tool"), [("other", "claude"), ("keeper", "codex")])
+def test_inbox_refuses_a_registration_that_disagrees_with_the_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    guardian: str,
+    tool: str,
+) -> None:
+    launch = register_launch(tmp_path, guardian="keeper")
+    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    with registered(tmp_path, account=(tool, "owner"), launch_id=launch, guardian=guardian, repo=repo_key(tmp_path)):
+        result = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
+    assert not result.ok
+    assert result.error == {"code": "failed", "message": "inbox needs a Guardian launch; open this repository through Legion"}

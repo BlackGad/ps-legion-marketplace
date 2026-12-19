@@ -679,7 +679,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
         assert run(["mcp", "inbox"]) == 0
     inbox = json.loads(capsys.readouterr().out)
     assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]
-    assert inbox["warnings"] == ["skipped unreadable inbox file 002.json"]
+    assert inbox["warnings"] == ["skipped unreadable message file 002.json"]
     assert read_brief(capsys)["inbox_pending"] is False
 
 

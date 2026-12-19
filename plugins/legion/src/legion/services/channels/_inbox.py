@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from datetime import (
     UTC,
     datetime,
@@ -16,15 +17,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ValidationInfo,
-    model_validator,
+    TypeAdapter,
 )
 
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.repository._repository import RepositoryError, read_guardian, requesting_launch_id
+from legion.services.repository._repository import RepositoryError, read_guardian, require_registered_guardian
 from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
@@ -36,11 +36,12 @@ from legion.core._home import (
 from legion.core._launch_record import read_registered_guardian_launch, read_thread
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
-from legion.core._stop_event import awake_launches, guardian_registration
+from legion.core._stop_event import awake_launches
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
 CMD_CHANGES = re.compile(r'[%!^"]')
+_MESSAGE_DATA = TypeAdapter(dict[str, object])
 
 
 class InboxMessage(BaseModel):
@@ -49,13 +50,6 @@ class InboxMessage(BaseModel):
     sender: str = Field(validation_alias="from", serialization_alias="from")
     text: str
     at: str
-
-    @model_validator(mode="before")
-    @classmethod
-    def use_filename_for_older_records(cls, data: object, info: ValidationInfo) -> object:
-        if isinstance(data, dict) and "id" not in data and info.context is not None:
-            return {**data, "id": info.context}
-        return data
 
 
 class InboxBatch(BaseModel):
@@ -74,11 +68,11 @@ def _inbox_path(guardian: str, home: Path) -> Path:
 
 
 def _message_files(folder: Path) -> Iterator[Path]:
-    return (item for item in folder.glob("*.json") if not item.name.startswith(".") and item.is_file())
+    return (item for item in folder.glob("*.json") if not item.name.startswith("."))
 
 
 def has_pending(guardian: str, home: Path) -> bool:
-    return next(_message_files(_inbox_path(guardian, home) / "new"), None) is not None
+    return any(item.is_file() for item in _message_files(_inbox_path(guardian, home) / "new"))
 
 
 def _message_lock(folder: Path) -> FileLock:
@@ -108,51 +102,50 @@ def take[M: BaseModel](
         return [], False
     tokens = 20_000 if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
-    size = len('{"messages":[],"more":false}')
+    size = 0
     messages: list[M] = []
     with _message_lock(folder):
         done = folder / "done"
         done.mkdir(exist_ok=True)
         now = time.time()
         cutoff = now - timedelta(days=7).total_seconds()
-        for item in _message_files(done):
-            if item.stat().st_mtime < cutoff:
-                for file in (folder / "files").glob(f"{item.stem}-*"):
-                    file.unlink()
-                item.unlink()
+        with suppress(OSError):
+            for item in _message_files(done):
+                with suppress(OSError):
+                    if item.is_file() and item.stat().st_mtime < cutoff:
+                        for file in (folder / "files").glob(f"{item.stem}-*"):
+                            file.unlink()
+                        item.unlink()
         for item in sorted(_message_files(folder / "new")):
             try:
-                message = model.model_validate_json(item.read_bytes(), context=item.stem)
-            except OSError:
-                warn(f"skipped unreadable inbox file {item.name}")
-                continue
+                if not item.is_file():
+                    continue
+                data = _MESSAGE_DATA.validate_json(item.read_bytes())
+                message = model.model_validate(data | {"id": item.stem})
             except ValueError:
-                item.rename(item.with_name(f".invalid-{item.name}"))
-                warn(f"skipped unreadable inbox file {item.name}")
+                with suppress(OSError):
+                    item.rename(item.with_name(f".invalid-{item.name}"))
+                warn(f"skipped unreadable message file {item.name}")
                 continue
-            if budget:
-                size += len(message.model_dump_json(by_alias=True)) + bool(messages)
-                if messages and size > budget:
-                    return messages, True
-            os.utime(item, (now, now))
-            item.rename(done / item.name)
+            except OSError:
+                warn(f"skipped unreadable message file {item.name}")
+                continue
+            cost = len(message.model_dump_json(by_alias=True)) + bool(messages) if budget else 0
+            if messages and size + cost > budget:
+                return messages, True
+            try:
+                os.utime(item, (now, now))
+                item.rename(done / item.name)
+            except OSError:
+                warn(f"could not move message file {item.name}")
+                continue
             messages.append(message)
+            size += cost
     return messages, False
 
 
-def _caller(home: Path, tool: str) -> str:
-    launch_id = requesting_launch_id()
-    registration = guardian_registration(home, launch_id)
-    if registration is not None:
-        _, registered_tool, guardian, key = registration
-        launch = read_registered_guardian_launch(home, launch_id, guardian, key)
-        if launch is not None and launch.tool == registered_tool:
-            return launch.guardian
-    raise RepositoryError(f"{tool} needs a Guardian launch; open this repository through Legion")
-
-
 def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> InboxBatch:
-    folder = _inbox_path(_caller(home, "inbox"), home)
+    folder = _inbox_path(require_registered_guardian(home, "inbox").guardian, home)
     try:
         messages, more = take(folder, InboxMessage, max_tokens, warn=warn)
     except Timeout:
@@ -170,7 +163,7 @@ def send_to_guardian(
 ) -> InboxReceipt:
     if (guardian is None) == (repo is None):
         raise RepositoryError("Input validation error: inbox_write send takes exactly one of guardian or repo")
-    sender = _caller(home, "inbox_write")
+    sender = require_registered_guardian(home, "inbox_write").guardian
     if repo is not None:
         folder = resolve_directory(Path(repo))
         if not folder.is_dir():
@@ -198,8 +191,8 @@ def send_to_guardian(
 def send(recipient: str, sender: str, text: str, home: Path, *, warn: Callable[[str], None] = logging.warning) -> str:
     identifier = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
     message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
-    if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json().encode("utf-8")):
-        raise RepositoryError("inbox message ID already exists; try again")
+    if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
+        raise AssertionError("duplicate message ID")
     nudge(recipient, f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool.", home, warn)
     return identifier
 
