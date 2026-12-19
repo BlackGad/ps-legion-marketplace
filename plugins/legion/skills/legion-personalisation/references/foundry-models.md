@@ -21,4 +21,4 @@ A missing match or a tie at the newest version stops before writing files. The m
 
 For account requirements and explicit choices, use [legion-claude](../../legion-claude/SKILL.md), [legion-codex](../../legion-codex/SKILL.md) or [legion-copilot](../../legion-copilot/SKILL.md). Keep the selection within the supported family. Reuse the supplied settings for a change. The models command replaces the full deployment list, and the default must be in that list. Repeating an add with the same ID, tool, provider and endpoint reports `skip: account <id> (already done)`. An unchanged selection reports `skip: models <id> (no changes)` and writes nothing.
 
-After any Foundry change, run `legion setup` and show the owner its plan. It covers every known account. Ask for the owner's one yes and run it again with `--yes` to install Legion wherever it is missing.
+After any Foundry change, preview `legion install --dry-run` and show the owner its plan. It covers eligible local accounts. Ask for the owner's one yes and run `legion install --yes` to apply it.

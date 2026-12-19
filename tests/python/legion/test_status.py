@@ -457,7 +457,7 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
     problem = "cannot be read" if broken == "unreadable" else "are not valid"
-    expected = f"legion settings {problem}: {file}; run legion setup"
+    expected = f"legion settings {problem}: {file}; run legion install"
     assert output.out.splitlines() == [expected, "guardians: none", "knowledge: off (not asked)", "repo none", "assigned Guardian: none"]
     assert "private-sentinel" not in output.out + output.err
 
@@ -477,7 +477,7 @@ def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: 
     assert "Remove guest from local account records in personalisation.json." in output.out
     assert "re-add it with --container default" in output.out
     assert "sentinel" not in output.out + output.err
-    assert "legion setup" not in output.out
+    assert "legion install" not in output.out
 
 
 @pytest.mark.parametrize("value", ["contained", None])
@@ -715,7 +715,7 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         monkeypatch.setattr(_validate, "PLUGIN_ROOT", root)
     lines = _status.status_lines(status(tmp_path, home))
     if broken == "settings":
-        assert lines[0] == f"legion settings are not valid: {home / '.legion/configuration/personalisation.json'}; run legion setup"
+        assert lines[0] == f"legion settings are not valid: {home / '.legion/configuration/personalisation.json'}; run legion install"
     assert lines[-2:] == ["repo none", "assigned Guardian: none"]
     assert any(line.startswith("knowledge:") for line in lines)
 

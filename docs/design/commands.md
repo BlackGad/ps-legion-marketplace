@@ -285,7 +285,7 @@ callable but out of that list. Every command looks and answers the same
 way, so learning one teaches the rest.
 
 **Not built:** the list below is the intended `legion --help`. Today it
-also shows `help`, `check`, `validate`, `setup`, `tool`, `wait`,
+also shows `help`, `check`, `validate`, `tool`, `wait`,
 `forget-container`, `repository`, `dismiss` and `repair`.
 
 ### What a person sees
@@ -326,16 +326,15 @@ The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Four commands go away because a visible one covers them. **Not built.**
+Three commands go away because a visible one covers them. **Not built.**
 
 | Gone | Covered by |
 | --- | --- |
 | `help` | `legion --help`. |
 | `validate` | `status`, which shows every problem it found with the fix. |
-| `setup` | `install`, which finishes setup in the same plan. |
 | `check push` | A plain Git step in the skills that commit or push. |
 
-No program calls these four. Older Legion output and cached skills can
+No program calls these commands. Older Legion output and cached skills can
 still mention them as words for a person or agent; after an update the new
 hints and skills replace them, and an old spelling gets the usual unknown
 command error with exit 2.
@@ -415,15 +414,16 @@ knowledge hub. A member gets no question; Legion refuses it first.
 ### Install finishes setup
 
 `install` is the one way to set Legion up and to repair it. Its plan covers
-the plugin for each eligible CLI and each registered local account, the
-first settings and notes when missing, the knowledge choice
+the plugin for each eligible CLI and each registered local account, local
+account profile repairs, the first settings and notes when missing, the knowledge choice
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH
 entry, and the home's version record. One plan, one yes, safe to run again.
 
 The bare launcher and text `status` keep finishing the steps that need no
 yes, such as restoring missing notes, then say `Some steps need approval.
-Run legion install.` when more remains. **Not built:** today `setup` holds
-this plan and `install` covers only the plugins and the command.
+Run legion install.` when approval can finish pending work. They report
+blockers once per version. Install shows known failures in the plan,
+and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 

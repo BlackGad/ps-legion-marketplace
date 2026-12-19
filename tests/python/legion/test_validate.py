@@ -21,7 +21,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 RECORDED = json.loads((FIXTURES / "validate" / "old-behaviour.json").read_text(encoding="utf-8"))
 OWNER = FIXTURES / "personalisation" / "valid-owner.json"
 FOUNDRY = FIXTURES / "personalisation" / "valid-foundry.json"
-SUFFIX = "; run legion setup to update your settings"
+SUFFIX = "; run legion install to update your settings"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
 
 

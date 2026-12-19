@@ -287,7 +287,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
 
 def _run_lifecycle(
     context: click.Context,
-    intent: Literal["install", "update", "setup", "uninstall", "purge"],
+    intent: Literal["install", "update", "uninstall", "purge"],
     yes: bool,
     *,
     source: str = DEFAULT_SOURCE,
@@ -305,15 +305,11 @@ def _run_lifecycle(
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
-    errors = _lifecycle.SETUP_ERRORS if intent == "setup" else _lifecycle.ERRORS
+    errors = _lifecycle.INSTALL_ERRORS if intent == "install" else _lifecycle.ERRORS
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
-            run_folder = _home.run_folder(home)
-            setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
-            if intent == "setup":
-                _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
                 intent,
@@ -326,11 +322,11 @@ def _run_lifecycle(
             tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
+            if intent == "install" and changes.steps and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
+                _lifecycle.finish_install(home)
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line)
-            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
-                _lifecycle.first_run(home, setup_completed=True)
     except errors as error:
         message = " ".join(str(error).split())
         if intent == "update" and not message.startswith("Update failed"):
@@ -364,14 +360,15 @@ def _report_lines(context: click.Context, change: Callable[[], list[str]], error
         click.echo(line)
 
 
-@main.command("install", help="Install legion for available coding CLIs")
+@main.command("install", help="Install or repair Legion and its local accounts")
 @click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
+@click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
-def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool) -> None:
-    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run)
+def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
+    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
 @main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.")
@@ -410,7 +407,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
     except ModuleNotFoundError as error:
         if error.name != "mcp":
             raise
-        message = "MCP dependencies are missing; run legion setup."
+        message = "MCP dependencies are missing; run legion install."
         if calling:
             exit_with_error(context, message)
         click.echo(message, err=True)
@@ -769,14 +766,6 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
         raise click.UsageError("--standard cannot be combined with --alias or --default")
     selected_aliases = [] if aliases == ("",) else list(aliases) if aliases else None
     _report_account(context, lambda: _accounts.models(_home.legion_home(context.obj), account_id, list(deployments), default_model, selected_aliases, standard, list_only))
-
-
-@main.command("setup", help="Finish Legion setup")
-@click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
-@click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
-@click.pass_context
-def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
-    _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
 @main.group(help="Manage SSH connections for accounts")
