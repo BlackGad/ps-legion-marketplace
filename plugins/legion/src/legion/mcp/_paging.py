@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._pack import ContextPack, text_tag
+from legion.core._pack import text_tag
 
 PageNumber = Annotated[int, Field(ge=1)]
 PageBudget = Annotated[int | None, Field(ge=0)]
@@ -39,7 +39,7 @@ async def paged[T](
     page: int = 1,
     tag: str | None = None,
     max_tokens: int | None = None,
-    complete: Callable[[str, dict[str, str]], Awaitable[None]] | None = None,
+    complete: Callable[[str], Awaitable[None]] | None = None,
 ) -> T | Page:
     # Protected tools must authorize the caller and supply a launch scope before entering.
     home = resolve_directory(home)
@@ -55,37 +55,28 @@ async def paged[T](
                             entry.unlink()
     tokens = 20_000 if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
-    version = None
     if tag is not None:
         rendered = _load(_path(home, tool, scope, budget, tag))
-        if complete is not None:
-            rendered, canonical, owner = json.loads(rendered)
-            version = canonical, owner
         pages = _split(rendered, budget)
     else:
         if page != 1:
             raise ValueError("tag is required after page 1")
         data = await produce()
-        if isinstance(data, ContextPack):
-            rendered, version = data.text, (data.tag, data.fingerprints)
-        elif not budget:
+        if not budget and complete is None:
             return data
-        else:
-            value = data.model_dump(mode="json", by_alias=True) if isinstance(data, BaseModel) else data
-            rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+        value = data.model_dump(mode="json", by_alias=True) if isinstance(data, BaseModel) else data
+        rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
         pages = _split(rendered, budget) if budget else [rendered]
         if len(pages) == 1:
-            if complete is not None and version is not None:
-                await complete(*version)
+            if complete is not None:
+                await complete(text_tag(rendered))
             return data
         tag = text_tag(rendered)
-        # Keep the read metadata with the exact text a later page will serve.
-        snapshot = json.dumps([rendered, *version], ensure_ascii=False) if version is not None else rendered
-        _save(_path(home, tool, scope, budget, tag), snapshot.encode())
+        _save(_path(home, tool, scope, budget, tag), rendered.encode())
     if page > len(pages):
         raise ValueError("page is out of range")
-    if page == len(pages) and complete is not None and version is not None:
-        await complete(*version)
+    if page == len(pages) and complete is not None:
+        await complete(tag)
     next_page = f"Call {tool} with page {page + 1}, tag {tag} and max_tokens {tokens}. Repeat the other arguments." if page < len(pages) else ""
     return Page(text=pages[page - 1], page=page, pages=len(pages), tag=tag, next=next_page)
 
