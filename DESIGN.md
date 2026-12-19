@@ -48,9 +48,9 @@ Why: all three CLIs load the same skills, so one text serves every host, and an 
 What must stay true: one home for each rule, and every rule says why it exists. Refer to another skill by name or link to its root `SKILL.md`, optionally with a valid anchor. Local links from packaged skills stay inside `plugins/legion/`. Use GitHub web links for repository documentation outside the plugin.
 The repository tests check the public entry boundary, local link targets and anchors, required phrases and that skills stop when a skill they need is missing.
 
-### CLIs and roles
+### Tool roles
 
-Each CLI declares in its skill's `tool.json` whether it can take the overseer role, the member role or both. The launcher offers only overseer CLIs, and dispatch refuses a CLI without the member role. Plain `legion run` serves setup and diagnostics whatever the roles. The required and optional features for each role, what Legion does without an optional one, and what Claude Code, Codex and Copilot each support are in [CLIs and their roles](docs/design/clis.md).
+Each tool declares in its skill's `tool.json` whether it can take the overseer role, the member role or both. The launcher offers only overseer tools, and dispatch refuses a tool without the member role. Plain `legion run` serves setup and diagnostics whatever the roles. The required and optional features for each role, what Legion does without an optional one, what Claude Code, Codex and Copilot each support, and what an account is are in [Tools, roles and accounts](docs/design/tools.md).
 
 ### Python app and CLI
 
@@ -123,6 +123,8 @@ The collector shares the settings, strategy and dispatch readers and the inbox's
 The context pack carries the workflow file, global owner notes and personal repository notes; it names the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
 
 ### Accounts and `legion run`
+
+What an account is, where it can run, who signs in and how one is chosen are in [Tools, roles and accounts](docs/design/tools.md#accounts). This section holds the mechanism.
 
 Use `legion account add <tool> [<id>]` with `--remote <alias>` or `--container <name>` to set placement. `legion account signin <id>` routes through the saved account binding. The reserved name `default` stores `container`. A named environment stores `container:<name>` and uses the same dedicated-profile rules. SSH aliases and enrollment identities apply only to SSH bindings.
 
