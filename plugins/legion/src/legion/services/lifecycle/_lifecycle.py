@@ -52,6 +52,7 @@ from legion.core._settings_models import (
     NAME_PATTERN,
     container_name,
     parse_worker,
+    placement,
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
@@ -192,7 +193,7 @@ def _source_label(source: _plugins.Source) -> str:
 
 def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in settings.agents if agent.tool == entry.id and _targets.is_host_account(settings, agent) and same_path(_targets.account_folder(home, agent), folder)),
+        (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
@@ -255,7 +256,7 @@ def _installation_steps(
         account_folders: dict[str, bool] = {}
         if not updating:
             for agent in settings.agents:
-                if agent.tool == entry.id and _targets.is_host_account(settings, agent):
+                if agent.tool == entry.id and placement(agent) == "local":
                     key = _targets.folder_key(_targets.account_folder(home, agent))
                     account_folders[key] = account_folders.get(key, False) or agent.command is None
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
@@ -463,7 +464,7 @@ def _plan_install_command(
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
     wiki_folders = set()
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.is_host_account(settings, agent)}
+        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
@@ -1055,7 +1056,7 @@ def _knowledge_steps(
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in (agent for agent in agents if _targets.is_host_account(settings, agent)):
+    for agent in (agent for agent in agents if placement(agent) == "local"):
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:
