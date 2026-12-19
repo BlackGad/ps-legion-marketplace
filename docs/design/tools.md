@@ -1,8 +1,10 @@
 # Tools, roles and accounts
 
-Legion does its work through agent tools: Claude Code, Codex and Copilot.
-This spec says what a tool is to Legion, which roles it can take, what
-each role needs, what the three tools support, and what an account is.
+Legion does its work through agent tools. This spec says what any tool
+must be and do for Legion: which roles it can take, what each role needs,
+where tools may differ, and what an account is. What one tool supports is
+declared in its own skill: the descriptor `tool.json`, its scripts and its
+references.
 
 ## Intent
 
@@ -21,7 +23,7 @@ each role needs, what the three tools support, and what an account is.
 
 | Word | Means |
 | --- | --- |
-| Tool | The agent program Legion works through, whatever its form: a command-line program or a desktop app. The three supported tools, Claude Code, Codex and Copilot, are all command-line programs (CLIs). |
+| Tool | The agent program Legion works through, whatever its form: a command-line program or a desktop app. The supported tools are all command-line programs (CLIs). |
 | Skill | The one folder in the plugin that describes a tool to Legion and to agents. |
 | Account | The owner's login in one tool, with its own profile folder and one place where it runs. See [Accounts](#accounts). |
 | MCP tool | One of Legion's own functions that a session calls, such as `dispatch`. |
@@ -99,38 +101,34 @@ repository changes.
 | Native client sandbox, container or SSH support | The member runs locally. Each additional placement has its own rules. |
 | Resume | Each task starts fresh, which needs no previous session. Resume needs a matching settled run. |
 
-## What each tool supports
+### How tools may differ
 
-All three declare both roles, run members in containers and can use a
-Foundry provider. They differ here:
+A tool may meet a feature in its own way. Its skill says which way, and
+Legion follows it.
 
-| Feature | Claude Code | Codex | Copilot |
-| --- | --- | --- | --- |
-| Session-start hook | Yes | Yes, after the owner approves the hooks once with `/hooks` | Yes |
-| Turn-end hook | Yes | Yes | Yes |
-| Session naming | Yes, at start and on reopen | No | Yes, at start |
-| Reopen a saved overseer conversation | Yes | Yes, by the thread the start hook reports | Yes |
-| Inbox nudge into a running session | No | Yes | No |
-| Telegram channel | Yes, through the official plugin | Yes, through Legion's listener | No |
-| Rules file | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` |
-| Member resume | Yes | Yes | Yes, after Legion finds the saved session |
-| Minimum version | None | None | 1.0.125 |
-| Sign-in check in a container or on a worker | Login file present | Login file present | Live login check against the signed-in identity |
-| Quota reading | Usage request with the account's own login | Codex's app server | A headless Copilot session |
-| Limit hit seen in | Its output stream | Its error output | Its error output |
-| Unavailable model recognized | No, reported as a general failure | Yes | Yes |
-| SSH workers | Windows, Linux, macOS | Windows, Linux, macOS | None proven |
-
-Copilot's SSH proof step and session rules are in
-[Copilot members](../../DESIGN.md#copilot-members).
+| Variation | What Legion does |
+| --- | --- |
+| How a member takes its brief: on standard input, or from a file its prompt names | Legion stages the brief and passes the input the launch plan asks for. A tool that must be granted access to the run folder gets that grant from its plan. |
+| Where the final answer lands: a separate file, or the captured output | Legion collects the file the plan names as the fallback. |
+| How a session gets its ID: reported in the tool's output, or chosen by Legion up front | Legion reads a reported ID through the skill, or records the ID the plan supplies and accepts only that one back. |
+| How a session is reopened: by a saved transcript, a reported thread or a saved session folder | The skill's plan checks the evidence. Without it, Legion starts a fresh session. |
+| Whether a session can be named, at start only or also on reopen | Legion passes the name where the descriptor allows it, and starts the session unnamed otherwise. |
+| How hooks are approved: automatically or by a one-time owner step | Legion shows the skill's approval hint during setup. |
+| How limits are read: a usage request with the account's login, a server mode or a headless session | Legion runs the skill's quota reader under its own deadline and shows unknown capacity when the check fails. |
+| Where a limit hit shows: the tool's output stream or its error output | The skill's reader recognizes the hit, and Legion records it on that run. |
+| Whether an unavailable model is recognized | A recognized error gets a fixed reason naming the model; anything else is a general failure. |
+| How a sign-in is proven: a login file is present, or a live check of the identity | Legion checks the file, or checks and pins the identity before each container or worker run. |
+| Whether a minimum version is declared | Legion refuses an older version at install, update and dispatch. |
+| Which rules file the tool reads, and how it imports another | Repository setup picks the authoritative rules file from the descriptors. |
+| Where it can run: this machine, containers, listed SSH systems | Legion admits an account only in a place the skill declares. |
+| Which channel kinds it supports | Each channel skill holds one reference per supported tool. |
 
 ## Accounts
 
 An account is the owner's login in one tool. It has its own profile
 folder, which the tool's own variable points to, and one place where it
 runs: this machine, a container or an SSH worker. One tool can have many
-accounts side by side, for example two Claude Code logins on two
-subscriptions.
+accounts side by side, for example two logins on two subscriptions.
 
 | Place | Overseer | Member |
 | --- | --- | --- |
@@ -147,8 +145,9 @@ deployments, paid per use, instead of a subscription.
 account runs. Legion opens the tool with the account's folder and leaves
 the login to the tool. It does not copy, store or print a login, and it
 never answers the tool's questions about where to keep one. One exception
-reads a login without keeping it: Claude Code's quota check uses the
-account's own login to ask Anthropic for usage. For accounts in a
+reads a login without keeping it: a tool's quota check may use the
+account's own login to ask its provider for usage, as the tool's skill
+says. For accounts in a
 container or on a worker, Legion checks the sign-in before each run, by
 the login file or by a live check, as the tool's skill says.
 
@@ -217,8 +216,8 @@ no reference there has no channel of that kind.
 The rule: shared code reads the descriptor and names no tool.
 
 Not built: neutral worker and bootstrap code. The worker protocol, its deploy
-step and the install bootstraps list the three tools by name, and a few of
-their checks apply to Copilot only. A new tool needs a change there before it
+step and the install bootstraps list the supported tools by name, and some
+of their checks apply to one tool only. A new tool needs a change there before it
 can run on a worker.
 
 Not built: container version check. The image check script holds each

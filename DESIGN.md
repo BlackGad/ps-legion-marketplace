@@ -50,7 +50,7 @@ The repository tests check the public entry boundary, local link targets and anc
 
 ### Tool roles
 
-Each tool declares in its skill's `tool.json` whether it can take the overseer role, the member role or both. The launcher offers only overseer tools, and dispatch refuses a tool without the member role. Plain `legion run` serves setup and diagnostics whatever the roles. The required and optional features for each role, what Legion does without an optional one, what Claude Code, Codex and Copilot each support, and what an account is are in [Tools, roles and accounts](docs/design/tools.md).
+Each tool declares in its skill's `tool.json` whether it can take the overseer role, the member role or both. The launcher offers only overseer tools, and dispatch refuses a tool without the member role. Plain `legion run` serves setup and diagnostics whatever the roles. The required and optional features for each role, what Legion does without an optional one, the ways tools may differ, and what an account is are in [Tools, roles and accounts](docs/design/tools.md). What one tool supports is in its own skill.
 
 ### Python app and CLI
 
