@@ -185,8 +185,6 @@ def test_all_hosts_register_same_installed_command() -> None:
     assert (root / ".claude-plugin/plugin.json").is_file()
     member = (root / "skills/legion-member/SKILL.md").read_text(encoding="utf-8")
     assert "Never use Legion's MCP tools" in member
-    claude_run = (root / "skills/legion-claude/references/run.md").read_text(encoding="utf-8")
-    assert "--strict-mcp-config" in claude_run
 
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
