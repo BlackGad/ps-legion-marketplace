@@ -48,7 +48,12 @@ from legion.mcp._paging import (
     PageNumber,
     paged,
 )
-from legion.services.channels import _channel, _inbox, _outgoing
+from legion.services.channels import (
+    _channel,
+    _inbox,
+    _outgoing,
+    _queue,
+)
 from legion.services.channels._outgoing import Sent
 from legion.services.channels._telegram import OutgoingFile
 from legion.services.dispatch import (
@@ -269,6 +274,14 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
 
 def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
+        description="Read this launch's channel receiver state and unread owner messages. Marks the returned batch read. Read again while more is true.",
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    async def channel(max_tokens: PageBudget = None) -> _queue.ChannelBatch:
+        channel_home = legion_home(_resolve_home(home))
+        return await _finish_in_thread(lambda: _queue.read_batch(channel_home, max_tokens, _call_warnings.get().append))
+
+    @server.tool(
         description=(
             "Send a message or files to the owner through this launch's channel, or react to one of the owner's messages. "
             "The channel is the one this Guardian launch owns; no chat or channel is named. "
@@ -300,6 +313,8 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
             return Sent(ids=[])
 
         return await _finish_in_thread(write)
+
+    _close_tool_schemas(server, "channel")
 
 
 def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
