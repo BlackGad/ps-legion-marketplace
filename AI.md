@@ -32,7 +32,7 @@ The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-
 
 In tool descriptors, `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 
-The `roles` field declares whether a tool supports `overseer`, `member` or both. [Tool role contract](DESIGN.md#tool-roles)
+The `roles` field declares whether a tool supports `overseer`, `member` or both. [Role contract](docs/design/clis.md#roles)
 
 For the skill, descriptor and verification steps, see [Adding a CLI](docs/adding-a-cli.md).
 

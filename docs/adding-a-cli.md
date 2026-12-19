@@ -121,7 +121,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 
 - [ ] **Identity and naming.** One ID in the folder name, `tool.json` and the `name` in `SKILL.md`: lowercase letters, digits and hyphens, starting with a letter. Generation rejects duplicates and [helper recipe](../plugins/legion/helpers.json) IDs; check `command` and `configEnv` for case-insensitive duplicates in the [catalog](../plugins/legion/tools.json).
   *Test:* `test_catalog`, `test_eligibility`.
-- [ ] **Tool roles.** Declare `roles` in `tool.json` and verify each declared role against the [feature tables in DESIGN.md](../DESIGN.md#tool-roles).
+- [ ] **Tool roles.** Declare `roles` in `tool.json` and verify each declared role against the [feature tables in the CLI spec](design/clis.md#roles).
 - [ ] **Install and version check.** Set `install` and any needed version fields.
   *Test:* `test_version_probe_uses_the_skills_defaults`, `test_eligibility`.
 - [ ] **Launch modes.** In `plan.py` export `INTERACTIVE_MODES` (allowed first arguments or aliases) and `NONINTERACTIVE_MODES` (exact tokens checked before `--`). A bare invocation qualifies; either may be empty (`()` or `set()`). If `run --print` alone is unattended, put `run` in the tuple and `--print` in the set.
@@ -167,7 +167,7 @@ Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the 
 | Field | Need | Meaning |
 | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | Version `1`, the short ID, a bare executable name and the client's account-directory variable. The fixture uses `fixture`, `sample-cli` and `SAMPLE_HOME`. |
-| `roles` | Required | A nonempty list of distinct roles, such as `["overseer", "member"]`. See the [role contract and feature tables](../DESIGN.md#tool-roles). |
+| `roles` | Required | A nonempty list of distinct roles, such as `["overseer", "member"]`. See the [role contract and feature tables](design/clis.md#roles). |
 | `signinArgs` | Required | Sign-in arguments such as `["connect"]`. An empty list starts the client directly. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | Only two keys: `ready` names a sign-in file, for example `{"ready": "session.json"}`; `link` names a file Legion checks for filesystem links before reopening a run, such as Copilot's `config.json`. |
 | `inboxQueueArgs` | Optional | Arguments for a channel or inbox wake pointer. Use whole arguments `{session}` and `{pointer}` for the active thread and the message pointer. Omit for clients without notifications. |
