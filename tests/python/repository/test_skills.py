@@ -201,16 +201,26 @@ def test_member_report_starts_with_factual_summary() -> None:
 def test_member_skills_use_attached_host_facts() -> None:
     member = read("legion-member/SKILL.md")
     assert "Never use Legion's MCP tools or run Legion commands" in member
-    assert "exception is a task-required" not in member
     task = read("legion-member/references/task.md")
-    for required in ("whole JSON dumps", "inbox basename", "what the overseer must supply"):
+    for required in ("whole JSON dumps", "by basename", "Only stop the affected work if the evidence is essential", "exactly what the overseer must supply"):
         assert required in task
-    assert "legion mcp" not in task
+    assert "Ask the overseer for the exact history extract you need" in task
     assert "evidence fallback" not in read("legion-claude/SKILL.md")
     overseer = "legion-overseer/references"
     assert "Member strategy reads" not in read(f"{overseer}/read-tools.md")
     assert "attached JSON dumps for the goal, milestone and backlog candidates" in read(f"{overseer}/prompts/plan-skeleton.md")
     assert "attached JSON dumps for the full open backlog and the goal with its milestones" in read(f"{overseer}/prompts/backlog-sweep.md")
+
+
+def test_member_markers_apply_without_a_brief() -> None:
+    member = read("legion-member/SKILL.md")
+    assert "either `LEGION_ROLE=member` or `LEGION_TASK` is set, even without a brief" in member
+    assert "Stop if the brief is missing or unreadable or you cannot resolve its report destination" in member
+
+
+def test_member_reports_run_folder_read_refusals() -> None:
+    task = read("legion-member/references/task.md")
+    assert "report the refused path and the tool's refusal as evidence" in task
 
 
 def test_judge_summary_and_body_require_matching_verdict() -> None:
