@@ -1,5 +1,6 @@
 import _thread
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -36,10 +37,16 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
-from legion.core._home import legion_home
+from legion.core._home import legion_home, resolve_directory
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
+from legion.mcp._paging import (
+    Page,
+    PageBudget,
+    PageNumber,
+    paged,
+)
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -203,6 +210,21 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(_resolve_home(home)), id))
 
 
+async def _read_strategy(
+    home: Path | None, group: str, action: str, identifier: str | None, all_items: bool, repo: str | None, page: int, tag: str | None, max_tokens: int | None
+) -> dict[str, object] | Page:
+    if (action == "show") != (identifier is not None):
+        raise ValueError("id is required for show and not allowed for list")
+    folder = Path(repo) if repo is not None else Path.cwd()
+    scope = json.dumps([action, identifier, all_items, os.path.normcase(str(resolve_directory(folder)))])
+
+    async def produce() -> dict[str, object]:
+        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
+        return TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
+
+    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+
+
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
@@ -265,26 +287,35 @@ def build(home: Optional[Path] = None) -> FastMCP:
 
     _add_dispatch_tools(server, home)
 
-    async def read_strategy(group: str, action: str, identifier: Optional[str], all_items: bool, repo: Optional[str]) -> dict[str, object]:
-        if (action == "show") != (identifier is not None):
-            raise ValueError("id is required for show and not allowed for list")
-        arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
-        data = await _run_cli(arguments, home, Path(repo) if repo is not None else None)
-        return TypeAdapter(dict[str, object]).validate_python(data)
-
     @server.tool(
         description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def goals(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
-        return await read_strategy("goals", action, id, all, repo)
+    async def goals(
+        action: Literal["list", "show"],
+        id: str | None = None,
+        all: bool = False,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> dict[str, object] | Page:
+        return await _read_strategy(home, "goals", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="List the backlog, or show one item by id, with the tag of each file read. all=true adds closed items from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def backlog(action: Literal["list", "show"], id: Optional[str] = None, all: bool = False, repo: Optional[str] = None) -> dict[str, object]:
-        return await read_strategy("backlog", action, id, all, repo)
+    async def backlog(
+        action: Literal["list", "show"],
+        id: str | None = None,
+        all: bool = False,
+        repo: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> dict[str, object] | Page:
+        return await _read_strategy(home, "backlog", action, id, all, repo, page, tag, max_tokens)
 
     @server.tool(
         description="Read the roadmap changes made since a tag, oldest first, from the activity log. A tag older than the log, or none, answers read fresh.",
@@ -373,10 +404,13 @@ async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject]
         listed = {item.name: item for item in (await session.list_tools()).tools}
         if tool not in listed:
             return failure("usage", f"unknown tool {tool!r}; run legion mcp --help")
+        schema = listed[tool].inputSchema
         try:
-            argument_object = arguments(listed[tool].inputSchema)
+            argument_object = arguments(schema)
         except ValueError as error:
             return failure("usage", str(error))
+        if "max_tokens" in schema.get("properties", {}):
+            argument_object.setdefault("max_tokens", 0)
         result = await session.call_tool(tool, argument_object, progress_callback=on_progress)
     text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
     if result.isError:
