@@ -33,6 +33,7 @@ from legion.core._launch_record import (
     publish_launch,
     read_guardian_launch,
 )
+from legion.core._pack import text_tag
 from legion.core._stop_event import raise_stop
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
@@ -98,7 +99,7 @@ def read_current(home: Path) -> None:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
     pack = overseer_pack(home, launch)
-    ContextFiles(home, launch).write_state(ContextState(pack.tag, time.time(), pack.fingerprints))
+    ContextFiles(home, launch).write_state(ContextState(text_tag(pack.text), time.time()))
 
 
 def open_runs(home: Path, repo: Path) -> None:
@@ -422,6 +423,7 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
         assert continue_read(first, number)["ok"]
         assert not state.exists()
     assert continue_read(first, first["pages"])["ok"]
+    assert json.loads(state.read_bytes())["tag"] == first["tag"]
     assert stop(home, repo) == {}
     assert stop(home, repo, peer)["decision"] == "block"
 
@@ -435,31 +437,35 @@ def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path])
     settings_path(home).with_name("notes.md").write_text("Changed owner notes.\n", encoding="utf-8")
     assert bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
     assert state.read_bytes() == read_state
-    assert stop(home, repo)["decision"] == "block"
-    assert stop(home, repo)["decision"] == "block"
-    read = bridge()["data"]
-    assert "Owner text changed since your last read: global notes." in read
+    reason = f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
+    assert stop(home, repo) == {"decision": "block", "reason": reason}
+    assert stop(home, repo) == {"decision": "block", "reason": reason}
+    assert "Changed owner notes." in bridge()["data"]
     assert stop(home, repo) == {}
 
 
 def test_edit_during_paging_leaves_new_context_due(reader: tuple[Path, Path]) -> None:
     home, repo = reader
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
+    [snapshot] = (home / ".legion/temp/pages").iterdir()
     settings_path(home).with_name("notes.md").write_text("A new preference.\n", encoding="utf-8")
+    parts = [first["text"]]
     for number in range(2, first["pages"] + 1):
-        assert continue_read(first, number)["ok"]
+        parts.append(continue_read(first, number)["data"]["text"])
+    assert "".join(parts) == snapshot.read_bytes().decode("utf-8")
+    assert text_tag("".join(parts)) == first["tag"]
     assert stop(home, repo)["decision"] == "block"
     assert "A new preference." in bridge()["data"]
     assert stop(home, repo) == {}
 
 
-@pytest.mark.parametrize("broken", [{"tag": "invalid"}, {"read_at": 1e20}, {"owner": {"global notes": "invalid"}}])
+@pytest.mark.parametrize("broken", [{"tag": "invalid"}, {"read_at": 1e20}, {"owner": {}}])
 def test_invalid_read_record_requires_a_complete_read(reader: tuple[Path, Path], broken: dict) -> None:
     home, repo = reader
     assert bridge()["ok"]
     state = context_path(home, LAUNCH) / "state.json"
     state.write_text(json.dumps(json.loads(state.read_bytes()) | broken), encoding="utf-8")
-    assert stop(home, repo)["decision"] == "block"
+    assert stop(home, repo) == {"decision": "block", "reason": READ_CONTEXT}
     assert stop(home, repo)["decision"] == "block"
     assert bridge()["ok"]
     assert stop(home, repo) == {}
@@ -472,9 +478,12 @@ def test_zero_interval_still_notices_changed_text(reader: tuple[Path, Path], hou
     state = context_path(home, LAUNCH) / "state.json"
     state.write_text(json.dumps(json.loads(state.read_bytes()) | {"read_at": 1}), encoding="utf-8")
     settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "reread_hours": hours}), encoding="utf-8")
-    assert (stop(home, repo) == {}) == (hours == 0)
+    timer = {"decision": "block", "reason": "Your context reread is due. Read your launch context with the context tool or `legion mcp context`. Follow next through every page."}
+    assert stop(home, repo) == (timer if hours else {})
     settings_path(home).with_name("notes.md").write_text("An edit.\n", encoding="utf-8")
-    assert stop(home, repo)["decision"] == "block"
+    answer = stop(home, repo)
+    assert answer["decision"] == "block"
+    assert answer["reason"].startswith("Your context changed since your last read.")
 
 
 @pytest.mark.integration

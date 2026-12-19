@@ -38,7 +38,6 @@ from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
-from legion.core._pack import ContextPack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
@@ -204,18 +203,13 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
 
         files = ContextFiles(context_home, launch)
 
-        def render() -> ContextPack:
-            prior = files.read_state()
-            return overseer_pack(context_home, launch, prior_owner=prior.owner if prior else None)
+        async def produce() -> str:
+            return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
 
-        async def produce() -> ContextPack:
-            return await anyio.to_thread.run_sync(render)
+        async def complete(read_tag: str) -> None:
+            await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
 
-        async def complete(canonical_tag: str, owner: dict[str, str]) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(canonical_tag, time.time(), owner)))
-
-        data = await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
-        return data.text if isinstance(data, ContextPack) else data
+        return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",

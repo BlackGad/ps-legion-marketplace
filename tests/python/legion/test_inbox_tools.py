@@ -95,7 +95,9 @@ def test_inbox_send_read_roundtrip_via_click(
 
 
 def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ids = [_inbox.send("keeper", "Guardian sender", text, tmp_path) for text in ("x" * 2500, "next", "last")]
+    with monkeypatch.context() as clock:
+        clock.setattr(_inbox.time, "time_ns", iter((1, 2, 3)).__next__)
+        ids = [_inbox.send("keeper", "Guardian sender", text, tmp_path) for text in ("x" * 2500, "next", "last")]
     folder = tmp_path / ".legion/inbox/keeper"
     with guardian_launch(tmp_path, "keeper", monkeypatch):
         first = asyncio.run(call(tmp_path, "inbox", lambda _: {"max_tokens": 1}))
