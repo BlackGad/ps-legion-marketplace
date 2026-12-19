@@ -6,11 +6,13 @@ If `status` returns pages, follow `next` until empty with the same arguments and
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
+Read `problems` in the MCP overview or `data.problems` in CLI JSON status. Each item gives the problem and its fix. An empty list means the checks found no problems. Read `warnings` for notices such as stray bot-token files.
+
 Use `data.dispatches` in CLI JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `data.recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with `dispatch` and `action: start` from a Guardian session for the repository. If the call disconnects, follow [dispatch recovery](takeover.md#reconcile-running-work). Collect the result with `legion wait <id>`, then call `dispatch` with `action: close` and its ID. [Dispatch inputs and results](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#mcp-tools)
 
 ## Placement and system
 
-In `data.accounts` from `legion status --json`, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
+To look up an account or channel name, run `legion account list --json` or `legion channel list --json`; their `data` holds those rows, the same as `data.accounts` and `data.channels` in `legion status --json`. In an account row, each account has `placement` (`local`, `container` or `ssh`) and, for SSH, the alias in `worker`. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the settings fields. Match the alias to `workers[].id` and read `workers[].os` (`windows`, `linux` or `macos`). An empty or missing `os` leaves the system unknown.
 
 ## Account limits
 

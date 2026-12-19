@@ -88,7 +88,7 @@ def test_foundry_add_asks_before_creating_an_account(bench: Bench) -> None:
     assert approved.exit_code == 0
     assert len(saved(bench).agents) == 1
     assert "Create Guardian" not in approved.output
-    assert "Some steps need approval. Run legion setup." not in approved.output
+    assert "Some steps need approval. Run legion install." not in approved.output
     repeat = runner.invoke(main, [*args, "--yes"])
     assert repeat.exit_code == 0
     assert "Create Guardian" not in repeat.output

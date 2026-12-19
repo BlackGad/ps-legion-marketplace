@@ -7,7 +7,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ValidationError,
 )
 
 from legion.services.channels import _channel
@@ -28,9 +27,10 @@ from legion.services.strategy import (
     summary,
 )
 from legion.services.lifecycle import _targets
-from legion.core._plugin import DEFAULT_SOURCE, PackagedToolsError
+from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
+    guardian_profile,
     handoff_path,
     legion_home,
     owner_path_safe,
@@ -40,23 +40,24 @@ from legion.core._home import (
 from legion.core._launch_record import read_registered_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
-    REMOVED_SECURITY_LEVEL,
     Agent,
-    Channel,
     ChannelDescriptor,
     PersonalisationSettings,
     Placement,
-    ProjectSettings,
     ToolDescriptor,
-    UnknownWorkerError,
     resolve_worker,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
-    OLD_CHANNEL_ROWS,
-    load_descriptors,
+    DESCRIPTOR_PROBLEM,
+    OLD_CHANNEL_FIX,
+    Problem,
+    check_text,
+    finding,
     read_text,
-    validate_text,
+    project_problems,
+    settings_reference_problems,
+    validation_descriptors,
 )
 
 
@@ -65,7 +66,6 @@ class SettingsState(BaseModel):
 
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"]
     path: str
-    diagnostic: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AccountStatus(BaseModel):
@@ -109,12 +109,6 @@ class ChannelStatus(BaseModel):
     guardian: str
     tools: list[str]
     teams: TeamsReadiness | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
-def _channel_status(home: Path, channel: Channel, tools: list[str], launch_id: str | None) -> ChannelStatus:
-    provider = _channel.vault_provider(channel.kind)
-    readiness = provider.readiness(home, channel, launch_id) if provider and hasattr(provider, "readiness") else None
-    return ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian, tools=tools, teams=readiness)
 
 
 class RepositoryStatus(BaseModel):
@@ -173,6 +167,7 @@ class StatusReport(BaseModel):
     strategy: Optional[StrategySummary] = None
     dispatches: list[DispatchStatus]
     recent_dispatches: list[RecentDispatchStatus]
+    problems: list[Problem]
     warnings: list[str]
 
 
@@ -193,19 +188,15 @@ def _newest_tag(repo: Path, warnings: list[str]) -> Optional[str]:
     return None
 
 
-def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
-    try:
-        channels = load_descriptors(ChannelDescriptor, "channel.json")
-        tools = load_descriptors(ToolDescriptor, "tool.json")
-    except (OSError, ValueError):
-        return []
+def _channel_token_warnings(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor], channels: list[ChannelDescriptor]) -> list[str]:
     config_dirs: dict[str, list[Path]] = {}
     for tool in tools:
         if folder := _targets.default_folder(home, tool):
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
-        for agent in (agent for agent in settings.agents if _targets.is_host_account(settings, agent)):
-            config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
+        for agent in settings.agents:
+            if _targets.is_host_account(settings, agent):
+                config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
     for channel in channels:
@@ -239,59 +230,39 @@ def _recent_dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list
         return []
 
 
-def _has_removed_setting(error: ValidationError) -> bool:
-    return any(problem["type"] == "removed_setting" for problem in error.errors(include_input=False))
-
-
-def _project_warnings(repo: Path) -> list[str]:
+def _project_problems(repo: Path) -> list[Problem]:
     file = repo / PROJECT_FILE
-    if owner_path_safe(file, repo):
-        try:
-            ProjectSettings.model_validate_json(read_text(file))
-        except ValidationError as error:
-            if _has_removed_setting(error):
-                return [REMOVED_SECURITY_LEVEL]
-        except (OSError, ValueError):
-            pass
-    return []
+    try:
+        file.lstat()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return [finding("project.json cannot be accessed", "Give your login access to .legion/configuration/project.json and its parent folders")]
+    if not owner_path_safe(file, repo):
+        return [finding("project.json is reached through a link", "Replace the linked file or folder with a real copy at the same path")]
+    return project_problems(file)
 
 
-def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None]:
+def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None, list[Problem]]:
     file = settings_path(home)
     settings = None
-    diagnostic = None
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
-    # Never expose broken settings or validation errors containing their values.
+    problems: list[Problem] = []
     try:
         text = read_text(file)
-        try:
-            settings = PersonalisationSettings.model_validate_json(text)
-        except ValidationError as error:
-            state = "invalid"
-            if _has_removed_setting(error):
-                diagnostic = (
-                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --container default."
-                )
-            else:
-                issues = validate_text("personalisation", text, references=False)
-                if issues and issues[0] == OLD_CHANNEL_ROWS:
-                    state = "outdated"
     except FileNotFoundError:
         state = "missing"
     except OSError:
         state = "unreadable"
-    except ValueError:
+        problems.append(finding("personalisation.json cannot be read", "Put a readable settings file at this path. Move any directory at that path aside first"))
+    except UnicodeError:
         state = "invalid"
-    return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
-
-
-def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple[Placement, str | None]:
-    try:
-        worker = resolve_worker(settings, agent.worker)
-    except UnknownWorkerError as error:
-        # Status can still display accounts from settings whose SSH enrollment is missing.
-        return "ssh", error.alias
-    return worker.kind, worker.alias
+        problems.append(finding("personalisation.json has an unreadable text encoding", "Open the file with its original encoding and save it as UTF-8"))
+    else:
+        settings, problems = check_text(PersonalisationSettings, text, references=False)
+        if problems:
+            state = "outdated" if problems[0]["fix"] == OLD_CHANNEL_FIX else "invalid"
+    return SettingsState(state=state, path=str(file)), settings, problems
 
 
 def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianStatus], dict[tuple[str, str], str]]:
@@ -316,54 +287,106 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
         return False
 
 
+def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
+    try:
+        guardians, issues = scan_guardians(home)
+    except (OSError, ValueError) as error:
+        problems.append(finding(" ".join(str(error).split()), "Use a readable .legion/guardians folder without links"))
+        return []
+    fix = (
+        "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
+    )
+    for issue in issues:
+        problems.append(finding(" ".join(issue.split()), fix))
+    return guardians
+
+
+def _channel_status(
+    home: Path, settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, active: dict[tuple[str, str], str], show_rows: bool
+) -> list[ChannelStatus]:
+    if settings is None:
+        return []
+    support = {kind.id: list(kind.tools) for kind in kinds or []}
+    channels = []
+    for index, channel in enumerate(settings.channels):
+        known = channel.guardian in guardians
+        if not known:
+            # Keep bindings to a known Guardian whose profile needs repair.
+            with suppress(OSError, ValueError):
+                known = guardian_profile(home, channel.guardian).parent.is_dir()
+            owner = f"Guardian {channel.guardian} has no usable profile" if known else "no usable Guardian profile"
+            problems.append(
+                finding(
+                    f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}",
+                    "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
+                )
+            )
+        if show_rows and known:
+            kind = channel.kind if kinds is not None else "unknown"
+            provider = _channel.vault_provider(kind) if kinds is not None else None
+            launch_id = active.get((channel.guardian, channel.id))
+            readiness = provider.readiness(home, channel, launch_id) if provider and hasattr(provider, "readiness") else None
+            channels.append(ChannelStatus(id=channel.id, kind=kind, guardian=channel.guardian, tools=support.get(kind, []), teams=readiness))
+    return channels
+
+
+def _account_status(home: Path, settings: PersonalisationSettings | None, tools: list[ToolDescriptor]) -> tuple[list[AccountStatus], list[str]]:
+    accounts: list[AccountStatus] = []
+    missing_wiki: list[str] = []
+    if settings is None:
+        return accounts, missing_wiki
+    descriptors = {tool.id: tool for tool in tools}
+    pin = load_catalog(DEFAULT_SOURCE, "release").wiki if settings.knowledge_enabled and tools else None
+    for agent in settings.agents:
+        worker = resolve_worker(settings, agent.worker)
+        tool = descriptors.get(agent.tool)
+        name = tool.id if tool else "unknown"
+        if worker.kind == "ssh":
+            accounts.append(AccountStatus(id=agent.id, tool=name, placement=worker.kind, worker=worker.alias))
+        elif worker.kind == "container":
+            ready = _container_login_file(home, agent, settings, tool)
+            accounts.append(AccountStatus(id=agent.id, tool=name, placement=worker.kind, config_dir=agent.config_dir if tool else None, login_file_present=ready))
+        elif tool is not None:
+            config = _targets.account_folder(home, agent)
+            version = _targets.installed_version(config, tool)
+            if settings.knowledge_enabled and not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None):
+                missing_wiki.append(agent.id)
+            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version))
+        else:
+            accounts.append(AccountStatus(id=agent.id, tool=name))
+    return accounts, missing_wiki
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
-    settings_state, settings = read_settings_state(home)
+    settings_state, parsed_settings, problems = read_settings_state(home)
+    tools, kinds = validation_descriptors()
+    if tools is None or kinds is None:
+        problems.append(DESCRIPTOR_PROBLEM)
+    if parsed_settings is not None and (findings := settings_reference_problems(parsed_settings, tools, kinds)):
+        settings_state = SettingsState(state="invalid", path=settings_state.path)
+        problems.extend({**problem, "problem": f"personalisation.json: {problem['problem']}"} for problem in findings)
+    # Invalid fields can contain misplaced secrets. Inventory uses verified settings.
+    settings = parsed_settings if settings_state.state == "ok" else None
     warnings = []
-    try:
-        tools = load_descriptors(ToolDescriptor, "tool.json")
-    except PackagedToolsError as error:
-        tools = []
-        warnings.append(str(error))
-    except (OSError, ValueError):
-        tools = []
-    accounts = []
-    missing_wiki = []
+    accounts, missing_wiki = _account_status(home, settings, tools or [])
     knowledge = settings.knowledge_enabled if settings else None
-    pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
-    if settings is not None:
-        for agent in settings.agents:
-            destination, alias = _account_placement(settings, agent)
-            if destination == "ssh":
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=alias))
-                continue
-            matches = [tool for tool in tools if tool.id == agent.tool]
-            tool = matches[0] if len(matches) == 1 else None
-            if destination == "container":
-                ready = _container_login_file(home, agent, settings, tool)
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, config_dir=agent.config_dir, login_file_present=ready))
-                continue
-            config = _targets.account_folder(home, agent)
-            version = _targets.installed_version(config, tool) if tool else None
-            if knowledge and (tool is None or (not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None))):
-                missing_wiki.append(agent.id)
-            accounts.append(AccountStatus(id=agent.id, tool=agent.tool, config_dir=agent.config_dir, legion_version=version))
     outlanders = [
-        OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
+        OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool))
+        for tool in tools or []
+        if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings.extend(channel_token_warnings(home, settings))
+    warnings.extend(_channel_token_warnings(home, settings if tools is not None else None, tools or [], kinds or []))
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)
     uv = _uv_tool.find_uv()
     if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
-        warnings.append("The uv tool folder is missing from your PATH. Run legion setup to add it.")
+        warnings.append("The uv tool folder is missing from your PATH. Run legion install to add it.")
     repository = repository_status(repo)
-    try:
-        guardians, _ = scan_guardians(home)
-    except (OSError, ValueError) as error:
-        guardians = []
-        warnings.append(str(error))
+    guardians = _guardian_profiles(home, problems)
+    guardian_status, active_channels = _guardian_status(home, guardians)
+    channels = _channel_status(home, parsed_settings, guardians, problems, kinds, active=active_channels, show_rows=settings is not None)
     if repository.mode != "none":
         guardian = None
         try:
@@ -372,20 +395,16 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             warnings.append(str(error))
         own = handoff_path(repo, guardian) if guardian is not None else None
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings), "guardian": guardian, "handoff": own is not None and owner_path_safe(own, repo) and own.is_file()})
-    guardian_status, active_channels = _guardian_status(home, guardians)
     dispatch_repo = repo
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
-    warnings.extend(_project_warnings(dispatch_repo))
-    support = {}
-    with suppress(OSError, ValueError):
-        support = {kind.id: list(kind.tools) for kind in load_descriptors(ChannelDescriptor, "channel.json")}
+    problems.extend(_project_problems(dispatch_repo))
     return StatusReport(
         settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
-        channels=[_channel_status(home, channel, support.get(channel.kind, []), active_channels.get((channel.guardian, channel.id))) for channel in settings.channels] if settings else [],
+        channels=channels,
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(
@@ -397,5 +416,6 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         strategy=summary(repo) if repository.mode != "none" else None,
         dispatches=dispatch_status(dispatch_repo, home, warnings),
         recent_dispatches=_recent_dispatch_status(dispatch_repo, home, warnings),
+        problems=problems,
         warnings=warnings,
     )

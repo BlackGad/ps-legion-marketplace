@@ -376,7 +376,7 @@ async def _read_strategy(
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
-            "Read Legion status for a repository. The overview includes local version and process checks. "
+            "Read Legion status for a repository. The overview includes configuration problems with fixes, local versions and process checks. "
             "Read the takeover view for context and account limits once per takeover and after context compaction, "
             "after reading all of `context`. The takeover view requires a Guardian launch. "
             "For a paged report, follow next until empty and join the page text."

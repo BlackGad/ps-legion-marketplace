@@ -74,6 +74,8 @@ class Peer:
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self.send(method, params, request=True)
+        if method == "initialize":
+            eventually(lambda: not self.frames.empty(), "Teams MCP worker to answer initialization")
         frame = self.receive()
         assert frame["id"] == self.next_id, frame
         return frame

@@ -40,7 +40,7 @@ from legion.services.channels._provider import ProviderError
 from legion.services.status import HealthState
 
 VAULT_CHECK_TIMEOUT = 10
-MISSING_EXTRA = "Teams dependencies are missing; run legion setup --teams"
+MISSING_EXTRA = "Teams dependencies are missing; run legion install --teams"
 _VAULT_TIMEOUT = "Teams vault check for client secret timed out; check the OS vault and try again"
 _VAULT_ACCOUNT = "client-secret"
 _HEALTH_FILE = "health.json"
@@ -300,7 +300,7 @@ def vault_ready(home: Path, channel: Channel) -> None:
     except subprocess.TimeoutExpired:
         raise TeamsError(_VAULT_TIMEOUT, CheckCode.UNAVAILABLE_VAULT) from None
     except OSError:
-        raise TeamsError("Teams vault check for client secret could not start; run legion setup --teams", CheckCode.UNAVAILABLE_VAULT) from None
+        raise TeamsError("Teams vault check for client secret could not start; run legion install --teams", CheckCode.UNAVAILABLE_VAULT) from None
     if result.returncode != CheckCode.READY:
         code = CheckCode(result.returncode) if result.returncode in CheckCode else CheckCode.UNAVAILABLE_VAULT
         raise TeamsError(_VAULT_ERRORS[code], code)

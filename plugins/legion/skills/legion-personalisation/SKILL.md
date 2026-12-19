@@ -27,7 +27,7 @@ Read both the owner's settings and notes before applying another Legion skill. U
 
 ## Use the owner's settings
 
-1. Read and validate existing settings, then read notes. If settings are missing, use [create.md](references/create.md); if invalid, explain the validation issues and make only owner-requested corrections. During setup, create missing notes from [notes-template.md](references/notes-template.md).
+1. Read and [check existing settings](references/fields.md#check-settings), then read notes. If settings are missing, use [create.md](references/create.md). If invalid, explain the problems and make only owner-requested corrections. Install and account add create missing notes from [notes-template.md](references/notes-template.md).
 2. Read repository workflow for repository choices. Keep repository facts there.
 3. Follow account preferences in notes. Use [legion-overseer](../legion-overseer/SKILL.md) for model tiers and when to pass a model. For Foundry deployments, use [Foundry model mapping](references/foundry-models.md). Follow the [remember guide](references/remember.md) for new owner preferences. Follow exclusions and careful-use choices. Ask before paid use. Use the selected tool skill. For new accounts, use the [account conversation](#add-an-account).
 4. Set up channels only when the owner asks. Route them through their kind skill. Learn knowledge and other preferences from the owner's words after setup. Use the [launcher guide](references/launcher.md) for commands; follow its launch flow only when a launch is requested. Pass explicit choices derived from the owner's words. Use [legion-voice](../legion-voice/SKILL.md) for voice messages and voice requests on any channel.

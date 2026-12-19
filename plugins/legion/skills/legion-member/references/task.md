@@ -30,4 +30,16 @@ For a container placement, Legion starts a fresh container from the admitted ima
 
 Every member runs in a private checkout. In Private mode members receive no `.legion/` files. In Shared mode the tracked `.legion/` files come with the commit. In both modes the indexed gate scripts stay with the overseer, who runs them on the host. Member checks are tracked repository commands (for example `tools/check.py`). Follow [Task flow](../SKILL.md#task-flow) for which checks to run. If a script or rule needs changing, stop and report it; the overseer makes that change through the main tree.
 
-Use `legion check push --repo . --base <ref>` to check commit attribution in your assigned checkout. Before committing, inspect `git diff --check` and the changed-file list against task scope. Record exact commands and results in the member report using [report-format.md](report-format.md).
+Before committing, inspect `git diff --check` and the changed-file list against task scope. Check the Git identity before committing and [check the resulting commits](#check-commit-attribution) before reporting. Record exact commands and results using [report-format.md](report-format.md).
+
+## Check commit attribution
+
+Run these in the assigned checkout. Replace `<base>` with the commit `HEAD` pointed to when your run started, before your first commit.
+
+```text
+git config user.email
+git rev-parse --verify --end-of-options '<base>^{commit}'
+git --no-pager log --no-notes --no-show-signature --format='%h %ae%n%(trailers:key=Co-Authored-By,unfold=true)%n%B' '<base>..HEAD' --
+```
+
+Stop if the email is missing or blank, the base is unknown, or a command fails. For every commit, compare the author address on its first line with the configured address. The next field, read by Git's trailer parser, must be empty. In the message, look for any line starting with `Generated with`, ignoring case, leading whitespace and an optional 🤖 prefix. Report findings to the overseer before handing off the commits.

@@ -90,7 +90,7 @@ def test_missing_dependencies_and_binding_are_reported_without_a_probe(teams_hom
     patch_probe(monkeypatch, probe)
     assert "binding for channel chat is missing" in _channel.check(home, "teams", ["codex-a"])[-1]
     monkeypatch.setitem(sys.modules, "keyring", None)
-    assert "run legion setup --teams" in _channel.check(home, "teams", ["codex-a"])[-1]
+    assert "run legion install --teams" in _channel.check(home, "teams", ["codex-a"])[-1]
 
 
 def test_teams_check_reports_plugin_in_selected_claude_config(teams_home: tuple[Path, Channel], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -107,7 +107,7 @@ def test_teams_check_reports_plugin_in_selected_claude_config(teams_home: tuple[
     assert run(args) == 0
     assert capsys.readouterr().out.splitlines() == [
         "claude-a   Teams dependencies installed",
-        "claude-a   Legion plugin not found; run legion setup",
+        "claude-a   Legion plugin not found; run legion install",
         "codex-a    Teams dependencies installed",
         "chat       Teams binding and vault: ready",
     ]
@@ -123,10 +123,10 @@ def test_teams_check_reports_plugin_in_selected_claude_config(teams_home: tuple[
     monkeypatch.setitem(sys.modules, "keyring", None)
     assert run(args) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "claude-a   Teams dependencies are missing; run legion setup --teams",
+        "claude-a   Teams dependencies are missing; run legion install --teams",
         "claude-a   Legion plugin found",
-        "codex-a    Teams dependencies are missing; run legion setup --teams",
-        "chat       Teams dependencies are missing; run legion setup --teams",
+        "codex-a    Teams dependencies are missing; run legion install --teams",
+        "chat       Teams dependencies are missing; run legion install --teams",
     ]
 
 

@@ -64,7 +64,7 @@ def check_account(home: Path, agent: Agent) -> list[str]:
     lines = [f"{agent.id:<10} {'Teams dependencies installed' if installed() else transport.MISSING_EXTRA}"]
     if agent.tool == "claude" and agent.provider is None:
         version = _targets.installed_version(_targets.account_folder(home, agent), get_tool(agent.tool))
-        lines.append(f"{agent.id:<10} {'Legion plugin found' if version else 'Legion plugin not found; run legion setup'}")
+        lines.append(f"{agent.id:<10} {'Legion plugin found' if version else 'Legion plugin not found; run legion install'}")
     return lines
 
 
@@ -82,7 +82,7 @@ def check(home: Path, channel: str) -> int:
         click.echo(str(error), err=True)
         return error.code
     except (_settings_io.SettingsError, OSError, ValueError):
-        click.echo("Teams binding could not be checked; run legion validate", err=True)
+        click.echo("Teams binding could not be checked; run legion status", err=True)
         return transport.CheckCode.INVALID_BINDING
     click.echo(READY)
     return transport.CheckCode.READY

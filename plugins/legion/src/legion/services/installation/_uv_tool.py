@@ -81,7 +81,7 @@ def _installed_tool(uv: str, *, extras: Literal["optional", "required"] | None =
             return None
         if result.exit_code == 2 and result.error.partition("\n")[0].rstrip() == "error: unexpected argument '--show-extras' found":
             if extras == "required":
-                raise UvToolError("Teams setup needs a newer uv. Update uv with `uv self update` or your package manager, then try again.")
+                raise UvToolError("legion install --teams needs a newer uv. Update uv with `uv self update` or your package manager, then try again.")
             # Legion only enables Teams with a uv that can report installed extras.
             return None
         raise UvToolError("Could not check installed Legion extras. Use a uv version that supports `uv tool list --show-extras`.")
@@ -304,8 +304,10 @@ def _path_result(uv: str, *, update_shell: bool) -> str | None:
     return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
 
 
-def replacement_needed(version: str, existing: str | None, home: Path, receipt: str | None) -> bool:
+def replacement_needed(uv: str, version: str, existing: str | None, home: Path, receipt: str | None, *, updating: bool) -> bool:
     if existing != version:
+        return True
+    if not updating and not reachable() and (folder := bin_directory(uv)) is not None and shutil.which(TOOL, path=str(folder)) is None:
         return True
     if receipt is None:
         return False
@@ -321,7 +323,7 @@ def _check_install_home(home: Path) -> None:
             _settings_io.load(home)
 
 
-# Replaces legion with the plugin at `plugin_root`. A repeat only repairs PATH if needed and approved.
+# Replaces legion with the plugin at `plugin_root` or repairs its PATH entry after approval.
 # The stop event precedes replacement. On Windows a helper waits for the running tool to exit
 # before replacing it. `update_shell` also runs `uv tool update-shell`,
 # which edits the owner's shell profile or user PATH: callers pass it only inside the owner's yes.
@@ -347,7 +349,7 @@ def install(
     if updating:
         progress("Checking whether the Legion command needs replacement...")
     existing = installed_version(uv, updating=updating)
-    replacing = replacement_needed(version, existing, home, receipt)
+    replacing = replacement_needed(uv, version, existing, home, receipt, updating=updating)
     enabled_teams = (teams or (existing is not None and replacing)) and installed_teams(uv, require_support=teams)
     if not replacing and (not teams or enabled_teams):
         if update_shell and path_repair_needed(uv):

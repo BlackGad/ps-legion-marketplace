@@ -125,7 +125,7 @@ def main(home: Path | None = None) -> int:
             return 0
         except Exception as error:
             if isinstance(error, ModuleNotFoundError) and error.name == "mcp":
-                print("MCP dependencies are missing; run legion setup.", file=sys.stderr)
+                print("MCP dependencies are missing; run legion install.", file=sys.stderr)
             else:
                 print("Teams channel failed during MCP stdio", file=sys.stderr)
             return 1

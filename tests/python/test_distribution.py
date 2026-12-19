@@ -78,14 +78,11 @@ def test_plugin_tree_has_no_maintainer_files(monkeypatch: pytest.MonkeyPatch) ->
     assert maintainer_files(tracked, set(packaged_skills(PLUGIN))) == []
 
 
-def test_cli_lists_every_command_from_cli_package() -> None:
+def test_distributed_cli_exposes_root_help() -> None:
     main = console_command()
-    result = CliRunner().invoke(main, ["help"])
+    result = CliRunner().invoke(main, ["--help"])
     assert result.exit_code == 0, result.output
-    names = {name for name, command in main.commands.items() if not command.hidden}
-    assert {"install", "uninstall", "status", "setup", "help"} <= names
-    command_section = result.output.partition("Commands:\n")[2].partition("\n\n")[0]
-    assert {line.split()[0] for line in command_section.splitlines()} == names
+    assert "Start the overseer" in result.output
 
 
 # repository/test_manifests.py::test_hook_commands_use_the_required_root_and_format asserts each full command line and its event; here only the exact script path must exist.

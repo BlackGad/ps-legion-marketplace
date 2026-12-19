@@ -41,7 +41,7 @@ local = test_activity.local
 
 
 MEMBER_MARKERS = [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")]
-MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp", "check"}
+MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp"}
 
 
 def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
@@ -612,24 +612,30 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
 
 @pytest.mark.integration
-def test_validate_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
+def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
     home = tmp_path / "owner"
     file = settings_path(home)
     file.parent.mkdir(parents=True)
     account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
     data = {"schemaVersion": 1, "agents": [account], "channels": []}
-    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "validate"]
+    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "status", "--json"]
 
     file.write_text(json.dumps(data), encoding="utf-8")
     valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stdout + valid.stderr
+    assert json.loads(valid.stdout)["data"]["problems"] == []
 
     account.pop("configDir")
     account["worker"] = "ssh:missing"
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
-    assert invalid.returncode == 1
-    assert invalid.stdout.splitlines() == ["agents: account 'member-a' names unknown worker 'missing'"]
+    assert invalid.returncode == 0
+    assert json.loads(invalid.stdout)["data"]["problems"] == [
+        {
+            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
+            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
+        }
+    ]
     assert invalid.stderr == ""
 
 
@@ -650,23 +656,31 @@ def test_help_does_not_import_command_modules() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["help"]) == 0
-    output = capsys.readouterr().out
-    assert "--home" in output
-    for verb in ("channel", "validate", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
-        assert f"  {verb} " in output
+def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
+    result = CliRunner().invoke(main, ["--help"], terminal_width=80)
+    assert result.exit_code == 0, result.output
+    assert "--home" in result.output
+    assert "--version" in result.output
+    expected = ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "account", "remote", "container", "channel", "mcp"]
+    section = result.output.partition("Start work:\n")[2]
+    rows = [line for line in section.splitlines() if line.startswith("  ")]
+    assert [row.split()[0] for row in rows] == expected
+    assert all(len(row) <= 80 and len(row.split(maxsplit=1)) == 2 and not row.endswith("...") for row in rows)
+    assert {name for name, command in main.commands.items() if not command.hidden} == set(expected) - {"legion"}
 
 
-def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["help"]) == 0
-    output = capsys.readouterr().out
-    assert "Wait for a dispatched member and print its result" in output
-    assert "_dispatch-run" not in output
-    for verb in ("dispatch", "dispatch-close", "progress", "collect"):
-        assert f"  {verb} " not in output
-        assert run([verb, "--help"]) == 2
-        assert f"No such command {verb!r}" in capsys.readouterr().err
+@pytest.mark.parametrize("verb", ["wait", "repository", "dismiss", "repair", "forget-container", "tool"])
+def test_hidden_command_has_help(verb: str) -> None:
+    result = CliRunner().invoke(main, [verb, "--help"], prog_name="legion")
+    assert result.exit_code == 0, result.output
+    assert f"Usage: legion {verb} " in result.output
+    assert result.output.partition("\n\n")[2].splitlines()[0].strip()
+
+
+@pytest.mark.parametrize("verb", ["help", "check", "dispatch", "dispatch-close", "progress", "collect", "validate", "setup"])
+def test_unknown_commands_are_refused(verb: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run([verb, "--help"]) == 2
+    assert f"No such command {verb!r}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -692,6 +706,11 @@ def test_update_help_lists_its_options(capsys: pytest.CaptureFixture[str]) -> No
     assert "Usage: legion update [OPTIONS]" in output
     for option in ("--check", "--force", "--yes", "--help"):
         assert option in output
+
+
+def test_tool_install_explains_itself(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["tool", "install", "--help"]) == 0
+    assert "--tool" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("seconds", ["nan", "inf", "-1"])

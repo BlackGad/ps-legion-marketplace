@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from legion.core._settings_io import missing_settings_message
-from legion.core._validate import OLD_CHANNEL_ROWS
+from legion.core._validate import problem_line
 
 if TYPE_CHECKING:
     from legion.services.status import (
@@ -30,13 +30,49 @@ def strategy_line(strategy: StrategySummary) -> str:
     return "strategy: " + " | ".join(parts)
 
 
-def _account_lines(agent: AccountStatus) -> list[str]:
+def _account_line(agent: AccountStatus) -> str:
     if agent.placement == "ssh":
-        return [f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"]
+        return f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"
     if agent.placement == "container":
         login = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
-        return [f"  {agent.id}  {agent.tool}  container  {login}"]
-    return [f"  {agent.id}  {agent.tool}  local  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
+        return f"  {agent.id}  {agent.tool}  container  {login}"
+    return f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"
+
+
+def _aligned(section: str, rows: list[list[str]]) -> list[str]:
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]) - 1)]
+    lines = [section]
+    for row in rows:
+        cells = [cell.ljust(widths[column]) for column, cell in enumerate(row[:-1])]
+        lines.append("  " + "  ".join([*cells, row[-1]]))
+    return lines
+
+
+def account_list(report: StatusReport) -> tuple[list[AccountStatus], list[str]]:
+    if not report.accounts:
+        return [], ["No accounts yet. Add one: legion account add <tool>"]
+    rows = []
+    for agent in report.accounts:
+        if agent.placement == "ssh":
+            detail = f"worker {agent.worker}"
+        elif agent.placement == "container":
+            detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
+        else:
+            detail = f"legion {agent.legion_version or 'missing'}"
+        rows.append([agent.id, agent.tool, agent.placement, detail])
+    return report.accounts, _aligned("accounts", rows)
+
+
+def channel_list(report: StatusReport) -> tuple[list[ChannelStatus], list[str]]:
+    if not report.channels:
+        return [], ["No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"]
+    rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in report.channels]
+    return report.channels, _aligned("channels", rows)
+
+
+def problem_note(report: StatusReport) -> str | None:
+    count = len(report.problems)
+    return f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else None
 
 
 def _channel_line(channel: ChannelStatus) -> str:
@@ -51,16 +87,13 @@ def _channel_line(channel: ChannelStatus) -> str:
 def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
     if settings.state == "ok":
-        lines = ["accounts", *(line for agent in report.accounts for line in _account_lines(agent))]
+        lines = ["accounts", *(_account_line(agent) for agent in report.accounts)]
+        if not report.accounts:
+            lines.append("  No accounts yet. Run legion account add <tool> to add an account.")
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
-    elif settings.state == "outdated":
-        lines = [OLD_CHANNEL_ROWS]
-    elif settings.diagnostic:
-        lines = [settings.diagnostic]
     else:
-        problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
-        lines = [f"legion settings {problem}: {settings.path}; run legion setup"]
+        lines = [f"settings: {settings.path}"]
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(_channel_line(channel) for channel in report.channels)
@@ -87,4 +120,8 @@ def status_lines(report: StatusReport) -> list[str]:
         for row in report.dispatches:
             lines.append(f"  {row.id}  {row.task or 'untitled'}  {row.account}  {row.mode}  {row.state}  started {row.started or 'pending'}  report {row.report}")
     lines.extend(report.warnings)
+    if report.problems:
+        lines.extend(["problems", *(f"  {problem_line(problem)}" for problem in report.problems)])
+        count = len(report.problems)
+        lines.append(f"{count} {'problem' if count == 1 else 'problems'} found.")
     return lines
