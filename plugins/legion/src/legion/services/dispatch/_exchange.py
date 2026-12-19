@@ -407,7 +407,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
             chunks = iter(partial(incoming.read, 65536), b"")
             if all(existing.read(len(chunk)) == chunk for chunk in chunks) and not existing.read(1):
                 return
-    retry = f", then legion collect {id}" if id is not None else ""
+    retry = f", then {_journal.COLLECT_COMMAND} {id}" if id is not None else ""
     raise DispatchError(f"{destination} already exists with other content; move it aside{retry}.")
 
 

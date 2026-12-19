@@ -1765,12 +1765,11 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
 def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
     # The supervisor outlives the runner and seals the result when the member ends.
     def collect() -> str:
-        try:
-            return collect_run(dispatch.home, id)
-        except _exchange.CollectError as error:
-            if error.exit_code != 5:
-                raise
+        result = collect_run(dispatch.home, id)
+        if result.state == "active":
             return ""
+        assert result.state == "settled", result.message
+        return result.message
 
     return eventually(collect, f"dispatch {id} to seal its result")
 
@@ -1796,7 +1795,7 @@ def test_running_dispatch_stops_or_holds_its_worktree_for_collection(dispatch: D
         (dispatch.temp / "hold").unlink()
         result = dispatch.wait("first")
         assert result.returncode == 4
-        assert "legion collect first" in result.stdout
+        assert "legion mcp dispatch -p action collect -p id first" in result.stdout
         # The target and the inputs stay reserved until the result is settled.
         assert dispatch.close_dispatch("first")["isError"]
         dispatch.refuse("busy", "unsettled dispatch first")
