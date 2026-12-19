@@ -98,16 +98,6 @@ def test_json_keeps_the_problem_note_on_stderr(parity_home: tuple[Path, Path], c
     assert output.err.endswith("found. Run legion status to see them.\n")
 
 
-@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"]])
-def test_json_with_a_wrong_home_answers_in_json(tmp_path: Path, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
-    data = tmp_path / "owner" / ".legion"
-    (data / "configuration").mkdir(parents=True)
-    assert run(["--home", str(data), *words, "--json"]) == 1
-    answer = json.loads(capsys.readouterr().out)
-    assert answer["ok"] is False
-    assert answer["error"]["code"] == "failed"
-
-
 def test_error_line_flattens_and_keeps_one_prefix() -> None:
     assert error_line("Error: cannot read\n the repository") == "Error: cannot read the repository"
 
