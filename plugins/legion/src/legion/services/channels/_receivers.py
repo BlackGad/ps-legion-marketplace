@@ -213,7 +213,8 @@ def _listener_worker(
         if process is None:
             try:
                 process = start_listener(launch, repo, home, folders, environment)
-            except (OSError, _channel.ChannelError):
+            except (OSError, _channel.ChannelError) as error:
+                click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
                 return REFUSED
             if process is None:
                 return REFUSED
