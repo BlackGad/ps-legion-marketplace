@@ -19,11 +19,12 @@ from legion.core._home import (
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
+    is_member,
     read_guardian_launch,
     read_registered_guardian_launch,
 )
 from legion.core._plugin import PLUGIN_ROOT
-from legion.core._run import is_member, run_command
+from legion.core._run import run_command
 from legion.core._settings_models import ToolDescriptor
 from legion.core._stop_event import guardian_registration
 from legion.core._text import (
