@@ -1,6 +1,6 @@
 # Legion report
 
-Write this report to the report destination in the staged brief, even when stopping for a question. Start every published report and supported final-answer fallback with `## Summary` followed by one or two factual lines. Keep a heading even when its answer is "None". Give evidence, not only a PASS label.
+Write this report to the destination in the staged brief, even when stopping for a question. If you cannot resolve or write that destination, give the same report in your final answer for the overseer, where the launch supports that fallback. Start with `## Summary` followed by one or two factual lines. Keep a heading even when its answer is "None". Include the evidence for each result.
 
 ```markdown
 ## Summary

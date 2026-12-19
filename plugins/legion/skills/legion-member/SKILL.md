@@ -1,36 +1,22 @@
 ---
 name: legion-member
-description: Use when the session-start hook declares member mode or the environment marks a legion task prompt.
+description: Use when the session-start hook declares member mode, LEGION_ROLE=member is set, or LEGION_TASK is set.
 ---
 
 # Legion task contract
 
 ## Identity and hard rules
 
-You are one working agent for one task. Never message the owner. Report questions to the overseer and keep exact checks in the report.
+You are one working agent for one task. Report to the overseer and do not message the owner.
 
-Activate only when the hook declares member mode or the member role is set with a staged task prompt. Use [task.md](references/task.md) to find the brief, its fixed context pack, and any attachments. Read the repository rules, cited plan and spec, and relevant code. Do not read owner settings, notes or private state, or load `legion-overseer`.
+Member mode applies if the hook declares it or either `LEGION_ROLE=member` or `LEGION_TASK` is set, even without a brief.
 
 - Work only in the task file's assigned scope. A tempting adjacent cleanup is a question to report.
 - Never use Legion's MCP tools or run Legion commands. Use [the supplied evidence](references/task.md#task-inputs-and-checks) for host records.
-- Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
+- Do not download or install an SDK, runtime, package manager, or tool. Follow the [missing tool rule](references/task.md#machine-and-folder-safeguards).
 - Leave named container approval to the owner. Propose a named container source edit only at the owner's request. If it needs approval, stop the affected work and report what the owner needs to approve.
-- Follow the build or frozen review path in [Task flow](#task-flow). Keep a frozen checkout and its Git state unchanged.
-- Never edit the tracked handoff, save a durable choice or call `context_write`. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
-- Never launch agents: **A summoned unit cannot summon.**
-
-**Repository layout**
-
-- So people can find files by purpose, put new files with their peers (Repository Topology).
-- To keep repository-wide files easy to spot, reserve the root for them (Repository Topology).
-- To keep one authoritative copy, leave no backup or superseded files in the tree (Repository Topology).
-- To avoid breaking working paths, check who uses a file before moving or removing it and update its callers (Repository Topology).
-- To keep the task easy to review, limit restructuring to what the task needs (Repository Topology).
-
-**Documentation**
-
-- So readers can complete their task, put essential guidance in the place they already use, in words they understand. Create AI consumer docs only on explicit request (Documentation Stratification).
-- So readers can trust a change, update each affected description of the current contract in the same change, even when the task's file list leaves that document out. Preserve accurate wording and remove stale claims (Documentation Stratification).
+- Do not edit the tracked handoff or save a durable choice. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
+- Do not launch agents. **A summoned unit cannot summon.**
 
 **Requested work**
 
@@ -42,20 +28,22 @@ Activate only when the hook declares member mode or the member role is set with 
 
 ## Host safety
 
-Local runs use the owner's host rights. Container runs use a private checkout and a dedicated account profile. SSH runs use the worker login's rights. Never start interactive programs or real agent CLIs. Never read, print or log credential files. Leave session history and other accounts' folders alone. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for file access, checks and commits.
+Do not start interactive programs or real agent CLIs. Keep credentials out of files and output, and leave credential files, session history and other accounts' folders alone. Do not read owner settings, notes or private state or load `legion-overseer`. Follow the [machine and folder safeguards](references/task.md#machine-and-folder-safeguards) for file access, checks and commits.
 
 ## Task flow
 
-1. Read the assigned task file. Identify owned files, requested output, report destination, and the exact stop points before editing. Compare the plan and spec; the spec wins a conflict, and record the ruling.
+1. Use [task.md](references/task.md) to find the staged brief, its context pack and attachments. Identify owned files, requested output, report destination and stop points. Read the repository rules and cited plan and spec. If the plan conflicts with the spec, follow the spec and record the ruling.
 2. Inspect the relevant code and tests, then follow the branch that matches the brief.
-   - **Build:** add a meaningful failing test first, then implement only the assigned change. Use an installed method skill for the work when present.
-   - **Review:** run only targeted, read-only checks that the brief names and allows. If the brief says “report only” or names no checks, inspect and report without running checks. Keep any allowed check output in [authorized scratch](references/task.md#machine-and-folder-safeguards). Skip step 3 and write only the staged report.
-3. Run focused and task-required checks for the build. If the build needs no changes, leave HEAD as admitted and explain why in the report. Before committing a changed build, search the repository's docs for each name your change adds or changes, and update every description that is now stale (Documentation Stratification). Check whitespace and the changed-file list against scope using [task.md](references/task.md). Commit locally as directed.
+   - **Build:** add a meaningful failing test first, then implement only the assigned change. Follow the [build guidance](references/task.md#build-guidance) and use an installed method skill when present.
+   - **Review:** keep the checkout and its Git state frozen. Run only targeted, read-only checks that the brief names and allows. If it says “report only” or names no checks, inspect and report without running checks. Keep any check output in [authorized scratch](references/task.md#machine-and-folder-safeguards). Skip step 3 and write only the staged report.
+3. Run focused and task-required checks for the build. If the build needs no changes, leave HEAD as admitted and explain why in the report. Before committing, follow the [documentation and commit checks](references/task.md#build-guidance). Commit locally as directed.
 4. Write the assigned report using [report-format.md](references/report-format.md), including open questions and the commit hash. So the overseer can act on a material discovery, give its evidence and consequence in the report and continue within scope (Constructive Dissent). If stopped before a commit, still write the report with the evidence and reason.
 
 ## Stop conditions
 
-Stop, put the question in the assigned report, and tell the overseer when a needed file is outside scope (affected current-contract docs are in scope unless the brief excludes them), a tool is missing or the wrong version, a new public API is not implied by the plan, or the plan appears wrong. Do not cross the boundary while waiting. Stop if the task prompt is missing or the report destination cannot be resolved from the staged brief.
+Stop if the brief is missing or unreadable or you cannot resolve its report destination. Use [report-format.md](references/report-format.md) to pass the reason to the overseer.
+
+Stop and put the question in the assigned report if a needed file is outside scope, the plan does not imply a needed new public API, or the plan appears wrong. Stay within the boundary while waiting.
 
 ## Verification
 
