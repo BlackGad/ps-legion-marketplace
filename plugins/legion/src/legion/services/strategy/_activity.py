@@ -18,7 +18,8 @@ from legion.core._home import (
     legion_home,
     resolve_directory,
 )
-from legion.core._run import RunResult, is_member
+from legion.core._launch_record import is_member
+from legion.core._run import RunResult
 from legion.core._strategy_models import (
     ActivityEntry,
     ActivityLog,

@@ -13,6 +13,7 @@ from typing import Literal
 
 import click
 
+from legion.core._output import error_line
 from legion.core._apply import (
     Failure,
     Plan,
@@ -21,6 +22,8 @@ from legion.core._apply import (
     StepResult,
     _approved,
     apply,
+    apply_steps,
+    approve_plan,
 )
 from legion.core import (
     _generated,
@@ -49,6 +52,7 @@ from legion.core._settings_models import (
     NAME_PATTERN,
     container_name,
     parse_worker,
+    placement,
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
@@ -146,7 +150,7 @@ def plan(
 ) -> Plan:
     updating = intent == "update"
     if updating:
-        click.echo("Checking the update source...")
+        click.echo("Checking the update source...", err=True)
     home = full_path(home)
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
@@ -190,11 +194,11 @@ def _source_label(source: _plugins.Source) -> str:
 
 def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in settings.agents if agent.tool == entry.id and _targets.is_host_account(settings, agent) and same_path(_targets.account_folder(home, agent), folder)),
+        (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
-    return _plugins.UpdateTarget(tool_label(entry.id), name, click.echo)
+    return _plugins.UpdateTarget(tool_label(entry.id), name, partial(click.echo, err=True))
 
 
 def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception) -> None:
@@ -253,12 +257,12 @@ def _installation_steps(
         account_folders: dict[str, bool] = {}
         if not updating:
             for agent in settings.agents:
-                if agent.tool == entry.id and _targets.is_host_account(settings, agent):
+                if agent.tool == entry.id and placement(agent) == "local":
                     key = _targets.folder_key(_targets.account_folder(home, agent))
                     account_folders[key] = account_folders.get(key, False) or agent.command is None
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
         show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
-        problem = _targets.stock_problem(entry, click.echo if show_probe else None)
+        problem = _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
@@ -380,7 +384,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         else:
             changes.source_label = (changes.source_label or str(source.location)) + " (no available CLI for this marketplace; the command uses the bundled copy)"
     if updating:
-        click.echo("Checking the installed Legion command...")
+        click.echo("Checking the installed Legion command...", err=True)
     uv = _uv_tool.find_uv()
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
@@ -390,7 +394,8 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
-        changes.notices.extend(_uv_tool.dispatch_stop_warnings(home))
+        for warning in _uv_tool.dispatch_stop_warnings(home):
+            click.echo(warning, err=True)
     if updating:
         if plugins_may_change or (command_needed and (fallback or copies)):
             step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt, updating=True)
@@ -404,7 +409,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
         elif _stop_event.running_members(home):
-            changes.notices.append(MEMBERS_KEEP_PLUGIN)
+            click.echo(MEMBERS_KEEP_PLUGIN, err=True)
         return
 
     _plan_install_command(
@@ -460,7 +465,7 @@ def _plan_install_command(
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
     wiki_folders = set()
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.is_host_account(settings, agent)}
+        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.has_local_profile(agent)}
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
@@ -650,8 +655,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             if alias is not None:
                 if source is not None:
                     raise WorkerError("SSH workers install Legion from the release or main archive.")
-                if not yes:
-                    click.echo(f"Checking SSH worker {alias}...")
+                click.echo(f"Checking SSH worker {alias}...", err=True)
                 existing = _accounts.ssh_add_target(settings, account, tool.id, alias)
                 target = _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
@@ -665,21 +669,23 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 click.echo(f"skip: account {account} (already done)")
                 return 0
             binding.append(agent.model_dump_json())
-            _account_add_steps(changes, home, settings, tool, agent, source, legion)
+            changes.summary = f"Sign in: {legion} account signin {account}"
+            _account_add_steps(changes, home, settings, tool, agent, source)
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
-        click.echo(str(error), err=True)
-        retry = add_command(None)
-        code = 1
+        click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
+        return 1
     except _accounts.RemoteProvisionError as error:
-        click.echo(" ".join(str(error).split()), err=True)
-        click.echo(f"Retry: {retry}", err=True)
+        click.echo(f"{error_line(str(error))} Retry: {retry}", err=True)
         return 1
     except errors as error:
-        click.echo(" ".join(str(error).split()), err=True)
-        code = 1
-    if code and alias is None:
+        message = error_line(str(error))
+        if alias is None:
+            message += f" Retry: {retry}"
+        click.echo(message, err=True)
+        return 1
+    if code:
         click.echo(f"Retry: {retry}", err=True)
     return code
 
@@ -703,7 +709,7 @@ def remote_deploy(home: Path, alias: str, tools: list[str], ref: str, *, yes: bo
         ref_flag = " --ref main" if ref == "main" else ""
         return _apply_account_plan(changes, f"{legion} remote deploy {alias}{tool_flags}{ref_flag}", target.binding(), yes=yes, approval=approval, errors=errors, remote=True)
     except errors as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         return 1
 
 
@@ -715,7 +721,7 @@ def _apply_account_plan(changes: Plan, apply_command: str, binding: list[str], *
     if changes.steps:
         changes.notices.append(f"Apply with: {apply_command} --approval {fingerprint} --yes")
     if approval is not None and approval != fingerprint:
-        click.echo("The add plan changed. Review the current plan before applying.", err=True)
+        click.echo(error_line("The add plan changed. Review the current plan before applying."), err=True)
         for line in [*changes.notices, *lines]:
             click.echo(line)
         return 1
@@ -732,7 +738,7 @@ def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool)
             click.echo(changes.summary)
         return 0
     if changed:
-        click.echo(f"The {changes.name} plan changed. Review the current plan before applying.", err=True)
+        click.echo(error_line(f"The {changes.name} plan changed. Review the current plan before applying."), err=True)
         click.echo("Read-only preview. Nothing changed.")
     if changed or not yes:
         for line in changes.notices:
@@ -749,8 +755,8 @@ def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool)
             click.echo(f"Apply with: {command}")
             return 0
     elif changes.name == "add" and _setup.DISPATCH_PAUSE_NOTICE in changes.notices:
-        click.echo(_setup.DISPATCH_PAUSE_NOTICE)
-    outcome = step.run(click.echo)
+        click.echo(_setup.DISPATCH_PAUSE_NOTICE, err=True)
+    outcome = step.run(partial(click.echo, err=True))
     if isinstance(outcome, StepResult):
         click.echo(outcome.summary)
     if changes.summary:
@@ -767,10 +773,9 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
     return "verified"
 
 
-def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None, legion: str) -> None:
+def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
     if tool.plugin is None:
         account = agent.id
-        changes.summary = f"Sign in: {legion} account signin {account}"
         candidate = settings.model_copy(update={"agents": [*settings.agents, agent]})
         if issues := settings_issues(candidate):
             raise _settings_io.SettingsError("; ".join(issues))
@@ -785,8 +790,6 @@ def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         changes.steps.append(Step(f"Register {account} as a local {tool_label(tool.id)} reviewer.", account, settings_path(home).parent, register))
     else:
         _profile_add_steps(changes, home, settings, tool, agent, source)
-        if changes.summary and changes.summary.startswith("Sign in: legion "):
-            changes.summary = changes.summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
 
 
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
@@ -800,7 +803,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
     location = where if file.is_file() else f"{where} in {file}"
-    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -1066,7 +1068,7 @@ def _knowledge_steps(
     if include_hub:
         folder = home / ".legion/knowledge"
         if updating:
-            click.echo("Checking the knowledge hub...")
+            click.echo("Checking the knowledge hub...", err=True)
         if _knowledge_hub.needs_initialization(home):
             action = partial(_initialize_hub, home, updating)
             changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub...", loads_skills=False))
@@ -1075,20 +1077,20 @@ def _knowledge_steps(
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in (agent for agent in agents if _targets.is_host_account(settings, agent)):
+    for agent in (agent for agent in agents if _targets.has_local_profile(agent)):
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:
                 target = f"{agent.id} knowledge"
                 reason = f"The selected catalog does not list {agent.tool}."
-                click.echo(f"{target} check failed. {reason}")
+                click.echo(f"{target} check failed. {reason}", err=True)
                 changes.failures.append(Failure(target, reason))
             continue
         folder = _targets.account_folder(home, agent)
         key = agent.tool, _targets.folder_key(folder)
         if key not in seen and not _targets.is_default_folder(home, entry, folder):
             seen.add(key)
-            update_target = _plugins.UpdateTarget(_update_target(home, entry, folder, settings).tool, f"{agent.id} knowledge in {folder}", click.echo) if updating else None
+            update_target = _plugins.UpdateTarget(_update_target(home, entry, folder, settings).tool, f"{agent.id} knowledge in {folder}", partial(click.echo, err=True)) if updating else None
             prepared = None
             if update_target:
                 prepared = _plan_wiki_update(changes, home, agent, entry, folder, pin, update_target)
@@ -1177,6 +1179,10 @@ def finish_install(home: Path) -> None:
         _write_version(home, version)
 
 
+def _stderr(line: str) -> None:
+    click.echo(line, err=True)
+
+
 def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
@@ -1188,25 +1194,23 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
         with saved_path():
             changes = plan(home, "install", finishing=True)
             pending = [step for step in changes.steps if step.needs_yes]
-            changes.steps = [step for step in changes.steps if not step.needs_yes]
-            changes.notices.clear()
-            changes.name = "finish"
-            changes.source_label = None
-            blocked, changes.failures = changes.failures, []
-            result = apply(changes, yes=True, errors=INSTALL_ERRORS) if changes.steps else None
-            for failure in blocked:
+            safe = Plan("finish", [step for step in changes.steps if not step.needs_yes])
+            if safe.steps:
+                approve_plan(safe, yes=True, say=_stderr)
+                failures = apply_steps(safe, errors=INSTALL_ERRORS, say=_stderr).failures
+                for failure in failures:
+                    click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
+                if failures:
+                    return
+            for failure in changes.failures:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
             if pending:
-                if not changes.steps:
-                    click.echo("Finish plan:")
+                if not safe.steps:
+                    click.echo("Finish plan:", err=True)
                     for step in pending:
-                        click.echo(f"  {step.line}")
-                click.echo(NEEDS_INSTALL)
-            failures = result.failures if result else []
-            for failure in failures:
-                click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
-            if not failures:
-                _write_version(home, version)
+                        click.echo(f"  {step.line}", err=True)
+                click.echo(NEEDS_INSTALL, err=True)
+            _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
     except INSTALL_ERRORS as error:

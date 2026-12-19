@@ -24,6 +24,7 @@ from legion.core import (
     _stop_event,
     _validate,
 )
+from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import clean_context_folders, overseer_pack
 from legion.core._launch_record import (
@@ -171,7 +172,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
             raise OverseerError(f"channel '{channel.id}' does not support tool '{tool}'")
         eligible = [agent for agent in eligible if agent.tool in supported and agent.provider is None]
     if not settings.agents:
-        raise OverseerError("No accounts yet. Add one: legion account add claude")
+        raise OverseerError(NO_ACCOUNTS)
     if not eligible:
         raise OverseerError("no account fits. Run legion account list to see your accounts or use legion account add <tool> to add a suitable local account.")
     if len(eligible) == 1:
@@ -433,6 +434,7 @@ def _launch_command(repo: Path, serialized: str) -> list[str]:
 def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
     if channel is None:
         return
+    click.echo("checking: telegram menu", err=True)
     try:
         click.echo(_telegram.menu(channel, home))
     except (_telegram.TelegramError, _channel.ChannelError, OSError, RuntimeError) as error:
@@ -446,7 +448,7 @@ def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
     except Exception:
         return  # The size preview must not prevent a session from starting.
     if warning:
-        click.echo(warning)
+        click.echo(warning, err=True)
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
@@ -503,7 +505,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                     kind, pairing_channel = launch.pairing
                     environment[PAIRING_KIND] = kind
                     environment[PAIRING] = pairing_channel
-                    click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}")
+                    click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}", err=True)
                 else:
                     _refresh_telegram_menu(launch.channels.get("telegram"), home)
                 _receivers.start_receivers(launch, repo, home, settings, folders, environment, receivers)
@@ -648,7 +650,7 @@ def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool,
     launch.setup_project = needs_setup
     code = start_launch(repo, launch, in_place=True, pairing_command=pairing_command)
     if code and not _stop_event.stop_raised(home):
-        click.echo(f"the launch failed with exit code {code}", err=True)
+        click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     return code
 
 
@@ -656,7 +658,7 @@ def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, con
     if _stop_event.stop_raised(home):
         return
     if code:
-        click.echo(f"the launch failed with exit code {code}", err=True)
+        click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     else:
         click.echo(f"launched {launch.account} ({launch.tool}) in {repo}, {connection}")
 
@@ -686,7 +688,7 @@ def run(
     except _repository.RepositoryError:
         raise OverseerError("not a git repository; run legion inside one") from None
     if not _home.settings_path(home).is_file():
-        raise OverseerError("No accounts yet. Add one: legion account add claude")
+        raise OverseerError(NO_ACCOUNTS)
     settings = _settings_io.load(home)
     pairing_kind = "telegram" if kind is None else kind
     if pair is not None:
@@ -735,7 +737,7 @@ def run(
         return 0
     launch.setup_project = needs_setup
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
-    click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}")
+    click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
     _report_launch_result(code, home, repo, launch, connection)
     return code

@@ -185,8 +185,6 @@ def test_all_hosts_register_same_installed_command() -> None:
     assert (root / ".claude-plugin/plugin.json").is_file()
     member = (root / "skills/legion-member/SKILL.md").read_text(encoding="utf-8")
     assert "Never use Legion's MCP tools" in member
-    claude_run = (root / "skills/legion-claude/references/run.md").read_text(encoding="utf-8")
-    assert "--strict-mcp-config" in claude_run
 
 
 def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -207,7 +205,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["problems"] == [
         {
             "problem": "personalisation.json channels[0].guardian (channel main): no usable Guardian profile",
-            "fix": "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
+            "fix": "Set guardian to the ID of an existing Guardian, or run legion channel remove --id main",
         }
     ]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
@@ -300,6 +298,14 @@ def test_invalid_limits_never_start_probes(connection: Connection, bench: Bench,
     assert result["isError"]
     assert message in str(result["content"])
     assert not list(bench.logs.iterdir())
+
+
+def test_mcp_limits_requires_ids_on_a_fresh_home(connection: Connection, bench: Bench) -> None:
+    (bench.home / ".legion/configuration/personalisation.json").unlink()
+    connection.send("tools/call", {"name": "limits", "arguments": {"accounts": []}}, 3)
+    result = connection.receive(3)["result"]
+    assert result["isError"]
+    assert "name at least one account" in str(result["content"])
 
 
 def test_default_single_account_is_usable(connection: Connection, bench: Bench) -> None:

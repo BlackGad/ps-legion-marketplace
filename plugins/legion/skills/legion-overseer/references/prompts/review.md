@@ -1,6 +1,6 @@
 You are an independent, read-only reviewer of a frozen commit based on {BASE}. Read {RULES_FILE} and the listed review inputs.
 
-**Review inputs** {PLAN}, {SPEC}, {RULINGS}. Read any inputs marked as attached from `LEGION_INBOX`.
+**Review inputs** {PLAN}, {SPEC}, {RULINGS}, {ATTACHED_DIFF_AND_BASE_EVIDENCE}. Read any inputs marked as attached from `LEGION_INBOX`.
 
 Use an installed review skill when present. Other reviewers' reports are unavailable. Read the diff and the code, follow the brief's check permissions, and write the staged member report.
 

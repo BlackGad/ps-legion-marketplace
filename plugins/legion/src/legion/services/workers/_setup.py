@@ -255,7 +255,7 @@ def signin(home: Path, account: str) -> int:
         if reason := login_refusal(agent, result):
             raise WorkerError(reason)
     if code:
-        print(f"Retry: {signin_command(home, account)}")
+        print(f"Error: Sign-in exited with code {code}. Retry: {signin_command(home, account)}", file=sys.stderr)
     else:
         print(f"Sign-in complete for account {account} on {alias}.")
         print("From a Legion session, dispatch and collect a small task to check the worker.")

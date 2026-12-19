@@ -118,10 +118,10 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     code, out, _ = command(capsys, "goals", "show", GOAL)
     assert out.splitlines() == [
         "Build docs (active)",
-        "Queue    Status   Milestone",
-        "current  active   Publish guide",
-        "1        planned  Review",
-        "-        planned  Polish",
+        "  Queue    Status   Milestone",
+        "  current  active   Publish guide",
+        "  1        planned  Review",
+        "  -        planned  Polish",
         "Tasks of Publish guide",
         "  ✓ task 1 Write intro",
         "  ▶ task 2 Edit",
@@ -135,7 +135,7 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert [entry["id"] for entry in backlog["items"]] == [ITEM_TWO, ITEM_ONE]
     assert backlog["counts"] == {"backlog": 2}
     code, out, _ = command(capsys, "backlog", "list")
-    assert out.splitlines() == ["backlog", "2026-11-02 Dark mode (owner)", "not ordered", "2026-11-02 Slugify registry (Build docs)"]
+    assert out.splitlines() == ["backlog", "  2026-11-02 Dark mode (owner)", "not ordered", "  2026-11-02 Slugify registry (Build docs)"]
     code, out, _ = command(capsys, "backlog", "show", ITEM_ONE, "--json")
     assert [entry["id"] for entry in json.loads(out)["data"]["items"]] == [ITEM_ONE]
     assert tree(repo) == before
@@ -190,7 +190,8 @@ def test_list_marks_the_next_planned_task_of_the_active_milestone(repo: Path, ca
     write_json(docs / "milestone.json", item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Tasks"))
 
     code, out, err = command(capsys, "goals", "list")
-    assert (code, err) == (0, "")
+    assert code == 0
+    assert "the order does not list 1, 2, 2.1" in err
     lines = out.splitlines()
     assert lines[3:6] == ["    ✓ task 3 Launch", "    task 4 Trial (next)", "    task 5 Later (planned)"]
     assert "    task 1 Read it (planned)" in lines
@@ -244,8 +245,8 @@ def test_list_reports_a_damaged_task_without_claiming_emptiness(repo: Path, caps
 
     code, out, err = command(capsys, "goals", "list")
 
-    assert (code, err) == (0, "")
-    assert f"problems: goals/{GOAL}/milestones/{REVIEW}/tasks/1.json: Invalid JSON" in out
+    assert code == 0
+    assert f"problems: goals/{GOAL}/milestones/{REVIEW}/tasks/1.json: Invalid JSON" in err
     assert "No tasks recorded" not in out
 
 
@@ -259,7 +260,7 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
         assert code == 0
         assert json.loads(out)["data"][key] == []
         assert json.loads(out)["data"]["problems"] == []
-    assert command(capsys, "goals", "list")[1] == "goals\n"
+    assert command(capsys, "goals", "list")[1] == "No open goals. Ask the overseer to add one.\n"
     assert tree(repo) == before
     assert not (repo / ".legion/state/goals").exists()
 
@@ -276,8 +277,8 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
     assert len(listed["problems"]) >= 3
     assert any(POLISH in problem for problem in listed["problems"])
     assert any("20261101-000000-ffff" in problem for problem in listed["problems"])
-    code, out, _ = command(capsys, "goals", "list")
-    assert out.splitlines()[-1].startswith("problems: ")
+    code, out, err = command(capsys, "goals", "list")
+    assert err.startswith("problems: ")
     assert "▶ Build docs" in out
     code, out, _ = command(capsys, "backlog", "list", "--json")
     assert [entry["id"] for entry in json.loads(out)["data"]["items"]] == [ITEM_TWO]

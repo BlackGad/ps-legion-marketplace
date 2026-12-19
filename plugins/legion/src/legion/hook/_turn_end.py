@@ -23,10 +23,10 @@ from legion.core._launch_record import (
     PAIRING_KIND,
     GuardianLaunch,
     hook_rule,
+    is_member,
     read_guardian_launch,
 )
 from legion.core._pack import text_tag
-from legion.core._run import is_member
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised

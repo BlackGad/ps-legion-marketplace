@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from legion.core._output import error_line
 from legion.core import _home, _settings_io
 from legion.core._run import (
     GUEST_BIN,
@@ -249,7 +250,7 @@ def _run_signin(container: _contained.Container, tool: ToolDescriptor, folder: P
         f"{GUEST_BIN}/{tool.command}",
         *tool.signin_args,
     ]
-    print(f"Opening {tool.id} sign-in in the Legion member container...", flush=True)
+    print(f"Opening {tool.id} sign-in in the Legion member container...", file=sys.stderr, flush=True)
     if subprocess.run(_native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
         raise SecurityError("Container sign-in failed; check the tool's message and make sure the account folder is writable by the member")
 
@@ -272,7 +273,7 @@ def container_signin(home: Path, account_id: str) -> int:
             if _binding(home, account_id) != agent or not _home.same_path(_login_folder(home, agent), folder):
                 raise SecurityError("The container account changed during sign-in")
             prefix = _account_run(container, folder, tty=False)
-            print(f"Checking {tool_label(agent.tool)} sign-in for {agent.id} in a fresh container...", flush=True)
+            print(f"Checking {tool_label(agent.tool)} sign-in for {agent.id} in a fresh container...", file=sys.stderr, flush=True)
 
             def probe_login(deadline: float) -> tuple[str, ...] | None:
                 words = [*prefix, *guest_probe_words(agent, uuid4().hex, deadline)]
@@ -298,5 +299,6 @@ def container_signin(home: Path, account_id: str) -> int:
 
 
 def _signin_failed(home: Path, account_id: str, detail: str) -> int:
-    print(f"{detail}. Retry with {signin_command(home, account_id)}", file=sys.stderr)
+    message = error_line(detail.rstrip("."))
+    print(f"{message}. Retry with {signin_command(home, account_id)}", file=sys.stderr)
     return 1

@@ -695,7 +695,7 @@ def test_read_during_pending_returns_no_tags_and_message(local: Path, monkeypatc
     monkeypatch.chdir(local)
     result = CliRunner().invoke(main, ["goals", "list"])
     assert result.exit_code == 0
-    assert result.output.endswith(f"{report.interrupted}\n")
+    assert result.stderr == f"{report.interrupted}\n"
     assert json.loads(CliRunner().invoke(main, ["backlog", "list", "--json"]).stdout)["data"]["tags"] == {}
 
 

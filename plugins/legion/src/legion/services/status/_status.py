@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from legion.core._settings_io import missing_settings_message
+from legion.core._output import NO_ACCOUNTS, list_lines
 from legion.core._validate import problem_line
 
 if TYPE_CHECKING:
@@ -30,31 +30,12 @@ def strategy_line(strategy: StrategySummary) -> str:
     return "strategy: " + " | ".join(parts)
 
 
-def _account_line(agent: AccountStatus) -> str:
-    if agent.placement == "ssh":
-        return f"  {agent.id}  {agent.tool}  SSH worker {agent.worker}"
-    if agent.placement == "container":
-        login = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
-        return f"  {agent.id}  {agent.tool}  container  {login}"
-    if agent.config_dir is None and agent.tool != "unknown":
-        return f"  {agent.id}  {agent.tool}  local reviewer, login checked at dispatch"
-    return f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"
-
-
-def _aligned(section: str, rows: list[list[str]]) -> list[str]:
-    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]) - 1)]
-    lines = [section]
-    for row in rows:
-        cells = [cell.ljust(widths[column]) for column, cell in enumerate(row[:-1])]
-        lines.append("  " + "  ".join([*cells, row[-1]]))
-    return lines
-
-
-def account_list(report: StatusReport) -> tuple[list[AccountStatus], list[str]]:
+def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[list[AccountStatus], list[str]]:
     if not report.accounts:
-        return [], ["No accounts yet. Add one: legion account add <tool>"]
+        return [], [NO_ACCOUNTS]
     rows = []
     for agent in report.accounts:
+        folder = ""
         if agent.placement == "ssh":
             detail = f"worker {agent.worker}"
         elif agent.placement == "container":
@@ -63,15 +44,16 @@ def account_list(report: StatusReport) -> tuple[list[AccountStatus], list[str]]:
             detail = "login checked at dispatch"
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
-        rows.append([agent.id, agent.tool, agent.placement, detail])
-    return report.accounts, _aligned("accounts", rows)
+            folder = (agent.config_dir or "unknown") if show_folder else ""
+        rows.append([agent.id, agent.tool, agent.placement, detail, folder])
+    return report.accounts, list_lines("accounts", rows)
 
 
 def channel_list(report: StatusReport) -> tuple[list[ChannelStatus], list[str]]:
     if not report.channels:
         return [], ["No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"]
     rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in report.channels]
-    return report.channels, _aligned("channels", rows)
+    return report.channels, list_lines("channels", rows)
 
 
 def problem_note(report: StatusReport) -> str | None:
@@ -82,22 +64,25 @@ def problem_note(report: StatusReport) -> str | None:
 def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
     if settings.state == "ok":
-        lines = ["accounts", *(_account_line(agent) for agent in report.accounts)]
-        if not report.accounts:
-            lines.append("  No accounts yet. Run legion account add <tool> to add an account.")
+        _, lines = account_list(report, show_folder=True)
     elif settings.state == "missing":
-        lines = [missing_settings_message(settings.path)]
+        lines = [NO_ACCOUNTS]
     else:
         lines = [f"settings: {settings.path}"]
     if report.outlanders:
-        lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
-    lines.extend(f"channels {channel.id} ({channel.kind}) -> {channel.guardian}  supports: {', '.join(channel.tools) or 'none'}" for channel in report.channels)
-    lines.append("guardians" if report.guardians else "guardians: none")
-    for guardian in report.guardians:
-        state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
-        if guardian.channel is not None:
-            state += f"  channel {guardian.channel}" if guardian.channel else "  console only"
-        lines.append(f"  {guardian.id}  {state}")
+        lines.extend(list_lines("outlanders", [(row.tool, row.config_dir, f"legion {row.legion_version or 'missing'}") for row in report.outlanders]))
+    if report.channels:
+        lines.extend(channel_list(report)[1])
+    if report.guardians:
+        rows = []
+        for guardian in report.guardians:
+            state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+            if guardian.channel is not None:
+                state += f"  channel {guardian.channel}" if guardian.channel else "  console only"
+            rows.append((guardian.id, state))
+        lines.extend(list_lines("guardians", rows))
+    else:
+        lines.append("guardians: none")
     knowledge = report.knowledge
     lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'off' else knowledge.state}")
     if knowledge.hub in ("missing", "invalid"):
@@ -111,10 +96,8 @@ def status_lines(report: StatusReport) -> list[str]:
     if report.strategy is not None:
         lines.append(strategy_line(report.strategy))
     if report.dispatches:
-        lines.append("dispatches")
-        for row in report.dispatches:
-            lines.append(f"  {row.id}  {row.task or 'untitled'}  {row.account}  {row.mode}  {row.state}  started {row.started or 'pending'}  report {row.report}")
-    lines.extend(report.warnings)
+        rows = [(row.id, row.task or "untitled", row.account, row.mode, row.state, f"started {row.started or 'pending'}  report {row.report}") for row in report.dispatches]
+        lines.extend(list_lines("dispatches", rows))
     if report.problems:
         lines.extend(["problems", *(f"  {problem_line(problem)}" for problem in report.problems)])
         count = len(report.problems)

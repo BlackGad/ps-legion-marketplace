@@ -297,8 +297,8 @@ def test_catalog(sample: Agent, tmp_path: Path) -> None:
 def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
     lines = bars_lines([report])
-    assert "🟩 sample   ████░ 70" in lines
-    assert "🟩 Sample Studio" in lines[-1].split(" · ")
+    assert "  🟩 sample   ████░ 70" in lines
+    assert "🟩 Sample Studio" in lines[-1].strip().split(" · ")
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
@@ -421,7 +421,7 @@ def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent,
         "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}],
         "channels": [],
     }
-    issues = _validate.validate_text("personalisation", json.dumps(settings))
+    issues = [_validate.problem_line(problem) for problem in _validate.check_text(PersonalisationSettings, json.dumps(settings))[1]]
     assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
 
 
@@ -784,7 +784,7 @@ def test_foundry_descriptor_without_recipe_is_refused(packaged_fixture: Path, tm
         main, ["--home", str(tmp_path), "account", "add", FOURTH, "fixture-provider-account", "--provider", "foundry", "--endpoint", "https://example-resource.cognitiveservices.azure.com", "--list"]
     )
     assert result.exit_code == 1
-    assert result.output.strip() == "tool 'fixture' does not support Foundry"
+    assert result.output.strip() == "Error: tool 'fixture' does not support Foundry"
 
 
 @pytest.mark.parametrize(("arguments", "eligible"), [(["studio"], True), (["unknown-mode"], False), (["studio", "--batch"], False)])

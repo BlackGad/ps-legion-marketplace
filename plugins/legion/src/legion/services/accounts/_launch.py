@@ -17,12 +17,16 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    is_member,
+    launch_path,
+    publish_launch,
+)
 from legion.core._line_stream import LineStream
 from legion.core._run import (
     _cmd_line,
     _native_command,
-    is_member,
 )
 from legion.core._settings_models import Agent
 from legion.core._session_id import valid_session_id
@@ -170,15 +174,6 @@ def run_account(
     return 0 if result.stop_reason else result.code
 
 
-def _session_agent(account: str | Agent, home: Path) -> Agent:
-    agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
-    if agent is None:
-        raise LauncherError(f"unknown account '{account}'")
-    if not agent.has_profile:
-        raise LauncherError(f"Account {agent.id} cannot run directly. To sign in, run legion account signin {agent.id}.")
-    return agent
-
-
 def run_account_result(
     account: str | Agent,
     arguments: list[str],
@@ -192,7 +187,11 @@ def run_account_result(
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
 ) -> LaunchResult:
-    agent = _session_agent(account, home)
+    agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
+    if agent is None:
+        raise LauncherError(f"unknown account '{account}'")
+    if not agent.has_profile:
+        raise LauncherError(f"Account {agent.id} cannot run directly. To sign in, run legion account signin {agent.id}.")
     command = account_command(agent, home, channels=channels, token_check=token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)

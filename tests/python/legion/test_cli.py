@@ -134,11 +134,12 @@ def test_cli_context_write_returns_receipt_and_warnings(local: Path, pending: bo
     assert output.err == ""
 
 
+@pytest.mark.parametrize("words", [["status"], ["account", "list"], ["channel", "list"]])
 @pytest.mark.parametrize("selected_by", ["flag", "environment"])
-def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str) -> None:
+def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str, words: list[str]) -> None:
     selected = tmp_path / ".legion"
     (selected / "configuration").mkdir(parents=True)
-    args = ["status", "--json"]
+    args = [*words, "--json"]
     if selected_by == "flag":
         args[:0] = ["--home", str(selected)]
         source = "--home"
@@ -544,7 +545,7 @@ def test_add_rejects_invalid_placement_before_reading_settings(words: list[str],
     assert run(["--home", str(tmp_path), "account", "add", *words, "--yes"]) == 1
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err == message + "\n"
+    assert output.err == "Error: " + message + "\n"
     assert set(tmp_path.rglob("*")) == before
 
 
@@ -556,13 +557,13 @@ def test_container_option_requires_a_value(tmp_path: Path, capsys: pytest.Captur
 
 def test_lock_refuses_the_reserved_default_container(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["container", "lock", "default"]) == 1
-    assert capsys.readouterr().err == "default is Legion's own container; choose another name.\n"
+    assert capsys.readouterr().err == "Error: default is Legion's own container; choose another name.\n"
 
 
 @pytest.mark.parametrize("verb", ["info", "lock"])
 def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--home", str(tmp_path), "container", verb, "con"]) == 1
-    assert capsys.readouterr().err == "Use a lowercase container name starting with a letter.\n"
+    assert capsys.readouterr().err == "Error: Use a lowercase container name starting with a letter.\n"
 
 
 @pytest.mark.integration
@@ -608,7 +609,7 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
+    assert result.stderr == f'Error: No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
 
 
 @pytest.mark.integration

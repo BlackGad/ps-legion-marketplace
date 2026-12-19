@@ -26,7 +26,7 @@ from pydantic.alias_generators import to_camel
 
 from legion.core import _home, _runtime_grants, _settings_io
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._run import is_member
+from legion.core._launch_record import is_member
 from legion.core._runtime_grants import (
     ENV_IDENTIFIER,
     ContainerEnvironmentError,

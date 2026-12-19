@@ -72,7 +72,7 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
     updated = False
     with _lifecycle.saved_path(), bound_commands(_lifecycle.COMMAND_SECONDS):
         for agent in settings.agents:
-            if not _targets.is_host_account(settings, agent):
+            if not _targets.has_local_profile(agent):
                 continue
             folder = _targets.account_folder(home, agent)
             if not _home.owner_path_safe(folder, home):
@@ -148,7 +148,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
 
             # Recover a missing program needed by an existing account before refreshing its plugin.
             settings = _settings_io.load_or_empty(home)
-            managed = {agent.tool for agent in settings.agents if _targets.is_host_account(settings, agent)}
+            managed = {agent.tool for agent in settings.agents if _targets.has_local_profile(agent)}
             pending = dict.fromkeys(tools)
             for name in list(pending):
                 step = name

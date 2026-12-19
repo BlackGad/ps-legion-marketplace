@@ -8,4 +8,4 @@
 
 **Reason:** Predictable locations help people find, change, and add files with confidence.
 
-**Public evidence:** [Member task rules](../../../plugins/legion/skills/legion-member/SKILL.md#identity-and-hard-rules) and [Task reviews](../../../plugins/legion/skills/legion-overseer/references/reviews.md#ad-hoc-and-task-reviews)
+**Public evidence:** [Member task rules](../../../plugins/legion/skills/legion-member/references/task.md#build-guidance) and [Task reviews](../../../plugins/legion/skills/legion-overseer/references/reviews.md#ad-hoc-and-task-reviews)
