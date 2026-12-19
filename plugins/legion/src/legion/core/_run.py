@@ -52,10 +52,6 @@ def hidden_creation_flags() -> int:
     return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
-def is_member(environment: Mapping[str, str]) -> bool:
-    return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
-
-
 def launch_environment() -> dict[str, str]:
     environment = os.environ.copy()
     environment.pop("VIRTUAL_ENV", None)
