@@ -48,6 +48,7 @@ from legion.mcp._paging import (
     PageNumber,
     paged,
 )
+from legion.services.channels import _inbox
 from legion.services.dispatch import (
     CollectResult,
     Receipt,
@@ -219,7 +220,11 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             _meta={"warnings": warnings} if warnings else None,
         )
 
-    for name in ("context", "context_write"):
+    _close_tool_schemas(server, "context", "context_write")
+
+
+def _close_tool_schemas(server: FastMCP, *names: str) -> None:
+    for name in names:
         registered = server._tool_manager.get_tool(name)
         assert registered is not None
         registered.parameters["additionalProperties"] = False
@@ -258,6 +263,34 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
 
             return await _finish_in_thread(settle)
         return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
+
+
+def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description="Read this Guardian's unread messages and mark the returned batch read. Read again while more is true.",
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    async def inbox(max_tokens: PageBudget = None) -> _inbox.InboxBatch:
+        selected_home = legion_home(_resolve_home(home))
+        return await _finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, _call_warnings.get().append))
+
+    @server.tool(
+        description="Send a message as this Guardian to one Guardian or a repository's assigned Guardian.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+    )
+    async def inbox_write(
+        ctx: Context,
+        action: Literal["send"],
+        text: Annotated[str, Field(min_length=1)],
+        guardian: str | None = None,
+        repo: str | None = None,
+    ) -> _inbox.InboxReceipt:
+        del action
+        selected_home = legion_home(_resolve_home(home))
+        progress = _progress_sender(ctx)
+        return await _finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, repo, _call_warnings.get().append, progress))
+
+    _close_tool_schemas(server, "inbox", "inbox_write")
 
 
 def _folder_key(folder: Path) -> str:
@@ -380,6 +413,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return TypeAdapter(list[AccountLimits]).validate_python(await _run_cli(arguments, home, budget=CALL_BUDGET + 2 * PROBE_SECONDS * len(accounts)))
 
     _add_dispatch_tool(server, home)
+    _add_inbox_tools(server, home)
 
     @server.tool(
         description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",

@@ -198,10 +198,13 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
+| `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
+| `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
-`goals_write`, `backlog` and `backlog_write`. An owner can approve the
+`goals_write`, `backlog` and `backlog_write`, and `inbox` and
+`inbox_write`. An owner can approve the
 reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
 notes. `dispatch` is the one exception: its actions, including the
@@ -271,6 +274,8 @@ legion mcp context
 
 ## Channels and command forms
 
-**Not built.** `channel`, `channel_write`, `inbox` and `inbox_write` find
-the Guardian's channel or inbox from the launch for every channel kind.
+`inbox` and `inbox_write` use the live Guardian launch to identify the caller.
+
+**Not built.** `channel` and `channel_write` find the Guardian's channel
+from the launch for every channel kind.
 [Channels and Guardian messages](channels.md) holds the design.
