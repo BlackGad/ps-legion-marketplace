@@ -212,6 +212,22 @@ def test_files_go_out_as_photo_or_document(bound: Path, bot: Bot, pictures: Path
     assert b"parse_mode" in bot.requests[0].content
 
 
+@pytest.mark.parametrize("suffix", [".ogg", ".oga", ".opus", ".mp3", ".m4a", ".wav"])
+def test_send_as_voice_checks_suffix_before_sending(bound: Path, bot: Bot, pictures: Path, capsys: pytest.CaptureFixture[str], suffix: str) -> None:
+    voice = pictures / f"voice{suffix}"
+    voice.write_bytes(b"voice")
+    files = json.dumps([{"path": str(voice), "as": "voice"}])
+    code, result = call(capsys, bound, "-p", "action", "send", "-p", "text", "listen", "-p", "files", files)
+    if suffix == ".wav":
+        assert code == 1
+        assert "voice.wav: Telegram sends voice from .ogg, .mp3 or .m4a" in result["error"]["message"]
+        assert not bot.requests
+    else:
+        assert code == 0
+        assert bot.methods() == ["sendMessage", "sendVoice"]
+        assert b'name="voice"' in bot.requests[1].content
+
+
 def test_the_sent_bytes_are_those_of_the_checked_file(bound: Path, pictures: Path) -> None:
     document = pictures / "notes.txt"
     document.write_bytes(b"checked")

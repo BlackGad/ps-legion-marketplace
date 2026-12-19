@@ -56,7 +56,7 @@ flowchart LR
         Plugin["Claude channel plugin"] -->|push into the session| CG["Claude Guardian"]
     end
     subgraph Codex
-        Listener["Legion listener"] -->|text and captions| Queue["Channel queue"]
+        Listener["Legion listener"] -->|messages and files| Queue["Channel queue"]
         Listener -.->|wake pointer| XG["Codex Guardian"]
         XG -->|channel| Queue
     end
@@ -72,9 +72,10 @@ flowchart LR
 - **Codex** receives through the Legion listener, which the launcher starts
   and supervises for the launch. The listener writes each approved message
   to the channel's own queue at `<home>/.legion/messages/<channel>/`. Each
-  record uses the Telegram update ID as its filename. The offset advances
-  after saving the batch. A wake pointer prompts the Codex Guardian to
-  read with `channel`. **Not built:** downloading voice and files.
+  record uses the Telegram update ID as its filename. The listener saves
+  attachments before publishing the record. It names them with the record
+  stem, an index and a checked suffix. The offset advances after saving
+  the batch. A wake pointer prompts the Codex Guardian to read with `channel`.
 - **Copilot** has no channel. A bare launch skips Copilot's bindings and an
   explicit `--channel` request fails before launch.
 - **Guardian messages** go to the recipient's inbox. The recipient can be asleep when the
@@ -140,13 +141,13 @@ about a stopped receiver use the same sender.
 
 - `id` is the kind's own message ID as text. Pass it as `reply_to` or as
   `message` in `react`.
-- **Not built:** saving incoming files. `files` is currently empty.
-  `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`. A
-  saved file has a `path`; a file Legion could not fetch has `skipped`
-  with the reason.
+- `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`.
+  A saved file has a `path`. A file Legion could not fetch has `skipped`
+  with the reason. A file-only message has empty `text`.
 - The session transcribes a voice file offline with the voice skill. A
   file in `files` of `channel_write` can ask to go `as` `voice`, `photo` or
-  `document`; by default the suffix decides.
+  `document`. By default the suffix decides. Voice accepts `.ogg`, `.oga`,
+  `.opus`, `.mp3` and `.m4a`.
 - `format` is `text` or `markdown`. `markdown` is the kind's own markup
   (MarkdownV2 for Telegram); Legion converts nothing.
 
@@ -163,9 +164,10 @@ the ID. Both inbox tools require a live Guardian launch.
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
 | A queue write fails or the queue is busy | The listener keeps its offset and tries again on the next poll. A redelivered update is saved once. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
-| An incoming file is too large | The message still arrives, with the file marked `skipped`. A Telegram bot can download files up to 20 MB. The session asks the owner for a smaller file or another route. |
+| An incoming file is too large | The message still arrives, with the file marked `skipped`. The 20 MB limit applies to the bytes received even if Telegram reports a smaller size. The session asks the owner for a smaller file or another route. |
+| Downloading a file fails or takes too long | The listener allows 15 seconds per file, including the file lookup. The message still arrives with the reason the file was skipped. |
 | An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
-| A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived, so nobody resends blindly; it also names the IDs already sent. |
+| A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived and names the IDs already sent. This is a best-effort hint because Legion can misread an unusual proxy answer. Ask the owner before sending again. |
 | An emoji the kind does not accept | `react` passes the kind's rejection back as a plain error, since the accepted set varies by chat and kind. |
 
 ## Security
