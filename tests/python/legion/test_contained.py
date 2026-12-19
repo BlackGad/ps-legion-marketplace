@@ -2200,7 +2200,7 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
                 member.setenv("LEGION_ROLE", "member")
                 refused = CliRunner().invoke(main, [*cli, "--engine-gone"])
             assert refused.exit_code != 0
-            assert "owner must clear" in refused.output
+            assert "Legion members cannot run legion commands" in refused.output
             assert _journal.pending_containers(dispatch.home)
             cleared = CliRunner().invoke(main, [*cli, "--engine-gone"])
             assert cleared.exit_code == 0, cleared.output

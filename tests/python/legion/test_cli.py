@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
+import click
 import pytest
 import test_activity
 from click.testing import CliRunner
@@ -39,45 +40,44 @@ pytest_plugins = ["status_parity"]
 local = test_activity.local
 
 
-@pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
+MEMBER_MARKERS = [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")]
+MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp", "check"}
+
+
+def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    paths: list[tuple[str, ...]] = []
+    for name, command in group.commands.items():
+        paths.append((*prefix, name))
+        if isinstance(command, click.Group):
+            paths.extend(command_paths(command, (*prefix, name)))
+    return paths
+
+
+@pytest.mark.parametrize("marker", MEMBER_MARKERS)
+def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: tuple[str, str]) -> None:
     monkeypatch.setenv(*marker)
     invalid_home = tmp_path / ".legion"
     (invalid_home / "configuration").mkdir(parents=True)
     runner = CliRunner()
-    message = "Legion members cannot read from the shell"
-    for words in (
-        ["status"],
-        ["limits"],
-        ["goals", "list"],
-        ["goals", "show", "x"],
-        ["backlog", "list"],
-        ["backlog", "show", "x"],
-        ["channel", "check", "--kind", "telegram", "--account", "codex-a"],
-        ["container", "info"],
-        ["update", "--check"],
-    ):
+    message = "Legion members cannot run legion commands"
+    paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
+    assert ("telegram", "send") in paths
+    assert ("account", "signin") in paths
+    for words in [*paths, (), ("pick",)]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
         assert (plain.exit_code, plain.stderr) == (1, f"Error: {message}\n"), words
         typed = runner.invoke(main, ["--home", str(invalid_home), *words, "--json"])
         assert typed.exit_code == 1, words
         assert json.loads(typed.stdout) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": message}}
-    for words in (
-        ["wait", "x", "--timeout", "nan"],
-        ["inbox", "read"],
-        ["validate"],
-        ["account", "models", "--id", "codex-a", "--list"],
-    ):
-        result = runner.invoke(main, ["--home", str(invalid_home), *words])
-        assert (result.exit_code, result.stderr) == (1, f"Error: {message}\n"), words
+    assert sorted(invalid_home.parent.iterdir()) == [invalid_home]
+    assert list(invalid_home.iterdir()) == [invalid_home / "configuration"]
+    assert runner.invoke(main, ["--help"]).exit_code == 0
 
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.setenv("LEGION_TASK", "task.md")
     for words, target, expected in (
         (["_turn-end"], "legion.hook._turn_end.turn_end", "hook entered"),
         (["_dispatch-run", "x"], "legion.services.dispatch.run_dispatch", 0),
-        (["_remote"], "legion.services.workers._remote.main", 0),
-        (["_worker-apply"], "legion.services.workers._worker_apply.apply_worker", 0),
     ):
         entered = Mock(return_value=expected)
         monkeypatch.setattr(target, entered)

@@ -1,13 +1,13 @@
 # The member boundary
 
-Client launch options, Guardian launch ID checks and the MCP,
-bridge and shell read refusals enforce the member boundary.
+Client launch options, Guardian launch ID checks and one refusal in the
+`legion` command group enforce the member boundary.
 
 ## The rule
 
 A member reaches no Legion tool. It makes no MCP call to the Legion
-server, no `legion mcp` call and no Legion read from its shell, such as
-`legion goals list` or `legion status`, not even to read goals or backlog.
+server and runs no `legion` command from its shell, not even to read goals
+or backlog or to send a message.
 
 The same rule applies to every member and every tool. A local member, a
 member on an SSH worker and a member in a container are treated the same
@@ -72,9 +72,19 @@ environment, so either one alone is enough to apply the boundary.
   members with it excluded, on fresh and resumed launches in every
   placement. Overseer launches keep the server.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
-  before selecting a home or reading arguments.
-- **Shell reads.** Commands such as `legion goals list`, `legion backlog
-  list` and `legion status` refuse members before accessing Legion state.
+  before selecting a home, reading an input file or running a tool.
+- **One refusal for every command.** The root `legion` group refuses a
+  member with "Legion members cannot run legion commands" (the one JSON
+  error object with `--json`) before Legion selects a home or reads a
+  token. The bare launcher is refused too. `legion --help` and
+  `legion --version` stay open.
+- **Exceptions.** The turn-end hook, the runner Legion starts for the
+  member, `mcp`, which keeps its own refusal, and `check push`, which the
+  member skill tells a member to run. The worker entries are refused too,
+  because the host starts them over a login that carries no marker.
+- **What the markers are for.** They keep a member that follows its
+  instructions from acting as the overseer by mistake. The placement and
+  the account's own permissions limit what a process can reach.
 - **Server checks.** The server checks every tool call before validating
   arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a

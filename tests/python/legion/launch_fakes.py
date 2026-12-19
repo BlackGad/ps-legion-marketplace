@@ -24,3 +24,10 @@ def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *,
     launch_id = letter * 32
     publish_launch(launch_path(home or repo.parent, launch_id), "codex", f"codex-{letter}", guardian=f"guardian-{letter}", repo=repo, channel="")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+
+
+# A member cannot run `legion run`; Legion starts a member through this function, so member tests call it the same way.
+ACCOUNT_RUNNER = (
+    "import sys; from pathlib import Path; from legion.core import _home; from legion.services.accounts._launch import run_account; "
+    "sys.exit(run_account(sys.argv[2], sys.argv[3:], _home.legion_home(Path(sys.argv[1]))))"
+)
