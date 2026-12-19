@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -143,6 +144,8 @@ def plan(
     teams: bool = False,
     finishing: bool = False,
 ) -> Plan:
+    if teams and platform.system() == "Windows" and platform.machine().upper() == "ARM64":
+        raise LifecycleError("Teams is not available on Windows ARM64.")
     updating = intent == "update"
     if updating:
         click.echo("Checking the update source...")

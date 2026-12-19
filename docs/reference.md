@@ -196,7 +196,7 @@ Install, update, uninstall, setup and `legion account add` show their plans and 
 
 Setup installs the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. The same plan includes `uv tool update-shell` to edit the shell profile or Windows user PATH. Dry runs list it. Without approval, setup makes no edits.
 
-The standard installation has prebuilt Windows ARM64 wheels wherever the lock includes Windows x64 wheels for CPython 3.12 to 3.15. The optional Teams dependency `dependency-injector` lacks a Windows ARM64 wheel. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
+The standard installation has prebuilt Windows ARM64 wheels wherever the lock includes Windows x64 wheels for CPython 3.12 to 3.15. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
 If the command is installed but its folder is missing from PATH, status reports it and setup or install offers just the PATH repair. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
 

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -1307,6 +1308,16 @@ def test_update_refuses_other_extras_listing_failures(lifecycle: Lifecycle, monk
 
     assert "Could not check installed Legion extras." in result.output
     assert lifecycle.uv.read_bytes() == before
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_setup_teams_refuses_windows_arm64_before_calling_uv(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "ARM64")
+    for approval in ((), ("--yes",)):
+        result = lifecycle.invoke("setup", "--teams", *approval, code=1)
+        assert result.output.strip() == "Teams is not available on Windows ARM64."
+    assert not lifecycle.uv.with_suffix(".log").exists()
 
 
 @pytest.mark.parametrize("mode", ["fresh", "same-version"])

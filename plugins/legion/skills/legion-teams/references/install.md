@@ -1,5 +1,7 @@
 # Install Teams for Claude or Codex
 
+Teams is not available on Windows ARM64.
+
 Preview the optional dependencies with `legion setup --teams`. After the owner approves, answer `y` at the prompt or run `legion setup --teams --yes`. Windows Credential Locker and Linux Secret Service have unit-test coverage and are awaiting live verification. Live vault verification covers macOS Keychain.
 
 Reuse your existing personal Teams app and socket-mode bot for either client. If you already paired the chat, keep the same binding when switching clients.
