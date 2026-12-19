@@ -61,7 +61,7 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     runner = CliRunner()
     message = "Legion members cannot run legion commands"
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
-    assert ("telegram", "send") in paths
+    assert ("telegram", "menu") in paths
     assert ("account", "signin") in paths
     for words in [*paths, (), ("pick",)]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])

@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, BinaryIO, Optional
 
 import pytest
 from cli_runner import run as cli
@@ -147,7 +147,7 @@ class Script:
         self.replies = list(replies)
         self.calls: list[dict[str, str]] = []
 
-    def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> Any:
+    def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]]) -> Any:
         assert (token, method) == (BOT_KEY, "getUpdates")
         self.calls.append(fields)
         reply = self.replies.pop(0)
@@ -268,7 +268,7 @@ def test_stale_pid_files_do_not_block_and_pid_file_is_removed(bot_folder: Path, 
     seen: list[str] = []
 
     class Peek(Script):
-        def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> Any:
+        def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]]) -> Any:
             seen.append((bot_folder / "bridge.pid").read_text(encoding="utf-8"))
             return super().__call__(token, method, fields, files)
 
