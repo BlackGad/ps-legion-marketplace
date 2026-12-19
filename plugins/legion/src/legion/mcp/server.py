@@ -38,6 +38,8 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
+from legion.core._context import ContextFiles, ContextState, overseer_pack
+from legion.core._pack import ContextPack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
@@ -62,7 +64,7 @@ from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.repository._repository import requesting_launch_id, require_guardian
 from legion.services.status import StatusReport
-from legion.services.status._remember import MemoryReceipt, MemoryScope
+from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import activity as read_activity
@@ -184,17 +186,50 @@ def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[st
     return send
 
 
-def _add_remember_tool(server: FastMCP, home: Path | None) -> None:
+def _add_context_tools(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description="Read this Guardian launch's context. Follow next until empty and join the page text.",
+        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+    )
+    async def context(page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None) -> str | Page:
+        context_home = resolve_directory(legion_home(_resolve_home(home)))
+        launch = await anyio.to_thread.run_sync(lambda: require_guardian(overseer_repository(Path.cwd(), "read context"), context_home))
+
+        files = ContextFiles(context_home, launch)
+
+        def render() -> ContextPack:
+            prior = files.read_state()
+            return overseer_pack(context_home, launch, prior_owner=prior.owner if prior else None)
+
+        async def produce() -> ContextPack:
+            return await anyio.to_thread.run_sync(render)
+
+        async def complete(canonical_tag: str, owner: dict[str, str]) -> None:
+            await _finish_in_thread(lambda: files.write_state(ContextState(canonical_tag, time.time(), owner)))
+
+        data = await paged("context", produce, home=context_home, scope=launch.launch_id, page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        return data.text if isinstance(data, ContextPack) else data
+
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
-    async def remember(text: str, scope: MemoryScope = "repo", repo: str | None = None, override: bool = False) -> MemoryReceipt:
-        repo_args = ["--repo", repo] if repo is not None else []
-        override_args = ["--override"] if override else []
-        arguments = ["remember", "--scope", scope, "--json", *repo_args, *override_args, "--", text]
-        report = await _run_cli(arguments, home)
-        return MemoryReceipt.model_validate(report)
+    async def context_write(action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False) -> Annotated[CallToolResult, MemoryReceipt]:
+        del action  # The schema accepts only add.
+        folder = Path(repo) if repo is not None else Path.cwd()
+        selected_home = _resolve_home(home)
+        warnings: list[str] = []
+        receipt = await _finish_in_thread(lambda: remember(folder, selected_home, text, scope, override=override, warn=warnings.append))
+        return CallToolResult(
+            content=[TextContent(type="text", text=receipt.model_dump_json())],
+            structuredContent=receipt.model_dump(mode="json"),
+            _meta={"warnings": warnings} if warnings else None,
+        )
+
+    for name in ("context", "context_write"):
+        registered = server._tool_manager.get_tool(name)
+        assert registered is not None
+        registered.parameters["additionalProperties"] = False
 
 
 def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
@@ -252,7 +287,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         description=(
             "Read Legion status for a repository. The overview includes local version and process checks. "
             "Read the takeover view for context and account limits once per takeover and after context compaction, "
-            "after `legion context refresh` and a full read of its pack. The takeover view requires a Guardian launch. "
+            "after reading all of `context`. The takeover view requires a Guardian launch. "
             "For a paged report, follow next until empty and join the page text."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
@@ -342,7 +377,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     _check_tool_calls(server)
 
     _add_status_tool(server, home)
-    _add_remember_tool(server, home)
+    _add_context_tools(server, home)
 
     @server.tool(
         description="Check quota live for named accounts and show running member counts. Each call returns that call's reading, or unknown with the reason.",

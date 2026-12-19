@@ -351,17 +351,18 @@ def test_unattended_oversight_is_unsupported_and_only_probes_the_refusal(tmp_pat
     (tmp_path / "demo").mkdir()
     local_bin = tmp_path / ".local" / "bin"
     local_bin.mkdir(parents=True)
-    probe = "echo 'open this repository through Legion: no Guardian launch for /work/demo' >&2; exit 1" if refused else "echo built"
+    refusal = '{"ok":false,"data":null,"warnings":[],"error":{"code":"failed","message":"no Guardian launch for /work/demo"}}'
+    probe = f"echo '{refusal}'; exit 1" if refused else "echo built"
     write(local_bin, "legion", f'#!/bin/sh\nprintf \'%s\\n\' "$*" >>"$HOME/legion-calls"\n{probe}\n')
     (local_bin / "legion").chmod(0o700)
     result = run_usage_stage(tmp_path, "oversee")
-    assert (tmp_path / "legion-calls").read_text(encoding="utf-8") == "context refresh\n"
+    assert (tmp_path / "legion-calls").read_text(encoding="utf-8") == "mcp context\n"
     if refused:
         assert result.returncode == 2
         assert result.stdout == "oversee: unsupported (unattended oversight gets no Guardian launch); refusal probe ok\n"
     else:
         assert result.returncode == 1
-        assert "a plain shell received a Guardian context pack" in result.stderr
+        assert "a plain shell received Guardian context" in result.stderr
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="usage stages run on Linux")

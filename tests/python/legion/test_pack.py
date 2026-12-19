@@ -193,7 +193,7 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
 )
 def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, channel: str | None, required: list[str]) -> None:
     home, repo, _, _, _ = sources
-    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool=tool, channel=channel, stale_skills=("0.44.1", "0.44.2"))
+    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool=tool, channel=channel)
     skills = pack.text.split("## Skills\n", 1)[1]
     load_now = skills.splitlines()[1]
     assert re.findall(r"`(legion-[a-z]+)`", load_now) == required
@@ -202,7 +202,6 @@ def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, 
     assert "two failed attempts" in skills
     assert "`legion-voice`" in skills
     assert "voice message" in skills
-    assert "This session loaded Legion skills 0.44.1; 0.44.2 is installed. Ask the owner to restart the session." in skills
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])

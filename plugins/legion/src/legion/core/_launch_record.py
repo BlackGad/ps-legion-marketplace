@@ -32,6 +32,7 @@ class GuardianLaunch:
     repo: Path
     channel: str
     channel_kind: str = ""
+    pairing: tuple[str, str] | None = None
 
 
 # A hook rule from the tool's descriptor, such as "turnEnd" or "threadEvidence"; empty when the tool declares none.
@@ -74,12 +75,14 @@ def read_thread(home: Path, launch_id: str) -> str:
     return ""
 
 
-def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "") -> None:
-    receipt = {"tool": tool, "account": account, "launchId": launch.stem}
+def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None) -> None:
+    receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
         receipt.update(guardian=guardian, repo=str(resolve_directory(repo)), channel=channel)
         if channel_kind:
             receipt["channelKind"] = channel_kind
+        if pairing is not None:
+            receipt["pairing"] = pairing
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
@@ -102,9 +105,15 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
             check_guardian_id(channel)
         if channel_kind:
             check_guardian_id(channel_kind)
+        pairing = data.get("pairing")
+        if pairing is not None:
+            if not isinstance(pairing, list) or len(pairing) != 2 or not all(isinstance(value, str) for value in pairing):
+                return None
+            for value in pairing:
+                check_guardian_id(value)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind)
+            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None)
     except (OSError, ValueError, TypeError):
         pass
     return None

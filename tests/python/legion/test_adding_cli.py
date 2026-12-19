@@ -32,6 +32,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core._context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
     create_guardian,
@@ -827,15 +828,13 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "text",
     ]
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
-    assert mode_text(repo, environment, event).startswith("legion: read ")
+    assert "context tool or `legion mcp context`" in mode_text(repo, environment, event)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
-    notes = settings_path(tmp_path).with_name("notes.md")
-    notes.parent.mkdir(parents=True, exist_ok=True)
-    notes.write_text("# Changed notes\n", encoding="utf-8")
+    assert reserve(tmp_path, "fixture-run", repo=repo)
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
-    assert json.loads(turn_end(json.dumps(event), tmp_path, environment))["decision"] == "block"
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
 
 
 @pytest.mark.parametrize("recorded", [True, False])
@@ -1021,5 +1020,8 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
     root = tmp_path / "loaded"
     (root / "metadata").mkdir(parents=True)
     (root / "metadata/extension.json").write_text('{"name":"legion","version":"0.0.1"}', encoding="utf-8")
-    assert _update.stale_skills(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)}) == ("0.0.1", json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"])
+    assert _update.stale_skills(sample.tool, {"SAMPLE_EXTENSION_ROOT": str(root)}) == (
+        "0.0.1",
+        json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"],
+    )
     assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None

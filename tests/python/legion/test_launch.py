@@ -66,7 +66,7 @@ def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path
     active = run_folder / (("b" * 32) + ".context")
     for folder in (orphan, active):
         folder.mkdir(parents=True)
-        (folder / "pack.md").touch()
+        (folder / "state.json").touch()
     active.with_suffix(".launch").touch()
 
     assert start_launch(tmp_path, launch, in_place=True) == 0
@@ -74,7 +74,7 @@ def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path
     assert "Legion context is " in output
     assert "Your parts: profile.md 49 KiB." in output
     assert not orphan.exists()
-    assert (active / "pack.md").is_file()
+    assert (active / "state.json").is_file()
     assert not (run_folder / f"{launch.launch_id}.context").exists()
 
 
@@ -89,7 +89,7 @@ def test_context_cleanup_keeps_folders_without_proof_of_an_orphan(tmp_path: Path
         make_link(folder, target)
     else:
         folder.mkdir()
-    (folder / "pack.md").touch()
+    (folder / "state.json").touch()
     if case == "unreadable receipt":
         lstat = Path.lstat
 
@@ -100,7 +100,7 @@ def test_context_cleanup_keeps_folders_without_proof_of_an_orphan(tmp_path: Path
 
         monkeypatch.setattr(Path, "lstat", deny_receipt)
     clean_context_folders(tmp_path)
-    assert (folder / "pack.md").is_file()
+    assert (folder / "state.json").is_file()
 
 
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
@@ -458,9 +458,9 @@ if launch_id not in ('missing', 'inherited'):
     receipt = Path({str(tmp_path)!r}) / '.legion/run' / f'{{launch_id}}.launch'
     record = json.loads(receipt.read_text(encoding='utf-8'))
     assert record == {{'launchId': launch_id, 'tool': 'claude', 'account': 'claude-a'}}
-    result = subprocess.run([{sys.executable!r}, '-c', {RUNNER!r}, 'context', 'refresh', '--repo', {str(tmp_path)!r}], capture_output=True, text=True)
-    assert (result.returncode, result.stdout) == (1, ''), result
-    assert 'no Guardian launch for' in result.stderr, result
+    result = subprocess.run([{sys.executable!r}, '-c', {RUNNER!r}, 'mcp', 'context'], cwd={str(tmp_path)!r}, capture_output=True, text=True)
+    assert result.returncode == 1, result
+    assert 'no Guardian launch for' in json.loads(result.stdout)['error']['message'], result
 """
     first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
     assert first not in ("inherited", "missing", "")
@@ -582,7 +582,7 @@ def test_limits_counts_only_live_members(tmp_path: Path, monkeypatch: pytest.Mon
 
 @pytest.mark.parametrize("explicit_home", [False, True])
 @pytest.mark.integration
-def test_context_refresh_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
+def test_context_read_uses_the_launchers_account_and_tool(tmp_path: Path, explicit_home: bool, capfd: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     home_option = ["--home", str(tmp_path)] if explicit_home else []
     code = f"""
@@ -595,43 +595,43 @@ assert Path(receipt['repo']) == Path.cwd().resolve(), receipt
 if {explicit_home!r}:
     os.environ['LEGION_HOME'] = {str(tmp_path / "other-home")!r}
 command = [
-    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'context', 'refresh',
+    {sys.executable!r}, '-c', {RUNNER!r}, *{home_option!r}, 'mcp', 'context',
 ]
 words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
     assert start_launch(tmp_path, launch, in_place=True) == 0
-    [pointer] = capfd.readouterr().out.splitlines()
-    assert pointer.startswith("legion: read ")
+    context = json.loads(capfd.readouterr().out)["data"]
+    assert "Guardian launch: claude/codex-a." in context
 
 
-def test_context_refresh_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_context_read_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     result = subprocess.run(
-        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "context", "refresh"],
+        [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "mcp", "context"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
         timeout=30,
     )
-    assert (result.returncode, result.stdout) == (1, "")
-    assert "no Guardian launch for" in result.stderr
+    assert result.returncode == 1
+    assert "no Guardian launch for" in json.loads(result.stdout)["error"]["message"]
 
 
 @pytest.mark.integration
-def test_context_refresh_from_a_direct_wrapper_requires_guardian_launch(tmp_path: Path) -> None:
+def test_context_read_from_a_direct_wrapper_requires_guardian_launch(tmp_path: Path) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     code = f"""
 import os, subprocess, sys
 assert os.environ['LEGION_LAUNCH_ID']
-raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'context', 'refresh'], cwd={str(tmp_path)!r}, timeout=20))
+raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'mcp', 'context'], cwd={str(tmp_path)!r}, timeout=20))
 """
     arguments = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--", "-c", code]
     result = subprocess.run(arguments, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=30)
-    assert (result.returncode, result.stdout) == (1, "")
-    assert "no Guardian launch for" in result.stderr
+    assert result.returncode == 1
+    assert "no Guardian launch for" in json.loads(result.stdout)["error"]["message"]
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"

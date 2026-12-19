@@ -94,6 +94,7 @@ def test_snapshot_lookup_and_expiry(tmp_path: Path) -> None:
     os.utime(saved, (aged, aged))
     with pytest.raises(ValueError, match="read again from page 1"):
         read_page(tmp_path, page=2, tag=first.tag, scope="fixture")
+    assert not saved.exists()
     renewed = read_page(tmp_path, rendered.replace("second", "changed"), scope="fixture")
     assert isinstance(renewed, Page)
     assert renewed.tag != first.tag
@@ -101,3 +102,7 @@ def test_snapshot_lookup_and_expiry(tmp_path: Path) -> None:
     second = read_page(tmp_path, page=2, tag=renewed.tag, scope="fixture")
     assert isinstance(second, Page)
     assert second.text == "changed"
+    (saved,) = saved.parent.iterdir()
+    os.utime(saved, (aged, aged))
+    assert read_page(tmp_path, "whole answer", max_tokens=0) == "whole answer"
+    assert not saved.exists()

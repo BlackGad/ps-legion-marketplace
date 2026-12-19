@@ -47,9 +47,10 @@ Each page has these fields in `data`.
 | `next` | A plain instruction for reading the next page, naming the tool, `page` and `tag`. Empty on the last page |
 
 Legion keeps the rendered answer under its tag for ten minutes so every
-page comes from the same snapshot as sources change. Strategy answers
-retain their [per-file tags](coordination.md#tags) inside the rendered JSON.
-Takeover continuations check the Guardian receipt before loading the saved
+page comes from the same snapshot as sources change. Each paged call removes
+expired snapshots. Strategy answers retain their [per-file tags](coordination.md#tags)
+inside the rendered JSON.
+Context and takeover continuations check the Guardian receipt before loading the saved
 rendering for that launch.
 
 ## Reading every page
@@ -75,13 +76,14 @@ The reader follows `next` with the same tag, arguments and budget until the last
 If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
-A tool that records a completed read does so when the reader reaches
-the last page under one tag.
+A whole context answer or its last page completes the read for that launch.
+The saved context snapshot carries both the displayed tag and the context tag
+without reader notices, so completion records the context the reader received.
 
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
-`goals`, `backlog`, `activity` and both `status` views. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1. Paging for `context` is pending.
+`context`, `goals`, `backlog`, `activity` and both `status` views. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1.
 
 The takeover brief returns up to 50 items per list with `partial` and
 `full_read` and previews each file up to 16 KiB. The `dispatch` tool's `progress` action returns the

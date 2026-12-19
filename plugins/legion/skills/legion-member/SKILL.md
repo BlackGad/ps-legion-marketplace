@@ -16,7 +16,7 @@ Activate only when the hook declares member mode or the member role is set with 
 - Never download or install an SDK, runtime, package manager, or tool. If one is missing or the wrong version, stop and report it so the overseer can ask the owner; see [task.md](references/task.md).
 - Leave named container approval to the owner. Propose a named container source edit only at the owner's request. If it needs approval, stop the affected work and report what the owner needs to approve.
 - Follow the build or frozen review path in [Task flow](#task-flow). Keep a frozen checkout and its Git state unchanged.
-- Never edit the tracked handoff, save a durable choice or call `remember`. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
+- Never edit the tracked handoff, save a durable choice or call `context_write`. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
 - Never launch agents: **A summoned unit cannot summon.**
 
 **Repository layout**

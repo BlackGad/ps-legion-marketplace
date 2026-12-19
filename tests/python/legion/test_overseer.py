@@ -729,10 +729,16 @@ def test_two_live_guardians_share_repository_operations(
             assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": root, "second": root}
             for launch, thread in zip((first, peer), threads, strict=True):
                 environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
-                mode_text(repo, environment, {"hook_event_name": "SessionStart", "session_id": thread})
-                pack = _launch_record.context_path(home, launch.launch_id) / "pack.md"
-                assert f"You are Guardian {launch.guardian};" in pack.read_text(encoding="utf-8")
-            assert "# Second profile" not in (_launch_record.context_path(home, first.launch_id) / "pack.md").read_text(encoding="utf-8")
+                instructions = mode_text(repo, environment, {"hook_event_name": "SessionStart", "session_id": thread})
+                assert f"You are Guardian {launch.guardian};" in instructions
+                assert "context tool" in instructions
+                assert _launch_record.read_thread(home, launch.launch_id) == thread
+                monkeypatch.setenv(_launch_record.LAUNCH_ID, launch.launch_id)
+                monkeypatch.chdir(repo)
+                assert run(["mcp", "context"]) == 0
+                context = json.loads(capsys.readouterr().out)["data"]
+                assert f"You are Guardian {launch.guardian};" in context
+                assert ("# Second profile" in context) == (launch == peer)
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, first.launch_id)
             assert run(["--home", str(home), "inbox", "send", "--guardian", "second", "--text", "for the peer"]) == 0
@@ -1262,9 +1268,9 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
         before_start(environment)
         if scenario == "pairing":
-            pack = home / ".legion/run" / f"{launch_id}.context" / "pack.md"
-            assert mode_text(repo, environment).startswith(f"legion: read {pack}")
-            assert "Pairing channel main. Use legion-telegram to finish pairing." in pack.read_text(encoding="utf-8").splitlines()
+            instructions = mode_text(repo, environment)
+            assert "context tool" in instructions
+            assert "Pairing channel main. Use legion-telegram to finish pairing." in instructions.splitlines()
         events.append("started account")
         return 0
 
