@@ -5,10 +5,10 @@ Only an overseer launched as a Guardian for the repository saves. Without that l
 Save with the plugin's `context_write` tool using action `add`. It accepts `text`, `scope`, `repo` and `override`. When the tool is unavailable, run the same writer from the repository.
 
 ```text
-legion mcp context_write -p action add -p text "<line>" -p scope repo
+legion mcp context_write -p action add -p text "<line>"
 ```
 
-Add `-p override true` for an explicit owner override or `-p repo <repo>` to select a repository.
+Omit scope for a personal repository choice. Pass `-p scope` with `global`, `team` or `knowledge` for the other scopes. Add `-p override true` for an explicit owner override or `-p repo <repo>` to select a repository.
 
 | Scope | Lands in | Use for |
 | --- | --- | --- |
@@ -18,10 +18,11 @@ Add `-p override true` for an explicit owner override or `-p repo <repo>` to sel
 | `knowledge` | the lesson-candidates list the context pack names | A lesson that might help any project; the next Reflect proposes it |
 
 - Put task requirements for members in the brief.
+- Keep project facts in the repository and personal habits in notes. Save durable preferences, rulings and lessons in shared Legion files so work can continue in any tool. A tool's private memory may hold a copy.
 - Use `override: true` for an explicit ruling the owner gave in their channel. It goes under `## Overrides` in `repo` or `global`. Legion refuses overrides for `team` and `knowledge`.
 - Besides the owner's words, the overseer may save a machine fact it verified (a probe or a failed run) in `repo` scope, as a dated observation with its source, for example `Observed 2026-12-11 (probe): worker <x> has no GPU`. Keep it apart from owner rules; it never overrides one.
 - One line in the owner's words is saved as `- YYYY-MM-DD — <text>`. Repeating the same line in the same section returns `skipped` and keeps the first date.
 - The result says `saved` or `skipped`, the scope and the file. With the CLI fallback, check `ok`, read the receipt in `data` and report any `warnings`. Use `error.message` if the save fails. Report the outcome to the owner in plain words.
 - A refusal (no Guardian launch for this repository, a member session, a changed launch receipt) stops the save. The overseer follows the takeover checks in [legion-overseer](../../legion-overseer/SKILL.md) before retrying. Use that skill's Reflect flow to remove handled candidates.
-- Nothing reaches the knowledge hub from `knowledge` without the owner's yes at Reflect.
-- Tone, persona and message format stay in the Guardian's `profile.md`, not here. Handoff state stays in the handoff.
+- Follow the [lesson filing route](../../legion-knowledge/SKILL.md#consult-or-file) for candidates.
+- Put tone, persona, format, question style, message preferences and voice in the awake Guardian's `profile.md`. The overseer keeps current work state, rulings and next action in its handoff or the milestone spec or plan.
