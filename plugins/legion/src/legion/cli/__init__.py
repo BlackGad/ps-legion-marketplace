@@ -661,13 +661,15 @@ def _list_registered(context: click.Context, part: Literal["accounts", "channels
         report = status_report(Path.cwd(), context.meta["session_home"])
     except (RepositoryError, StrategyError, OSError) as error:
         exit_with_error(context, str(error))
+    rows = getattr(report, part)
+    note = _status.problem_note(report)
     if as_json:
-        print_answer([row.model_dump(mode="json") for row in getattr(report, part)])
-    else:
+        print_answer([row.model_dump(mode="json") for row in rows])
+    elif rows or not note:  # A setup problem can hide registered rows, so do not say there are none.
         lines = _status.account_list_lines(report.accounts) if part == "accounts" else _status.channel_list_lines(report.channels)
         for line in lines:
             click.echo(line)
-    if note := _status.problem_note(report):
+    if note:
         click.echo(note, err=True)
 
 

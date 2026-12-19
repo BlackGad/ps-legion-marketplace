@@ -84,7 +84,7 @@ def test_settings_problems_are_counted_and_point_to_status(parity_home: tuple[Pa
     assert count > 0
     assert run(["--home", str(home), "channel", "list"]) == 0
     output = capsys.readouterr()
-    assert output.out == "No channels yet. Add one: legion channel add --id <id> --kind <kind> --target <target> --guardian <guardian>\n"
+    assert output.out == ""
     assert output.err == f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them.\n"
 
 
