@@ -20,7 +20,7 @@ from legion.services.accounts._launchers import LauncherError
 from legion.services.dispatch._admit import member_environment, selected_account
 from legion.services.dispatch._exchange import CollectError, local_run_base
 from legion.services.foundry import provider_file
-from legion.services.foundry._az import AzAccessToken, check_token
+from legion.services.foundry._az import AzAccessToken, AzureCliMissingError, check_token
 from legion.services.runs._entry import (
     RunContext,
     RunRefusalError,
@@ -96,6 +96,8 @@ class FoundrySignInError(Exception):
 def foundry_token() -> AzAccessToken:
     try:
         return check_token(login=False, timeout=30)
+    except AzureCliMissingError as error:
+        raise FoundrySignInError(str(error)) from None
     except (ValueError, OSError):
         raise FoundrySignInError("foundry sign-in needed: run az login, then dispatch again") from None
 
@@ -116,7 +118,9 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
             try:
                 command = account_command(agent, home, token_check=foundry_token)
                 environment = command.environment(member_environment(directory / _exchange_archive.INPUT_BRIEF, inbox if inbox.is_dir() and _home.owner_path_safe(inbox, directory) else None))
-            except (LauncherError, FoundrySignInError) as error:
+            except FoundrySignInError as error:
+                raise ValueError(str(error)) from error
+            except LauncherError as error:
                 raise ValueError("could not prepare the member") from error
             environment["LEGION_PRIVATE_CHECKOUT"] = "1"
             scope.enter_context(provider_file(command.provider_file))

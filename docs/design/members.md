@@ -78,10 +78,10 @@ environment, so either one alone is enough to apply the boundary.
   error object with `--json`) before Legion selects a home or reads a
   token. The bare launcher is refused too. `legion --help` and
   `legion --version` stay open.
-- **Exceptions.** The turn-end hook, the runner Legion starts for the
-  member, `mcp`, which keeps its own refusal, and `check push`, which the
-  member skill tells a member to run. The worker entries are refused too,
-  because the host starts them over a login that carries no marker.
+- **Internal entry points.** The turn-end hook and the runner Legion starts
+  for the member keep their own rules. The bridge handles its own refusal.
+  The root group refuses worker entries because the host starts them over
+  a login that carries no marker.
 - **What the markers are for.** They keep a member that follows its
   instructions from acting as the overseer by mistake. The placement and
   the account's own permissions limit what a process can reach.

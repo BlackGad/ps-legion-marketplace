@@ -408,7 +408,7 @@ def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packa
 
 
 @pytest.mark.parametrize(
-    ("tool", "ssh_evidence", "reason"), [("fixture", ["linux"], "does not run on SSH workers"), ("claude", ["windows"], "does not support SSH workers running linux"), ("claude", ["linux"], "")]
+    ("tool", "ssh_evidence", "reason"), [("fixture", ["linux"], "does not run on SSH workers"), ("claude", ["windows"], "does not support SSH workers"), ("claude", ["linux"], "")]
 )
 def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent, packaged_fixture: Path, tool: str, ssh_evidence: list[str], reason: str) -> None:
     descriptor = packaged_fixture / f"plugins/legion/skills/legion-{tool}/tool.json"

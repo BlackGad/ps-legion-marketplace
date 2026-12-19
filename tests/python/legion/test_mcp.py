@@ -172,7 +172,7 @@ def test_all_hosts_register_same_installed_command() -> None:
             "command": "legion",
             "args": ["mcp"],
             "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch"],
+            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
@@ -204,6 +204,12 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["repository"]["newest_tag"] == "0abcdefghi"
     assert expected["repository"]["handoff"] is False
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
+    assert expected["problems"] == [
+        {
+            "problem": "personalisation.json channels[0].guardian (channel main): no usable Guardian profile",
+            "fix": "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
+        }
+    ]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:
@@ -513,7 +519,7 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert run_git("rev-parse", "HEAD") != head
 
 
-def test_mcp_command_without_extra_says_run_setup(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_mcp_command_without_extra_says_run_install(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     original = builtins.__import__
 
     def missing(name: str, *args: Any, **kwargs: Any) -> Any:
@@ -523,7 +529,7 @@ def test_mcp_command_without_extra_says_run_setup(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(builtins, "__import__", missing)
     assert run(["mcp"]) == 1
-    assert capsys.readouterr().err == "MCP dependencies are missing; run legion setup.\n"
+    assert capsys.readouterr().err == "MCP dependencies are missing; run legion install.\n"
 
 
 @pytest.mark.parametrize(("tool", "path", "target"), [("goals_write", "goals/order.json", {"kind": "goal"}), ("backlog_write", "backlog/order.json", {})])

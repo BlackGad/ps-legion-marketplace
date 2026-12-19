@@ -5,6 +5,7 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+import psutil
 from filelock import FileLock
 
 from legion.core import _settings_io, _stop_event
@@ -13,9 +14,11 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
+    link_refusal,
+    owner_path_safe,
     settings_path,
 )
-from legion.core._launch_record import read_registered_guardian_launch
+from legion.core._launch_record import GuardianLaunch, read_registered_guardian_launch
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -26,6 +29,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
+from legion.services.repository._repository import RepositoryError, require_registered_guardian
 
 
 class ChannelError(Exception):
@@ -109,6 +113,52 @@ def remove(home: Path, channel_id: str) -> str:
                 raise ChannelError(f"Guardian {guardian} is awake{where}; close that session first")
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
         return f"removed: channel {channel_id}"
+
+
+# The channel row this live Guardian launch owns. The receipt counts only when it matches the live registration, and
+# settings are read on every call, so a removed or changed row stops the next operation.
+def owned_channel(home: Path, tool: str, *, launch_id: str | None = None) -> tuple[GuardianLaunch, Channel]:
+    try:
+        launch = require_registered_guardian(home, tool, launch_id=launch_id)
+    except RepositoryError as error:
+        raise ChannelError(str(error)) from None
+    if not launch.channel:
+        raise ChannelError("this launch has no channel; relaunch with --channel <id>")
+    for row in _settings_io.load(home).channels:
+        if row.id == launch.channel and row.kind == launch.channel_kind and row.guardian == launch.guardian:
+            return launch, row
+    raise ChannelError(f"this launch does not own channel {launch.channel}")
+
+
+def receiver_identity(pid: int) -> tuple[int, float | None] | None:
+    if pid <= 0:
+        return None
+    try:
+        process = psutil.Process(pid)
+        if _stop_event.still_running(process):
+            return pid, process.create_time()
+    except psutil.AccessDenied:
+        # The process can hold the receiver even if its creation time is unavailable.
+        return pid, None
+    except (psutil.NoSuchProcess, OverflowError):
+        pass
+    return None
+
+
+def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[int, float | None] | None:
+    if not owner_path_safe(pid_file, home):
+        if strict:
+            raise ChannelError(link_refusal(pid_file))
+        return None
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as error:
+        if strict and not isinstance(error, FileNotFoundError):
+            raise ChannelError(f"cannot read {pid_file}") from None
+        return None
+    except ValueError:
+        return None
+    return receiver_identity(pid)
 
 
 # Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.

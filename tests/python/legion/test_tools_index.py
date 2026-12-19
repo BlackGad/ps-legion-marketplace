@@ -234,9 +234,19 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
+    assert all(set(row["hooks"]) == {"hint"} for row in json.loads(content)["tools"] if "plugin" in row)
     projected = tool.plugin.model_dump(by_alias=True)
     assert all(projected[field] == arguments for field in PLUGIN_ARGUMENTS)
     assert all(key not in content for key in ("foundry", "overseerArgs", "overseerNameArgs", "SkillRoot", "legacyHookTrust"))
+
+
+def test_external_catalog_uses_only_the_hook_approval_hint() -> None:
+    catalog = json.loads((PLUGIN / "tools.json").read_bytes())
+    codex = next(row for row in catalog["tools"] if row["id"] == "codex")
+    hint = codex["hooks"]["hint"]
+    codex["hooks"].update(threadEnv="CODEX_THREAD_ID", threadMeta="threadId", turnEnd=["hook_event_name", "Stop", "session_id"])
+    parsed = ToolsCatalog.model_validate(catalog)
+    assert next(tool for tool in parsed.tools if tool.id == "codex").hooks.model_dump() == {"hint": hint}
 
 
 @pytest.mark.parametrize(("field", "value"), [("install", 42), ("marketplaceRemove", ["valid", None])])
@@ -354,6 +364,12 @@ def test_skill_without_plugin_round_trip(generator: ModuleType, plugin: Path, mo
     assert (index.read_bytes(), schema.read_bytes()) == original
 
 
+def test_agy_discovery_rejects_duplicate_ids(plugin: Path) -> None:
+    (plugin / "tools.json").write_text(json.dumps({"schemaVersion": 1, "tools": [{"id": "agy"}, {"id": "agy"}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="packaged tools"):
+        packaged_skills(plugin)
+
+
 def test_agy_is_validated_before_catalogue_projection(generator: ModuleType, plugin: Path) -> None:
     skills = plugin / "skills"
     assert (skills / "legion-agy/tool.json").is_file()
@@ -398,7 +414,7 @@ def test_channel_id_must_match_skill_directory(generator: ModuleType, plugin: Pa
         ("claude", {"attach": "not an array"}, "attach"),
         ("claude", {"attach": [], "pairing": {"label": "Telegram", "steps": []}}, "pairing.steps"),
         ("codex", {"attach": [], "pairing": {"label": "Pair", "steps": ["Start"]}}, "pairing requires one tool with channel state"),
-        ("codex", {"attach": [], "bridge": True}, "receiver PID file"),
+        ("codex", {"attach": [], "listener": True}, "receiver PID file"),
     ],
 )
 def test_rejects_invalid_channel_tool(generator: ModuleType, plugin: Path, tool: str, data: dict, message: str) -> None:

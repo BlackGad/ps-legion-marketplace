@@ -16,10 +16,16 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, read_guardian_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    read_guardian_launch,
+    read_registered_guardian_launch,
+)
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import is_member, run_command
 from legion.core._settings_models import ToolDescriptor
+from legion.core._stop_event import guardian_registration
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -207,6 +213,17 @@ def read_guardian(repo: Path, home: Path) -> str | None:
 
 def requesting_launch_id() -> str:
     return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
+
+
+def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None = None) -> GuardianLaunch:
+    identifier = requesting_launch_id() if launch_id is None else launch_id
+    registration = None if is_member(os.environ) else guardian_registration(home, identifier)
+    if registration is not None:
+        _, registered_tool, guardian, key = registration
+        launch = read_registered_guardian_launch(home, identifier, guardian, key)
+        if launch is not None and launch.tool == registered_tool:
+            return launch
+    raise RepositoryError(f"{tool} needs a Guardian launch; open this repository through Legion")
 
 
 def require_guardian(repo: Path, home: Path) -> GuardianLaunch:
@@ -445,7 +462,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
         changed.append(receipt)
 
     lines = _scaffold(legion, mode, rules, gate, changed)
-    issues = _validate.validate("project", repo / PROJECT_FILE)
+    issues = _validate.project_issues(repo / PROJECT_FILE)
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False

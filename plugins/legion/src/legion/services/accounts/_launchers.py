@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core import _settings_io
-from legion.core._home import full_path, home_path
+from legion.core._generated import owner_shell_literal
+from legion.core._home import full_path, home_path, same_path
 from legion.core._settings_models import (
     Agent,
     ResolvedWorker,
@@ -27,9 +28,13 @@ def nonlocal_refusal(agent: Agent, alias: str | None) -> str:
 
 
 class StockProgramMissingError(LauncherError):
-    def __init__(self, tool: str) -> None:
+    def __init__(self, tool: str, recovery: str) -> None:
         self.tool = tool
-        super().__init__(f"{tool} is not installed; run legion tool install --tool {tool}", program_missing=True)
+        super().__init__(f"{tool} is not installed; run {recovery}", program_missing=True)
+
+
+def _owner_command(home: Path) -> str:
+    return "legion" if same_path(home, Path.home()) else f"legion --home {owner_shell_literal(str(home))}"
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the folder entry has the file's own spelling.
@@ -61,7 +66,8 @@ def command_prefix(program: Path) -> tuple[Path, list[str]]:
     return program, []
 
 
-def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWorker | None = None) -> Path:
+# The caller knows whether a registered local account uses the stock CLI: `legion install` offers it then, `account add` otherwise.
+def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWorker | None = None, registered: bool = True) -> Path:
     if worker is None:
         worker = resolve_worker(_settings_io.load_or_empty(home, references=False), agent.worker)
     if worker.kind != "local":
@@ -70,8 +76,10 @@ def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWo
         command = registered_command(agent.command, home)
         if command is not None:
             return command
-        raise LauncherError(f"target needed: {agent.id}; ask the owner for the registered executable", program_missing=True)
+        raise LauncherError(f"account {agent.id}: its registered command does not exist; restore it or correct `command` in personalisation.json", program_missing=True)
     stock = stock_command(tool)
     if stock is None:
-        raise StockProgramMissingError(tool.id)
+        if tool.plugin is None:
+            raise StockProgramMissingError(tool.id, f"{_owner_command(home)} and ask how to install {tool.id}")
+        raise StockProgramMissingError(tool.id, f"{_owner_command(home)} " + ("install" if registered else f"account add {tool.id}"))
     return stock

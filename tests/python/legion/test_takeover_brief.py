@@ -21,9 +21,11 @@ from mcp.types import TextContent
 from strategy_fixtures import seed
 
 from legion.core._home import repo_key, settings_path
-from legion.core._launch_record import launch_path
+from legion.core._stop_event import registered
+from legion.core._launch_record import launch_path, publish_launch
 from legion.core._pack import build_pack, read_pack_sources
 from legion.mcp.server import build
+from legion.services.channels import _channel
 from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
@@ -44,7 +46,7 @@ def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) ->
     config.write_text(json.dumps(settings), encoding="utf-8")
     launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
     receipt = launch_path(home, launch)
-    receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main"}), encoding="utf-8")
+    receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("LEGION_HOME", str(home))
     return repo, home
@@ -190,7 +192,7 @@ def test_context_write_refuses_override_for_nonpersonal_scopes(launched: tuple[P
     [
         ("team", "Private", "Shared mode"),
         ("team", "none", "Shared mode"),
-        ("repo", "none", "Repository mode is unknown; run setup or check git, then retry"),
+        ("repo", "none", "Repository mode is unknown. Run legion repository setup or check Git, then retry."),
     ],
 )
 def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
@@ -582,8 +584,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: 
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
     assert set(brief["files"]) == {"project", "scripts", "handoff"}
     assert brief["files"]["handoff"]["state"] == "missing"
-    for name in ("project", "scripts"):
-        assert brief["files"][name]["text"] == "fixture"
+    assert json.loads(brief["files"]["project"]["text"]) == {"schemaVersion": 1}
+    assert brief["files"]["scripts"]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
@@ -674,10 +676,11 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert snapshot(new.parent) == before
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]) == 60
-    assert run(["inbox", "read"]) == 0
-    inbox = capsys.readouterr()
-    assert "hello" in inbox.out
-    assert "skipped unreadable inbox file 002.json" in inbox.err
+    with registered(home, account=("codex", "codex-a"), launch_id=os.environ["LEGION_LAUNCH_ID"], guardian="keeper", repo=repo_key(repo)):
+        assert run(["mcp", "inbox"]) == 0
+    inbox = json.loads(capsys.readouterr().out)
+    assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]
+    assert inbox["warnings"] == ["skipped unreadable message file 002.json"]
     assert read_brief(capsys)["inbox_pending"] is False
 
 
@@ -690,6 +693,32 @@ def test_brief_inbox_pending_is_per_guardian(launched: tuple[Path, Path], capsys
         new.mkdir(parents=True)
         (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
         assert read_brief(capsys, "-p", "repo", str(repo))["inbox_pending"] is pending
+
+
+@pytest.mark.integration
+def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = launched
+    for channel in ("other", "main"):
+        new = home / ".legion/messages/keeper" / channel / "new"
+        new.mkdir(parents=True)
+        (new / "001.json").write_text('{"id":"17","from":"owner","text":"hello","at":"now","reply_to":null,"files":[]}', encoding="utf-8")
+        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is (channel == "main")
+    for guardian, expected in (("peer", []), ("keeper", ["17"])):
+        profile = home / ".legion/guardians" / guardian / "profile.md"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(f"# {guardian}\n", encoding="utf-8")
+        assert _channel.remove(home, "main") == "removed: channel main"
+        assert _channel.add(home, "main", "telegram", "123", guardian) == "added: channel main"
+        launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
+        publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is bool(expected)
+        with registered(home, account=("claude", "claude-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(repo)):
+            assert run(["mcp", "channel"]) == 0
+        assert [message["id"] for message in json.loads(capsys.readouterr().out)["data"]["messages"]] == expected
+        assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper"))
+    assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
 
 
 @pytest.mark.integration

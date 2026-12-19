@@ -2316,7 +2316,7 @@ def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
         _security.guest_folder(redirected, agent, settings_for(agent))
 
 
-def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle) -> None:
+def test_install_never_runs_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     guest_folder = lifecycle.home / ".legion" / "agents" / "claude-g"
@@ -2324,13 +2324,12 @@ def test_setup_and_install_never_run_the_host_cli_on_a_guest_folder(lifecycle: L
     data = json.loads(lifecycle.settings.read_text(encoding="utf-8"))
     data["agents"].append({"id": "claude-g", "tool": "claude", "configDir": str(guest_folder), "worker": "container"})
     lifecycle.settings.write_text(json.dumps(data), encoding="utf-8")
-    lifecycle.invoke("setup")
     lifecycle.install()
     assert sorted(path.name for path in guest_folder.iterdir()) == []
     assert (lifecycle.account("claude") / "fake-cli.log").exists()
 
 
-def test_explicit_setup_refuses_a_guest_account(lifecycle: Lifecycle) -> None:
+def test_account_add_refuses_a_guest_setting(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     lifecycle.add("claude")
     folder = lifecycle.home / ".legion" / "agents" / "claude-g"
@@ -2339,8 +2338,8 @@ def test_explicit_setup_refuses_a_guest_account(lifecycle: Lifecycle) -> None:
     settings = json.dumps(data)
     lifecycle.settings.write_text(settings, encoding="utf-8")
     result = lifecycle.invoke("account", "add", "claude", "claude-g", "--source", str(lifecycle.source), "--yes", code=1)
-    assert "Account claude-g uses the removed guest setting." in result.output
-    assert "legion account add claude claude-g --container default. Keep its folder." in result.output
+    assert "agents[1] (account claude-g): guest is no longer supported" in result.output
+    assert "set worker to container, use a dedicated configDir" in result.output
     assert lifecycle.settings.read_text(encoding="utf-8") == settings
     assert not folder.exists()
 

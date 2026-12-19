@@ -49,8 +49,19 @@ def test_target_is_the_agents_command_when_it_is_a_file(home: Path, tmp_path: Pa
 
 def test_target_needs_the_owner_when_the_command_is_not_a_file(home: Path, tmp_path: Path) -> None:
     gone = tmp_path / "gone"
-    with pytest.raises(_launchers.LauncherError, match=r"^target needed: codex-a; ask the owner for the registered executable$"):
+    with pytest.raises(_launchers.LauncherError, match=r"^account codex-a: its registered command does not exist; restore it or correct `command` in personalisation.json$"):
         _launchers.target(agent("codex-a", home / "a", command=str(gone)), codex(), home)
+
+
+def test_a_missing_stock_cli_names_the_command_that_repairs_the_caller_case(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion --home .+ install$"):
+        _launchers.target(agent("codex-a", home / "a"), codex(), home)
+    with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion --home .+ account add codex$"):
+        _launchers.target(agent("codex-a", home / "a"), codex(), home, registered=False)
+    monkeypatch.setattr(_launchers.Path, "home", lambda: home)
+    with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion install$"):
+        _launchers.target(agent("codex-a", home / "a"), codex(), home)
 
 
 def test_target_is_the_stock_command_without_a_command(home: Path, stock: Path) -> None:

@@ -102,7 +102,7 @@ def test_add_refuses_a_second_row_of_the_kind_for_the_guardian(home: Path, capsy
     capsys.readouterr()
     before = settings_path(home).read_bytes()
     assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'my-telegram'"]
+    assert capsys.readouterr().err.splitlines() == ["Channel second (channels[1]) conflicts with channel my-telegram (channels[0]). Guardian keeper already owns a channel of this kind."]
     assert settings_path(home).read_bytes() == before
 
 
@@ -344,13 +344,13 @@ def test_check_reports_bun_and_each_account_plugin(home: Path, monkeypatch: pyte
     assert _channel.check(home, "telegram", ["claude1"]) == ["bun        not found", "claude1    telegram plugin found"]
 
 
-def test_rejects_non_telegram_bridge(tmp_path: Path) -> None:
+def test_rejects_non_telegram_listener(tmp_path: Path) -> None:
     path = tmp_path / "channel.json"
     path.write_text('{"schemaVersion":1,"id":"fixture"}', encoding="utf-8")
     tools = tmp_path / "references/tools"
     tools.mkdir(parents=True)
-    (tools / "fourth.md").write_text('~~~json\n{"attach":[],"bridge":true,"receiverPidFile":"test.pid"}\n~~~', encoding="utf-8")
-    with pytest.raises(ValueError, match="bridge is only supported for Telegram"):
+    (tools / "fourth.md").write_text('~~~json\n{"attach":[],"listener":true,"receiverPidFile":"test.pid"}\n~~~', encoding="utf-8")
+    with pytest.raises(ValueError, match="listener is only supported for Telegram"):
         _validate.read_channel(path)
 
 

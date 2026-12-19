@@ -4,7 +4,7 @@ import math
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import (
@@ -29,6 +29,8 @@ from legion.mcp._bridge import (
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from legion.services.status import StatusReport
+
 
 def _show_version(context: click.Context, _parameter: click.Parameter, value: bool) -> None:
     if not value:
@@ -41,13 +43,30 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
 
 
 # A member reaches no Legion tool, so every command is refused for it except these: the turn-end
-# hook, the runner Legion starts for the member, `mcp` (it refuses with its own JSON and stdio answers)
-# and `check`, which the member skill tells a member to run for `legion check push`.
-_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp", "check"}
+# hook, the runner Legion starts for the member, and `mcp` (which keeps its own refusal).
+_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
+
+_LAUNCH_HELP = "Start the overseer"
+_OWNER_COMMAND_GROUPS = (
+    ("Start work", ("pick", "run")),
+    ("See how things are", ("status", "limits", "goals", "backlog")),
+    ("Keep Legion installed", ("install", "update", "uninstall")),
+    ("Accounts and machines", ("account", "remote", "container")),
+    ("Talking to the overseer", ("channel",)),
+    ("Tools from a shell", ("mcp",)),
+)
 
 
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
 class _LegionGroup(click.Group):
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        for heading, names in _OWNER_COMMAND_GROUPS:
+            rows = [(name, self.commands[name].get_short_help_str(limit=68)) for name in names]
+            if heading == "Start work":
+                rows.insert(0, ("legion", _LAUNCH_HELP))
+            with formatter.section(heading):
+                formatter.write_dl(rows)
+
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         ctx.meta["words"] = list(args)
         return super().parse_args(ctx, args)
@@ -71,7 +90,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     if _is_member() and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -161,7 +180,7 @@ def _report_overseer(
 
 
 def _launch_command(verb: str) -> click.Command:
-    @click.command(verb, help="Choose which account leads the overseer" if verb else "Start the overseer")
+    @click.command(verb, help="Choose which account leads the overseer" if verb else _LAUNCH_HELP)
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
@@ -192,61 +211,7 @@ def _launch_command(verb: str) -> click.Command:
     return launch
 
 
-@main.command("validate", help="Check home settings, Guardians and this repository's project file")
-@click.pass_context
-def validate(context: click.Context) -> None:
-    from legion.core import _validate
-    from legion.core._settings_models import PersonalisationSettings
-    from legion.services.repository import _repository
-    from legion.services.status import channel_token_warnings
-
-    home = _home.legion_home(context.meta["session_home"])
-    issues = _validate.validate("personalisation", _home.settings_path(home))
-    issues.extend(_validate.guardian_issues(home))
-    issues.extend(_validate.channel_guardian_issues(home))
-    try:
-        repo = _repository.code_root(Path.cwd())
-    except (_repository.RepositoryError, FileNotFoundError):
-        pass
-    else:
-        project = repo / _repository.PROJECT_FILE
-        if project.exists():
-            issues.extend(_validate.validate("project", project))
-    try:
-        settings = PersonalisationSettings.model_validate_json(_validate.read_text(_home.settings_path(home)))
-    except (OSError, ValueError):
-        settings = None
-    for issue in [*issues, *channel_token_warnings(home, settings)]:
-        click.echo(issue)
-    context.exit(1 if issues else 0)
-
-
-@main.group("check", help="Run read-only checks")
-def check() -> None:
-    pass
-
-
-@check.command("push", help="Check commits and an optional PR body for attribution")
-@click.option("--repo", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option("--base", required=True, help="Base commit or ref to compare with HEAD.")
-@click.option("--body", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="File containing the PR body.")
-@click.pass_context
-def check_push(context: click.Context, repo: Path, base: str, body: Path | None) -> None:
-    from legion.services.repository import _push_check
-    from legion.services.repository._repository import RepositoryError
-
-    try:
-        issues = _push_check.findings(repo, base, body)
-    except (RepositoryError, OSError, ValueError) as error:
-        raise click.ClickException(str(error)) from error
-    if issues:
-        for issue in issues:
-            click.echo(issue)
-        context.exit(1)
-    click.echo("push check: ok")
-
-
-@main.command("update", help="Check for updates, or update legion to the newest version of its track")
+@main.command("update", help="Check for updates, or update legion to the newest version of its track", short_help="Check for updates or update Legion")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
 @click.option("--json", "as_json", is_flag=True, help="Print the check result as JSON. Requires --check.")
@@ -287,7 +252,7 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
 
 def _run_lifecycle(
     context: click.Context,
-    intent: Literal["install", "update", "setup", "uninstall", "purge"],
+    intent: Literal["install", "update", "uninstall", "purge"],
     yes: bool,
     *,
     source: str = DEFAULT_SOURCE,
@@ -305,15 +270,11 @@ def _run_lifecycle(
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
-    errors = _lifecycle.SETUP_ERRORS if intent == "setup" else _lifecycle.ERRORS
+    errors = _lifecycle.INSTALL_ERRORS if intent == "install" else _lifecycle.ERRORS
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
-            run_folder = _home.run_folder(home)
-            setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
-            if intent == "setup":
-                _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
                 intent,
@@ -326,11 +287,11 @@ def _run_lifecycle(
             tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
+            if intent == "install" and changes.steps and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
+                _lifecycle.finish_install(home)
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line)
-            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
-                _lifecycle.first_run(home, setup_completed=True)
     except errors as error:
         message = " ".join(str(error).split())
         if intent == "update" and not message.startswith("Update failed"):
@@ -364,17 +325,18 @@ def _report_lines(context: click.Context, change: Callable[[], list[str]], error
         click.echo(line)
 
 
-@main.command("install", help="Install legion for available coding CLIs")
+@main.command("install", help="Install or repair Legion and its local accounts")
 @click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
+@click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
-def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool) -> None:
-    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run)
+def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
+    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
-@main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.")
+@main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.", short_help="Remove Legion")
 @click.option("--purge", is_flag=True)
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
@@ -386,7 +348,12 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
 _MCP_USAGE = "legion mcp [TOOL] [-p PATH VALUE]... [--input FILE|-]"
 
 
-@main.command("mcp", add_help_option=False, help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer")
+@main.command(
+    "mcp",
+    add_help_option=False,
+    help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer",
+    short_help="Call a Legion tool from the shell or run the MCP server",
+)
 @click.argument("tool", required=False)
 @click.option("--help", "show_help", is_flag=True, help="List the tools, or with a tool name show its description and input schema.")
 @click.option("-p", "assignments", nargs=2, multiple=True, metavar="PATH VALUE", help="Set one argument, for example -p action list. Repeat for more.")
@@ -410,7 +377,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
     except ModuleNotFoundError as error:
         if error.name != "mcp":
             raise
-        message = "MCP dependencies are missing; run legion setup."
+        message = "MCP dependencies are missing; run legion install."
         if calling:
             exit_with_error(context, message)
         click.echo(message, err=True)
@@ -469,28 +436,28 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
     return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]
 
 
-@main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
+@main.command("status", help="Show accounts, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
     _select_home(context, context.obj, as_json=as_json)
-    home = context.obj
-    if not as_json:
-        from legion.services.lifecycle._lifecycle import first_run
-
-        first_run(_home.legion_home(home))
-    from legion.services.status import _status
+    home = context.meta["session_home"]
     from legion.services.status import status as status_report
 
     if as_json:
         _report_result(context, lambda: status_report(Path.cwd(), home))
         return
+    from legion.services.lifecycle._lifecycle import first_run
+    from legion.services.status import _status
+
+    first_run(_home.legion_home(home), report_settings_errors=False)
     for line in _status.status_lines(status_report(Path.cwd(), home)):
         click.echo(line)
 
 
 @main.command(
     "limits",
+    short_help="Check account quota",
     help=(
         "Read account quota live without a model turn, with one check per account. Each call shows that call's reading, or unknown with the reason, and live member counts. "
         "A bare text call selects all accounts. JSON and the MCP tool require explicit account IDs."
@@ -560,7 +527,7 @@ _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed re
 _ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
 
 
-@main.group(help="Read and change goals, milestones and tasks")
+@main.group(help="Read the roadmap of goals, milestones and tasks")
 def goals() -> None:
     pass
 
@@ -586,7 +553,7 @@ def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
 
 
-@main.group(help="Read and change parked requests and scope that was cut")
+@main.group(help="Read parked requests and scope that was cut")
 def backlog() -> None:
     pass
 
@@ -612,135 +579,6 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
 
 
-@main.group(help="Send or read Guardian messages")
-@click.pass_context
-def inbox(context: click.Context) -> None:
-    _select_home(context, context.obj)
-
-
-@inbox.command("send", help="Send a message to a Guardian")
-@click.option("--guardian", help="the recipient Guardian ID")
-@click.option("--to", "target", type=click.Path(path_type=Path), help="the repository whose assigned Guardian receives the message")
-@click.option("--from", "sender", help="the sender in an owner shell (default: current folder)")
-@click.option("--text", required=True)
-@click.pass_context
-def inbox_send(context: click.Context, guardian: str | None, target: Path | None, sender: str | None, text: str) -> None:
-    from legion.core._launch_record import read_guardian_launch
-    from legion.services.channels import _inbox
-    from legion.services.repository._repository import requesting_launch_id
-
-    if (guardian is None) == (target is None):
-        raise click.UsageError("specify exactly one of --guardian or --to")
-    if sender and sender.strip().lower() == "telegram":
-        raise click.UsageError("--from telegram is reserved for the Telegram bridge")
-    home = _home.legion_home(context.meta["session_home"])
-    if target is not None:
-        if not target.is_dir():
-            raise click.UsageError(f"--to {target} is not an existing folder")
-        recipient = _inbox_guardian(target, home)
-        if recipient is None:
-            raise click.UsageError(f"--to {target} has no assigned Guardian")
-    else:
-        assert guardian is not None
-        try:
-            exists = _home.guardian_profile(home, guardian).is_file()
-        except ValueError as error:
-            raise click.UsageError(f"unknown Guardian {guardian}: {error}") from None
-        if not exists:
-            raise click.UsageError(f"unknown Guardian {guardian}")
-        recipient = guardian
-    launch = read_guardian_launch(home, requesting_launch_id())
-    origin = f"Guardian {launch.guardian}" if launch else sender or str(_home.resolve_directory(Path.cwd()))
-    _inbox.send(recipient, origin, text, home)
-
-
-def _inbox_guardian(repo: Path, home: Path) -> str | None:
-    from legion.services.repository._repository import RepositoryError, read_guardian
-
-    try:
-        return read_guardian(_home.resolve_directory(repo), home)
-    except (RepositoryError, OSError) as error:
-        raise click.ClickException(str(error)) from None
-
-
-@inbox.command("read", help="Read this Guardian's inbox, or the assigned Guardian's inbox with --repo")
-@click.option("--repo", type=click.Path(path_type=Path), default=None)
-@click.pass_context
-def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
-    from legion.services.channels import _inbox
-    from legion.services.repository._repository import RepositoryError
-
-    home = _home.legion_home(context.meta["session_home"])
-    if repo is not None:
-        guardian = _inbox_guardian(repo, home)
-        if guardian is None:
-            raise click.UsageError(f"--repo {repo} has no assigned Guardian")
-        _inbox.read(guardian, home)
-        return
-    try:
-        _inbox.read_caller(home)
-    except RepositoryError as error:
-        click.echo(str(error), err=True)
-        context.exit(1)
-
-
-@main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")
-def telegram() -> None:
-    pass
-
-
-@telegram.command("menu", help="Set the bot's command menu")
-@click.option("--channel", required=True, help="Use this channel's Telegram bot folder.")
-@click.pass_context
-def telegram_menu(context: click.Context, channel: str) -> None:
-    from legion.services.channels import _telegram
-    from legion.services.channels._channel import ChannelError
-
-    try:
-        result = _telegram.menu(channel, _home.legion_home(context.meta["session_home"]))
-    except (_telegram.TelegramError, ChannelError, OSError, RuntimeError) as error:
-        click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
-        context.exit(1)
-    click.echo(result)
-
-
-@telegram.command("send", help="Send a message or files through a channel's bot")
-@click.option("--channel", required=True)
-@click.option("--chat", required=True)
-@click.option("--text", required=True)
-@click.option("--format", "text_format", type=click.Choice(["text", "markdownv2"]), default="text")
-@click.option("--reply-to", type=int)
-@click.option("--file", "files", multiple=True, type=click.Path(path_type=Path))
-@click.pass_context
-def telegram_send(context: click.Context, channel: str, chat: str, text: str, text_format: str, reply_to: Optional[int], files: tuple[Path, ...]) -> None:
-    from legion.services.channels import _telegram
-
-    context.exit(_telegram.send(channel, chat, text, text_format, reply_to, list(files), home=context.obj))
-
-
-@telegram.command("react", help="React to a message")
-@click.option("--channel", required=True)
-@click.option("--chat", required=True)
-@click.option("--message", required=True)
-@click.option("--emoji", required=True)
-@click.pass_context
-def telegram_react(context: click.Context, channel: str, chat: str, message: str, emoji: str) -> None:
-    from legion.services.channels import _telegram
-
-    context.exit(_telegram.react(channel, chat, message, emoji, home=context.obj))
-
-
-@telegram.command("bridge", help="Poll a channel's bot and write owner messages into its Guardian's inbox")
-@click.option("--channel", required=True)
-@click.option("--repo", required=True, type=click.Path(path_type=Path))
-@click.option("--launch", "launch_id", required=True)
-@click.pass_context
-def telegram_bridge(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
-    from legion.services.channels import _bridge
-
-    context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
-
-
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
 
 
@@ -760,7 +598,7 @@ def _report_result(context: click.Context, change: Callable[[], "BaseModel"]) ->
     print_answer(result.model_dump(mode="json"))
 
 
-@main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
+@main.command("dismiss", hidden=True, help="Release this repository from the legion: remove what setup added, then .legion/")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
@@ -774,7 +612,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
-@main.command("repair", help="Repair the strategy activity record after an interrupted write or a lost tag record")
+@main.command("repair", hidden=True, help="Repair the strategy activity record after an interrupted write or a lost tag record")
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
@@ -788,7 +626,7 @@ def repair(context: click.Context, repo: Path | None) -> None:
         context.exit(1)
 
 
-@main.group(help="Set up this repository for legion orchestration")
+@main.group(hidden=True, help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
 
@@ -805,9 +643,56 @@ def repository_setup(context: click.Context, repo: Optional[Path], mode: Literal
     _report_lines(context, lambda: _repository.setup(repo or Path.cwd(), mode, gate, rules_file), (_repository.RepositoryError,))
 
 
-@main.group(help="Add, remove or check the owner's channel bindings")
+@main.group(help="List, add, remove or check the owner's channel bindings")
 def channel() -> None:
     pass
+
+
+def _list_registered(context: click.Context, as_json: bool, view: Callable[["StatusReport"], tuple[Sequence["BaseModel"], list[str]]]) -> None:
+    # Reads the report `status` builds. The coding CLIs are not started, no SSH opens and no quota is read.
+    from legion.cli._answer import exit_with_error, print_answer
+    from legion.services.repository._repository import RepositoryError
+    from legion.services.status import _status
+    from legion.services.status import status as status_report
+    from legion.services.strategy import StrategyError
+
+    _select_home(context, context.obj, as_json=as_json)
+    try:
+        report = status_report(Path.cwd(), context.meta["session_home"])
+    except (RepositoryError, StrategyError, OSError) as error:
+        if as_json:
+            exit_with_error(context, str(error))
+        click.echo(" ".join(str(error).split()), err=True)
+        context.exit(1)
+    rows, lines = view(report)
+    note = _status.problem_note(report)
+    if as_json:
+        print_answer([row.model_dump(mode="json") for row in rows])
+    elif rows or not note:  # A setup problem can hide registered rows, so do not say there are none.
+        for line in lines:
+            click.echo(line)
+    if note:
+        click.echo(note, err=True)
+
+
+@channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
+@click.option("--json", "as_json", is_flag=True, help="Print the channel rows as JSON.")
+@click.pass_context
+def channel_list(context: click.Context, as_json: bool) -> None:
+    from legion.services.status import _status
+
+    _list_registered(context, as_json, _status.channel_list)
+
+
+@channel.command("listen", hidden=True)
+@click.option("--channel", required=True)
+@click.option("--repo", required=True, type=click.Path(path_type=Path))
+@click.option("--launch", "launch_id", required=True)
+@click.pass_context
+def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
+    from legion.services.channels import _listener
+
+    context.exit(_listener.run(channel, repo, launch_id, home=context.obj))
 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
@@ -854,10 +739,11 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], 
     _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
 
 
-@main.group(help="Add, sign in to, rename or remove accounts")
+@main.group(help="List, add, sign in to, rename or remove accounts")
 @click.pass_context
 def account(context: click.Context) -> None:
-    _select_home(context, context.obj)
+    if context.invoked_subcommand != "list":  # `list` resolves the home itself, so --json can answer in JSON.
+        _select_home(context, context.obj)
 
 
 def _report_account(context: click.Context, change: Callable[[], list[str]]) -> None:
@@ -870,6 +756,15 @@ def _report_account(context: click.Context, change: Callable[[], list[str]]) -> 
 
 
 _account_id_option = click.option("--id", "account_id", required=True, help="the account id")
+
+
+@account.command("list", help="List the accounts: ID, tool, placement and plugin version")
+@click.option("--json", "as_json", is_flag=True, help="Print the account rows as JSON.")
+@click.pass_context
+def account_list(context: click.Context, as_json: bool) -> None:
+    from legion.services.status import _status
+
+    _list_registered(context, as_json, _status.account_list)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")
@@ -887,14 +782,6 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
         raise click.UsageError("--standard cannot be combined with --alias or --default")
     selected_aliases = [] if aliases == ("",) else list(aliases) if aliases else None
     _report_account(context, lambda: _accounts.models(_home.legion_home(context.obj), account_id, list(deployments), default_model, selected_aliases, standard, list_only))
-
-
-@main.command("setup", help="Finish Legion setup")
-@click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
-@click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
-@click.pass_context
-def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
-    _run_lifecycle(context, "setup", yes, knowledge=knowledge)
 
 
 @main.group(help="Manage SSH connections for accounts")
@@ -1122,7 +1009,7 @@ def account_add(
     _report_account(context, foundry)
 
 
-@main.group(help="Check and install the CLI tools legion needs")
+@main.group(help="Check and install the CLI tools legion needs", hidden=True)
 def tool() -> None:
     pass
 
@@ -1148,7 +1035,7 @@ def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value:
     return value
 
 
-@main.command("wait", help="Wait for a dispatched member and print its result")
+@main.command("wait", hidden=True, help="Wait for a dispatched member and print its result")
 @click.argument("dispatch_id")
 @click.option("--timeout", type=click.FloatRange(min=0), callback=_finite_seconds, help="stop waiting after this many seconds")
 @click.pass_context
@@ -1165,7 +1052,7 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
-@main.command("forget-container", help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
+@main.command("forget-container", hidden=True, help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
 @click.argument("dispatch_id")
 @click.option("--engine-gone", is_flag=True, required=True, expose_value=False, help="Confirm that the recorded engine and its containers are permanently gone.")
 @click.pass_context
@@ -1264,11 +1151,3 @@ def turn_end_command(context: click.Context) -> None:
 
     text = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
     click.echo(turn_end(text, _home.legion_home(context.meta["session_home"]), os.environ))
-
-
-@main.command("help", help="Show the legion commands")
-@click.pass_context
-def help_command(context: click.Context) -> None:
-    if context.parent is None:
-        return
-    click.echo(context.parent.get_help())

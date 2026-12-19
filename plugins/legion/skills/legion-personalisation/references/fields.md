@@ -9,7 +9,7 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | Field | Operational consumer and purpose |
 | --- | --- |
 | `$schema` | The Python settings writer normalizes the stable editor URL; runtime uses the bundled schema. |
-| `schemaVersion` | `legion validate` checks the bundled runtime format. |
+| `schemaVersion` | Status checks the bundled runtime format. |
 | `reread_hours` | Turn-end hook interval for overseers. Use a nonnegative integer. The default is 2 hours. Zero disables periodic rereads and still allows rereads for owner edits. |
 | `agents[].id` | Account operations, `legion --account <id>` and member runs select the account by id. |
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. For `agy`, use local placement and omit `command` and `provider`. |
@@ -24,22 +24,24 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `provider.deployments[].alias` | The alias adapter maps supported aliases. |
 | `channels[].id/kind/target/guardian` | Selects a kind and verified destination owned by a Guardian. Each Guardian can own one channel per kind. |
 
-Never save secrets. The validator enforces the required fields, unique lowercase ids, channel bindings, the default deployment and the HTTPS host; fix what it reports. Validate every edit with the bundled schema. Check the output and exit code.
+## Check settings
+
+Never save secrets. Check each edit against the bundled schema. Status checks required fields, unique lowercase IDs, channel bindings, the default deployment and the HTTPS host. Read the problems and their fixes.
 
 ```text
-legion validate
+legion status
 ```
 
-The command also checks Guardian profiles, including the owner of each channel, and the current repository’s project file when present. To select a different home, run `legion --home <home> validate`.
+Status also checks Guardian profiles, including the owner of each channel, and the current repository's project file when present. To select a different home, run `legion --home <home> status`. With `--json`, check `data.problems` after reading the report. A successful exit means status built the report.
 
-Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Unknown fields require setup. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
+Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Explain unknown fields and make only corrections the owner requests. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
 
 For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 ## Account setup
 
-Create a local account with `legion account add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with the account folder set. Use the matching tool's account guide for commands.
+Create a local account with `legion account add <tool>`. Plugin accounts get a fresh folder at `~/.legion/agents/<id>`. For Antigravity, follow the [reviewer guide](../../legion-agy/SKILL.md). Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with the account folder set. Use the matching tool's account guide for commands.
 
-Each local account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Setup repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion setup` and `legion account add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
+Each local plugin account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Install repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion install` and `legion account add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
 
 For an SSH account, follow the [remote account commands](create.md#ssh-worker-accounts) and the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers).

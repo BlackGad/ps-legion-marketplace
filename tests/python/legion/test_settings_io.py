@@ -15,7 +15,7 @@ from legion.services.channels import _channel
 from filelock import FileLock
 from legion.core._home import create_guardian, settings_path
 from legion.core._settings_io import SCHEMA_URL, SettingsError
-from legion.core import _settings_models, _validate
+from legion.core import _settings_models
 from legion.core._settings_models import PersonalisationSettings
 
 ACCOUNT = {"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}
@@ -86,12 +86,10 @@ def test_load_resolves_worker_selectors(tmp_path: Path, account: dict[str, Any],
     assert (binding.selector, binding.kind, binding.alias, binding.identity) == expected
 
 
-def test_unknown_worker_refuses_resolution_load_and_validate(tmp_path: Path) -> None:
+def test_unknown_worker_refuses_resolution_and_load(tmp_path: Path) -> None:
     account = {"id": "codex-a", "tool": "codex", "worker": "ssh:missing"}
-    raw = write_settings(tmp_path, {"schemaVersion": 1, "agents": [account], "channels": []})
-    message = "agents: account 'codex-a' names unknown worker 'missing'"
-    assert _validate.validate_text("personalisation", raw.decode()) == [message]
-    with pytest.raises(SettingsError, match=message):
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [account], "channels": []})
+    with pytest.raises(SettingsError, match=r"Account codex-a \(agents\[0\]\) uses an unknown worker"):
         _settings_io.load(tmp_path)
     with pytest.raises(ValueError, match="unknown worker 'missing'"):
         _settings_models.resolve_worker(model(), "ssh:missing")
@@ -209,8 +207,8 @@ def test_save_follows_a_settings_symlink(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        (lambda: model(channels=[{"id": "my-telegram", "kind": "unknown", "target": "1", "guardian": "keeper"}]), "unknown channel kind 'unknown'"),
-        (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "agents[1].provider: default 'gone' is not a deployment"),
+        (lambda: model(channels=[{"id": "my-telegram", "kind": "unknown", "target": "1", "guardian": "keeper"}]), "unknown channel kind"),
+        (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "(agents[1]) provider.default: does not match a deployment"),
     ],
     ids=["unknown account", "Foundry provider"],
 )

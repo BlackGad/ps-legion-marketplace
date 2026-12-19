@@ -256,8 +256,11 @@ def scan_guardians(home: Path) -> tuple[list[str], list[str]]:
         try:
             if not is_reparse(entry) and not entry.is_dir():
                 continue
-            if guardian_profile(home, entry.name).is_file():
+            profile = guardian_profile(home, entry.name)
+            if profile.is_file():
                 guardians.append(entry.name)
+            elif profile.is_dir():
+                issues.append(f"{entry.name}/profile.md is a directory")
             else:
                 issues.append(f"{entry.name}/profile.md is missing")
         except (OSError, ValueError) as error:
@@ -283,6 +286,12 @@ def update_cache_path(home: Path) -> Path:
 
 def inbox_root(home: Path) -> Path:
     return home / ".legion" / "inbox"
+
+
+def message_folder(home: Path, guardian: str, channel: str) -> Path:
+    check_guardian_id(guardian)
+    check_guardian_id(channel)
+    return home / ".legion" / "messages" / guardian / channel
 
 
 def channel_folder(folder: str, channel: str, home: Path) -> Path:

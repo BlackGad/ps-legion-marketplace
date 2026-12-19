@@ -72,7 +72,7 @@ prepare() {
     step='install Legion'
     sh "$source/install.sh" --source "$source" --yes
     step='turn knowledge on'
-    legion setup --knowledge --yes
+    legion install --knowledge --yes
     legion status
 
     step='set up the demo repository'

@@ -41,7 +41,7 @@ local = test_activity.local
 
 
 MEMBER_MARKERS = [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")]
-MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp", "check"}
+MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp"}
 
 
 def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
@@ -61,7 +61,7 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     runner = CliRunner()
     message = "Legion members cannot run legion commands"
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
-    assert ("telegram", "send") in paths
+    assert ("channel", "check") in paths
     assert ("account", "signin") in paths
     for words in [*paths, (), ("pick",)]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
@@ -565,40 +565,6 @@ def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Pat
     assert capsys.readouterr().err == "Use a lowercase container name starting with a letter.\n"
 
 
-def test_inbox_send_read_roundtrip_via_click(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    home = tmp_path / "alternate home"
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    profile = home / ".legion/guardians/keeper/profile.md"
-    profile.parent.mkdir(parents=True)
-    profile.touch()
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir()
-    assignment.write_text("keeper\n", encoding="utf-8")
-    assert run(["--home", str(home), "inbox", "send", "--to", str(repo), "--from", "repo-a", "--text", "hello"]) == 0
-    name = capsys.readouterr().out.strip()
-    assert (home / ".legion/inbox/keeper/new" / name).is_file()
-    assert run(["--home", str(home), "inbox", "read", "--repo", str(repo)]) == 0
-    output = capsys.readouterr().out
-    assert "from: repo-a" in output
-    assert "    hello" in output
-
-
-@pytest.mark.integration
-def test_inbox_read_cli_without_receipt_explains_repo(tmp_path: Path) -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "legion.cli", "--home", str(tmp_path), "inbox", "read"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    assert result.returncode == 1
-    assert result.stdout == ""
-    assert result.stderr == "inbox read needs a Guardian session. Run it from the overseer session, or name the repository with --repo <root>.\n"
-
-
 @pytest.mark.integration
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
@@ -646,24 +612,30 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
 
 @pytest.mark.integration
-def test_validate_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
+def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
     home = tmp_path / "owner"
     file = settings_path(home)
     file.parent.mkdir(parents=True)
     account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
     data = {"schemaVersion": 1, "agents": [account], "channels": []}
-    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "validate"]
+    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "status", "--json"]
 
     file.write_text(json.dumps(data), encoding="utf-8")
     valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stdout + valid.stderr
+    assert json.loads(valid.stdout)["data"]["problems"] == []
 
     account.pop("configDir")
     account["worker"] = "ssh:missing"
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
-    assert invalid.returncode == 1
-    assert invalid.stdout.splitlines() == ["agents: account 'member-a' names unknown worker 'missing'"]
+    assert invalid.returncode == 0
+    assert json.loads(invalid.stdout)["data"]["problems"] == [
+        {
+            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
+            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
+        }
+    ]
     assert invalid.stderr == ""
 
 
@@ -676,7 +648,7 @@ def test_help_does_not_import_command_modules() -> None:
         "    _cli.main(['--help'])\n"
         "except SystemExit:\n"
         "    pass\n"
-        "loaded = [name for name in ('legion.services.channels._bridge', 'legion.services.channels._telegram', 'legion.services.channels._inbox', "
+        "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._inbox', "
         "'legion.core._validate', 'legion.core._settings_models', 'pydantic', 'asyncio') if name in sys.modules]\n"
         "assert not loaded, loaded\n"
     )
@@ -684,23 +656,31 @@ def test_help_does_not_import_command_modules() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["help"]) == 0
-    output = capsys.readouterr().out
-    assert "--home" in output
-    for verb in ("inbox", "telegram", "validate", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
-        assert f"  {verb} " in output
+def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
+    result = CliRunner().invoke(main, ["--help"], terminal_width=80)
+    assert result.exit_code == 0, result.output
+    assert "--home" in result.output
+    assert "--version" in result.output
+    expected = ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "account", "remote", "container", "channel", "mcp"]
+    section = result.output.partition("Start work:\n")[2]
+    rows = [line for line in section.splitlines() if line.startswith("  ")]
+    assert [row.split()[0] for row in rows] == expected
+    assert all(len(row) <= 80 and len(row.split(maxsplit=1)) == 2 and not row.endswith("...") for row in rows)
+    assert {name for name, command in main.commands.items() if not command.hidden} == set(expected) - {"legion"}
 
 
-def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(["help"]) == 0
-    output = capsys.readouterr().out
-    assert "Wait for a dispatched member and print its result" in output
-    assert "_dispatch-run" not in output
-    for verb in ("dispatch", "dispatch-close", "progress", "collect"):
-        assert f"  {verb} " not in output
-        assert run([verb, "--help"]) == 2
-        assert f"No such command {verb!r}" in capsys.readouterr().err
+@pytest.mark.parametrize("verb", ["wait", "repository", "dismiss", "repair", "forget-container", "tool"])
+def test_hidden_command_has_help(verb: str) -> None:
+    result = CliRunner().invoke(main, [verb, "--help"], prog_name="legion")
+    assert result.exit_code == 0, result.output
+    assert f"Usage: legion {verb} " in result.output
+    assert result.output.partition("\n\n")[2].splitlines()[0].strip()
+
+
+@pytest.mark.parametrize("verb", ["help", "check", "dispatch", "dispatch-close", "progress", "collect", "validate", "setup"])
+def test_unknown_commands_are_refused(verb: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run([verb, "--help"]) == 2
+    assert f"No such command {verb!r}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -726,6 +706,11 @@ def test_update_help_lists_its_options(capsys: pytest.CaptureFixture[str]) -> No
     assert "Usage: legion update [OPTIONS]" in output
     for option in ("--check", "--force", "--yes", "--help"):
         assert option in output
+
+
+def test_tool_install_explains_itself(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["tool", "install", "--help"]) == 0
+    assert "--tool" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("seconds", ["nan", "inf", "-1"])

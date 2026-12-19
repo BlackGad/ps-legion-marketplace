@@ -626,7 +626,7 @@ class Runner:
                 contains(output, f"skip: legion command {self.tool_version()} (already done)")
             return output
         if repeat:
-            require(output == INSTALLATION_NO_CHANGES, output)
+            require(output.endswith(INSTALLATION_NO_CHANGES), output)
         return output
 
     def install_first(self) -> str:
@@ -912,10 +912,15 @@ asyncio.run(main())
         for agent in agents:
             require(self.version(agent["tool"], self.resolve_folder(agent["configDir"])) == expected, f"{agent['id']} has wrong legion version")
 
+    def check_status(self, cwd: Path | None = None) -> None:
+        report = json.loads(self.legion("status", "--json", owner=True, cwd=cwd))["data"]
+        require(report["settings"]["state"] == "ok", "home settings are unavailable")
+        require(report["problems"] == [], f"Status reported setup problems: {report['problems']}")
+
     def setup_first(self) -> str:
         output = self.setup_accounts()
         settings_path = self.home / ".legion/configuration/personalisation.json"
-        self.legion("validate", owner=True)
+        self.check_status()
         require((settings_path.parent / "notes.md").is_file(), "notes.md missing")
         agents = self.settings()["agents"]
         for tool in self.active():
@@ -926,8 +931,12 @@ asyncio.run(main())
             require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
-        for verb in ("inbox", "telegram", "validate", "setup", "status", "account", "remote", "container"):
-            contains(help_text, f"  {verb} ")
+        commands = help_text.partition("Start work:\n")[2]
+        verbs = [line.split()[0] for line in commands.splitlines() if line.startswith("  ")]
+        require(
+            verbs == ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "account", "remote", "container", "channel", "mcp"],
+            f"Unexpected owner commands in help: {verbs}",
+        )
         self.state["snapshot"] = self.home_snapshot()
         return output + "\n" + help_text
 
@@ -990,7 +999,7 @@ asyncio.run(main())
         output = self.legion(*args, owner=True)
         for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff/.gitkeep"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
-        self.legion("validate", owner=True, cwd=repo)
+        self.check_status(repo)
         if mode == "private":
             require(self.commit_count(repo / ".legion") >= 1, "inner repository has no commit")
             require(self.commit_count(repo) == 1 and not self.run(["git", "-C", str(repo), "status", "--porcelain"]), "outer repository changed")
@@ -1300,10 +1309,9 @@ asyncio.run(main())
         pointer = self.home / ".config/llm-wiki/config.json"
         before = self.home_snapshot() if repeat else {}
         pointer_before = pointer.read_bytes() if repeat else b""
-        output = self.legion("setup", "--knowledge", "--yes")
+        output = self.legion("install", "--source", str(self.checkout), "--knowledge", "--yes")
         if repeat:
             contains(output, "skip: knowledge hub (already done)")
-            contains(output, "skip: llm-wiki hub pointer (already done)")
             skips = [line for line in output.splitlines() if line.startswith("skip: ") and WIKI_PLUGIN in line]
             require(len(skips) == len(self.wiki_accounts()), "expected a wiki install skip for every account")
             unchanged(before, self.home_snapshot())
@@ -1320,22 +1328,20 @@ asyncio.run(main())
             require(not self.listing(tool, folder, include_disabled=True, wanted=WIKI_PLUGIN), f"{tool} still lists the wiki plugin")
             require(not self.listing(tool, folder, "marketplace", wanted=WIKI_MARKETPLACE), f"{tool} still lists the wiki marketplace")
 
-    def restore_wiki_accounts(self) -> None:
-        # Restore the checkout copies before setup so it can apply the knowledge choice offline.
-        self.install_legion(str(self.checkout))
+    def restore_wiki_accounts(self, choice: str) -> None:
+        self.legion("install", "--source", str(self.checkout), choice, "--yes")
         for tool, folder in self.wiki_accounts():
             require(self.listing(tool, folder), f"{tool} did not reinstall Legion in {folder}")
 
     def knowledge_off(self, repeat: bool) -> str:
         if not repeat:
-            self.restore_wiki_accounts()
-            self.legion("setup", "--knowledge", "--yes")
+            self.restore_wiki_accounts("--knowledge")
             self.check_wiki(WIKI_TAG)
         hub = self.home / ".legion/knowledge"
         pointer = self.home / ".config/llm-wiki/config.json"
         before = self.home_snapshot() if repeat else snapshot(hub)
         pointer_before = pointer.read_bytes()
-        output = self.legion("setup", "--no-knowledge", "--yes")
+        output = self.legion("install", "--source", str(self.checkout), "--no-knowledge", "--yes")
         if repeat:
             contains(output, "skip: knowledge declined (already done)")
             unchanged(before, self.home_snapshot())
@@ -1362,8 +1368,7 @@ asyncio.run(main())
 
     def knowledge_declined(self, repeat: bool) -> str:
         if not repeat:
-            self.restore_wiki_accounts()
-            self.legion("setup", "--no-knowledge", "--yes")
+            self.restore_wiki_accounts("--no-knowledge")
             self.manual_wiki()
         status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
         require(status["state"] == "declined", f"wiki choice was not declined: {status}")

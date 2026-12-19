@@ -29,7 +29,7 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
     for name in paths:
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("fixture", encoding="utf-8")
+        path.write_text('{"schemaVersion":1}' if path.suffix == ".json" else "fixture", encoding="utf-8")
     git = shutil.which("git")
     assert git is not None
     for words in (["init", "--quiet"], ["add", "--", *paths]):

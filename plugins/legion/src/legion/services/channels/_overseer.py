@@ -7,10 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
-import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Literal, Optional
@@ -52,7 +50,6 @@ from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
 from legion.services.channels import (
-    _bridge,
     _channel,
     _receivers,
     _telegram,
@@ -176,7 +173,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
     if not settings.agents:
         raise OverseerError("No accounts yet. Add one: legion account add claude")
     if not eligible:
-        raise OverseerError("no account fits; run legion setup first")
+        raise OverseerError("no account fits. Run legion account list to see your accounts or use legion account add <tool> to add a suitable local account.")
     if len(eligible) == 1:
         return eligible[0]
     if not interactive():
@@ -254,19 +251,6 @@ def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
         raise OverseerError(f"{token} is missing; {state.setup}")
 
 
-def _check_receiver(path: Path, home: Path) -> None:
-    if not _home.owner_path_safe(path, home):
-        raise OverseerError(_home.link_refusal(path))
-    try:
-        pid = int(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return
-    except OSError:
-        raise OverseerError(f"cannot read {path}") from None
-    if _bridge.process_alive(pid):
-        raise OverseerError(f"{path} names live process {pid}. Close that receiver, or delete the file if none runs.")
-
-
 def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
@@ -282,7 +266,7 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             folder = _home.channel_folder(state.folder, channel_id, home)
             _require_token(folder, state, home)
             for filename in descriptor.receiver_pid_files.values():
-                _check_receiver(folder / filename, home)
+                _receivers.check_receiver(folder / filename, home)
             folders[kind] = folder
     return folders
 
@@ -290,133 +274,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
 def _environment(launch: Launch) -> dict[str, str]:
     environment = {name: value for name, value in _run.launch_environment().items() if name.upper() not in PARENT_VARIABLES}
     return environment | launch.environment
-
-
-def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str]) -> Optional[subprocess.Popen[bytes]]:
-    folder = folders.get("telegram")
-    ref = _channel._descriptor("telegram").tools.get(launch.tool)
-    if folder is None or not ref or not ref.bridge:
-        return None
-    channel = launch.channels["telegram"]
-    python = sys.executable
-    child_env = environment | {LAUNCH_ID: launch.launch_id}
-    if sys.platform == "win32" and sys.prefix != sys.base_prefix:
-        # Use CPython's virtual-environment lookup without the Windows redirector process.
-        python = getattr(sys, "_base_executable", sys.executable)
-        child_env["__PYVENV_LAUNCHER__"] = sys.executable
-    command = [python, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
-    output_path, error_path = folder / "bridge.log", folder / "bridge.err"
-    for path in (output_path, error_path):
-        if not _home.owner_path_safe(path, home):
-            raise OverseerError(_home.link_refusal(path))
-    with output_path.open("ab") as output, error_path.open("ab") as error:
-        # Inherit the tab's console so closing it also ends the bridge, even without parent cleanup.
-        if _stop_event.stop_raised(home, pid=os.getpid()):
-            return None
-        return subprocess.Popen(command, cwd=repo, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=error)
-
-
-def stop_bridge(process: subprocess.Popen[bytes], pid_file: Path, home: Path) -> None:
-    # The direct interpreter owns the PID claim. Kill only the process this launch started.
-    try:
-        process.kill()
-        process.wait(timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    _bridge.release_pid_file(pid_file, process.pid, home)
-
-
-def _bridge_worker(
-    launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack, filename: str
-) -> Callable[[], None] | None:
-    registration = _stop_event.guardian_registration(home, launch.launch_id)
-    if registration is None:
-        return None
-    # Start the first bridge in the launch thread so startup errors reach the existing launcher error path.
-    pending = start_bridge(launch, repo, home, folders, environment)
-    if pending is None:
-        return None
-    pid_file = folders["telegram"] / filename
-
-    def clean_pending() -> None:
-        if pending is not None:
-            stop_bridge(pending, pid_file, home)
-
-    def run_bridge() -> int:
-        nonlocal pending
-        process, pending = pending, None
-        if process is None:
-            try:
-                process = start_bridge(launch, repo, home, folders, environment)
-            except (OSError, OverseerError) as error:
-                click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
-                return _bridge.REFUSED
-            if process is None:
-                return _bridge.REFUSED
-        try:
-            while not stopping():
-                if (code := process.poll()) is not None:
-                    return code
-                stop.wait(_receivers.POLL_INTERVAL)
-            return _bridge.STOPPED
-        finally:
-            stop_bridge(process, pid_file, home)
-
-    def registration_live() -> bool:
-        return _stop_event.guardian_registration(home, launch.launch_id) == registration
-
-    def stopping() -> bool:
-        return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
-
-    def supervise() -> None:
-        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic)
-
-    cleanup.callback(clean_pending)
-    return supervise
-
-
-def _start_receivers(launch: Launch, repo: Path, home: Path, settings: PersonalisationSettings, folders: dict[str, Path], environment: dict[str, str], cleanup: ExitStack) -> None:
-    if not launch.channels:
-        return
-    stop = threading.Event()
-    kind, channel = next(iter(launch.channels.items()))
-    ref = _channel._descriptor(kind).tools[launch.tool]
-    if ref.bridge and ref.receiver_pid_file:
-        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file)
-        if worker is None:
-            return
-        thread = threading.Thread(target=worker)
-    else:
-        folder = folders.get(kind)
-        filename = ref.receiver_pid_file
-        if folder is None or filename is None:
-            return
-        pid_file = folder / filename
-        binding = _owned_channel(settings, channel, launch.guardian)
-
-        def stopping() -> bool:
-            return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
-
-        def watch() -> None:
-            failed = _receivers.watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home)
-            if failed and not stopping():
-                click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
-                if kind == "telegram":
-                    _telegram.send(
-                        channel,
-                        binding.target,
-                        "Telegram stopped listening for this session; close and reopen it to hear you again.",
-                        "plain",
-                        None,
-                        [],
-                        home=home,
-                        quiet=True,
-                    )
-
-        thread = threading.Thread(target=watch)
-    thread.start()
-    cleanup.callback(thread.join)
-    cleanup.callback(stop.set)
 
 
 def _missing_guardian(repo: Path) -> OverseerError:
@@ -544,7 +401,7 @@ def _admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, 
     if not token.is_file():
         return token, False
     for filename in descriptor.receiver_pid_files.values():
-        _check_receiver(token.parent / filename, home)
+        _receivers.check_receiver(token.parent / filename, home)
     try:
         registration.enter_context(FileLock(lock, timeout=0))
     except Timeout:
@@ -649,7 +506,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                     click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}")
                 else:
                     _refresh_telegram_menu(launch.channels.get("telegram"), home)
-                _start_receivers(launch, repo, home, settings, folders, environment, receivers)
+                _receivers.start_receivers(launch, repo, home, settings, folders, environment, receivers)
 
             code = run_account(
                 agent,
@@ -670,7 +527,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
 
 
 def _validate_project(project: Path) -> None:
-    issues = _validate.validate("project", project)
+    issues = _validate.project_issues(project)
     if issues:
         raise OverseerError("; ".join(issues))
 
