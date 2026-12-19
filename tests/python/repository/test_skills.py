@@ -37,6 +37,7 @@ TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "co
 TOOL_WORKFLOW_LINKS = {
     ("legion-overseer/references/task-loop.md", "dispatch-checklist"),
     ("legion-overseer/references/task-loop.md", "settle-and-close"),
+    ("legion-overseer/references/task-loop.md", "when-an-account-hits-a-limit"),
     ("legion-overseer/references/reviews.md", "frozen-review-route"),
 }
 
