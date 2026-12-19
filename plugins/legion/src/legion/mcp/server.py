@@ -38,7 +38,6 @@ from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
-from legion.core._pack import ContextPack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
@@ -49,7 +48,12 @@ from legion.mcp._paging import (
     PageNumber,
     paged,
 )
-from legion.services.channels import _channel, _inbox, _outgoing
+from legion.services.channels import (
+    _channel,
+    _inbox,
+    _outgoing,
+    _queue,
+)
 from legion.services.channels._outgoing import Sent
 from legion.services.channels._telegram import OutgoingFile
 from legion.services.dispatch import (
@@ -199,18 +203,13 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
 
         files = ContextFiles(context_home, launch)
 
-        def render() -> ContextPack:
-            prior = files.read_state()
-            return overseer_pack(context_home, launch, prior_owner=prior.owner if prior else None)
+        async def produce() -> str:
+            return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
 
-        async def produce() -> ContextPack:
-            return await anyio.to_thread.run_sync(render)
+        async def complete(read_tag: str) -> None:
+            await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
 
-        async def complete(canonical_tag: str, owner: dict[str, str]) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(canonical_tag, time.time(), owner)))
-
-        data = await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
-        return data.text if isinstance(data, ContextPack) else data
+        return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
@@ -275,6 +274,14 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
 
 def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
+        description="Read this launch's channel receiver state and unread owner messages. Marks the returned batch read. Read again while more is true.",
+        annotations=ToolAnnotations(readOnlyHint=True),
+    )
+    async def channel(max_tokens: PageBudget = None) -> _queue.ChannelBatch:
+        channel_home = legion_home(_resolve_home(home))
+        return await _finish_in_thread(lambda: _queue.read_batch(channel_home, max_tokens, _call_warnings.get().append))
+
+    @server.tool(
         description=(
             "Send a message or files to the owner through this launch's channel, or react to one of the owner's messages. "
             "The channel is the one this Guardian launch owns; no chat or channel is named. "
@@ -306,6 +313,8 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
             return Sent(ids=[])
 
         return await _finish_in_thread(write)
+
+    _close_tool_schemas(server, "channel")
 
 
 def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:

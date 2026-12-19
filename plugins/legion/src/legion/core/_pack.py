@@ -47,9 +47,7 @@ _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignore
 @dataclass(frozen=True)
 class ContextPack:
     text: str
-    fingerprints: dict[str, str]
     size_warning: str | None
-    tag: str
 
 
 @dataclass(frozen=True)
@@ -88,7 +86,6 @@ class PackSources:
     profile: _Source
     shared: bool
     guardian: str | None
-    fingerprints: dict[str, str]
 
 
 def _read(path: Path, root: Path, label: str) -> _Source:
@@ -117,16 +114,8 @@ def _note_parts(text: str) -> tuple[str | None, str]:
     return "".join(overrides) if overrides else None, "".join(notes)
 
 
-def _personal_parts(layer: str, overrides: str | None, notes: str) -> dict[str, str]:
-    return {f"{layer} overrides": overrides or "", f"{layer} notes": notes}
-
-
 def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
-
-
-def _fingerprints(parts: dict[str, str]) -> dict[str, str]:
-    return {label: text_tag(text)[:12] for label, text in parts.items() if text}
 
 
 def _relative_reference(value: str) -> bool:
@@ -188,11 +177,7 @@ def read_pack_sources(home: Path, repo: Path, *, mode: str, guardian: str | None
     global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
     personal = _Notes.parse(_read(repository_notes_path(home, repo), home, "repository notes.md")) if shared else workflow
     profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
-    fingerprint_parts = _personal_parts("repository", personal.overrides, personal.body) | _personal_parts("global", global_notes.overrides, global_notes.body)
-    if shared:
-        fingerprint_parts[workflow.source.label] = workflow.source.text
-    fingerprint_parts[profile.label] = profile.text
-    return PackSources(home, repo, personal, global_notes, workflow, profile, shared, guardian, _fingerprints(fingerprint_parts))
+    return PackSources(home, repo, personal, global_notes, workflow, profile, shared, guardian)
 
 
 # Callers supply session facts.
@@ -201,7 +186,6 @@ def build_pack(
     *,
     tool: str,
     channel: str | None = None,
-    prior_owner: dict[str, str] | None = None,
     session: str = "",
     knowledge: str = "",
 ) -> ContextPack:
@@ -241,14 +225,4 @@ def build_pack(
         if parts:
             warning += f" Your parts: {', '.join(parts)}."
         text += f"\n{warning}\n"
-    tag = text_tag(text)
-    fingerprints = sources.fingerprints
-    changed = [] if prior_owner is None else sorted(key for key in prior_owner.keys() | fingerprints.keys() if prior_owner.get(key) != fingerprints.get(key))
-    if changed:
-        notice = _section(
-            "Owner changes",
-            f"Owner text changed since your last read: {', '.join(changed)}. The current text below replaces what you read earlier.\n"
-            "If it changes work in progress, tell the owner in one line what changes and continue under the new text.",
-        )
-        text = f"{_HEADER}\n\n{notice}{text[len(_HEADER) :]}"
-    return ContextPack(text, fingerprints, warning, tag)
+    return ContextPack(text, warning)

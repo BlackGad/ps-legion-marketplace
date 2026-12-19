@@ -72,7 +72,11 @@ def _message_files(folder: Path) -> Iterator[Path]:
 
 
 def has_pending(guardian: str, home: Path) -> bool:
-    return any(item.is_file() for item in _message_files(_inbox_path(guardian, home) / "new"))
+    return folder_has_pending(_inbox_path(guardian, home))
+
+
+def folder_has_pending(folder: Path) -> bool:
+    return any(item.is_file() for item in _message_files(folder / "new"))
 
 
 def _message_lock(folder: Path) -> FileLock:
@@ -96,6 +100,7 @@ def take[M: BaseModel](
     model: type[M],
     max_tokens: int | None,
     *,
+    id_from_filename: bool = True,
     warn: Callable[[str], None] = logging.warning,
 ) -> tuple[list[M], bool]:
     if not folder.is_dir():
@@ -121,7 +126,9 @@ def take[M: BaseModel](
                 if not item.is_file():
                     continue
                 data = _MESSAGE_DATA.validate_json(item.read_bytes())
-                message = model.model_validate(data | {"id": item.stem})
+                if id_from_filename:
+                    data["id"] = item.stem
+                message = model.model_validate(data)
             except ValueError:
                 with suppress(OSError):
                     item.rename(item.with_name(f".invalid-{item.name}"))
@@ -214,7 +221,7 @@ def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None]) 
             return
     except (AccountError, OSError, ValueError):
         pass
-    warn(f"inbox message saved; {tool_label(launch.tool)} nudge failed.")
+    warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
 
 
 def _queue_pointer(account: str, session: str, pointer: str, home: Path, template: list[str]) -> bool:

@@ -3,10 +3,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-import psutil
-
-from legion.core import _home, _stop_event
-from legion.services.channels import _bridge
+from legion.services.channels import _bridge, _channel
 
 RESTART_DELAY = 5
 RESTART_WINDOW = 600
@@ -44,28 +41,6 @@ def supervise_bridge(
         restarts.append(now)
 
 
-def _receiver_identity(pid: int) -> tuple[int, float] | None:
-    if pid <= 0:
-        return None
-    try:
-        process = psutil.Process(pid)
-        if _stop_event.still_running(process):
-            return pid, process.create_time()
-    except (psutil.NoSuchProcess, psutil.AccessDenied, OverflowError):
-        pass
-    return None
-
-
-def _read_receiver(pid_file: Path, home: Path) -> tuple[int, float] | None:
-    if not _home.owner_path_safe(pid_file, home):
-        return None
-    try:
-        pid = int(pid_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return _receiver_identity(pid)
-
-
 # The caller supplies the channel name and prints its warning if the receiver fails.
 def watch_receiver(
     pid_file: Path,
@@ -77,7 +52,7 @@ def watch_receiver(
 ) -> bool:
     deadline = clock() + RECEIVER_START_TIMEOUT
     while not stop():
-        if identity := _read_receiver(pid_file, home):
+        if identity := _channel.read_receiver(pid_file, home):
             break
         remaining = deadline - clock()
         if remaining <= 0:
@@ -88,7 +63,7 @@ def watch_receiver(
         return False
 
     while not stop():
-        if _receiver_identity(identity[0]) != identity:
+        if _channel.receiver_identity(identity[0]) != identity:
             return not wait(RECEIVER_EXIT_GRACE) and not stop()
         if wait(POLL_INTERVAL):
             break

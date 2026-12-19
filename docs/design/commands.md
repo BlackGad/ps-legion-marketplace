@@ -198,14 +198,15 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
+| `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
 | `channel_write` | `send` takes `text` or `files` (`path`, optional `as`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 | `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
 | `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
-`goals_write`, `backlog` and `backlog_write`, and `inbox` and
-`inbox_write`. An owner can approve the
+`goals_write`, `backlog` and `backlog_write`, `channel` and
+`channel_write`, and `inbox` and `inbox_write`. An owner can approve the
 reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
 notes. `dispatch` is the one exception: its actions, including the
@@ -228,14 +229,14 @@ Repository notes and Overrides outrank their global counterparts.
 The Guardian profile decides tone and message format.
 
 A whole answer or the final page completes a read for the calling launch.
-The server records the tag of that snapshot's context without reader notices,
-the completion time and the owner-source fingerprints. Saving a choice leaves
-the read record alone. Edits during paging make the next stop request a reread
-after the reader finishes its saved answer.
+The server records the tag of the full text served and the completion time.
+Saving a choice leaves the read record alone. Edits during paging make the next
+stop request a reread after the reader finishes its saved answer.
 
 The turn-end hook requests a reread when the record is missing or invalid,
-the context tag changes or the `reread_hours` interval elapses.
-Zero disables only the timer.
+the context changes or the `reread_hours` interval elapses.
+Zero disables only the timer. When the context changes, the stop reason asks the
+overseer to read it again and tell the owner in one line if it affects work in progress.
 
 ### Paged reads
 
@@ -275,8 +276,6 @@ legion mcp context
 
 ## Channels and command forms
 
-`channel_write`, `inbox` and `inbox_write` find the Guardian's channel or
-inbox from the live launch, for every channel kind.
-
-**Not built:** `channel`, which reads the channel the same way.
+`channel` and `channel_write` find the channel from the live Guardian launch.
+`inbox` and `inbox_write` use the same launch check for Guardian messages.
 [Channels and Guardian messages](channels.md) holds the design.

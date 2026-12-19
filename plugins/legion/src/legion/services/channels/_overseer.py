@@ -306,7 +306,7 @@ def start_bridge(launch: Launch, repo: Path, home: Path, folders: dict[str, Path
         # Use CPython's virtual-environment lookup without the Windows redirector process.
         python = getattr(sys, "_base_executable", sys.executable)
         child_env["__PYVENV_LAUNCHER__"] = sys.executable
-    command = [python, "-m", "legion.cli", "--home", str(home), "telegram", "bridge", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
+    command = [python, "-m", "legion.cli", "--home", str(home), "channel", "listen", "--channel", channel, "--repo", str(repo), "--launch", launch.launch_id]
     output_path, error_path = folder / "bridge.log", folder / "bridge.err"
     for path in (output_path, error_path):
         if not _home.owner_path_safe(path, home):

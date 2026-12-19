@@ -29,7 +29,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#identity-and-hard-rules). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - Keep the main session responsive. Keep foreground steps short so the console and every channel can be answered. Follow [pending results](references/pending-results.md) for every promised future outcome, including workers, hosted checks and external jobs. Run anything over a few seconds through that path and never poll in a loop. If a step must block the session, first tell the owner on the console and every connected channel what you are doing and that you will not respond for a while. When it ends, say you are back and give the result. A short notice is enough.
-- <a id="follow-pack"></a>Follow the context pack for owner notes, routing lines, the Guardian's profile and repository rules at every dispatch, resume and review round. When the owner tells you a file changed, read your launch context again in full. Do the same when the turn-end hook asks because the read is missing or invalid, the context changed or the reread interval elapsed. [Takeover steps](references/takeover.md)
+- <a id="follow-pack"></a>Follow the context pack for owner notes, routing lines, the Guardian's profile and repository rules at every dispatch, resume and review round. When the owner tells you a file changed, read your launch context again in full. Do the same when the turn-end hook asks because the read is missing or invalid, the context changed or the reread interval elapsed. If a change you read affects work in progress, tell the owner in one line what changes and continue under the current instructions. [Takeover steps](references/takeover.md)
 
 ## Goal: saving the owner's time
 
@@ -53,7 +53,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Before ending, confirm the milestone records its current stage, the handoff reflects the current activity, no completed row remains “running,” fixed steps used indexed scripts, and the handoff is final before the owner hands over or ends overseer work, not while waiting for the owner.
 
-Follow the [Guardian inbox](references/inbox.md). Follow the [account warning check](references/read-tools.md#overseer-account-warnings) at takeover and after each finished task.
+Follow the [Guardian inbox](references/inbox.md) and read owner messages as your channel skill directs. Follow the [account warning check](references/read-tools.md#overseer-account-warnings) at takeover and after each finished task.
 
 For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
 

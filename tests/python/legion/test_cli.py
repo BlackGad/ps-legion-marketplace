@@ -61,7 +61,7 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     runner = CliRunner()
     message = "Legion members cannot run legion commands"
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
-    assert ("telegram", "menu") in paths
+    assert ("channel", "check") in paths
     assert ("account", "signin") in paths
     for words in [*paths, (), ("pick",)]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
@@ -654,7 +654,7 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
-    for verb in ("telegram", "validate", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
+    for verb in ("channel", "validate", "setup", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
         assert f"  {verb} " in output
 
 
