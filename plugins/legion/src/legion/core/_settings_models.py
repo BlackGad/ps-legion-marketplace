@@ -244,14 +244,10 @@ class Agent(SettingsModel):
     def _folder_is_required_here(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
         missing = False
         if isinstance(data, dict):
-            account, tool, worker = data.get("id"), data.get("tool"), data.get("worker")
+            worker = data.get("worker")
             if "guest" in data:
-                message = f"Remove guest from local account {account}."
-                if data["guest"] is not False or parse_worker(worker)[0] != "local":
-                    message = (
-                        f"Account {account} uses the removed guest setting. Remove the old account record and re-add it with legion account add {tool} {account} --container default. Keep its folder."
-                    )
-                raise PydanticCustomError("removed_setting", "{message}", {"message": message})
+                use_container = data["guest"] is not False or parse_worker(worker)[0] != "local"
+                raise PydanticCustomError("removed_setting", "guest is no longer supported", {"use_container": use_container})
             missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:
             agent = handler(data)
@@ -304,11 +300,9 @@ class PersonalisationSettings(SettingsModel):
         if not isinstance(data, dict) or not isinstance(data.get("workers"), list) or not isinstance(data.get("agents"), list):
             return data
         reserved = [row.get("id") for row in data["workers"] if isinstance(row, dict) and row.get("id") in _HOST_WORKERS]
-        for row in data["agents"]:
+        for index, row in enumerate(data["agents"]):
             if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row and "guest" not in row:
-                worker = row["worker"]
-                message = f"Account {row.get('id')} used SSH worker {worker}. Set its worker to ssh:{worker} to keep that binding."
-                raise PydanticCustomError("reserved_worker", "{message}", {"message": message})
+                raise PydanticCustomError("reserved_worker", "SSH worker alias needs the ssh: prefix", {"index": index})
         return data
 
 

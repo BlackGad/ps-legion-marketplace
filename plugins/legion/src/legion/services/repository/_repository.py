@@ -462,7 +462,7 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
         changed.append(receipt)
 
     lines = _scaffold(legion, mode, rules, gate, changed)
-    issues = _validate.validate("project", repo / PROJECT_FILE)
+    issues = _validate.project_issues(repo / PROJECT_FILE)
     if issues:
         raise RepositoryError("project.json is not valid: " + "; ".join(issues))
     prepared = False

@@ -20,4 +20,4 @@ Start with [legion-personalisation](../legion-personalisation/SKILL.md) for owne
 
 ## Stop and verification
 
-Stop and report a missing account, task prompt or report path, an unsupported launch, or a resume that changes the account or checkout. Check exit status and report evidence after dispatch, validate personalisation after account changes, and verify the Guardian receipt for an interactive launch.
+Stop and report a missing account, task prompt or report path, an unsupported launch, or a resume that changes the account or checkout. Check exit status and report evidence after dispatch, [check personalisation](../legion-personalisation/SKILL.md#use-the-owners-settings) after account changes, and verify the Guardian receipt for an interactive launch.

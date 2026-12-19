@@ -59,7 +59,7 @@ def _destination(repo: Path, home: Path, scope: MemoryScope) -> _Destination:
         if scope == "team" and mode != "Shared":
             raise RepositoryError("The team scope requires a repository in Shared mode.")
         if mode == "none":
-            raise RepositoryError("Repository mode is unknown; run setup or check git, then retry")
+            raise RepositoryError("Repository mode is unknown. Run legion repository setup or check Git, then retry.")
         if scope == "team" or mode == "Private":
             return _Destination(repo / WORKFLOW, repo, "Repository choices")
         return _Destination(repository_notes_path(home, repo), home, "Repository choices", may_create=True)

@@ -192,35 +192,6 @@ def _launch_command(verb: str) -> click.Command:
     return launch
 
 
-@main.command("validate", help="Check home settings, Guardians and this repository's project file")
-@click.pass_context
-def validate(context: click.Context) -> None:
-    from legion.core import _validate
-    from legion.core._settings_models import PersonalisationSettings
-    from legion.services.repository import _repository
-    from legion.services.status import channel_token_warnings
-
-    home = _home.legion_home(context.meta["session_home"])
-    issues = _validate.validate("personalisation", _home.settings_path(home))
-    issues.extend(_validate.guardian_issues(home))
-    issues.extend(_validate.channel_guardian_issues(home))
-    try:
-        repo = _repository.code_root(Path.cwd())
-    except (_repository.RepositoryError, FileNotFoundError):
-        pass
-    else:
-        project = repo / _repository.PROJECT_FILE
-        if project.exists():
-            issues.extend(_validate.validate("project", project))
-    try:
-        settings = PersonalisationSettings.model_validate_json(_validate.read_text(_home.settings_path(home)))
-    except (OSError, ValueError):
-        settings = None
-    for issue in [*issues, *channel_token_warnings(home, settings)]:
-        click.echo(issue)
-    context.exit(1 if issues else 0)
-
-
 @main.group("check", help="Run read-only checks")
 def check() -> None:
     pass
@@ -471,17 +442,16 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
     _select_home(context, context.obj, as_json=as_json)
-    home = context.obj
-    if not as_json:
-        from legion.services.lifecycle._lifecycle import first_run
-
-        first_run(_home.legion_home(home))
-    from legion.services.status import _status
+    home = context.meta["session_home"]
     from legion.services.status import status as status_report
 
     if as_json:
         _report_result(context, lambda: status_report(Path.cwd(), home))
         return
+    from legion.services.lifecycle._lifecycle import first_run
+    from legion.services.status import _status
+
+    first_run(_home.legion_home(home), report_settings_errors=False)
     for line in _status.status_lines(status_report(Path.cwd(), home)):
         click.echo(line)
 

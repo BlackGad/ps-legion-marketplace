@@ -152,7 +152,7 @@ def plan(
     changes = Plan(intent, dry_run=dry_run)
     origin = _plugins.Source.resolve(source, ref, source_explicit)
     catalog = load_catalog(origin.checkout or origin.location, origin.ref)
-    settings = _load_settings(home)
+    settings = _load_settings(home, references=finishing)
     label = _source_label(origin)
     if updating:
         click.echo(f"Source: {label}")
@@ -165,15 +165,15 @@ def plan(
     return changes
 
 
-def _load_settings(home: Path, notices: list[str] | None = None) -> PersonalisationSettings:
+def _load_settings(home: Path, notices: list[str] | None = None, *, references: bool = False) -> PersonalisationSettings:
     file = settings_path(home)
     try:
-        return _settings_io.load_unchecked(home) if file.exists() else _settings_io.load_or_empty(home)
+        return _settings_io.load_or_empty(home, references=references)
     except _settings_io.SettingsError as error:
         if notices is None:
             if isinstance(error, _settings_io.OldChannelRowsError):
                 raise
-            raise LifecycleError(f"Fix invalid settings in {file}: {error}") from error
+            raise LifecycleError(f"Fix invalid settings in {file}: {str(error).rstrip('.')}. Run legion status for settings checks.") from error
         reason = " ".join(str(error).split()).split("; ", 1)[0]
         notices.append(f"skip: account folders (settings invalid: {reason})")
         return PersonalisationSettings.model_validate_json(_settings_io.EMPTY)
@@ -1153,7 +1153,7 @@ def finish_install(home: Path) -> None:
         _write_version(home, version)
 
 
-def first_run(home: Path) -> None:
+def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
         return
@@ -1186,4 +1186,6 @@ def first_run(home: Path) -> None:
     except _settings_io.OldChannelRowsError:
         return
     except INSTALL_ERRORS as error:
-        click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
+        settings_error = isinstance(error, _settings_io.SettingsError) or isinstance(error.__cause__, _settings_io.SettingsError)
+        if report_settings_errors or not settings_error:
+            click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)

@@ -285,7 +285,7 @@ callable but out of that list. Every command looks and answers the same
 way, so learning one teaches the rest.
 
 **Not built:** the list below is the intended `legion --help`. Today it
-also shows `help`, `check`, `validate`, `tool`, `wait`,
+also shows `help`, `check`, `tool`, `wait`,
 `forget-container`, `repository`, `dismiss` and `repair`.
 
 ### What a person sees
@@ -326,12 +326,11 @@ The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Three commands go away because a visible one covers them. **Not built.**
+Two commands go away because a visible one covers them. **Not built.**
 
 | Gone | Covered by |
 | --- | --- |
 | `help` | `legion --help`. |
-| `validate` | `status`, which shows every problem it found with the fix. |
 | `check push` | A plain Git step in the skills that commit or push. |
 
 No program calls these commands. Older Legion output and cached skills can
@@ -354,7 +353,7 @@ after the owner's yes. **Not built:** today these hints print
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| A problem names what is wrong, then one fix. | `Guardian guardian-b has no profile.md. Fix: run legion install.` |
+| A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: account codex-z does not exist.` |
 
@@ -373,7 +372,7 @@ guardians
 knowledge: on
 repo private   newest tag: none   handoff: yes
 problems
-  Guardian guardian-b has no profile.md. Fix: run legion install.
+  project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.
 1 problem found.
 ```
 
@@ -427,18 +426,19 @@ and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
-`status` checks everything `validate` checks: the settings file and what it
-refers to, each Guardian's folder and profile, the Guardians that channels
-name, and this repository's project file. Each problem is one plain line
-with its fix, and the last line says how many were found. A problem never
-quotes a value from the settings file, so a mistyped token cannot leak.
+`status` checks the settings file and what it refers to, each Guardian's
+folder and profile, the Guardians that channels name, and this repository's
+project file. Each problem is one plain line
+with its fix, and the last line says how many were found. A problem names
+accounts, workers, channels and Guardians by ID and quotes no other value
+from the settings file.
 
 A script runs `legion status --json` and reads `data.problems`: a list of
 `{"problem": ..., "fix": ...}` objects, empty when everything is valid.
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
-the report, problems or not, because the call itself worked. **Not built:**
-`problems` and the checks status does not yet run.
+the report. The MCP overview returns the same report. A fresh home points
+to `legion account add <tool>` when there are no settings yet.
 
 ### Push and author check in skills
 

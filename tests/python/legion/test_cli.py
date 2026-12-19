@@ -612,24 +612,30 @@ def test_cli_reports_the_home_when_run_settings_are_missing(tmp_path: Path) -> N
 
 
 @pytest.mark.integration
-def test_validate_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
+def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: Path) -> None:
     home = tmp_path / "owner"
     file = settings_path(home)
     file.parent.mkdir(parents=True)
     account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
     data = {"schemaVersion": 1, "agents": [account], "channels": []}
-    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "validate"]
+    args = [sys.executable, "-m", "legion.cli", "--home", str(home), "status", "--json"]
 
     file.write_text(json.dumps(data), encoding="utf-8")
     valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stdout + valid.stderr
+    assert json.loads(valid.stdout)["data"]["problems"] == []
 
     account.pop("configDir")
     account["worker"] = "ssh:missing"
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
-    assert invalid.returncode == 1
-    assert invalid.stdout.splitlines() == ["agents: account 'member-a' names unknown worker 'missing'"]
+    assert invalid.returncode == 0
+    assert json.loads(invalid.stdout)["data"]["problems"] == [
+        {
+            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
+            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
+        }
+    ]
     assert invalid.stderr == ""
 
 
@@ -654,7 +660,7 @@ def test_help_verb_lists_every_verb_and_exits_zero(capsys: pytest.CaptureFixture
     assert run(["help"]) == 0
     output = capsys.readouterr().out
     assert "--home" in output
-    for verb in ("channel", "validate", "install", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
+    for verb in ("channel", "install", "account", "remote", "container", "status", "limits", "update", "uninstall", "pick", "wait", "help"):
         assert f"  {verb} " in output
 
 
@@ -663,7 +669,7 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     output = capsys.readouterr().out
     assert "Wait for a dispatched member and print its result" in output
     assert "_dispatch-run" not in output
-    for verb in ("dispatch", "dispatch-close", "progress", "collect", "setup"):
+    for verb in ("dispatch", "dispatch-close", "progress", "collect", "validate", "setup"):
         assert f"  {verb} " not in output
         assert run([verb, "--help"]) == 2
         assert f"No such command {verb!r}" in capsys.readouterr().err

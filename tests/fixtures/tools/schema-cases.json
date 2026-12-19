@@ -1,0 +1,71 @@
+[
+  {
+    "name": "missing-hint",
+    "tool": "claude",
+    "path": "/install/hint",
+    "valid": false
+  },
+  {
+    "name": "empty-command",
+    "tool": "claude",
+    "path": "/install/check",
+    "value": [],
+    "valid": false
+  },
+  {
+    "name": "empty-first-word",
+    "tool": "claude",
+    "path": "/install/check",
+    "value": [
+      "",
+      "x"
+    ],
+    "valid": false
+  },
+  {
+    "name": "empty-later-word",
+    "tool": "claude",
+    "path": "/install/check/1",
+    "value": "",
+    "valid": true
+  },
+  {
+    "name": "numeric-later-word",
+    "tool": "claude",
+    "path": "/install/check/1",
+    "value": 1,
+    "valid": false
+  },
+  {
+    "name": "numeric-first-word",
+    "tool": "claude",
+    "path": "/install/check",
+    "value": [
+      1,
+      "x"
+    ],
+    "valid": false
+  },
+  {
+    "name": "bad-platform-command",
+    "tool": "claude",
+    "path": "/install/macos/commands/0",
+    "value": [],
+    "valid": false
+  },
+  {
+    "name": "real-claude",
+    "tool": "claude",
+    "valid": true
+  },
+  {
+    "name": "real-codex",
+    "tool": "codex",
+    "valid": true
+  },
+  {
+    "name": "real-copilot",
+    "tool": "copilot",
+    "valid": true
+  }
+]

@@ -192,7 +192,7 @@ def test_context_write_refuses_override_for_nonpersonal_scopes(launched: tuple[P
     [
         ("team", "Private", "Shared mode"),
         ("team", "none", "Shared mode"),
-        ("repo", "none", "Repository mode is unknown; run setup or check git, then retry"),
+        ("repo", "none", "Repository mode is unknown. Run legion repository setup or check Git, then retry."),
     ],
 )
 def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
@@ -584,8 +584,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: 
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
     assert set(brief["files"]) == {"project", "scripts", "handoff"}
     assert brief["files"]["handoff"]["state"] == "missing"
-    for name in ("project", "scripts"):
-        assert brief["files"][name]["text"] == "fixture"
+    assert json.loads(brief["files"]["project"]["text"]) == {"schemaVersion": 1}
+    assert brief["files"]["scripts"]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]

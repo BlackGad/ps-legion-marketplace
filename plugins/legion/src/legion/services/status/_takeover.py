@@ -168,7 +168,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
     home = resolve_directory(legion_home(home))
     receipt = require_guardian(repo, home)
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=receipt.channel)
-    settings_state, settings = read_settings_state(home)
+    settings_state, settings, _ = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     limits: list[str] = []
     local_accounts = [(agent, resolve_worker(settings, agent.worker)) for agent in settings.agents if placement(agent) == "local"] if settings else []
