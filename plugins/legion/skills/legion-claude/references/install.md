@@ -1,6 +1,8 @@
 # Claude Code installation hint
 
-When `claude` is missing, run `legion tool install --tool claude` to inspect status and the install method. Show commands when requested or when the owner needs to run them. Ask whether to install Claude Code. After an explicit yes, run the same command with `--yes`. Legion checks for an existing CLI first. If the owner declines, stop the account flow for this session.
+For a new profile, start with [account setup](accounts.md). It shows one plan for the profile and any missing prerequisites.
+
+For a program-only install, use `legion tool install --tool claude` to preview the install method and check whether Claude Code is already installed. Show commands when requested or when the owner needs to run them. Apply the same command with `--yes` only after the owner approves the plan. If the owner declines, stop the install and any account setup waiting on it for this session.
 
 If installation reports a new terminal is needed for PATH, ask the owner to open one and recheck status. If an account setup is waiting, return to [legion-personalisation](../../legion-personalisation/SKILL.md) to finish it before the owner logs in. Never read credentials or tokens.
 

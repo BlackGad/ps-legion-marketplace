@@ -6,7 +6,9 @@ Local member dispatch requires Copilot CLI 1.0.125 or later. If Legion cannot re
 
 The skill's `tool.json` supplies the minimum member version, banner pattern, and version check arguments for both local and container checks. Legion reads the environment prefixes and probe defaults from `identityEnvironment` and points version checks at a scratch profile and GitHub CLI config directory.
 
-When `copilot` is missing, run `legion tool install --tool copilot` to inspect status and the platform-specific official install command internally. Show commands only when requested or when the owner must run them themselves. Ask the owner whether to install Copilot CLI; offer Node.js only where the platform recipe requires it. Only after an explicit yes, run the same command with `--yes`; it checks installed state before changing anything. If the owner declines, stop the account flow for this session.
+For a new profile, start with [account setup](accounts.md). It shows one plan for the profile and any missing prerequisites.
+
+For a program-only install, use `legion tool install --tool copilot` to preview the install method and check whether Copilot CLI is already installed. Show commands when requested or when the owner needs to run them. Offer Node.js only where the platform recipe requires it. Apply the same command with `--yes` only after the owner approves the plan. If the owner declines, stop the install and any account setup waiting on it for this session.
 
 If installation reports a new terminal is needed for PATH, ask the owner to open one and recheck status. If an account setup is waiting, return to [legion-personalisation](../../legion-personalisation/SKILL.md) to finish it before the owner logs in. Never read credentials or tokens.
 
