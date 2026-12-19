@@ -12,6 +12,10 @@ from legion.services.channels import _bridge
 from legion.services.channels._receivers import supervise_bridge, watch_receiver
 
 
+def not_warned() -> None:
+    pytest.fail("the listener warning must not run")
+
+
 class Clock:
     now = 0.0
 
@@ -31,8 +35,10 @@ def test_crashed_bridge_restarts_after_five_seconds_up_to_five_times_in_ten_minu
         starts.append(clock.time())
         return 1
 
-    supervise_bridge(start, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time)
+    warned = []
+    supervise_bridge(start, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time, on_exhausted=lambda: warned.append(1))
     assert starts == [0, 5, 10, 15, 20, 25]
+    assert warned == [1]
 
 
 def test_the_oldest_restart_expires_from_the_window() -> None:
@@ -45,7 +51,7 @@ def test_the_oldest_restart_expires_from_the_window() -> None:
             clock.now = 605
         return _bridge.STOPPED if len(starts) == 7 else 1
 
-    supervise_bridge(start, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time)
+    supervise_bridge(start, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time, on_exhausted=not_warned)
     assert starts == [0, 5, 10, 15, 20, 25, 610]
 
 
@@ -61,7 +67,7 @@ def test_no_restart_after_conflict_unauthorized_refused_or_lost_registration(exi
     def registered() -> bool:
         return exit_code != 1 or clock.time() < 5
 
-    supervise_bridge(start, registered, Event().is_set, wait=clock.wait, clock=clock.time)
+    supervise_bridge(start, registered, Event().is_set, wait=clock.wait, clock=clock.time, on_exhausted=not_warned)
     assert starts == [0]
     assert clock.time() == (5 if exit_code == 1 else 0)
 
@@ -81,15 +87,17 @@ def test_stop_during_the_delay_or_before_spawn_ends_without_restart(interrupts_w
         stop.set()
         return interrupts_wait
 
-    supervise_bridge(start, lambda: True, stop.is_set, wait=wait, clock=clock.time)
+    supervise_bridge(start, lambda: True, stop.is_set, wait=wait, clock=clock.time, on_exhausted=not_warned)
     assert starts == [0]
     assert clock.time() == 5
 
 
-def test_restart_exhaustion_warns_once(capsys: pytest.CaptureFixture[str]) -> None:
+def test_exhausted_listener_warns_on_console_and_channel_once(capsys: pytest.CaptureFixture[str]) -> None:
     clock = Clock()
-    supervise_bridge(lambda: 1, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time)
+    warned = []
+    supervise_bridge(lambda: 1, lambda: True, Event().is_set, wait=clock.wait, clock=clock.time, on_exhausted=lambda: warned.append(clock.time()))
     assert capsys.readouterr().err == "telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session\n"
+    assert warned == [30]
 
 
 @pytest.mark.parametrize("contents", [None, "invalid", "4294967295", "-1"])

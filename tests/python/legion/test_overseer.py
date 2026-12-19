@@ -1426,6 +1426,49 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("send_fails", [False, True])
+def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
+    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], send_fails: bool
+) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    script = recording_account.parent / "bin/record.py"
+    with script.open("a", encoding="utf-8") as stream:
+        stream.write("import time\ntime.sleep(2)\n")
+    monkeypatch.setattr(_receivers, "RESTART_DELAY", 0)
+    starts = []
+    sends = []
+    timeouts = []
+
+    def crashed(*_args: object) -> SimpleNamespace:
+        starts.append(1)
+        return SimpleNamespace(pid=os.getpid() + 1_000_000, poll=lambda: 1, kill=lambda: None, wait=lambda **_: 1)
+
+    def post(_token, method, fields, files, **options):
+        if method in ("getMyCommands", "setMyCommands"):
+            return [] if method == "getMyCommands" else True
+        sends.append((method, fields, files))
+        timeouts.append(options.get("timeout"))
+        if send_fails:
+            raise _telegram.TelegramError("fixture send failed")
+        return {"message_id": 7}
+
+    monkeypatch.setattr(_overseer, "start_bridge", crashed)
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--account", "codex-a"]) == 0
+    assert len(starts) == 6
+    assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+    lines = capsys.readouterr().err.splitlines()
+    assert lines.count("telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session") == 1
+    assert len(timeouts) == 1
+    assert timeouts[0] is not None
+    assert 0 < timeouts[0] <= _overseer.WARNING_SECONDS
+    assert lines.count("Telegram: fixture send failed") == (1 if send_fails else 0)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("scenario", ["send-fails", "stopped"])
 def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scenario: str) -> None:
     folder = home / ".legion/channels/telegram/main"
