@@ -170,7 +170,7 @@ def warn_stopped(binding: Channel, home: Path, reason: str) -> None:
         _telegram.send(
             binding.id,
             binding.target,
-            "Telegram stopped listening for this session; close and reopen it to hear you again.",
+            f"Telegram stopped listening for this session: {reason}. Close and reopen it to hear you again.",
             "text",
             None,
             [],

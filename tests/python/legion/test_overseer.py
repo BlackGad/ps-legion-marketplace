@@ -1473,7 +1473,7 @@ def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionall
         assert not sends
         assert not lines
         return
-    assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+    assert sends == [("sendMessage", {"chat_id": "123", "text": f"Telegram stopped listening for this session: {reason}. Close and reopen it to hear you again."}, [])]
     assert lines.count(f"telegram: {reason}; close and reopen this session") == 1
     assert len(timeouts) == 1
     assert timeouts[0] is not None
@@ -1509,7 +1509,7 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
         assert sends == []
         assert output.err == ""
     else:
-        assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+        assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session: receiver for channel main stopped. Close and reopen it to hear you again."}, [])]
         assert output.err.splitlines() == [
             "telegram: receiver for channel main stopped; close and reopen this session",
             "Telegram: fixture send failed",
