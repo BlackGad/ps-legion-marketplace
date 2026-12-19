@@ -53,8 +53,9 @@ the tool and the kind can both support.
 | [Queue and wake](#queue-and-wake) | The tool cannot take messages in by itself, but a running session can be told to read | `inboxQueueArgs`, and a conversation ID recorded by its startup hook (`hooks.threadEvidence`) | Legion's listener for the kind, and a service that keeps unconfirmed messages and sends them again | Built for the inbox. For channels, only the kind that ships with Legion has a listener; a new kind needs new listener code first |
 | [Pull](#pull) | Nothing can reach a running session | Nothing beyond the `channel` and `inbox` tools | As for queue and wake | Built for the inbox. For channels, the same listener limit as queue and wake |
 
-What each way needs for owner messages on a channel (Guardian messages
-need none of these), required and optional:
+What each way needs for owner messages on a channel, required and
+optional (a Guardian message needs only the wake row, and only to be
+announced at once):
 
 | Item | Push | Queue and wake | Pull |
 | --- | --- | --- | --- |
