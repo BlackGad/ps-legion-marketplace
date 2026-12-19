@@ -271,5 +271,6 @@ legion mcp context
 
 ## Channels and command forms
 
-**Not built.** One tool finds the Guardian's channel from the launch for
-all channel kinds. Owners and skills use the same short commands.
+**Not built.** `channel`, `channel_write`, `inbox` and `inbox_write` find
+the Guardian's channel or inbox from the launch for every channel kind.
+[Channels and Guardian messages](channels.md) holds the design.
