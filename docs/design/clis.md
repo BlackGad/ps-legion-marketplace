@@ -109,9 +109,6 @@ Foundry provider. They differ here:
 | Inbox nudge into a running session | No | Yes | No |
 | Telegram channel | Yes, through the official plugin | Yes, through Legion's listener | No |
 | Rules file | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` |
-| Member reads the brief | On standard input | On standard input | From the file named in its prompt |
-| Final-answer fallback | Captured output | A separate last-message file | Captured output |
-| Member session ID | Read from its output | Read from its output | Chosen by Legion |
 | Member resume | Yes | Yes | Yes, after Legion finds the saved session |
 | Minimum version | None | None | 1.0.125 |
 | Sign-in check in a container or on a worker | Login file present | Login file present | Live login check against the signed-in identity |
@@ -159,9 +156,10 @@ reference there has no channel of that kind.
 
 The rule: shared code reads the descriptor and names no CLI.
 
-Not built: SSH workers. The worker protocol, its deploy step and the worker
-bootstraps list the three CLIs by name, so a new CLI needs a protocol
-change before it can run on a worker.
+Not built: neutral worker and bootstrap code. The worker protocol, its deploy
+step and the install bootstraps list the three CLIs by name, and a few of
+their checks apply to Copilot only. A new CLI needs a change there before it
+can run on a worker.
 
 Not built: container version check. The image check script holds each
 CLI's version banner itself instead of reading the descriptor.
