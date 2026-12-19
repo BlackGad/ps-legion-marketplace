@@ -468,7 +468,7 @@ def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBe
     which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda command, *args, **kwargs: None if command == "copilot" else which(command, *args, **kwargs))
 
-    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion install$"):
+    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion --home .+ install$"):
         dispatch.admit("copilot-missing", tool="copilot")
     assert _journal.get(dispatch.home, "copilot-missing") is None
     assert not dispatch.private.exists()
@@ -577,7 +577,7 @@ def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBen
     settings_path = _home.settings_path(dispatch.home)
     settings = json.loads(settings_path.read_text(encoding="utf-8"))
     Path(settings["agents"][0]["command"]).unlink()
-    dispatch.refuse("first", "target needed: claude-a")
+    dispatch.refuse("first", "account claude-a: its registered command does not exist; restore it or correct `command` in personalisation.json")
     assert dispatch.wait("first", "0").returncode == 2
     assert not _home.dispatch_journal(dispatch.home).exists()
 
@@ -1913,6 +1913,24 @@ def test_admission_refuses_a_dangling_output(dispatch: DispatchBench) -> None:
     dispatch.refuse("unsafe", "contains a link")
     assert not target.exists()
     assert not (dispatch.temp / "unsafe.md.stdout.md").exists()
+
+
+def test_foundry_runner_reports_a_missing_azure_cli_not_a_sign_in(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings_file = _home.settings_path(dispatch.home)
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    settings["agents"].append(foundry("foundry-a", "copilot", "fixture-model", [{"name": "fixture-model"}]))
+    settings_file.write_text(json.dumps(settings), encoding="utf-8")
+    write_executable(tmp_path, "copilot", {})
+    git_exe = shutil.which("git")
+    assert git_exe is not None
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
+    if os.name == "nt":
+        monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+    dispatch.start("foundry", account="foundry-a", tool="copilot")
+    result = dispatch.wait("foundry")
+    assert result.returncode == 1
+    assert "Azure CLI is not installed. Install it, or open legion with another account and ask." in result.stdout
+    assert "az login" not in result.stdout
 
 
 def test_foundry_runner_fails_without_interactive_login(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

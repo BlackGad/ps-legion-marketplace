@@ -44,10 +44,14 @@ class AzDeployment(AzModel):
         return str(model.get("name", "")) if isinstance(model, dict) else ""
 
 
+class AzureCliMissingError(ValueError):
+    pass
+
+
 def az() -> Path:
     found = shutil.which("az")
     if found is None:
-        raise ValueError("Azure CLI is not installed; open `legion` and ask to install it")
+        raise AzureCliMissingError("Azure CLI is not installed. Install it, or open legion with another account and ask.")
     return Path(found)
 
 

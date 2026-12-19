@@ -284,7 +284,7 @@ Run `legion --help` for the owner commands. Use `legion <command> --help` for op
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
 - Legion records interactive account runs using the selected tool's mode list. Use the repository launcher when you need a Guardian session for repository commands.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
-- A missing CLI stops with a hint to run `legion install`; an unknown id exits 1.
+- A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does; the printed command keeps an explicit `--home`. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text

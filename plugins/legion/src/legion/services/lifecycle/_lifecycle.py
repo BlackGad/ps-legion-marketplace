@@ -818,7 +818,7 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
         if existing is None or not folder.is_dir():
 
             def prepare_local() -> None:
-                _launchers.target(agent, tool, home)
+                _launchers.target(agent, tool, home, registered=existing is not None)
                 folder.mkdir(parents=True, exist_ok=True)
 
             action = f"Create account folder {folder}" + (f" and record {account} {location}" if existing is None else "") + "."
