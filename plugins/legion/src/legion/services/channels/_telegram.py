@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import math
@@ -31,7 +30,7 @@ from legion.core._home import (
     link_refusal,
     owner_path_safe,
 )
-from legion.core._http import https_async_client, https_client
+from legion.core._http import HttpsError, https_client
 from legion.core._settings_models import ChannelState, NAME_PATTERN
 from legion.services.channels import _channel
 
@@ -39,7 +38,7 @@ MESSAGE_LIMIT = 4096
 MAX_FILE_BYTES = 50 * 2**20
 MAX_PHOTO_BYTES = 10 * 2**20
 MAX_DOWNLOAD_BYTES = 20 * 2**20
-DOWNLOAD_TIMEOUT = 15.0
+DOWNLOAD_TIMEOUT = 60.0
 PROVIDER_TIMEOUT = 60.0
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 VOICE_SUFFIXES = {".ogg", ".oga", ".opus", ".mp3", ".m4a"}
@@ -238,9 +237,17 @@ def _download_size_error(size: int) -> TelegramError:
     return TelegramError(f"too large to download ({megabytes} MB; Telegram bots download up to {limit} MB)")
 
 
-async def _download(token: str, attachment: Attachment, target: Path, home: Path) -> tuple[Path, int]:
-    async with asyncio.timeout(DOWNLOAD_TIMEOUT), https_async_client(DOWNLOAD_TIMEOUT) as client:
-        response = await client.post(f"https://api.telegram.org/bot{token}/getFile", data={"file_id": attachment.file_id})
+def _download(token: str, attachment: Attachment, target: Path, home: Path) -> tuple[Path, int]:
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT
+
+    def remaining() -> float:
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TelegramError("download took too long")
+        return seconds
+
+    with https_client(DOWNLOAD_TIMEOUT) as client:
+        response = client.post(f"https://api.telegram.org/bot{token}/getFile", data={"file_id": attachment.file_id}, timeout=remaining(), follow_redirects=False)
         reply = _reply(response)
         result = reply.result if response.is_success and reply and reply.ok else None
         remote = result.get("file_path") if isinstance(result, dict) else None
@@ -257,26 +264,21 @@ async def _download(token: str, attachment: Attachment, target: Path, home: Path
             raise TelegramError("download failed")
         path.parent.mkdir(parents=True, exist_ok=True)
         size = 0
-        secret = token.encode()
-        tail = b""
         try:
             url = f"https://api.telegram.org/file/bot{token}/{quote(remote)}"
-            async with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as stream:
+            with client.stream("GET", url, headers={"Accept-Encoding": "identity"}, timeout=remaining(), follow_redirects=False) as stream:
                 stream.raise_for_status()
-                if stream.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise TelegramError("download failed")
+                remaining()
                 # The listener publishes the record after this returns. An interrupted file can be overwritten.
                 path.unlink(missing_ok=True)
                 with path.open("xb") as file:
-                    async for block in stream.aiter_bytes(chunk_size=65536):
+                    for block in stream.iter_bytes():
+                        remaining()
                         size += len(block)
                         if size > MAX_DOWNLOAD_BYTES:
                             raise _download_size_error(size)
-                        checked = tail + block
-                        if secret in checked:
-                            raise TelegramError("download failed")
-                        tail = checked[1 - len(secret) :]
                         file.write(block)
+                    remaining()
                     file.flush()
                     os.fsync(file.fileno())
         except BaseException:
@@ -289,24 +291,12 @@ async def _download(token: str, attachment: Attachment, target: Path, home: Path
 def download_file(token: str, attachment: Attachment, target: Path, home: Path) -> tuple[Path, int]:
     if attachment.file_size is not None and attachment.file_size > MAX_DOWNLOAD_BYTES:
         raise _download_size_error(attachment.file_size)
-    loop = asyncio.new_event_loop()
-    task = loop.create_task(_download(token, attachment, target, home))
     try:
-        return loop.run_until_complete(task)
-    except TelegramError:
-        raise
-    except TimeoutError:
+        return _download(token, attachment, target, home)
+    except httpx.TimeoutException:
         reason = "download took too long"
-    except Exception:
+    except (httpx.HTTPError, httpx.InvalidURL, HttpsError):
         reason = "download failed"
-    finally:
-        if not task.done():
-            task.cancel()
-            with suppress(asyncio.CancelledError, Exception):
-                loop.run_until_complete(task)
-        loop.run_until_complete(loop.shutdown_asyncgens())
-        # A timed-out system DNS lookup can still be running in the executor.
-        loop.close()
     raise TelegramError(reason)
 
 

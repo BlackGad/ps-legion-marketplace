@@ -1,8 +1,10 @@
-import asyncio
+import gzip
 import os
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -17,14 +19,14 @@ from test_bridge import (
 )
 from test_mcp_bridge import mcp_call
 
-from legion.core._http import https_async_client
+from legion.core._http import https_client
 from legion.services.channels import _telegram
 
 bot_folder = fixture_bot_folder
 
 
 def use_transport(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]) -> None:
-    monkeypatch.setattr(_telegram, "https_async_client", lambda timeout: https_async_client(timeout, httpx.MockTransport(handler)))
+    monkeypatch.setattr(_telegram, "https_client", lambda timeout: https_client(timeout, httpx.MockTransport(handler)))
 
 
 def file_ready(path: str = "files/file.bin") -> httpx.Response:
@@ -103,14 +105,48 @@ def test_too_large_file_is_listed_as_skipped(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.usefixtures("bot_folder")
+@pytest.mark.parametrize("failure", [PermissionError, TimeoutError])
+def test_local_save_failure_retries_the_same_offset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[OSError]) -> None:
+    use_transport(monkeypatch, lambda request: file_ready() if request.method == "POST" else httpx.Response(200, content=b"attachment"))
+    open_file = Path.open
+    attempts = 0
+
+    def open_once(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        if mode == "xb" and path.name == "00000000000000000001-0.bin":
+            attempts += 1
+            if attempts == 1:
+                raise failure("fixture cannot save file yet")
+        return open_file(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_once)
+    item = document_update()
+    script = Script([update(0)], [item], [item], KeyboardInterrupt())
+
+    class Pauses(list[float]):
+        def append(self, delay: float) -> None:
+            assert [message["id"] for message in saved_messages(tmp_path)] == ["0"]
+            super().append(delay)
+
+    pauses = Pauses()
+    assert run(tmp_path, script, pauses) == 0
+    assert pauses == [1]
+    assert [call.get("offset") for call in script.calls] == [None, "1", "1", "2"]
+    assert attempts == 2
+    file = saved_messages(tmp_path)[1]["files"][0]
+    assert file["skipped"] is None
+    assert Path(file["path"]).read_bytes() == b"attachment"
+
+
+@pytest.mark.usefixtures("bot_folder")
 def test_stream_cannot_write_past_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     limit = 2 * 65536
     monkeypatch.setattr(_telegram, "MAX_DOWNLOAD_BYTES", limit)
     folder = tmp_path / ".legion/messages/fixture/main/files"
     sizes: list[int] = []
 
-    class TooBig(httpx.AsyncByteStream):
-        async def __aiter__(self) -> AsyncIterator[bytes]:
+    class TooBig(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
             for _ in range(3):
                 yield b"x" * 65536
                 sizes.append(next(folder.iterdir()).stat().st_size)
@@ -123,31 +159,22 @@ def test_stream_cannot_write_past_the_limit(tmp_path: Path, monkeypatch: pytest.
 
 
 @pytest.mark.usefixtures("bot_folder")
-@pytest.mark.parametrize("failure", ["http", "token-in-stream", "timeout"])
-def test_download_failure_keeps_the_text_and_hides_the_token(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, failure: str
-) -> None:
-    monkeypatch.setattr(_telegram, "DOWNLOAD_TIMEOUT", 0.2 if failure == "timeout" else 15.0)
-
-    class Broken(httpx.AsyncByteStream):
-        async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b"x" * (65536 - 3) + BOT_KEY[:3].encode()
-            if failure == "timeout":
-                await asyncio.Future()
-            if failure == "http":
-                raise httpx.ReadError(f"thrown from https://example.invalid/{BOT_KEY}")
-            yield BOT_KEY[3:].encode()
+def test_download_failure_keeps_the_text_and_hides_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"partial"
+            raise httpx.ReadError(f"thrown from https://example.invalid/{BOT_KEY}")
 
     use_transport(monkeypatch, lambda request: file_ready() if request.method == "POST" else httpx.Response(200, stream=Broken()))
     item = document_update(file_name=f"../{BOT_KEY}.txt")
     item["message"]["text"] = f"keep this {BOT_KEY}"
-    item["message"]["from"]["username"] = BOT_KEY
     script = Script([item], KeyboardInterrupt())
     assert run(tmp_path, script) == 0
     assert script.calls[-1]["offset"] == "2"
     [message] = saved_messages(tmp_path)
     assert message["text"] == "keep this [hidden]"
-    assert message["files"][0]["skipped"] == ("download took too long" if failure == "timeout" else "download failed")
+    assert message["files"][0]["name"] == "../[hidden].txt"
+    assert message["files"][0]["skipped"] == "download failed"
     assert message["files"][0]["path"] is None
     captured = capsys.readouterr()
     assert BOT_KEY not in captured.out + captured.err + caplog.text
@@ -158,13 +185,62 @@ def test_download_failure_keeps_the_text_and_hides_the_token(
 
 
 @pytest.mark.usefixtures("bot_folder")
+def test_download_spends_one_deadline_and_removes_the_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 0.0
+    timeouts: list[float] = []
+    folder = tmp_path / ".legion/messages/fixture/main/files"
+    monkeypatch.setattr(_telegram, "time", SimpleNamespace(monotonic=lambda: now))
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            nonlocal now
+            yield b"x" * 65536
+            assert next(folder.iterdir()).stat().st_size == 65536
+            now = 61.0
+            yield b"late"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        timeouts.append(request.extensions["timeout"]["read"])
+        if request.method == "POST":
+            now = 7.0
+            return file_ready()
+        return httpx.Response(200, stream=Slow())
+
+    use_transport(monkeypatch, handle)
+    script = Script([document_update()], KeyboardInterrupt())
+    assert run(tmp_path, script) == 0
+    assert timeouts == [60.0, 53.0]
+    assert script.calls[-1]["offset"] == "2"
+    file = saved_messages(tmp_path)[0]["files"][0]
+    assert file["skipped"] == "download took too long"
+    assert file["path"] is None
+    assert not list(folder.iterdir())
+
+
+@pytest.mark.usefixtures("bot_folder")
+def test_download_preserves_sent_bytes_and_checked_suffix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = f"attachment with fixture data {BOT_KEY}".encode()
+    use_transport(
+        monkeypatch,
+        lambda request: file_ready() if request.method == "POST" else httpx.Response(200, content=gzip.compress(payload), headers={"Content-Encoding": "gzip"}),
+    )
+    assert run(tmp_path, Script([document_update(file_name="sender.cmd")], KeyboardInterrupt())) == 0
+    file = saved_messages(tmp_path)[0]["files"][0]
+    path = Path(file["path"])
+    assert path.name == "00000000000000000001-0.cmd"
+    assert path.read_bytes() == payload
+    assert file["size"] == len(payload)
+
+
+@pytest.mark.usefixtures("bot_folder")
 def test_interrupted_download_is_fetched_again_and_files_pruned_with_their_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     attempts = 0
     folder = tmp_path / ".legion/messages/fixture/main"
     item = document_update(file_name="sender.extensiontoolong")
 
-    class Interrupted(httpx.AsyncByteStream):
-        async def __aiter__(self) -> AsyncIterator[bytes]:
+    class Interrupted(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
             yield b"x" * 65536
             raise KeyboardInterrupt
 

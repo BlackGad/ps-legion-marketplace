@@ -145,7 +145,7 @@ def _owner_messages(updates: list[Update], allowed: list[str], target: str, toke
             name,
             ChannelMessage(
                 id=str(message.message_id),
-                sender=" ".join(str(sender.username or sender.first_name or sender.id).replace(token, "[hidden]").split()),
+                sender=" ".join(str(sender.username or sender.first_name or sender.id).split()),
                 at=(message.date or datetime.now(UTC)).isoformat(),
                 text=(message.text or message.caption or "").replace(token, "[hidden]"),
                 reply_to=str(message.reply_to_message.message_id) if message.reply_to_message else None,

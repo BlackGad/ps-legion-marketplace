@@ -39,13 +39,6 @@ def https_client(timeout: float, transport: Optional[httpx.BaseTransport] = None
     )
 
 
-def https_async_client(timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    async def require_https(request: httpx.Request) -> None:
-        _require_https(request)
-
-    return httpx.AsyncClient(verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT), timeout=timeout, transport=transport, event_hooks={"request": [require_https]})
-
-
 def get_bytes(url: str, timeout: float) -> bytes:
     with https_client(timeout) as client:
         response = client.get(url)

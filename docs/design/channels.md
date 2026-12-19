@@ -145,8 +145,11 @@ about a stopped receiver use the same sender.
 - `id` is the kind's own message ID as text. Pass it as `reply_to` or as
   `message` in `react`.
 - `files[].kind` is `voice`, `audio`, `photo`, `video` or `document`.
-  A saved file has a `path`. A file Legion could not fetch has `skipped`
-  with the reason. A file-only message has empty `text`.
+  `name` is the original name when supplied, with the bot token hidden.
+  `size` is the byte count saved or, for a skipped file, the count announced
+  with the message if supplied. A saved file has a `path`. A file Legion
+  could not fetch has `skipped` with the reason. A file-only message has
+  empty `text`.
 - The session transcribes a voice file offline with the voice skill. A
   file in `files` of `channel_write` can ask to go `as` `voice`, `photo` or
   `document`. By default the suffix decides. Voice accepts `.ogg`, `.oga`,
@@ -165,10 +168,10 @@ the ID. Both inbox tools require a live Guardian launch.
 | The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and tries once to send the warning to the channel; if that fails, the console shows the reason. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
 | The bot token is rejected, or another program polls the bot | The listener stops and says why on the console. The owner fixes the token or closes the other poller. |
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
-| A queue write fails, the queue is busy or the access file cannot be read | The listener keeps its offset and retries with growing pauses. A redelivered update is saved once. |
+| A queue write or file save fails, the queue is busy or the access file cannot be read | The listener keeps its offset and retries with growing pauses. A redelivered update is saved once. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. The 20 MB limit applies to the bytes received even if Telegram reports a smaller size. The session asks the owner for a smaller file or another route. |
-| Downloading a file fails or takes too long | The listener allows 15 seconds per file, including the file lookup. The message still arrives with the reason the file was skipped. |
+| Downloading a file fails or takes too long | Each file has one 60-second budget for the lookup and the transfer. The remaining budget sets the network timeout when each request starts. The listener checks the clock between blocks, so a network wait already underway can end after the deadline by up to its timeout. The message still arrives with the reason the file was skipped. |
 | An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
 | A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived and names the IDs already sent. This is a best-effort hint because Legion can misread an unusual proxy answer. Ask the owner before sending again. |
 | An emoji the kind does not accept | `react` passes the kind's rejection back as a plain error, since the accepted set varies by chat and kind. |
