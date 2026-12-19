@@ -24,11 +24,9 @@ from pydantic import (
 from legion.core import _settings_io
 from legion.core._home import (
     channel_folder,
-    is_under,
     legion_home,
     link_refusal,
     owner_path_safe,
-    resolve_directory,
 )
 from legion.core._http import https_client
 from legion.core._settings_models import ChannelState, NAME_PATTERN
@@ -110,10 +108,12 @@ class Reply(BaseModel):
 
 
 class TelegramError(Exception):
-    # A plain-words failure. `code` is the Bot API error code, or 0 for a network failure.
-    def __init__(self, description: str, code: int = 0) -> None:
+    # A plain-words failure. `code` is the Bot API error code, or 0 for a network failure. `may_have_arrived` is set when
+    # the request may have gone out without a valid Telegram answer.
+    def __init__(self, description: str, code: int = 0, may_have_arrived: bool = False) -> None:
         super().__init__(description)
         self.code = code
+        self.may_have_arrived = may_have_arrived
 
 
 def _bot_state_folder(channel: str, home: Path) -> tuple[ChannelState, Path]:
@@ -167,14 +167,17 @@ for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).propagate = False
 
 
-# The response, or None for any failure of the HTTP layer: its errors can quote the URL, which holds the token.
-def _post(url: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], timeout: float) -> Optional[httpx.Response]:
+# The response, or a plain error for any failure of the HTTP layer (its errors can quote the URL, which holds the token).
+# A connection that was never made sent nothing; any other failure may have come after the request went out.
+def _post(url: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], timeout: float) -> httpx.Response | TelegramError:
     try:
         uploads = {name: (Path(handle.name).name, handle) for name, handle in files}
         with https_client(timeout) as client:
             return client.post(url, data=fields, files=uploads or None)
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        return TelegramError("network error")
     except Exception:
-        return None
+        return TelegramError("network error", may_have_arrived=True)
 
 
 def _reply(response: httpx.Response) -> Optional[Reply]:
@@ -191,16 +194,17 @@ def _explanation(reply: Optional[Reply], token: str) -> Optional[str]:
     return reply.description
 
 
-# Every error is raised outside an except block, so no HTTP-layer error is chained or shown.
+# Every error is raised outside an except block, so no HTTP-layer error is chained or shown. Anything that is not a
+# valid Telegram reply, whatever its HTTP status, may have come after the request went out; a valid rejection speaks for itself.
 def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], timeout: float = PROVIDER_TIMEOUT) -> JsonValue:
     response = _post(f"https://api.telegram.org/bot{token}/{method}", fields, files, timeout)
-    if response is None:
-        raise TelegramError("network error", 0)
+    if isinstance(response, TelegramError):
+        raise response
     reply = _reply(response)
+    if reply is None or not (reply.ok or reply.description or reply.error_code):
+        raise TelegramError("network error" if response.is_success else f"HTTP {response.status_code}", 0 if response.is_success else response.status_code, may_have_arrived=True)
     if not response.is_success:
         raise TelegramError(_explanation(reply, token) or f"HTTP {response.status_code}", response.status_code)
-    if reply is None:
-        raise TelegramError("network error", 0)
     if not reply.ok:
         raise TelegramError(_explanation(reply, token) or "request failed", reply.error_code)
     return reply.result
@@ -283,7 +287,7 @@ def _sent(result: JsonValue, method: str) -> Message:
     except ValidationError:
         message = None
     if message is None:
-        raise TelegramError(f"unexpected reply to {method}")
+        raise TelegramError(f"unexpected reply to {method}", may_have_arrived=True)
     return message
 
 
@@ -317,13 +321,13 @@ class OutgoingFile(BaseModel):
 
 
 def _token_file_names() -> set[str]:
-    return {os.path.normcase(state.token_file) for descriptor in _channel.descriptors() for state in descriptor.states.values()}
+    return {state.token_file.casefold() for descriptor in _channel.descriptors() for state in descriptor.states.values()}
 
 
 # Every file is opened once, before anything is sent. The open handle is what gets checked and what gets uploaded:
 # a real file by absolute path, not a token file or inside the channels folders, within Telegram's size limits.
 def _open_files(files: list[OutgoingFile], home: Path, stack: ExitStack) -> list[tuple[BinaryIO, bool]]:
-    channels = resolve_directory(home / ".legion" / "channels")
+    channels = home / ".legion" / "channels"
     token_names = _token_file_names()
     opened: list[tuple[BinaryIO, bool]] = []
     for file in files:
@@ -333,7 +337,8 @@ def _open_files(files: list[OutgoingFile], home: Path, stack: ExitStack) -> list
         if not path.is_file():
             raise TelegramError(f"{path} is not a file")
         resolved = path.resolve()
-        if is_under(resolved, channels) or os.path.normcase(resolved.name) in token_names:
+        in_channels = channels.is_dir() and any(parent.samefile(channels) for parent in resolved.parents)
+        if in_channels or resolved.name.casefold() in token_names:
             raise TelegramError(f"{path} is a channel token file or inside a channel folder; Legion does not send it")
         try:
             handle = stack.enter_context(path.open("rb"))
@@ -388,8 +393,7 @@ def send(
             try:
                 sent = _sent(_call(post, token, method, fields | reply, attached, deadline), method)
             except TelegramError as error:
-                # Code 0 means the request went out and no valid answer came back.
-                reason = f"Telegram: {error}" + ("; the message may have arrived" if error.code == 0 else "")
+                reason = f"Telegram: {error}" + ("; the message may have arrived" if error.may_have_arrived else "")
                 raise TelegramError(reason + (f"; sent before the failure: {', '.join(ids)}" if ids else ""), error.code) from None
             ids.append(str(sent.message_id))
             reply.clear()

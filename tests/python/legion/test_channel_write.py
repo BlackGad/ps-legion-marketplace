@@ -149,7 +149,7 @@ def pictures(tmp_path: Path) -> Path:
     return folder
 
 
-@pytest.mark.parametrize("case", ["relative", "missing", "too-large", "large-photo", "channel-folder", "link-into-it", "token-file-elsewhere"])
+@pytest.mark.parametrize("case", ["relative", "missing", "too-large", "large-photo", "channel-folder", "link-into-it", "token-file-elsewhere", "upper-case-token-name", "other-spelling-of-channels"])
 def test_files_checked_before_anything_is_sent(bound: Path, bot: Bot, pictures: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     good = pictures / "notes.txt"
     good.write_text("x", encoding="utf-8")
@@ -173,6 +173,16 @@ def test_files_checked_before_anything_is_sent(bound: Path, bot: Bot, pictures: 
             elsewhere = pictures / ".env"
             elsewhere.write_text("TELEGRAM_BOT_TOKEN=other\n", encoding="utf-8")
             path = str(elsewhere)
+        if case == "upper-case-token-name":
+            upper = pictures / ".ENV"
+            upper.write_text("x", encoding="utf-8")
+            path = str(upper)
+        if case == "other-spelling-of-channels":
+            spelled = bound / ".legion/CHANNELS/telegram/main/notes.txt"
+            if not spelled.parent.is_dir():
+                pytest.skip("this disk tells channels from CHANNELS")
+            (folder / "notes.txt").write_text("x", encoding="utf-8")
+            path = str(spelled)
         if case == "link-into-it":
             link = pictures / "innocent.txt"
             try:
@@ -260,16 +270,35 @@ def test_a_provider_failure_names_what_was_sent(bound: Path, bot: Bot, capsys: p
     assert result["error"]["message"] == "Telegram: Bad Request: chat not found; sent before the failure: 101"
 
 
-def test_a_lost_answer_says_the_message_may_have_arrived(bound: Path, bot: Bot, capsys: pytest.CaptureFixture[str]) -> None:
-    def lose_second(request: httpx.Request) -> httpx.Response:
-        if len(bot.requests) == 2:
-            raise httpx.ReadTimeout("no answer", request=request)
-        return bot.sent(request)
+def refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused", request=request)
 
-    bot.reply = lose_second
+
+def busy(request: httpx.Request) -> httpx.Response:
+    raise httpx.PoolTimeout("busy", request=request)
+
+
+def silent(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("no answer", request=request)
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (refuse, "network error"),
+        (busy, "network error"),
+        (silent, "network error; the message may have arrived"),
+        (lambda _request: httpx.Response(504, text="<html>Gateway Timeout</html>"), "HTTP 504; the message may have arrived"),
+        (lambda _request: httpx.Response(502, json={"ok": False, "error_code": 502, "description": "Bad Gateway"}), "Bad Gateway"),
+    ],
+)
+def test_the_message_may_have_arrived_only_when_a_request_could_have_gone_out(
+    bound: Path, bot: Bot, capsys: pytest.CaptureFixture[str], failure: Callable[[httpx.Request], httpx.Response], reason: str
+) -> None:
+    bot.reply = lambda request: bot.sent(request) if len(bot.requests) < 2 else failure(request)
     code, result = call(capsys, bound, "-p", "action", "send", "-p", "text", "a" * 4000 + "\n" + "b" * 4000)
     assert code == 1
-    assert result["error"]["message"] == "Telegram: network error; the message may have arrived; sent before the failure: 101"
+    assert result["error"]["message"] == f"Telegram: {reason}; sent before the failure: 101"
 
 
 def test_rejected_reaction_is_a_plain_error(bound: Path, bot: Bot, capsys: pytest.CaptureFixture[str]) -> None:
