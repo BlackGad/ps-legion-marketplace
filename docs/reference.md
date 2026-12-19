@@ -318,7 +318,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
-| `legion takeover-brief --json [--repo <path>]` | Read takeover context and local account limits once, after the pack. JSON puts the brief in `data`, which matches MCP `takeover_brief`. |
+| `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after the pack. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
 | `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. JSON puts the status report in `data`. |
 

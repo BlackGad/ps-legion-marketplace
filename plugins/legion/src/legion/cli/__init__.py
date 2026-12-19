@@ -63,7 +63,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     if command in {"validate", "context", "progress", "wait"}:
         _refuse_shell_read(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "takeover-brief", "remember", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "activity", "remember", "update", "container", "channel", "inbox", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -783,18 +783,6 @@ def context_refresh(context: click.Context, repo: Path | None) -> None:
     except Exception as error:
         click.echo(f"context pack not built: {' '.join(str(error).split()) or type(error).__name__}", err=True)
         context.exit(1)
-
-
-@main.command("takeover-brief", help="Read takeover context once per takeover and after context compaction, after `legion context refresh` and a full read of its pack")
-@click.option("--json", is_flag=True, required=True, expose_value=False, help="Print the typed takeover brief as JSON.")
-@_repo_option
-@click.pass_context
-def takeover_brief(context: click.Context, repo: Path | None) -> None:
-    _refuse_shell_read(context, as_json=True)
-    from legion.services.status._takeover import takeover_brief as collect
-
-    _select_home(context, context.obj, as_json=True)
-    _report_result(context, lambda: collect(repo or Path.cwd(), context.meta["session_home"], progress=_limit_check_progress))
 
 
 def _limit_check_progress(account: str) -> None:

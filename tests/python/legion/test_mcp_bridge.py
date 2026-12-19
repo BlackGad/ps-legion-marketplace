@@ -297,8 +297,7 @@ def test_a_tool_failure_keeps_its_message(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.chdir(tmp_path)
     code, result = mcp_call(capsys, "goals", "-p", "action", "show", home=tmp_path)
     assert code == 1
-    assert result["error"] == {"code": "failed", "message": result["error"]["message"]}
-    assert "id is required for show" in result["error"]["message"]
+    assert result["error"] == {"code": "failed", "message": "id is required for show and not allowed for list"}
 
 
 def test_a_write_without_a_launch_fails_with_the_guardian_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
