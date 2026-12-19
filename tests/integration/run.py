@@ -404,22 +404,31 @@ class Runner:
             raise AssertionError(f"{name} was not found on PATH after install")
         return path
 
-    def run(self, argv: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None, check: bool = True, answers: str | None = None) -> str:
+    def run(self, argv: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None, check: bool = True, answers: str | None = None, stdout_only: bool = False) -> str:
         stdin = subprocess.DEVNULL if answers is None else None
-        result = subprocess.run(argv, cwd=cwd, env=env or self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=stdin, input=answers, check=False)  # noqa: S603
+        stderr = subprocess.PIPE if stdout_only else subprocess.STDOUT
+        result = subprocess.run(argv, cwd=cwd, env=env or self.env, text=True, stdout=subprocess.PIPE, stderr=stderr, stdin=stdin, input=answers, check=False)  # noqa: S603
         output = result.stdout.rstrip()
-        self.log.append(output)
+        transcript = "\n".join(filter(None, (output, (result.stderr or "").rstrip())))
+        self.log.append(transcript)
         if check and result.returncode:
-            print(f"{Path(argv[0]).name} exited {result.returncode}:", output, sep=chr(10), file=sys.stderr, flush=True)
-            raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}\n{output}")
+            print(f"{Path(argv[0]).name} exited {result.returncode}:", transcript, sep=chr(10), file=sys.stderr, flush=True)
+            raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}\n{transcript}")
         return output
 
     def legion(self, *args: str, owner: bool = False, answers: str | None = None, cwd: Path | None = None) -> str:
+        stdout_only = "--json" in args and args[0] != "run"
         if owner:
-            return self.run([str(self.legion_executable()), *args], answers=answers, cwd=cwd)
+            return self.run([str(self.legion_executable()), *args], answers=answers, cwd=cwd, stdout_only=stdout_only)
         env = self.env.copy()
         env["UV_PROJECT_ENVIRONMENT"] = str(self.work / "python-env")
-        return self.run([str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args], env=env, answers=answers, cwd=cwd)
+        return self.run(
+            [str(self.uv), "run", "--project", str(self.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(self.home), *args],
+            env=env,
+            answers=answers,
+            cwd=cwd,
+            stdout_only=stdout_only,
+        )
 
     def legion_executable(self) -> Path:
         folder = Path(self.run([str(self.uv), "tool", "dir", "--bin"]))
@@ -719,11 +728,11 @@ class Runner:
             output = self.legion(*arguments, "--yes", owner=True)
         except RuntimeError as error:
             output = str(error)
-            failures = [line for line in output.splitlines() if " failed: " in line]
+            failures = [line.removeprefix("Error: ") for line in output.splitlines() if " failed: " in line]
             if not failures or any("this tool does not support this local marketplace" not in line or line.split()[0].lower() not in self.not_tested for line in failures):
                 raise
             refused = True
-        result = output.rsplit("\n", 1)[-1]
+        result = output.rsplit("\n", 1)[-1].removeprefix("Error: ")
         if not repeat:
             contains(output, f"Installing the {target.capitalize()} plugin for {self.folder(target)}")
             if result.startswith("Legion command replacement scheduled. Check "):

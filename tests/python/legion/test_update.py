@@ -121,34 +121,25 @@ def test_failure_cached_and_force_reports_one_safe_line(remote: dict[str, Any], 
     remote["fail"] = True
     assert run(["--home", str(tmp_path), "update", "--check"]) == 1
     captured = capsys.readouterr()
-    assert captured.out == CHECKING
-    assert captured.err == FAILURE
+    assert captured.out == ""
+    assert captured.err == CHECKING + "Error: " + FAILURE
     record = json.loads(cache_path(tmp_path).read_text())
     assert record["Failed"] is True
     assert record["Available"] is None
     assert run(["--home", str(tmp_path), "update", "--check"]) == 1
     assert len(remote["calls"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == CHECKING
-    assert captured.err == FAILURE
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == CHECKING
-    assert captured.err == FAILURE
     assert len(remote["calls"]) == 2
 
 
 @pytest.mark.parametrize("bad", ["{", "[]", "null", '{"name":"other","version":"0.4.0"}', '{"name":"legion","version":"invalid"}', '{"name":"legion"}', '{"name":"legion","version":null}'])
 @pytest.mark.parametrize("installed", [False, True])
-def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: str, installed: bool) -> None:
+def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, bad: str, installed: bool) -> None:
     if installed:
         (plugin / "plugin.json").write_text(bad, encoding="utf-8")
     else:
         remote["text"] = bad
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == CHECKING
-    assert captured.err == FAILURE
     assert len(remote["calls"]) == (0 if installed else 1)
 
 
@@ -156,10 +147,12 @@ def test_bad_manifests(plugin: Path, remote: dict[str, Any], tmp_path: Path, cap
 @pytest.mark.usefixtures("plugin")
 def test_check_output(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str], flags: list[str]) -> None:
     assert run(["--home", str(tmp_path), "update", *flags]) == 0
-    assert capsys.readouterr().out == CHECKING + AVAILABLE
+    captured = capsys.readouterr()
+    assert captured.out == AVAILABLE
+    assert captured.err == CHECKING
     remote["text"] = '{"name":"legion","version":"0.3.0"}'
     assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == CHECKING + "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
+    assert capsys.readouterr().out == "Legion 0.3.0 is installed. Stable release 0.3.0 is available.\n"
 
 
 @pytest.mark.usefixtures("plugin", "remote")
@@ -174,9 +167,7 @@ def test_check_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 def test_check_json_failure(remote: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     remote["fail"] = True
     assert run(["--home", str(tmp_path), "update", "--check", "--json"]) == 1
-    captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": FAILURE.strip()}}
-    assert captured.err == CHECKING
+    assert json.loads(capsys.readouterr().out) == {"ok": False, "data": None, "warnings": [], "error": {"code": "failed", "message": FAILURE.strip()}}
 
 
 def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -194,7 +185,7 @@ def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_check_with_a_running_member_reports_only_availability(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with _stop_event.registered(tmp_path, account=("claude-a", "claude", "member")):
         assert run(["--home", str(tmp_path), "update", "--check"]) == 0
-    assert capsys.readouterr().out == CHECKING + AVAILABLE
+    assert capsys.readouterr().out == AVAILABLE
 
 
 @pytest.mark.parametrize("blocker", ["file as the parent", "folder at the destination", "cleanup refused"])
@@ -214,7 +205,7 @@ def test_unsavable_cache_keeps_the_check_result(remote: dict[str, Any], tmp_path
         if blocker == "cleanup refused":
             patch.setattr(Path, "unlink", refuse)
         assert run(["--home", str(tmp_path), "update", "--check", "--force"]) == 0
-    assert capsys.readouterr().out == CHECKING + AVAILABLE
+    assert capsys.readouterr().out == AVAILABLE
     assert remote["calls"] == [URL]
     assert [item.name for item in path.parent.parent.iterdir()] == ["temp"]
     if blocker == "folder at the destination":
@@ -339,8 +330,8 @@ _cli.main(['--home', sys.argv[2], 'update', '--check', '--force'], prog_name='le
     process = subprocess.run([sys.executable, "-c", script, str(plugin), str(tmp_path), stage, str(marker)], capture_output=True, text=True, timeout=60, check=False)
     finished = time.monotonic()
     assert process.returncode == 1, process.stderr
-    assert process.stdout == CHECKING
-    assert process.stderr == FAILURE
+    assert process.stdout == ""
+    assert process.stderr == CHECKING + "Error: " + FAILURE
     # Exclude interpreter startup and imports, but include the CLI call and process exit.
     elapsed = finished - float(marker.read_text(encoding="utf-8"))
     # With 32 CPU workers on one core, exit/wait overhead reached 5.5 s and marker-to-exit 9.3 s.

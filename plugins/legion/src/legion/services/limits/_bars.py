@@ -85,4 +85,4 @@ def bars_lines(reports: list["AccountLimits"]) -> list[str]:
             if row.window == "paid" and (paid := _bar(row)):
                 lines.append(f"   ↳ paid: {paid}")
                 break
-    return [*lines, " · ".join(f"{display.ICON} {display.LABEL}" for display in displays.values())]
+    return ["limits", *("  " + line for line in lines), "  " + " · ".join(f"{display.ICON} {display.LABEL}" for display in displays.values())]

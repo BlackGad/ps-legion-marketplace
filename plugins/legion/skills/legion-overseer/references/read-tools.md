@@ -1,6 +1,6 @@
 # Status and account limits
 
-As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. For the CLI JSON reads on this page, check `ok` and read `data` on success or `error.message` on failure.
+As the overseer, use `status` and `limits` on the plugin's `legion` MCP server for structured results. If discovery or startup fails, the overseer can use `legion status --json` or `legion limits --id <id> --json`. Report that fallback. For the CLI JSON reads on this page, read the JSON answer from standard output. Check `ok` and read `data` on success or `error.message` on failure. Progress and diagnostics use standard error.
 
 If `status` returns pages, follow `next` until empty with the same arguments and budget, then join the text in order and parse the JSON. At takeover, start with the [takeover brief](takeover.md). Use the status read when the brief directs you to the full dispatch list or you need the wider inventory.
 

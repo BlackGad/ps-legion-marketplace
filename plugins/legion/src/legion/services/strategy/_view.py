@@ -2,6 +2,7 @@
 
 from typing import Union, get_args
 
+from legion.core._output import list_lines
 from legion.core._strategy_models import (
     BacklogList,
     ClosedItem,
@@ -39,11 +40,7 @@ def _task_lines(milestone: Milestone, indent: str) -> list[str]:
 
 
 def _closed_lines(rows: list[ClosedItem]) -> list[str]:
-    return ["closed", *(f"  {row.date} {row.kind} {row.title}: {row.outcome} ({row.why})" for row in rows)] if rows else []
-
-
-def _problems(problems: list[str]) -> list[str]:
-    return [f"problems: {'; '.join(problems)}"] if problems else []
+    return list_lines("closed", [(row.date, row.kind, f"{row.title}: {row.outcome} ({row.why})") for row in rows]) if rows else []
 
 
 def _roadmap_label(item: Union[Goal, Milestone, Task], name: str) -> str:
@@ -65,7 +62,7 @@ def _closing_lines(milestone: Milestone) -> list[str]:
 
 
 def goal_list_lines(report: GoalList) -> list[str]:
-    lines = ["goals"]
+    lines = ["goals"] if report.goals else ["No open goals. Ask the overseer to add one."]
     ordered = set(report.goal_order)
     current_milestones = 0
     undecided_started = False
@@ -90,24 +87,23 @@ def goal_list_lines(report: GoalList) -> list[str]:
                 lines.append(f"    Stage: {milestone.stage}")
     if current_milestones > 1:
         lines.insert(1, "Multiple current milestones")
-    return [*lines, *_closed_lines(report.closed), *_problems(report.problems)]
+    return [*lines, *_closed_lines(report.closed)]
 
 
 def goal_show_lines(report: GoalShow) -> list[str]:
     if report.goal is None:
-        return [f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}" for row in [report.closed] if row is not None] + _problems(report.problems)
+        return [f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}" for row in [report.closed] if row is not None]
     goal = report.goal
-    lines = [f"{goal.title} ({_status(goal)})", "Queue    Status   Milestone"]
-    for milestone in goal.milestones or []:
-        lines.append(f"{milestone.queue or '-':<9}{_status(milestone):<9}{milestone.title}")
+    rows = [("Queue", "Status", "Milestone"), *((str(milestone.queue or "-"), _status(milestone), milestone.title) for milestone in goal.milestones or [])]
+    lines = list_lines(f"{goal.title} ({_status(goal)})", rows)
     for milestone in goal.milestones or []:
         if milestone.tasks is not None:
             lines.extend([f"Tasks of {milestone.title}", *_task_lines(milestone, "  ")])
-    return [*lines, *_problems(report.problems)]
+    return lines
 
 
 def backlog_lines(report: BacklogList) -> list[str]:
-    lines = ["backlog"]
+    lines = ["backlog"] if report.items else ["No open backlog items. Ask the overseer to park one."]
     ordered = set(report.order)
     undecided_started = False
     for item in report.items:
@@ -117,5 +113,5 @@ def backlog_lines(report: BacklogList) -> list[str]:
         text = f"{item.id[:4]}-{item.id[4:6]}-{item.id[6:8]} {item.title} ({item.origin})"
         if item.external is not None:
             text += f" [{item.external.provider}#{item.external.id}]"
-        lines.append(text)
-    return [*lines, *_closed_lines(report.closed), *_problems(report.problems)]
+        lines.append(f"  {text}")
+    return [*lines, *_closed_lines(report.closed)]

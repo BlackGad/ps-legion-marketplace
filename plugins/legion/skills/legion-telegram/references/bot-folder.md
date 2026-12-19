@@ -8,4 +8,4 @@ Before starting a connected session, Legion checks for the folder's `.env` and a
 
 `legion status` flags token files in tool-default channel folders. A session outside Legion can use that token and take messages meant for the Guardian. Only the owner may move the token into the Guardian's channel folder or delete the extra file.
 
-`legion channel check --kind telegram --account <id>...` also prints `<channel>  bot folder: ready` or reports a missing token and how to set up the bot. It checks each Telegram row using the first requested account with a Telegram bot folder in the descriptor. It checks for the token file without opening it.
+`legion channel check --kind telegram --account <id>...` prints `bot folder: ready` beside the channel ID or reports a missing token and how to set up the bot. It checks each Telegram row using the first requested account with a Telegram bot folder in the descriptor. It checks for the token file without opening it.

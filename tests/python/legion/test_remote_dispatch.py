@@ -437,7 +437,7 @@ def test_cli_limits_refuses_an_old_worker_record_without_ssh(bench: Bench) -> No
     path.write_text(json.dumps(settings), encoding="utf-8")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 1
-    assert result.stderr == ""
+    assert result.stderr == f"Checking limits for {ACCOUNT}...\n"
     assert json.loads(result.stdout) == {
         "ok": False,
         "data": None,

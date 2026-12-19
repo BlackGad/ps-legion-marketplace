@@ -362,7 +362,7 @@ def models(home: Path, account: str, names: list[str], default: Optional[str], a
             raise AccountError(f"account '{account}' changed during discovery; run the command again")
         provider = _discovery.provider_block(agent.provider.endpoint, tool, names, default, aliases, discovery, agent.provider, use_standard)
         if agent.provider == provider:
-            return [f"skip: models {account} (no changes)"]
+            return [f"skip: models {account} (already done)"]
         agent.provider = provider
         _save_foundry_locked(home, settings, agent, foundry)
     return []
