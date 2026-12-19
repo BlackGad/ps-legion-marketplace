@@ -328,8 +328,34 @@ def stop_bridge(process: subprocess.Popen[bytes], pid_file: Path, home: Path) ->
     _bridge.release_pid_file(pid_file, process.pid, home)
 
 
+# The bound chat of this launch is the only place the warning goes. A failed send is one console line.
+def _warn_on_channel(channel: str, binding: Channel, home: Path) -> None:
+    try:
+        _telegram.send(
+            channel,
+            binding.target,
+            "Telegram stopped listening for this session; close and reopen it to hear you again.",
+            "text",
+            None,
+            [],
+            home=home,
+            deadline=time.monotonic() + WARNING_SECONDS,
+        )
+    except _telegram.TelegramError as error:
+        click.echo(" ".join(str(error).split()), err=True)
+
+
 def _bridge_worker(
-    launch: Launch, repo: Path, home: Path, folders: dict[str, Path], environment: dict[str, str], stop: threading.Event, cleanup: ExitStack, filename: str
+    launch: Launch,
+    repo: Path,
+    home: Path,
+    folders: dict[str, Path],
+    environment: dict[str, str],
+    stop: threading.Event,
+    cleanup: ExitStack,
+    filename: str,
+    channel: str,
+    binding: Channel,
 ) -> Callable[[], None] | None:
     registration = _stop_event.guardian_registration(home, launch.launch_id)
     if registration is None:
@@ -371,7 +397,7 @@ def _bridge_worker(
         return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
 
     def supervise() -> None:
-        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic)
+        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_exhausted=lambda: _warn_on_channel(channel, binding, home))
 
     cleanup.callback(clean_pending)
     return supervise
@@ -383,8 +409,9 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
     stop = threading.Event()
     kind, channel = next(iter(launch.channels.items()))
     ref = _channel._descriptor(kind).tools[launch.tool]
+    binding = _owned_channel(settings, channel, launch.guardian)
     if ref.bridge and ref.receiver_pid_file:
-        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file)
+        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file, channel, binding)
         if worker is None:
             return
         thread = threading.Thread(target=worker)
@@ -394,7 +421,6 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
         if folder is None or filename is None:
             return
         pid_file = folder / filename
-        binding = _owned_channel(settings, channel, launch.guardian)
 
         def stopping() -> bool:
             return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
@@ -404,19 +430,7 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
             if failed and not stopping():
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
                 if kind == "telegram":
-                    try:
-                        _telegram.send(
-                            channel,
-                            binding.target,
-                            "Telegram stopped listening for this session; close and reopen it to hear you again.",
-                            "text",
-                            None,
-                            [],
-                            home=home,
-                            deadline=time.monotonic() + WARNING_SECONDS,
-                        )
-                    except _telegram.TelegramError as error:
-                        click.echo(" ".join(str(error).split()), err=True)
+                    _warn_on_channel(channel, binding, home)
 
         thread = threading.Thread(target=watch)
     thread.start()

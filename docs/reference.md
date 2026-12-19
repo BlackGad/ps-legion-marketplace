@@ -505,7 +505,7 @@ Legion reads the bot token from the selected folder's `.env` in-process and keep
 Run `legion status` to find bot token files in tool-default channel folders. A second poller can take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
 
 - Launch refuses a bot folder missing its token or naming a live receiver for either tool. The refusal names the file and next action. Console-only sessions, members, direct account runs, probes and inbox nudges use `~/.legion/channels/telegram/.none`. Keep it empty.
-- Codex waits five seconds before retrying a crashed bridge, with up to five restarts in any rolling ten minutes. The terminal warns once when retries run out.
+- Codex waits five seconds before retrying a crashed bridge, with up to five restarts in any rolling ten minutes. The terminal and the connected Telegram chat each get one warning when retries run out.
 - Claude warns once in the terminal and connected Telegram chat if the receiver fails to start within 60 seconds or the session stays open three seconds after the receiver exits. Close and reopen the session to reconnect.
 
 Claude sessions can download incoming Telegram audio to a file. The Codex inbox receives text or captions only. Both send audio as a document through `channel_write`. [Claude audio](../plugins/legion/skills/legion-telegram/references/tools/claude.md#receive-and-reply) and [Codex audio](../plugins/legion/skills/legion-telegram/references/tools/codex.md)
