@@ -628,8 +628,8 @@ def test_overseer_reads_snapshot_pages_before_using_the_answer() -> None:
 
 
 def test_overseer_collects_and_records_run_evidence_before_closure() -> None:
-    tools = read("legion-overseer/references/read-tools.md")
-    assert "task-loop.md#settle-and-close" in tools
+    for file in ("read-tools.md", "reviews.md", "lanes.md"):
+        assert "task-loop.md#settle-and-close" in read(f"legion-overseer/references/{file}")
     task = read("legion-overseer/references/task-loop.md")
     settlement = task.split("### Settle and close\n", 1)[1].split("\n### ", 1)[0]
     steps = ('`action: collect`', "Read the report", "record the exact `Next action`", '`action: close`')
@@ -656,14 +656,22 @@ def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
     close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))
-    assert "](#backlog-sweep)" in point_a
-    assert "](#backlog-sweep)" in close_out
+    assert point_a.index("](#backlog-sweep)") < point_a.index("](milestone-flow.md#align-with-specs)")
+    assert "](milestone-flow.md#close-out)" in close_out
     sweep = roadmap.split("## Backlog sweep\n", 1)[1].split("\n## ", 1)[0]
     assert "(prompts/backlog-sweep.md)" in sweep
     flow = read("legion-overseer/references/milestone-flow.md")
+    research = next(line for line in flow.splitlines() if line.startswith("| Research |"))
+    assert "](roadmap.md#planning-scope)" in research
     close_out_row = next(line for line in flow.splitlines() if line.startswith("| Close-out |"))
     assert "](roadmap.md#backlog-sweep)" in close_out_row
     assert "roadmap.md#pick-up-and-extract-scope" not in close_out_row
+
+
+def test_large_design_gets_a_frozen_review_before_owner_approval() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    spec = next(line for line in flow.splitlines() if line.startswith("| Spec |"))
+    assert spec.index("another provider") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:
@@ -704,6 +712,9 @@ def test_playground_reference_keeps_the_judge_apart_from_the_overseer() -> None:
     playground = read("legion-overseer/references/playground.md")
     for phrase in ("light-tier judge", "never the judge", "leak scan", "deterministic test first", "only on the owner's word", "scripts/index.md"):
         assert phrase in playground, phrase
+    brief = next(line for line in playground.splitlines() if line.startswith("3. "))
+    assert "`docker exec -i`" in brief
+    assert "install it from the copied source" in brief
 
 
 FINALISATION = (REPO / "docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md").read_text(encoding="utf-8")
