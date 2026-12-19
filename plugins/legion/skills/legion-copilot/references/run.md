@@ -4,7 +4,7 @@ Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#di
 
 Dispatch Copilot members through local or container accounts with Copilot CLI 1.0.125 or later. If Legion refuses the version, follow the [installation guidance](install.md).
 
-The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports `resets unknown` for the quota diagnostic and suggests choosing another model for a recognized model error. Use the [named limits check](limits.md) for a live reading and the [limit procedure](../../legion-overseer/SKILL.md) for quota and any replacement model.
+The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports `resets unknown` for the quota diagnostic and suggests choosing another model for a recognized model error. Use the [named limits check](limits.md) for a live reading and the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) for quota and any replacement model.
 
 Resume only when `legion wait` reports a session ID. Legion retains the ID after successful settlement, including a completed build import. A failure, quota hit, stop or late collection calls for a fresh dispatch. If the session folder is missing, Legion refuses the resume before starting the member and asks for a fresh dispatch.
 

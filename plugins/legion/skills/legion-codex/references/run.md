@@ -10,7 +10,7 @@ For the reported local Codex and vLLM setup using the `nemotron` parser, the wor
 
 Legion disables its MCP server for Codex members on fresh and resumed runs.
 
-Legion saves no quota from a run. At exit, the Codex skill checks the final nonempty stderr line for a terminal quota error or an unavailable-model error. Legion can report a quota hit without a session ID. A clock-only reset uses the next occurrence in the member process's time zone when it can be resolved. If the reported model is unsupported on a ChatGPT account, Legion suggests choosing another. Follow the [limit procedure](../../legion-overseer/SKILL.md) for quota and any replacement model.
+Legion saves no quota from a run. At exit, the Codex skill checks the final nonempty stderr line for a terminal quota error or an unavailable-model error. Legion can report a quota hit without a session ID. A clock-only reset uses the next occurrence in the member process's time zone when it can be resolved. If the reported model is unsupported on a ChatGPT account, Legion suggests choosing another. Follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) for quota and any replacement model.
 
 ## Interactive launch
 
@@ -18,7 +18,9 @@ Use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-se
 
 The Codex skill's `plan.py` declares interactive launch modes and carries the launch ID and Legion home to shell commands and the Legion MCP server, including shells that run through a shared app server. Conversations sharing a launch read the same launch context.
 
-Legion cannot name a Codex overseer session at launch. Follow [openai/codex#46804](https://github.com/openai/codex/issues/46804) for the request. Once Codex ships `--name` and accepts the name as a separate argument on launch, add this line to `tool.json`:
+Legion cannot name a Codex overseer session at launch. Say so and offer to reopen one.
+
+For Legion maintainers: follow [openai/codex#46804](https://github.com/openai/codex/issues/46804) for the request. Once Codex ships `--name` and accepts the name as a separate argument on launch, add this line to the skill's `tool.json` in the repository. Leave an installed copy as it is:
 
 ```json
   "overseerNameArgs": {"arguments": ["--name", "{name}"]},

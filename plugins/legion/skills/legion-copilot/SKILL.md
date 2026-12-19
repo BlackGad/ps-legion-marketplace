@@ -11,7 +11,7 @@ If the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` 
 
 ## Owner operations
 
-Start with [owner communication](../legion-personalisation/SKILL.md#owner-communication) and use [durable choices](../legion-personalisation/SKILL.md#durable-choices) for decisions the owner wants to keep. The owner signs in and handles credentials. Ask before installing.
+Start with [owner communication](../legion-personalisation/SKILL.md#owner-communication) and use [durable choices](../legion-personalisation/SKILL.md#durable-choices) for decisions the owner wants to keep. The owner signs in and handles credentials. Ask before installing or using paid capacity.
 
 - **Dispatch, review or resume.** Use [the Copilot run guide](references/run.md) for the version floor, session evidence and the shared workflow.
 - **Wait for a member, or reopen or name an overseer session.** Read [the run guide](references/run.md).
@@ -20,7 +20,7 @@ Start with [owner communication](../legion-personalisation/SKILL.md#owner-commun
 
 ## Stop and verification
 
-Stop and report a missing account, task prompt or report path, an unsupported placement or version, or a resume that changes the account or checkout. Stop before any paid use until the owner approves it.
+Stop and report a missing account, task prompt or report path, an unsupported placement or version, or a resume that changes the account or checkout or has lost its session folder. Stop before any paid use until the owner approves it.
 
 - [ ] After dispatch, check the exit status and report evidence.
 - [ ] After account changes, [validate personalisation](../legion-personalisation/SKILL.md#use-the-owners-settings).
