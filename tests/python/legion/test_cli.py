@@ -694,6 +694,13 @@ def test_update_help_lists_its_options(capsys: pytest.CaptureFixture[str]) -> No
         assert option in output
 
 
+def test_tool_group_is_hidden_from_help_but_install_still_explains_itself(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--help"]) == 0
+    assert "Check and install the CLI tools" not in capsys.readouterr().out
+    assert run(["tool", "install", "--help"]) == 0
+    assert "--tool" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("seconds", ["nan", "inf", "-1"])
 def test_wait_rejects_a_timeout_that_is_not_a_finite_count(tmp_path: Path, seconds: str) -> None:
     assert run(["--home", str(tmp_path), "wait", "task-1", "--timeout", seconds]) == 2

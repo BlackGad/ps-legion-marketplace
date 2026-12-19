@@ -436,3 +436,9 @@ def test_claude_settings_that_are_not_json_are_refused_and_left_as_they_are(tmp_
     with pytest.raises(ValueError, match=r"settings\.json is not valid JSON; fix or remove it"):
         configure(agent, tmp_path, recipe(agent.tool))
     assert (folder / "settings.json").read_text(encoding="utf-8") == "[1]"
+
+
+def test_missing_azure_cli_tells_the_owner_to_ask_legion(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_az.shutil, "which", lambda _name: None)
+    with pytest.raises(ValueError, match=r"^Azure CLI is not installed; open `legion` and ask to install it$"):
+        _az.az()

@@ -29,7 +29,7 @@ def nonlocal_refusal(agent: Agent, alias: str | None) -> str:
 class StockProgramMissingError(LauncherError):
     def __init__(self, tool: str) -> None:
         self.tool = tool
-        super().__init__(f"{tool} is not installed; run legion tool install --tool {tool}", program_missing=True)
+        super().__init__(f"{tool} is not installed; run legion install", program_missing=True)
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the folder entry has the file's own spelling.

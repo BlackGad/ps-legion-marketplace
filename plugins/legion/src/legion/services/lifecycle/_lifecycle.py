@@ -232,7 +232,7 @@ def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected
         if platform == "windows" and tool.install.windows is None:
             continue
         if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion tool install --tool {tool.id}` to preview.", "Add `--yes` to install the CLI.", retry]
+            return [message, f"Next: open a new terminal and run `legion account add {tool.id}`, which offers to install the CLI.", retry]
     hints = [hint for tool in candidates if (hint := _install_hint(tool))]
     if not hints:
         return [message]

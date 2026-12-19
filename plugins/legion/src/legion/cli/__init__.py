@@ -985,7 +985,7 @@ def account_add(
     _report_account(context, foundry)
 
 
-@main.group(help="Check and install the CLI tools legion needs")
+@main.group(help="Check and install the CLI tools legion needs", hidden=True)
 def tool() -> None:
     pass
 
