@@ -733,7 +733,7 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], 
     _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
 
 
-@main.group(help="Add, sign in to, rename or remove accounts")
+@main.group(help="List, add, sign in to, rename or remove accounts")
 @click.pass_context
 def account(context: click.Context) -> None:
     _select_home(context, context.obj)
