@@ -33,6 +33,13 @@ OWNED = (
     "legion-telegram/references/install.md",
     "legion-overseer/references/communication.md",
 )
+TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "codex", "copilot")}
+TOOL_WORKFLOW_LINKS = {
+    ("legion-overseer/references/task-loop.md", "dispatch-checklist"),
+    ("legion-overseer/references/task-loop.md", "settle-and-close"),
+    ("legion-overseer/references/task-loop.md", "when-an-account-hits-a-limit"),
+    ("legion-overseer/references/reviews.md", "frozen-review-route"),
+}
 
 # Recognize single-line inline links (including images), reference definitions and code spans.
 CODE_SPAN = r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)"
@@ -273,13 +280,19 @@ def test_packaged_skill_links_stay_in_plugin(file: Path) -> None:
 
 def assert_public_skill_links(source: Path, skills: Path) -> None:
     root = resolve_directory(skills)
-    owner = root / source.resolve().relative_to(root).parts[0]
+    relative_source = source.resolve().relative_to(root)
+    owner = root / relative_source.parts[0]
     for link, path in skill_link_targets(source, root):
         target = path.resolve()
         if not is_under(target, root):
             continue
         sibling = root / target.relative_to(root).parts[0]
         if sibling.is_dir() and not same_path(sibling, owner):
+            route = (target.relative_to(root).as_posix(), link.fragment)
+            if relative_source.as_posix() in TOOL_RUN_GUIDES and route in TOOL_WORKFLOW_LINKS:
+                continue
+            if relative_source.as_posix() == "legion-copilot/references/run.md" and route == ("legion-member/references/task.md", "task-inputs-and-checks"):
+                continue
             assert same_path(target, sibling / "SKILL.md"), f"{link_location(source, link)}: use {sibling.name}/SKILL.md"
 
 
@@ -424,21 +437,19 @@ def test_skill_stops_when_a_required_skill_is_missing(skill: str) -> None:
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> None:
+def test_tool_skills_keep_owner_approval_and_route_to_shared_workflow(tool: str) -> None:
     folder = f"legion-{tool}/references"
     accounts = read(f"{folder}/accounts.md")
     run = read(f"{folder}/run.md")
     install = read(f"{folder}/install.md")
     assert re.search(r"owner.*log in|owner.*login", accounts, re.IGNORECASE)
-    assert re.search(r"same account and worktree", run, re.IGNORECASE)
     assert "--yes" in install
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-    assert "dispatch with `request.mode` set to `review`" in run
-    assert "legion wait <id>" in run
-    review_dispatch = next(line for line in run.splitlines() if "dispatch with `request.mode` set to `review`" in line)
-    assert "[legion-overseer](../../legion-overseer/SKILL.md)" in review_dispatch
+    for path, anchor in TOOL_WORKFLOW_LINKS:
+        assert run.count(f"../../{path}#{anchor}") == 1
+    assert "request.mode" not in run
 
 
 def test_frozen_review_route() -> None:
@@ -570,6 +581,12 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
     assert "completion notice" in claude
 
 
+def test_copilot_routes_run_folder_refusal_to_member_report() -> None:
+    guide = read("legion-copilot/references/run.md")
+    assert "legion-member/references/task.md#task-inputs-and-checks" in guide
+    assert "Legion leaves the verdict to the overseer" in guide
+
+
 def test_lanes_limit_full_suites_and_use_numbered_scratch() -> None:
     lanes = read("legion-overseer/references/lanes.md")
     assert "allow two lanes to run the full test suite at once" in lanes
@@ -589,6 +606,7 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
         "routing line",
         "handoff row",
         "dispatch message",
+        "Resume only on the original account and worktree.",
         "clear quota error from the account establishes exhaustion",
     ):
         assert phrase in checklist[0], phrase
