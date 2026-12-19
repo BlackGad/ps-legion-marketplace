@@ -201,8 +201,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         async def complete(read_tag: str) -> None:
             await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
 
-        # Scope context pages to the launch and the stored text format.
-        return await paged("context", produce, home=context_home, scope=[launch.launch_id, "text"], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
