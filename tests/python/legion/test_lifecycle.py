@@ -2168,6 +2168,27 @@ def test_setup_decline_leaves_knowledge_and_settings_untouched(lifecycle: Lifecy
     assert list(lifecycle.home.iterdir()) == []
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_applies_home_and_plugin_with_one_approval(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    preview = lifecycle.invoke("install", "--source", str(lifecycle.source), "--no-knowledge", "--dry-run")
+    ordered(preview.output, "Install plan:", "Create settings", "Create notes", "Install legion for claude", "Nothing changed (dry run).")
+    assert QUESTION not in preview.output
+    assert list(lifecycle.home.iterdir()) == []
+
+    result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--no-knowledge", answer="y\n")
+    assert result.output.count(QUESTION) == 1
+    assert read_json(lifecycle.settings)["knowledgeEnabled"] is False
+    assert lifecycle.settings.with_name("notes.md").is_file()
+    assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8").strip() == lifecycle.version
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
+
+    repeat = lifecycle.invoke("install", "--source", str(lifecycle.source), "--no-knowledge")
+    assert QUESTION not in repeat.output
+    assert "already done" in repeat.output
+    assert "Nothing to do." in repeat.output
+
+
 @pytest.mark.integration
 def test_explicit_setup_runs_the_home_version_check(lifecycle: Lifecycle) -> None:
     lifecycle.install()

@@ -305,7 +305,7 @@ def _run_lifecycle(
     if intent in ("uninstall", "purge"):
         click.echo("Checking Legion installations...")
     commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
-    errors = _lifecycle.SETUP_ERRORS if intent == "setup" else _lifecycle.ERRORS
+    errors = _lifecycle.SETUP_ERRORS if intent in ("install", "setup") else _lifecycle.ERRORS
     try:
         with _lifecycle.saved_path(), commands:
             if intent in ("uninstall", "purge"):
@@ -364,14 +364,15 @@ def _report_lines(context: click.Context, change: Callable[[], list[str]], error
         click.echo(line)
 
 
-@main.command("install", help="Install legion for available coding CLIs")
+@main.command("install", help="Install or repair Legion and its local accounts")
 @click.option("--source", default=DEFAULT_SOURCE)
 @click.option("--ref", type=click.Choice(["release", "main"]), default="release")
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
+@click.option("--knowledge/--no-knowledge", default=None, help="Set whether accounts use llm-wiki.")
 @click.pass_context
-def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool) -> None:
-    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run)
+def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: bool, knowledge: bool | None) -> None:
+    _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
 @main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.")

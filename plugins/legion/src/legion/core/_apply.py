@@ -84,6 +84,9 @@ def apply(
         return Results([], set() if changes.dry_run else changes.current_targets.copy())
     if not approve_plan(changes, yes=yes, say=say):
         return Results([])
+    if changes.dry_run and changes.name == "install":
+        say("Nothing changed (dry run).")
+        return Results([])
     return apply_steps(changes, say=say, errors=errors)
 
 
@@ -93,7 +96,8 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
         say(f"  Source: {changes.source_label}")
     for step in changes.steps:
         say(f"  {step.line}")
-    if not (yes or changes.dry_run) and any(step.needs_yes for step in changes.steps) and not _approved():
+    needs_yes = changes.name == "install" or any(step.needs_yes for step in changes.steps)
+    if not (yes or changes.dry_run) and needs_yes and not _approved():
         flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
         say(f"Nothing changed. Run again with {flag} to apply.")
         return False
@@ -101,7 +105,7 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
 
 
 def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
-    results = Results([])
+    results = Results([], changes.current_targets.copy())
     rows = [("Target", "Folder", "Result")]
     summary = changes.summary
     for step in changes.steps:
