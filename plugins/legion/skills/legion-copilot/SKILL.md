@@ -11,13 +11,17 @@ If the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` 
 
 ## Owner operations
 
-Start with [legion-personalisation](../legion-personalisation/SKILL.md) for owner notes, wording, credential protection, account changes and install permission.
+Start with [owner communication](../legion-personalisation/SKILL.md#owner-communication) and use [durable choices](../legion-personalisation/SKILL.md#durable-choices) for decisions the owner wants to keep. The owner signs in and handles credentials. Ask before installing.
 
-- **Dispatch or resume.** Use [legion-overseer](../legion-overseer/SKILL.md) for routing, model consent, account choice and handoff. Use [the Copilot run guide](references/run.md) for the version floor, launch requirements and session evidence.
+- **Dispatch, review or resume.** Use [the Copilot run guide](references/run.md) for the version floor, session evidence and the shared workflow.
 - **Wait for a member, or reopen or name an overseer session.** Read [the run guide](references/run.md).
 - **Check limits.** Read [Copilot quota categories](references/limits.md).
 - **Set up or open an account.** Read [login and Foundry setup](references/accounts.md). Use [install.md](references/install.md) for Legion plugin setup, the wiki fallback or a requested CLI-only install. Use legion-personalisation for the interactive launcher.
 
 ## Stop and verification
 
-Stop and report a missing account, task prompt or report path, an unsupported launch, or a resume that changes the account or checkout. Stop paid use without owner approval. Check exit status and report evidence after dispatch, [check personalisation](../legion-personalisation/SKILL.md#use-the-owners-settings) after account changes, and verify the Guardian receipt for an interactive launch.
+Stop and report a missing account, task prompt or report path, an unsupported placement or version, or a resume that changes the account or checkout. Stop before any paid use until the owner approves it.
+
+- [ ] After dispatch, check the exit status and report evidence.
+- [ ] After account changes, [validate personalisation](../legion-personalisation/SKILL.md#use-the-owners-settings).
+- [ ] For an interactive launch, verify the selected account and Guardian receipt.
