@@ -328,7 +328,7 @@ def stop_bridge(process: subprocess.Popen[bytes], pid_file: Path, home: Path) ->
     _bridge.release_pid_file(pid_file, process.pid, home)
 
 
-# The bound chat of this launch is the only place the warning goes. A failed send is one console line.
+# The bound chat of this launch is the only place the warning goes. One short attempt; a failed send is one console line.
 def _warn_on_channel(channel: str, binding: Channel, home: Path) -> None:
     try:
         _telegram.send(
@@ -354,8 +354,7 @@ def _bridge_worker(
     stop: threading.Event,
     cleanup: ExitStack,
     filename: str,
-    channel: str,
-    binding: Channel,
+    on_exhausted: Callable[[], None],
 ) -> Callable[[], None] | None:
     registration = _stop_event.guardian_registration(home, launch.launch_id)
     if registration is None:
@@ -397,7 +396,7 @@ def _bridge_worker(
         return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
 
     def supervise() -> None:
-        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_exhausted=lambda: _warn_on_channel(channel, binding, home))
+        _receivers.supervise_bridge(run_bridge, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_exhausted=on_exhausted)
 
     cleanup.callback(clean_pending)
     return supervise
@@ -411,7 +410,7 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
     ref = _channel._descriptor(kind).tools[launch.tool]
     binding = _owned_channel(settings, channel, launch.guardian)
     if ref.bridge and ref.receiver_pid_file:
-        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file, channel, binding)
+        worker = _bridge_worker(launch, repo, home, folders, environment, stop, cleanup, ref.receiver_pid_file, lambda: _warn_on_channel(channel, binding, home))
         if worker is None:
             return
         thread = threading.Thread(target=worker)

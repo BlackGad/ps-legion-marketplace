@@ -1431,15 +1431,17 @@ def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
     monkeypatch.setattr(_receivers, "RESTART_DELAY", 0)
     starts = []
     sends = []
+    timeouts = []
 
     def crashed(*_args: object) -> SimpleNamespace:
         starts.append(1)
         return SimpleNamespace(pid=os.getpid() + 1_000_000, poll=lambda: 1, kill=lambda: None, wait=lambda **_: 1)
 
-    def post(_token, method, fields, files, **_options):
+    def post(_token, method, fields, files, **options):
         if method in ("getMyCommands", "setMyCommands"):
             return [] if method == "getMyCommands" else True
         sends.append((method, fields, files))
+        timeouts.append(options.get("timeout"))
         if send_fails:
             raise _telegram.TelegramError("fixture send failed")
         return {"message_id": 7}
@@ -1452,7 +1454,10 @@ def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
     assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
     lines = capsys.readouterr().err.splitlines()
     assert lines.count("telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session") == 1
-    assert ("Telegram: fixture send failed" in lines) == send_fails
+    assert len(timeouts) == 1
+    assert timeouts[0] is not None
+    assert 0 < timeouts[0] <= _overseer.WARNING_SECONDS
+    assert lines.count("Telegram: fixture send failed") == (1 if send_fails else 0)
 
 
 @pytest.mark.integration

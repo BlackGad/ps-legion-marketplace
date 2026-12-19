@@ -161,7 +161,7 @@ the ID. Both inbox tools require a live Guardian launch.
 | Case | What happens |
 | --- | --- |
 | The provider cannot be reached | The listener waits and retries with growing pauses. Messages wait at the provider. `channel_write` fails with a plain message, and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
-| The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and on the channel. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
+| The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and tries once to send the warning to the channel; if that fails, the console shows the reason. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
 | The bot token is rejected, or another program polls the bot | The listener stops and says why on the console. The owner fixes the token or closes the other poller. |
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. **Not built:** the channel part. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
