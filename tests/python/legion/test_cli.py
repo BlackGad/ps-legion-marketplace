@@ -41,7 +41,7 @@ local = test_activity.local
 
 
 MEMBER_MARKERS = [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")]
-MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "_remote", "_worker-apply", "mcp", "check"}
+MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp", "check"}
 
 
 def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
@@ -78,8 +78,6 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     for words, target, expected in (
         (["_turn-end"], "legion.hook._turn_end.turn_end", "hook entered"),
         (["_dispatch-run", "x"], "legion.services.dispatch.run_dispatch", 0),
-        (["_remote"], "legion.services.workers._remote.main", 0),
-        (["_worker-apply"], "legion.services.workers._worker_apply.apply_worker", 0),
     ):
         entered = Mock(return_value=expected)
         monkeypatch.setattr(target, entered)

@@ -74,12 +74,16 @@ environment, so either one alone is enough to apply the boundary.
   before selecting a home or reading arguments.
 - **One refusal for every command.** The root `legion` group refuses a
   member with "Legion members cannot run legion commands" (the one JSON
-  error object with `--json`) before a home, a token or any option is
-  read. The bare launcher is refused too. Only `legion --help` stays open.
-- **Exceptions.** The internal entries Legion starts inside or for a run
-  (`_turn-end`, `_dispatch-run`, `_remote`, `_worker-apply`), `mcp`, which
-  keeps its own refusal, and `check push`, which the member skill tells a
-  member to run.
+  error object with `--json`) before Legion selects a home or reads a
+  token. The bare launcher is refused too. `legion --help` and
+  `legion --version` stay open.
+- **Exceptions.** The turn-end hook, the runner Legion starts for the
+  member, `mcp`, which keeps its own refusal, and `check push`, which the
+  member skill tells a member to run. The worker entries are refused too,
+  because a worker runs them before any member starts.
+- **What the markers are for.** They keep a member that follows its
+  instructions from acting as the overseer by mistake. The placement and
+  the account's own permissions limit what a process can reach.
 - **Server checks.** The server checks every tool call before validating
   arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a

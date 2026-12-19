@@ -40,10 +40,10 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
     context.exit()
 
 
-# A member reaches no Legion tool, so every command is refused for it except these: the internal
-# entries Legion starts inside or for a run, `mcp` (it refuses with its own JSON and stdio answers)
+# A member reaches no Legion tool, so every command is refused for it except these: the turn-end
+# hook, the runner Legion starts for the member, `mcp` (it refuses with its own JSON and stdio answers)
 # and `check`, which the member skill tells a member to run for `legion check push`.
-_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "_remote", "_worker-apply", "mcp", "check"}
+_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp", "check"}
 
 
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.

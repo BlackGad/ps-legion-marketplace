@@ -420,7 +420,7 @@ def test_batch_program_receives_cmd_syntax_arguments_literally(tmp_path: Path, m
     assert json.loads(out.read_text(encoding="utf-8")) == words
 
 
-# The command line member dispatch uses: legion run --account <id> -- <tool arguments>, exit code kept.
+# The owner's command line: legion run --account <id> -- <tool arguments>, exit code kept.
 @pytest.mark.usefixtures("stock")
 @pytest.mark.integration
 def test_cli_run_reaches_the_account_program_with_its_folder(tmp_path: Path) -> None:
