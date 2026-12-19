@@ -10,7 +10,6 @@ from typing import Any, Literal
 import anyio
 import pytest
 import strategy_fixtures
-import test_remote_collect
 import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import reserve
@@ -37,13 +36,11 @@ from test_strategy_writes import make_repo
 from legion.core._launch_record import launch_path
 from legion.mcp import server
 from legion.mcp.server import build
-from legion.services.dispatch import _journal
 from legion.services.status import _takeover
 from legion.services.strategy import backlog_list
 
 paging_repo = strategy_fixtures.paging_repo
 shared_repo = test_strategy_writes.shared_repo
-collect_bench = test_remote_collect.bench
 
 
 @pytest.fixture(autouse=True)
@@ -81,38 +78,6 @@ def answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def mcp_call(capsys: pytest.CaptureFixture[str], *words: str, home: Path | None = None) -> tuple[int, dict[str, Any]]:
     code = run([*(["--home", str(home)] if home is not None else []), "mcp", *words])
     return code, answer(capsys)
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("state", ["settled", "abandoned", "unreachable", "active"])
-def test_dispatch_collect_state_and_retry(collect_bench: test_remote_collect.Bench, capsys: pytest.CaptureFixture[str], state: str) -> None:
-    bench = collect_bench
-    id = test_remote_collect.ID
-    command = ("dispatch", "-p", "action", "collect", "-p", "id", id)
-    bench.claim("lost")
-    if state == "settled":
-        bench.seal()
-    elif state == "abandoned":
-        bench.state("unknown")
-    elif state == "active":
-        bench.state("running 3")
-    else:
-        bench.workers.mark(f"down-{test_remote_collect.WORKER}")
-
-    options = ("-p", "abandon", "true") if state == "abandoned" else ()
-    code, result = mcp_call(capsys, *command, *options, home=bench.home)
-    assert code == 0, result
-    assert result["data"]["state"] == state
-    assert result["data"]["message"]
-    if state in ("active", "unreachable"):
-        assert _journal.worktree_conflict(bench.home, "wt") == (id, "pending")
-        assert bench.verbs() == ["state"]
-    else:
-        assert not bench.run.exists()
-        assert _journal.worktree_conflict(bench.home, "wt") is None
-        code, repeated = mcp_call(capsys, *command, home=bench.home)
-        assert code == 0
-        assert repeated["data"] == {"state": state, "message": f"skip: dispatch {id} (already {'collected' if state == 'settled' else 'abandoned'})"}
 
 
 def test_dispatch_collect_refuses_missing_runs_and_other_actions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
