@@ -451,10 +451,9 @@ command and a member reaches no Legion command at all. The exact commands
 live in the skills' references. **Not built:** today the skills run
 `legion check push`.
 
-The step loses one guarantee: a single tested program that compared
-addresses exactly and failed with exit 1. Now the agent reads Git's output
-and judges it. Nothing enforced the check before either; it was always a
-step the skill told the agent to take.
+The agent reads Git's output and judges it; no program compares the
+addresses or stops a push. A repository that needs a hard stop adds a check
+to its own CI.
 
 ### JSON and exit codes
 
