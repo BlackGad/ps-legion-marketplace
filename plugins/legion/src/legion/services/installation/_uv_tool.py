@@ -130,7 +130,8 @@ def dispatch_stop_warnings(home: Path) -> list[str]:
         reconcile(home)
         return [
             f"Warning: dispatch {row.id} ({row.account}, started {row.started or 'pending'}) will be stopped and force-ended "
-            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. Settle any outstanding result with {COLLECT_COMMAND} {row.id} before reusing its worktree."
+            f"if it is still running after {_stop_event.WAIT_SECONDS:g} seconds. "
+            f"In the Guardian session for the dispatch's repository, run {COLLECT_COMMAND} {row.id} before reusing its worktree."
             for row in read_dispatches(home, include_update_stopped=True)
             if row.state != "stopped" or _dispatch_runner(row) is not None
         ]

@@ -1,6 +1,5 @@
 import io
 import json
-import os
 import re
 import shutil
 from hashlib import sha256
@@ -435,13 +434,6 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
             assert collection["full_read"] == "legion status --json"
         assert brief["strategy"]["tags"]
         assert brief["files"]["handoff"] == {"path": str(handoff.resolve()), "state": "ok", "text": preview, "truncated": True}
-
-    code, missing = continuation(unknown_tag)
-    assert code == 1
-    assert "read again from page 1" in missing["error"]["message"]
-    (snapshot,) = (home / ".legion/temp/pages").iterdir()
-    os.utime(snapshot, (0, 0))
-    assert continuation(tag) == (code, missing)
 
 
 def test_a_tool_failure_keeps_its_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

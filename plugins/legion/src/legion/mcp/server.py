@@ -1,6 +1,5 @@
 import _thread
 import contextlib
-import json
 import os
 import shutil
 import subprocess
@@ -207,7 +206,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         async def complete(canonical_tag: str, owner: dict[str, str]) -> None:
             await _finish_in_thread(lambda: files.write_state(ContextState(canonical_tag, time.time(), owner)))
 
-        data = await paged("context", produce, home=context_home, scope=launch.launch_id, page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        data = await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
         return data.text if isinstance(data, ContextPack) else data
 
     @server.tool(
@@ -267,19 +266,22 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
         return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
 
 
+def _folder_key(folder: Path) -> str:
+    return os.path.normcase(str(resolve_directory(folder)))
+
+
 async def _read_strategy(
     home: Path | None, group: str, action: str, identifier: str | None, all_items: bool, repo: str | None, page: int, tag: str | None, max_tokens: int | None
 ) -> dict[str, object] | Page:
     if (action == "show") != (identifier is not None):
         raise ValueError("id is required for show and not allowed for list")
     folder = Path(repo) if repo is not None else Path.cwd()
-    scope = json.dumps([action, identifier, all_items, os.path.normcase(str(resolve_directory(folder)))])
 
     async def produce() -> dict[str, object]:
         arguments = [group, action, *([identifier] if identifier is not None else []), "--json", *(["--all"] if all_items else [])]
         return TypeAdapter(dict[str, object]).validate_python(await _run_cli(arguments, home, folder))
 
-    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+    return await paged(group, produce, home=legion_home(_resolve_home(home)), scope=[action, identifier, all_items, _folder_key(folder)], page=page, tag=tag, max_tokens=max_tokens)
 
 
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
@@ -307,22 +309,16 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         if view == "takeover" and tag is not None:
             receipt = await anyio.to_thread.run_sync(lambda: require_guardian(overseer_repository(folder, "read a takeover brief"), paging_home))
             launch_id = receipt.launch_id
-        scope = json.dumps([view, os.path.normcase(str(resolve_directory(folder))), launch_id])
+        folder_key = _folder_key(folder)
 
         progress = _progress_sender(ctx, limit_check=True)
 
-        async def produce() -> dict[str, JsonValue]:
+        async def produce() -> StatusReport | TakeoverBrief:
             if view == "overview":
-                report = StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder))
-                return report.model_dump(mode="json")
-            brief = await _finish_in_thread(lambda: read_takeover_brief(folder, selected_home, progress=progress))
-            return brief.model_dump(mode="json")
+                return StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder))
+            return await _finish_in_thread(lambda: read_takeover_brief(folder, selected_home, progress=progress))
 
-        data = await paged("status", produce, home=paging_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
-        if isinstance(data, Page):
-            return data
-        model = StatusReport if view == "overview" else TakeoverBrief
-        return model.model_validate(data)
+        return await paged("status", produce, home=paging_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
 
 
 _DISPATCH_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {  # Required and optional keys by action.
@@ -434,14 +430,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
     ) -> ActivityLog | Page:
         folder = Path(repo) if repo is not None else Path.cwd()
         owner_home = legion_home(_resolve_home(home))
-        scope = json.dumps([since, os.path.normcase(str(resolve_directory(folder)))])
 
-        async def produce() -> dict[str, object]:
-            log = await anyio.to_thread.run_sync(read_activity, folder, since, owner_home)
-            return log.model_dump(mode="json", by_alias=True)
+        async def produce() -> ActivityLog:
+            return await anyio.to_thread.run_sync(read_activity, folder, since)
 
-        result = await paged("activity", produce, home=owner_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
-        return result if isinstance(result, Page) else ActivityLog.model_validate(result)
+        return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder)], page=page, tag=tag, max_tokens=max_tokens)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(

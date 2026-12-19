@@ -1,8 +1,8 @@
 # Commands and answers
 
-**Status: partly built.** The answer format, shell bridge and JSON reads
-are available. [AI.md](../../AI.md) holds their contracts. The design
-also covers [tools by noun](#tools-by-noun), channels and command forms.
+The answer format, shell bridge, JSON reads and [tools by noun](#tools-by-noun)
+are available. [AI.md](../../AI.md) holds their contracts. Channels and
+command forms are planned.
 
 ## Why one shape
 
@@ -187,8 +187,6 @@ The [member boundary](members.md) describes the access rules and their enforceme
 Each tool is named after the thing it works with. `view` selects a
 status report and `action` selects what to do. `context`, `limits` and
 `activity` take no action because each has one job.
-
-The status views, context tools and `dispatch` are available.
 
 | Tool | Actions and inputs |
 | --- | --- |

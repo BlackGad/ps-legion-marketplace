@@ -15,7 +15,7 @@ def read_page(home: Path, rendered: str | None = None, *, tool: str = "goals", s
         return rendered
 
     async def read() -> str | Page:
-        return await paged(tool, produce, home=home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+        return await paged(tool, produce, home=home, scope=[scope], page=page, tag=tag, max_tokens=max_tokens)
 
     return anyio.run(read)
 
