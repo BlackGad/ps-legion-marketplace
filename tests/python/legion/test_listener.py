@@ -8,7 +8,7 @@ from typing import Any, BinaryIO, Optional
 import pytest
 from cli_runner import run as cli
 
-from legion.core._home import repo_key, run_folder
+from legion.core._home import repo_key, run_folder, settings_path
 from legion.core._launch_record import launch_path, publish_launch
 from legion.services.channels import _listener, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
@@ -287,6 +287,43 @@ def test_unreadable_access_retries_without_advancing(bot_folder: Path, tmp_path:
     assert sleeps == [1, 2]
     assert [call.get("offset") for call in script.calls] == [None, None, None, "2"]
     assert [message["id"] for message in saved_messages(tmp_path)] == ["10"]
+
+
+@pytest.mark.usefixtures("bot_folder")
+@pytest.mark.parametrize("fault", ["invalid", "unreadable"])
+def test_settings_fault_retries_without_saving_or_advancing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    own_launch(tmp_path, tmp_path)
+    settings = settings_path(tmp_path)
+    read_bytes = Path.read_bytes
+    script = Script([update(1)], [update(2)], [update(2)], KeyboardInterrupt())
+    sleeps: list[float] = []
+
+    def read(path: Path) -> bytes:
+        if path == settings and len(script.calls) == 2 and len(sleeps) < 2:
+            if fault == "unreadable":
+                raise PermissionError("fixture file is held open")
+            return b"{"
+        return read_bytes(path)
+
+    def sleep(seconds: float) -> None:
+        assert [message["id"] for message in saved_messages(tmp_path)] == ["10"]
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert _listener.run("main", tmp_path, LAUNCH_ID, post=script, sleep=sleep, home=tmp_path) == 0
+    assert sleeps == [1, 2]
+    assert [call.get("offset") for call in script.calls] == [None, "2", "2", "3"]
+    assert [message["id"] for message in saved_messages(tmp_path)] == ["10", "20"]
+
+
+@pytest.mark.usefixtures("bot_folder")
+def test_invalid_settings_at_start_refuses_without_echoing_file_contents(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    own_launch(tmp_path, tmp_path)
+    settings_path(tmp_path).write_text(f'{{"{BOT_KEY}": 1, "{BOT_KEY}": 2}}', encoding="utf-8")
+    script = Script()
+    assert _listener.run("main", tmp_path, LAUNCH_ID, post=script, home=tmp_path) == 5
+    assert not script.calls
+    assert capsys.readouterr().err == "telegram: cannot read valid Legion settings\n"
 
 
 def test_pid_file_is_claimed_exclusively(tmp_path: Path, bot_folder: Path) -> None:

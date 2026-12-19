@@ -3,6 +3,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Optional
@@ -106,41 +107,43 @@ def _poll(
     backoff = 1
     stored = False
     while True:
-        require_owner()
-        fields = {"timeout": "30", "allowed_updates": '["message"]'}
-        if offset is not None:
-            fields["offset"] = str(offset)
-        try:
-            updates = parse_updates(call(token, "getUpdates", fields, []))
-        except TelegramError as error:
+        # If settings are temporarily unavailable, keep the offset and retry after the backoff.
+        with suppress(_settings_io.SettingsError):
             require_owner()
-            if error.code == 409:
-                print(f"telegram: another program is polling this bot ({error})", file=sys.stderr)
-                return _receivers.CONFLICT
-            if error.code == 401:
-                print(f"telegram: {error}", file=sys.stderr)
-                return _receivers.UNAUTHORIZED
-        else:
-            launch, row = require_owner()
-            queue = message_folder(root, launch.guardian, channel)
+            fields = {"timeout": "30", "allowed_updates": '["message"]'}
+            if offset is not None:
+                fields["offset"] = str(offset)
             try:
-                try:
-                    approved = _telegram.access(access_file, root)
-                    allowed = {str(chat) for chat in approved.allow_from} if approved.dm_policy != "disabled" else set()
-                except ValueError:
-                    allowed = set()
-                for name, message in _owner_messages(updates, allowed, row.target, token, queue, root):
-                    stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
-            except (OSError, Timeout):
-                pass
+                updates = parse_updates(call(token, "getUpdates", fields, []))
+            except TelegramError as error:
+                require_owner()
+                if error.code == 409:
+                    print(f"telegram: another program is polling this bot ({error})", file=sys.stderr)
+                    return _receivers.CONFLICT
+                if error.code == 401:
+                    print(f"telegram: {error}", file=sys.stderr)
+                    return _receivers.UNAUTHORIZED
             else:
-                if updates:
-                    offset = max(item.update_id for item in updates) + 1
-                if stored:
-                    _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
-                    stored = False
-                backoff = 1
-                continue
+                launch, row = require_owner()
+                queue = message_folder(root, launch.guardian, channel)
+                try:
+                    try:
+                        approved = _telegram.access(access_file, root)
+                        allowed = {str(chat) for chat in approved.allow_from} if approved.dm_policy != "disabled" else set()
+                    except ValueError:
+                        allowed = set()
+                    for name, message in _owner_messages(updates, allowed, row.target, token, queue, root):
+                        stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
+                except (OSError, Timeout):
+                    pass
+                else:
+                    if updates:
+                        offset = max(item.update_id for item in updates) + 1
+                    if stored:
+                        _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                        stored = False
+                    backoff = 1
+                    continue
         sleep(backoff)
         backoff = min(backoff * 2, MAX_BACKOFF)
 
@@ -191,7 +194,10 @@ def run(
         return _poll(root, channel, access_file, token, call, sleep, require_owner)
     except KeyboardInterrupt:
         return _receivers.STOPPED
-    except (TelegramError, _settings_io.SettingsError, _channel.ChannelError, OSError, ValueError) as error:
+    except _settings_io.SettingsError:
+        print("telegram: cannot read valid Legion settings", file=sys.stderr)
+        return _receivers.REFUSED
+    except (TelegramError, _channel.ChannelError, OSError, ValueError) as error:
         if claimed and isinstance(error, (OSError, ValueError)):
             raise
         print(f"telegram: {' '.join(str(error).split())}", file=sys.stderr)

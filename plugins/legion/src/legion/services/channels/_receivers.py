@@ -35,6 +35,7 @@ POLL_INTERVAL = 0.2
 STOP_REASONS = {
     CONFLICT: "another receiver is polling this bot",
     UNAUTHORIZED: "the bot token was rejected",
+    REFUSED: "the listener could not open or keep its channel",
 }
 
 
@@ -50,7 +51,7 @@ def supervise_listener(
     restarts: deque[float] = deque()
     while True:
         code = start()
-        if code in {STOPPED, REFUSED} or stop() or not registration_live():
+        if code == STOPPED or stop() or not registration_live():
             return
         if reason := STOP_REASONS.get(code):
             on_warning(reason)
@@ -212,8 +213,7 @@ def _listener_worker(
         if process is None:
             try:
                 process = start_listener(launch, repo, home, folders, environment)
-            except (OSError, _channel.ChannelError) as error:
-                click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
+            except (OSError, _channel.ChannelError):
                 return REFUSED
             if process is None:
                 return REFUSED

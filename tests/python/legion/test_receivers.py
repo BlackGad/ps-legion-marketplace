@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from legion.services.channels import _receivers
+from legion.core._settings_models import Channel
+from legion.services.channels import _receivers, _telegram
 from legion.services.channels._receivers import supervise_listener, watch_receiver
 
 
@@ -55,8 +56,8 @@ def test_the_oldest_restart_expires_from_the_window() -> None:
     assert starts == [0, 5, 10, 15, 20, 25, 610]
 
 
-@pytest.mark.parametrize("exit_code", [_receivers.STOPPED, _receivers.CONFLICT, _receivers.UNAUTHORIZED, _receivers.REFUSED, 1])
-def test_no_restart_after_conflict_unauthorized_refused_or_lost_registration(exit_code: int) -> None:
+@pytest.mark.parametrize("exit_code", [_receivers.STOPPED, _receivers.CONFLICT, _receivers.UNAUTHORIZED, 1])
+def test_no_restart_after_normal_end_conflict_unauthorized_or_lost_registration(exit_code: int) -> None:
     clock = Clock()
     starts = []
 
@@ -72,6 +73,52 @@ def test_no_restart_after_conflict_unauthorized_refused_or_lost_registration(exi
     assert warned == ([1] if exit_code in {_receivers.CONFLICT, _receivers.UNAUTHORIZED} else [])
     assert starts == [0]
     assert clock.time() == (5 if exit_code == 1 else 0)
+
+
+@pytest.mark.parametrize("case", ["live", "missing-token", "requested-stop", "unregistered"])
+def test_refused_listener_warns_once_if_the_launch_is_still_listening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str) -> None:
+    binding = Channel(id="main", kind="telegram", target="42", guardian="fixture")
+    token_path = tmp_path / ".legion/channels/telegram/main/.env"
+    token_path.parent.mkdir(parents=True)
+    if case != "missing-token":
+        token_path.write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    clock = Clock()
+    starts = []
+    sends = []
+
+    def start() -> int:
+        starts.append(clock.time())
+        return _receivers.REFUSED
+
+    def post(_token, method, fields, _files, **_options):
+        sends.append((method, fields))
+        return {"message_id": 7, "chat": {"id": 42, "type": "private"}}
+
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    supervise_listener(
+        start,
+        lambda: case != "unregistered",
+        lambda: case == "requested-stop",
+        wait=clock.wait,
+        clock=clock.time,
+        on_warning=lambda reason: _receivers.warn_stopped(binding, tmp_path, reason),
+    )
+    assert starts == [0]
+    assert clock.time() == 0
+    lines = capsys.readouterr().err.splitlines()
+    if case in {"requested-stop", "unregistered"}:
+        assert lines == []
+        assert sends == []
+        return
+    reason = "the listener could not open or keep its channel"
+    assert lines[:1] == [f"telegram: {reason}; close and reopen this session"]
+    if case == "missing-token":
+        assert len(lines) == 2
+        assert "no bot token" in lines[1]
+        assert sends == []
+    else:
+        assert len(lines) == 1
+        assert sends == [("sendMessage", {"chat_id": "42", "text": f"Telegram stopped listening for this session: {reason}. Close and reopen it to hear you again."})]
 
 
 @pytest.mark.parametrize("interrupts_wait", [True, False])
