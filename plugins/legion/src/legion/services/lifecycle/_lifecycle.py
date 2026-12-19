@@ -22,6 +22,8 @@ from legion.core._apply import (
     StepResult,
     _approved,
     apply,
+    apply_steps,
+    approve_plan,
 )
 from legion.core import (
     _generated,
@@ -1155,6 +1157,10 @@ def finish_install(home: Path) -> None:
         _write_version(home, version)
 
 
+def _stderr(line: str) -> None:
+    click.echo(line, err=True)
+
+
 def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not settings_path(home).is_file() or (not run_folder(home).is_dir() and not stamp.exists()):
@@ -1166,25 +1172,23 @@ def first_run(home: Path, *, report_settings_errors: bool = True) -> None:
         with saved_path():
             changes = plan(home, "install", finishing=True)
             pending = [step for step in changes.steps if step.needs_yes]
-            changes.steps = [step for step in changes.steps if not step.needs_yes]
-            changes.notices.clear()
-            changes.name = "finish"
-            changes.source_label = None
-            blocked, changes.failures = changes.failures, []
-            result = apply(changes, yes=True, errors=INSTALL_ERRORS) if changes.steps else None
-            for failure in blocked:
+            safe = Plan("finish", [step for step in changes.steps if not step.needs_yes])
+            if safe.steps:
+                approve_plan(safe, yes=True, say=_stderr)
+                failures = apply_steps(safe, errors=INSTALL_ERRORS, say=_stderr).failures
+                for failure in failures:
+                    click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
+                if failures:
+                    return
+            for failure in changes.failures:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
             if pending:
-                if not changes.steps:
+                if not safe.steps:
                     click.echo("Finish plan:", err=True)
                     for step in pending:
                         click.echo(f"  {step.line}", err=True)
                 click.echo(NEEDS_INSTALL, err=True)
-            failures = result.failures if result else []
-            for failure in failures:
-                click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
-            if not failures:
-                _write_version(home, version)
+            _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
     except INSTALL_ERRORS as error:

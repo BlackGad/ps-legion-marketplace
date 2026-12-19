@@ -82,6 +82,7 @@ PURGE = "legion command removal scheduled, followed by Legion data removal." if 
 NO_CLI = "No coding CLI that can host a Legion Guardian was found."
 NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion account add claude`, which offers to install the CLI.\nThen run `legion install` again to install the plugin.\n"
 QUESTION = "Apply? [y/N]"
+NEEDS_APPROVAL = "need approval. Run legion install."
 UPDATED = "987.6.5"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion status."
 
@@ -2371,6 +2372,29 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
     notes.rmdir()
     assert "Finish plan" in lifecycle.invoke("status").stderr
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+
+
+@pytest.mark.integration
+def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    lifecycle.install()
+    notes = lifecycle.settings.with_name("notes.md")
+    notes.unlink()
+    notes.mkdir()
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    (plugin_root("claude", lifecycle.account("claude")) / "plugin.json").unlink()
+    for _ in range(2):
+        failed = lifecycle.invoke("status")
+        assert "First-run check:" in failed.stderr
+        assert NEEDS_APPROVAL not in failed.stderr
+        assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
+    notes.rmdir()
+    repaired = lifecycle.invoke("status")
+    assert NEEDS_APPROVAL in repaired.stderr
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+    assert NEEDS_APPROVAL not in lifecycle.invoke("status").stderr
 
 
 @pytest.fixture
