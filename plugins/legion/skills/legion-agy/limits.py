@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from legion.core._settings_models import Agent
     from legion.services.accounts._account_command import AccountCommand
     from legion.services.limits._models import LimitRow
     from legion.services.limits.limit_probes import Measurement
@@ -30,6 +33,35 @@ def bar_scope(rows: list[LimitRow]) -> str | None:
             lowest = percent
             group = row.limit_id
     return group
+
+
+def local_preflight(agent: Agent, home: Path) -> str | None:
+    from legion.core import _run  # noqa: PLC0415
+    from legion.services.accounts._account_command import account_command  # noqa: PLC0415
+    from legion.services.accounts._launchers import LauncherError  # noqa: PLC0415
+
+    try:
+        command = account_command(agent, home)
+        words = command.words(["login", "--status"])
+        with tempfile.TemporaryDirectory(prefix="legion-login-") as folder:
+            status = subprocess.run(  # noqa: S603 - The account program and fixed login arguments.
+                _run._native_command(words[0], words[1:]),
+                cwd=folder,
+                env=command.environment(probe=Path(folder)),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                creationflags=_run.hidden_creation_flags(),
+                check=False,
+            ).returncode
+    except (LauncherError, OSError, ValueError, subprocess.SubprocessError):
+        status = None
+    if status == 1:
+        return f"{agent.id} is signed out. Run legion account signin {agent.id}"
+    if status != 0:
+        return f"{agent.id} login status unknown"
+    return None
 
 
 def probe_command(command: AccountCommand, deadline: float) -> list[str]:

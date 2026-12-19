@@ -158,7 +158,7 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 - [ ] **Docs.** The client is named in `docs/reference.md`, `AI.md` and `DESIGN.md`; see "Docs to update" below.
   *Test:* review.
 
-For a reviewer without a plugin, `loginStatusArgs` supplies a separate sign-in check. See the [Antigravity descriptor](../plugins/legion/skills/legion-agy/tool.json).
+For a reviewer without a plugin, put the instructions in [review.md](../plugins/legion/skills/legion-agy/review.md). Legion prepends its fixed boundaries. In [limits.py](../plugins/legion/skills/legion-agy/limits.py), export `local_preflight(agent, home)` to check sign-in before quota or staging. Return `None` on success or a refusal message on failure.
 
 ## Descriptor fields
 

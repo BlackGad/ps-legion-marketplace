@@ -162,12 +162,7 @@ def _require_packaged_tool(tool: str) -> Path:
 def build_member_pack(tool: str) -> str:
     folder = _require_packaged_tool(tool)
     if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
-        return (
-            f"{_FIXED_HEADER}\n\n"
-            "Perform a read-only review of the private checkout in repo/ beside this brief. Follow the repository rules. "
-            "Read supplied attachments from inbox/ beside this brief, if present. "
-            "Do not delegate, run commands or edit files. Return only a Markdown report. Name any blocked reads.\n"
-        )
+        return f"{_FIXED_HEADER}\n\n" + skill_file(folder, "review.md").read_text(encoding="utf-8")
     sections = [
         f"{_FIXED_HEADER} If still unclear, ask the overseer.",
         _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"),

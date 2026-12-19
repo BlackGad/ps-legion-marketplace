@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy", "command": "agy",
   "roles": ["member"],
-  "signinArgs": ["login"], "loginStatusArgs": ["login", "--status"], "loginFiles": {},
+  "signinArgs": ["login"], "loginFiles": {},
   "foundry": null,
   "hooks": {"hint": ""},
   "install": {

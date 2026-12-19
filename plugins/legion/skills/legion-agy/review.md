@@ -1,0 +1,1 @@
+Perform a read-only review of the private checkout in repo/ beside this brief. Follow the repository rules. Read supplied attachments from inbox/ beside this brief, if present. Do not delegate, run commands or edit files. Return only a Markdown report. Name any blocked reads.

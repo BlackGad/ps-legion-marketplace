@@ -1,7 +1,5 @@
 # Standard placement: the named run on this host, in a private folder under the Legion home.
 
-import subprocess
-import tempfile
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -13,8 +11,9 @@ from typing import IO, Literal
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
-from legion.core._run import _native_command, hidden_creation_flags, launch_environment
+from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import Agent
+from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
@@ -56,30 +55,10 @@ class LocalRun:
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
         self._require_resume_session(agent)
-        status_args = get_tool(agent.tool).login_status_args
-        if status_args is None:
-            return
-        try:
-            command = account_command(agent, self.home)
-            words = command.words(status_args)
-            with tempfile.TemporaryDirectory(prefix="legion-login-") as folder:
-                status = subprocess.run(
-                    _native_command(words[0], words[1:]),
-                    cwd=folder,
-                    env=command.environment(probe=Path(folder)),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    creationflags=hidden_creation_flags(),
-                    check=False,
-                ).returncode
-        except (LauncherError, OSError, ValueError, subprocess.TimeoutExpired):
-            status = None
-        if status == 1:
-            raise RunRefusalError(f"{agent.id} is signed out. Run legion account signin {agent.id}")
-        if status != 0:
-            raise RunRefusalError(f"{agent.id} login status unknown")
+        if not agent.has_profile:
+            problem = load_limits(agent.tool, "local_preflight").local_preflight(agent, self.home)
+            if problem is not None:
+                raise RunRefusalError(problem)
 
     def _require_resume_session(self, agent: Agent) -> None:
         if self.resume_session is None:

@@ -360,6 +360,7 @@ def test_agy_is_validated_before_catalogue_projection(generator: ModuleType, plu
     content = generator.render_tools_index(skills)
     assert content.encode() == (PLUGIN / "tools.json").read_bytes()
     assert "agy" in packaged_skills()
+    assert next(entry for entry in json.loads(content)["tools"] if entry["id"] == "agy") == {"id": "agy", "command": "agy"}
     assert "agy" not in {entry.id for entry in ToolsCatalog.model_validate_json(content).tools}
     display = load_limits("agy", "BAR_WINDOWS", "BAR_SCOPES")
     assert (display.LABEL, display.TITLE, display.ICON) == ("Antigravity", "Antigravity CLI", "🟢")

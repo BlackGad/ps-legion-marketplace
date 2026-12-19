@@ -10,8 +10,7 @@
   "tools": [
     {
       "id": "agy",
-      "command": "agy",
-      "installHint": "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+      "command": "agy"
     },
     {
       "id": "claude",

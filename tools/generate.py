@@ -94,8 +94,7 @@ def render_tools_index(skills: Path) -> str:
         tools[tool.id] = tool
         entry = entries[tool.id] = {"id": tool.id, "command": tool.command}
         if tool.plugin is not None:
-            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks=source["hooks"])
-        entry["installHint"] = tool.install.hint
+            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks=source["hooks"], installHint=tool.install.hint)
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
         if skill_error is None:
             try:

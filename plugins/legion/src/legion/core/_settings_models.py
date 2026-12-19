@@ -646,7 +646,7 @@ def _tool_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["allOf"] = [{"if": {"properties": {"roles": {"contains": {"const": "overseer"}}}}, "then": {"required": ["overseerArgs"]}}]
     schema["if"] = {"required": ["plugin"]}
-    schema["then"] = {"required": ["configEnv"], "properties": {"loginStatusArgs": False}}
+    schema["then"] = {"required": ["configEnv"]}
     schema["else"] = {
         "properties": {
             **dict.fromkeys(map(to_camel, _PROFILE_FIELDS), False),
@@ -665,7 +665,6 @@ class ToolDescriptor(ToolModel):
     command: Executable
     config_env: EnvironmentName | None = None
     signin_args: list[str]
-    login_status_args: Annotated[list[Text], Field(min_length=1)] | None = None
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     foundry: Optional[Foundry]
     roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
@@ -693,11 +692,8 @@ class ToolDescriptor(ToolModel):
                 raise ValueError("tools without a plugin require empty loginFiles and null foundry")
             if (policy := self.identity_environment) and (policy.config_variable or policy.directory):
                 raise ValueError("tools without a plugin cannot configure an identity directory")
-        else:
-            if self.login_status_args is not None:
-                raise ValueError("plugin tools cannot declare loginStatusArgs")
-            if self.config_env is None:
-                raise ValueError("a plugin requires configEnv")
+        elif self.config_env is None:
+            raise ValueError("a plugin requires configEnv")
         return self
 
     @model_validator(mode="after")
@@ -731,7 +727,6 @@ class PluginPin(ToolModel):
 class CatalogWorker(ToolModel):
     id: Name
     command: Executable
-    install_hint: Text | None = None
 
 
 class ToolsCatalog(ToolModel):

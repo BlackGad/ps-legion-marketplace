@@ -34,7 +34,6 @@ AGY: dict[str, JsonValue] = {
     "command": "agy",
     "roles": ["member"],
     "signinArgs": ["login"],
-    "loginStatusArgs": ["login", "--status"],
     "loginFiles": {},
     "foundry": None,
     "hooks": {"hint": ""},
@@ -92,7 +91,7 @@ def test_descriptors_with_and_without_plugins() -> None:
     schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
     plugin = json.loads(COPILOT.read_bytes())
     worker: dict[str, JsonValue] = AGY | {"id": "reviewer"}
-    for valid in (plugin, worker, {key: value for key, value in worker.items() if key != "loginStatusArgs"}):
+    for valid in (plugin, worker):
         ToolDescriptor.model_validate(valid)
         schema.validate(valid)
 
@@ -106,9 +105,7 @@ def test_descriptors_with_and_without_plugins() -> None:
     schema.validate(member)
     reject({**worker, "roles": ["overseer"]})
     reject(worker | {"inboxQueueArgs": []})
-    reject(plugin | {"loginStatusArgs": worker["loginStatusArgs"]})
-    reject(worker | {"loginStatusArgs": None})
-    reject(worker | {"loginStatusArgs": []})
+    reject({**worker, "loginStatusArgs": ["login", "--status"]})
     for key in ("hooks", "install"):
         reject({name: value for name, value in worker.items() if name != key})
     for key in ("plugin", "configEnv", "overseerArgs"):
