@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 
+from legion.services import status as status_service
 from legion.services.status import status
 
 pytest_plugins = ["status_parity"]
@@ -60,7 +61,7 @@ def test_channel_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Pa
     ("words", "line"),
     [
         (["account", "list"], "No accounts yet. Add one: legion account add <tool>"),
-        (["channel", "list"], "No channels yet. Add one: legion channel add --id <id> --kind <kind> --target <target> --guardian <guardian>"),
+        (["channel", "list"], "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
     ],
 )
 def test_empty_list_is_a_plain_line_with_exit_zero(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str], line: str) -> None:
@@ -94,3 +95,25 @@ def test_json_keeps_the_problem_note_on_stderr(parity_home: tuple[Path, Path], c
     output = capsys.readouterr()
     assert json.loads(output.out)["warnings"] == []
     assert output.err.endswith("found. Run legion status to see them.\n")
+
+
+@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"]])
+def test_json_with_a_wrong_home_answers_in_json(tmp_path: Path, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
+    data = tmp_path / "owner" / ".legion"
+    (data / "configuration").mkdir(parents=True)
+    assert run(["--home", str(data), *words, "--json"]) == 1
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["ok"] is False
+    assert answer["error"]["code"] == "failed"
+
+
+@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"]])
+def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
+    def broken(_repo: Path, _home: Path | None) -> None:
+        raise OSError("cannot read the repository")
+
+    monkeypatch.setattr(status_service, "status", broken)
+    assert run(["--home", str(tmp_path), *words]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "cannot read the repository\n"

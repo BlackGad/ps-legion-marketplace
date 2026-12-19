@@ -71,7 +71,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
-| `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. **Not built.** |
+| `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
 
 For a whole response, `data` matches the MCP tool result for the same operation and inputs.
