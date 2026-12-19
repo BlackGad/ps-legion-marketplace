@@ -16,8 +16,6 @@ Legion saves no quota from a run. At exit, the Codex skill checks the final none
 
 Use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) to open a Guardian session and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance) from that conversation. Once the owner approves the Legion hooks in Codex with `/hooks`, the first `SessionStart` event with a `session_id` records the thread for that launch. At exit Legion saves it for that repository and Guardian if the history still points to the launch. With a valid saved ID, the launcher uses `codex resume <id>`. Otherwise it starts a fresh conversation. Without hook approval, the launch leaves no thread ID for the next bare launch or for message pointers.
 
-The Codex skill's `plan.py` declares interactive launch modes and carries the launch ID and Legion home to shell commands and the Legion MCP server, including shells that run through a shared app server. Conversations sharing a launch read the same launch context.
-
 Legion cannot name a Codex overseer session at launch. Say so and offer to reopen one.
 
 For Legion maintainers: follow [openai/codex#46804](https://github.com/openai/codex/issues/46804) for the request. Once Codex ships `--name` and accepts the name as a separate argument on launch, add this line to the skill's `tool.json` in the repository. Leave an installed copy as it is:

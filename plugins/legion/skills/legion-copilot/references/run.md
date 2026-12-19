@@ -10,8 +10,6 @@ Resume only when `legion wait` reports a session ID. Legion retains the ID after
 
 The plan grants the `run` folder with `--add-dir` and excludes the Legion MCP server. If Copilot still refuses to read a file there, follow the [member's run-folder rule](../../legion-member/references/task.md#task-inputs-and-checks). The overseer reads the refusal in the member's report as evidence. Legion leaves the verdict to the overseer.
 
-A fresh run uses `--session-id=<uuid>` with a new UUID. A resume uses `--resume=<uuid>` with the recorded UUID after Legion checks `<COPILOT_HOME>/session-state/<uuid>/`. The `memberResume` entry in `tool.json` supplies the argument prefix and session directory name.
-
 For interactive launches, use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance). The launcher checks the exact saved session folder before reopening. If the folder is missing, it starts a fresh conversation. Legion sets the name to `<guardian-id> · <repository-folder>` on start. A reopened session keeps its existing name.
 
 ## Keep the session responsive
