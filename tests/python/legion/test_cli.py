@@ -44,8 +44,17 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
     monkeypatch.setenv(*marker)
     invalid_home = tmp_path / ".legion"
     (invalid_home / "configuration").mkdir(parents=True)
+    sent = Mock()
+    for target in (
+        "legion.services.channels._telegram.send",
+        "legion.services.channels._telegram.react",
+        "legion.services.channels._telegram.menu",
+        "legion.services.channels._inbox.send",
+        "legion.services.channels._telegram.read_token",
+    ):
+        monkeypatch.setattr(target, sent)
     runner = CliRunner()
-    message = "Legion members cannot read from the shell"
+    message = "Legion members cannot read or send from the shell"
     for words in (
         ["status"],
         ["limits"],
@@ -65,11 +74,16 @@ def test_member_shell_reads_refused_but_hooks_and_runners_enter(tmp_path: Path, 
     for words in (
         ["wait", "x", "--timeout", "nan"],
         ["inbox", "read"],
+        ["inbox", "send", "--guardian", "g", "hello"],
+        ["telegram", "send", "--channel", "c", "--chat", "1", "--text", "hello"],
+        ["telegram", "react", "--channel", "c", "--chat", "1", "--message", "2", "--emoji", "x"],
+        ["telegram", "menu", "--channel", "c"],
         ["validate"],
         ["account", "models", "--id", "codex-a", "--list"],
     ):
         result = runner.invoke(main, ["--home", str(invalid_home), *words])
         assert (result.exit_code, result.stderr) == (1, f"Error: {message}\n"), words
+    sent.assert_not_called()
 
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.setenv("LEGION_TASK", "task.md")

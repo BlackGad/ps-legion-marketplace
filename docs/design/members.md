@@ -1,7 +1,7 @@
 # The member boundary
 
 Claude launch restrictions, Guardian launch ID checks and the MCP,
-bridge and shell read refusals enforce the member boundary.
+bridge, shell read and shell message refusals enforce the member boundary.
 
 ## The rule
 
@@ -74,6 +74,9 @@ environment, so either one alone is enough to apply the boundary.
   before selecting a home or reading arguments.
 - **Shell reads.** Commands such as `legion goals list`, `legion backlog
   list` and `legion status` refuse members before accessing Legion state.
+- **Shell messages.** The whole `legion inbox` and `legion telegram` groups
+  refuse members before selecting a home, so a member sends nothing and
+  reads no channel token.
 - **Server checks.** The server checks every tool call before validating
   arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a

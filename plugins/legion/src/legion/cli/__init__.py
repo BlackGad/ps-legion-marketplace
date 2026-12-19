@@ -59,9 +59,9 @@ def main(context: click.Context, home: Optional[Path]) -> None:
             stream.reconfigure(encoding="utf-8")
     command = context.invoked_subcommand
     if command in {"validate", "wait"}:
-        _refuse_shell_read(context)
+        _refuse_member_shell(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "inbox", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "inbox", "telegram", "account"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -75,10 +75,10 @@ def _is_member() -> bool:
     return is_member(os.environ)
 
 
-def _refuse_shell_read(context: click.Context, *, as_json: bool = False) -> None:
+def _refuse_member_shell(context: click.Context, *, as_json: bool = False) -> None:
     if not _is_member():
         return
-    message = "Legion members cannot read from the shell"
+    message = "Legion members cannot read or send from the shell"
     if as_json:
         from legion.cli._answer import exit_with_error
 
@@ -249,7 +249,7 @@ def check_push(context: click.Context, repo: Path, base: str, body: Path | None)
 @click.pass_context
 def update(context: click.Context, check: bool, force: bool, as_json: bool, source: str, ref: str, dry_run: bool, yes: bool) -> None:
     if check:
-        _refuse_shell_read(context, as_json=as_json)
+        _refuse_member_shell(context, as_json=as_json)
     if as_json and not check:
         raise click.UsageError("--json requires --check")
     if force and not check:
@@ -467,7 +467,7 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
-    _refuse_shell_read(context, as_json=as_json)
+    _refuse_member_shell(context, as_json=as_json)
     _select_home(context, context.obj, as_json=as_json)
     home = context.obj
     if not as_json:
@@ -496,7 +496,7 @@ def status(context: click.Context, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON; requires explicit --id values.")
 @click.pass_context
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
-    _refuse_shell_read(context, as_json=as_json)
+    _refuse_member_shell(context, as_json=as_json)
     from legion.cli._answer import exit_with_error, print_answer
     from legion.core._plugin import PackagedToolsError
     from legion.services.dispatch._remote_run import probe_worker_account
@@ -536,7 +536,7 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
     from legion.services.strategy import StrategyError
 
     context = click.get_current_context()
-    _refuse_shell_read(context, as_json=as_json)
+    _refuse_member_shell(context, as_json=as_json)
     _select_home(context, context.obj, as_json=as_json)
     try:
         report = read()
@@ -612,8 +612,7 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
 @main.group(help="Send or read Guardian messages")
 @click.pass_context
 def inbox(context: click.Context) -> None:
-    if context.invoked_subcommand == "read":
-        _refuse_shell_read(context)
+    _refuse_member_shell(context)
     _select_home(context, context.obj)
 
 
@@ -684,8 +683,10 @@ def inbox_read(context: click.Context, repo: Optional[Path]) -> None:
 
 
 @main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")
-def telegram() -> None:
-    pass
+@click.pass_context
+def telegram(context: click.Context) -> None:
+    _refuse_member_shell(context)
+    _select_home(context, context.obj)
 
 
 @telegram.command("menu", help="Set the bot's command menu")
@@ -848,7 +849,7 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Print the report lines as JSON.")
 @click.pass_context
 def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], as_json: bool) -> None:
-    _refuse_shell_read(context, as_json=as_json)
+    _refuse_member_shell(context, as_json=as_json)
     from legion.services.channels import _channel
 
     _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
@@ -858,7 +859,7 @@ def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], 
 @click.pass_context
 def account(context: click.Context) -> None:
     if context.invoked_subcommand == "models":
-        _refuse_shell_read(context)
+        _refuse_member_shell(context)
     _select_home(context, context.obj)
 
 
@@ -1009,7 +1010,7 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
 @click.option("--json", "as_json", is_flag=True, help="Print the report lines as JSON.")
 @click.pass_context
 def container_info(context: click.Context, name: str, as_json: bool) -> None:
-    _refuse_shell_read(context, as_json=as_json)
+    _refuse_member_shell(context, as_json=as_json)
     from legion.core._settings_io import SettingsError
     from legion.services.dispatch.container_environments import ContainerEnvironmentError, environment_info
 
