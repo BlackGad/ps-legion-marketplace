@@ -633,7 +633,7 @@ def test_overseer_collects_and_records_run_evidence_before_closure() -> None:
         assert "task-loop.md#settle-and-close" in read(f"legion-overseer/references/{file}")
     task = read("legion-overseer/references/task-loop.md")
     settlement = task.split("### Settle and close\n", 1)[1].split("\n### ", 1)[0]
-    steps = ('`action: collect`', "Read the report", "record the exact `Next action`", '`action: close`')
+    steps = ("`action: collect`", "Read the report", "record the exact `Next action`", "`action: close`")
     positions = [settlement.index(step) for step in steps]
     assert positions == sorted(positions)
 
