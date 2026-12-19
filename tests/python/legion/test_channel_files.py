@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_bridge import (
+from test_listener import (
     BOT_KEY,
     LAUNCH_ID,
     Script,

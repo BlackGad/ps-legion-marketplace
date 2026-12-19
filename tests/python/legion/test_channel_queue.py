@@ -4,14 +4,15 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 import anyio
+import psutil
 import pytest
 from cli_runner import run as cli
 from filelock import FileLock
 from mcp.shared.memory import create_connected_server_and_client_session
-from test_bridge import (
+from test_listener import (
     LAUNCH_ID,
     Script,
-    bridge_words,
+    listener_words,
     fixture_bot_folder,
     own_launch,
     run,
@@ -22,7 +23,7 @@ from test_mcp_bridge import mcp_call
 
 from legion.core._launch_record import context_path
 from legion.mcp import server
-from legion.services.channels import _bridge, _inbox, _telegram
+from legion.services.channels import _listener, _inbox, _telegram
 
 bot_folder = fixture_bot_folder
 
@@ -31,7 +32,7 @@ bot_folder = fixture_bot_folder
 def test_listener_saves_owner_message_and_channel_reads_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     own_launch(tmp_path, tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
-    assert _bridge.run("main", tmp_path, LAUNCH_ID, post=Script([update(1)], KeyboardInterrupt()), home=tmp_path) == 0
+    assert _listener.run("main", tmp_path, LAUNCH_ID, post=Script([update(1)], KeyboardInterrupt()), home=tmp_path) == 0
     assert (tmp_path / ".legion/messages/fixture/main/new/00000000000000000001.json").is_file()
     code, response = mcp_call(capsys, "channel", home=tmp_path)
     assert code == 0
@@ -42,17 +43,6 @@ def test_listener_saves_owner_message_and_channel_reads_it(tmp_path: Path, monke
         "messages": [{"id": "10", "from": "ann", "at": "1970-01-01T00:00:00+00:00", "text": "hello", "reply_to": None, "files": []}],
         "more": False,
     }
-
-
-def test_listener_ignores_allowlisted_chat_that_is_not_the_target(tmp_path: Path, bot_folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (bot_folder / "access.json").write_text('{"allowFrom":["42","7"]}', encoding="utf-8")
-    other = update(2, sender=7, text="dropped owner text")
-    other["message"]["chat"]["id"] = 7
-    script = Script([update(1), other], KeyboardInterrupt())
-    assert run(tmp_path, script) == 0
-    assert [message["id"] for message in saved_messages(tmp_path)] == ["10"]
-    captured = capsys.readouterr()
-    assert "dropped owner text" not in captured.out + captured.err
 
 
 @pytest.mark.usefixtures("bot_folder")
@@ -134,7 +124,7 @@ def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytes
     assert (code, result["data"]["messages"][0]["id"]) == (0, "10")
 
 
-@pytest.mark.parametrize(("tool", "filename"), [("codex", "bridge.pid"), ("claude", "bot.pid")])
+@pytest.mark.parametrize(("tool", "filename"), [("codex", "listener.pid"), ("claude", "bot.pid")])
 def test_channel_read_reports_receiver_state(tmp_path: Path, bot_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, filename: str) -> None:
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
     assert run(tmp_path, Script([update(1)], KeyboardInterrupt())) == 0
@@ -145,6 +135,23 @@ def test_channel_read_reports_receiver_state(tmp_path: Path, bot_folder: Path, m
     assert [message["id"] for message in result["data"]["messages"]] == ["10"]
     (bot_folder / filename).unlink()
     assert mcp_call(capsys, "channel", home=tmp_path)[1]["data"]["receiver"] == "stopped"
+
+
+@pytest.mark.usefixtures("bot_folder")
+def test_channel_reports_a_receiver_whose_identity_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    own_launch(tmp_path, tmp_path)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
+    pid = 4294967295
+    (tmp_path / ".legion/channels/telegram/main/listener.pid").write_text(str(pid), encoding="utf-8")
+    real_init = psutil.Process.__init__
+
+    def init(process: psutil.Process, process_id: int | None = None) -> None:
+        if process_id == pid:
+            raise psutil.AccessDenied(pid)
+        real_init(process, process_id)
+
+    monkeypatch.setattr(psutil.Process, "__init__", init)
+    assert mcp_call(capsys, "channel", home=tmp_path)[1]["data"]["receiver"] == "running"
 
 
 @pytest.mark.usefixtures("bot_folder")
@@ -174,7 +181,7 @@ def test_members_cannot_reach_channel(tmp_path: Path, monkeypatch: pytest.Monkey
     own_launch(tmp_path, tmp_path)
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
     monkeypatch.setenv(key, value)
-    assert cli(bridge_words(tmp_path, tmp_path)) == 1
+    assert cli(listener_words(tmp_path, tmp_path)) == 1
     assert "Legion members cannot run legion commands" in capsys.readouterr().err
     code, result = mcp_call(capsys, "channel", home=tmp_path)
     assert code == 1

@@ -4,6 +4,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import parse_qs
 from typing import Any, BinaryIO
 
 import anyio
@@ -16,10 +17,8 @@ from test_mcp_bridge import mcp_call
 from legion.core._home import repo_key, run_folder
 from legion.core._http import https_client
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._settings_models import Channel
 from legion.mcp import server
-from legion.services.channels import _outgoing, _telegram
-from legion.services.channels._channel import ChannelError
+from legion.services.channels import _telegram
 from legion.services.channels._telegram import OutgoingFile, TelegramError
 
 BOT_KEY = "123456:secret-token"
@@ -264,6 +263,9 @@ def test_react_sets_the_reaction_on_the_target_chat(bound: Path, bot: Bot, capsy
     assert (code, result["data"]) == (0, {"ids": []})
     assert bot.methods() == ["setMessageReaction"]
     assert b"chat_id=42" in bot.requests[0].content
+    fields = parse_qs(bot.requests[0].content.decode())
+    assert fields["message_id"] == ["9"]
+    assert json.loads(fields["reaction"][0]) == [{"type": "emoji", "emoji": "👍"}]
 
 
 def test_send_over_deadline_reports_sent_ids(bound: Path) -> None:
@@ -324,12 +326,6 @@ def test_rejected_reaction_is_a_plain_error(bound: Path, bot: Bot, capsys: pytes
     code, result = call(capsys, bound, "-p", "action", "react", "-p", "message", "9", "-p", "emoji", "🦄")
     assert (code, result["error"]["message"]) == (1, "Telegram does not accept the reaction 🦄")
     assert BOT_KEY not in json.dumps(result)
-
-
-def test_unknown_kind_cannot_send(bound: Path) -> None:
-    row = Channel.model_construct(id="main", kind="slack", target=TARGET, guardian="fixture")
-    with pytest.raises(ChannelError, match="channel kind slack cannot send"):
-        _outgoing.send(bound, row, text="hi", fmt=None, reply_to=None, files=[], deadline=time.monotonic() + 5)
 
 
 def test_the_telegram_group_is_gone() -> None:

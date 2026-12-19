@@ -41,7 +41,7 @@ def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) 
     filename = descriptor.receiver_pid_files.get(launch.tool)
     running = state and filename and _channel.read_receiver(channel_folder(state.folder, row.id, home) / filename, home)
     try:
-        messages, more = _inbox.take(message_folder(home, launch.guardian, row.id), ChannelMessage, max_tokens, id_from_filename=False, warn=warn)
+        messages, more = _inbox.take(message_folder(home, launch.guardian, row.id), ChannelMessage, max_tokens, warn=warn)
     except Timeout:
         raise _channel.ChannelError("channel is busy; try again") from None
     return ChannelBatch(channel=row.id, kind=row.kind, receiver="running" if running else "stopped", messages=messages, more=more)

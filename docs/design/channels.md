@@ -117,7 +117,7 @@ about a stopped receiver use the same sender.
 | Message text is a field, never a header line. | Text cannot fake a sender or a second message. |
 | Reading marks a message read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | Read messages and their files are deleted after seven days. | The queue does not grow without end. |
-| One receiver per bot. Launch admission refuses a bot whose receiver is alive. | Two pollers would split the owner's messages between them. |
+| One receiver per bot. Launch admission refuses a bot whose receiver is alive. A receiver whose process details cannot be read counts as alive. | Two pollers would split the owner's messages between them. |
 
 ## What a message looks like
 
@@ -157,8 +157,8 @@ about a stopped receiver use the same sender.
 - `format` is `text` or `markdown`. `markdown` is the kind's own markup
   (MarkdownV2 for Telegram); Legion converts nothing.
 
-An inbox message has `id`, `from`, `at` and `text`. The file name supplies
-the ID. Both inbox tools require a live Guardian launch.
+An inbox message has `id`, `from`, `at` and `text`. Both queues use the file
+name for records without an `id`. Both inbox tools require a live Guardian launch.
 
 ## When something goes wrong
 
@@ -188,8 +188,10 @@ A session that closes after saving a batch and before Telegram confirms its offs
 - **Allowed chats.** Incoming messages count only from a private chat that
   is the binding's target, with a sender still approved in the bot's allowlist
   and direct messages enabled.
-  Pairing approves exactly one chat. Replies go only to the binding's
-  target.
+  Telegram accepts string and integer IDs in the allowlist. Pairing needs
+  exactly one approved chat and enabled direct messages. It shows the reason
+  if the access file cannot be read or direct messages are disabled. Replies
+  go only to the binding's target.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
   server, the shell bridge and the `legion` command group refuse it, as the
   [member boundary](members.md) describes.
@@ -225,7 +227,7 @@ references against packaged tools.
   owner's approval in Claude and rechecks the single approved chat before
   saving.
 - `receiverPidFile` identifies a receiver in the binding folder. Legion
-  checks all such files before launch. Only Telegram may set `bridge` to
+  checks all such files before launch. Only Telegram may set `listener` to
   true to start the Legion receiver. Claude uses the plugin's push
   delivery.
 - The CLI skill's `tool.json` supplies optional `inboxQueueArgs` for the

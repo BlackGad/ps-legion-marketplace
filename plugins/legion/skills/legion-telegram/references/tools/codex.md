@@ -1,8 +1,8 @@
 ~~~json
 {
   "attach": [],
-  "receiverPidFile": "bridge.pid",
-  "bridge": true
+  "receiverPidFile": "listener.pid",
+  "listener": true
 }
 ~~~
 

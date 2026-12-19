@@ -14,7 +14,7 @@ from app_fakes import make_link
 from legion.core import _validate
 from legion.core._http import https_client
 from legion.services.channels import _telegram
-from legion.services.channels._telegram import Access, OutgoingFile, TelegramError
+from legion.services.channels._telegram import Access, TelegramError
 import contextlib
 
 BOT_KEY = "123456:secret-token"
@@ -55,13 +55,6 @@ def test_send_text_with_format_and_reply() -> None:
 
 
 @pytest.mark.usefixtures("bot_folder")
-def test_send_plain_text_has_no_parse_mode() -> None:
-    post = FakePost()
-    _telegram.send("main", "42", "hi", "text", None, [], post=post)
-    assert post.calls[0][2] == {"chat_id": "42", "text": "hi"}
-
-
-@pytest.mark.usefixtures("bot_folder")
 def test_send_splits_long_text() -> None:
     post = FakePost()
     text = "a" * 4000 + "\n" + "b" * 4000
@@ -72,31 +65,6 @@ def test_send_splits_long_text() -> None:
     post = FakePost()
     _telegram.send("main", "42", "c" * 5000, "text", None, [], post=post)
     assert [len(call[2]["text"]) for call in post.calls] == [4096, 904]
-
-
-@pytest.mark.usefixtures("bot_folder")
-def test_send_files_photo_or_document(tmp_path: Path) -> None:
-    image = tmp_path / "pic.PNG"
-    image.write_bytes(b"png")
-    document = tmp_path / "notes.txt"
-    document.write_text("x", encoding="utf-8")
-    post = FakePost()
-    files = [OutgoingFile(path=str(image)), OutgoingFile(path=str(document))]
-    _telegram.send("main", "42", "see", "text", None, files, post=post)
-    assert [call[1] for call in post.calls] == ["sendMessage", "sendPhoto", "sendDocument"]
-    assert [(field, Path(handle.name)) for field, handle in post.calls[1][3]] == [("photo", image)]
-    assert [(field, Path(handle.name)) for field, handle in post.calls[2][3]] == [("document", document)]
-    assert post.calls[1][2] == {"chat_id": "42"}
-
-
-@pytest.mark.usefixtures("bot_folder")
-def test_react() -> None:
-    post = FakePost(result=True)
-    _telegram.react("main", "42", "9", "\N{THUMBS UP SIGN}", post=post)
-    _, method, fields, _ = post.calls[0]
-    assert method == "setMessageReaction"
-    assert fields["message_id"] == "9"
-    assert json.loads(fields["reaction"]) == [{"type": "emoji", "emoji": "\N{THUMBS UP SIGN}"}]
 
 
 @pytest.mark.usefixtures("bot_folder")

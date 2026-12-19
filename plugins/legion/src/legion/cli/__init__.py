@@ -687,9 +687,9 @@ def channel() -> None:
 @click.option("--launch", "launch_id", required=True)
 @click.pass_context
 def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: str) -> None:
-    from legion.services.channels import _bridge
+    from legion.services.channels import _listener
 
-    context.exit(_bridge.run(channel, repo, launch_id, home=context.obj))
+    context.exit(_listener.run(channel, repo, launch_id, home=context.obj))
 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
