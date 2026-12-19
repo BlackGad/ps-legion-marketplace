@@ -10,7 +10,6 @@ import click
 from legion.core import _home, _lifetime, _settings_io
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.core._run import bound_commands
-from legion.core._settings_models import placement
 from legion.services.dispatch import DispatchError
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
@@ -73,7 +72,7 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
     updated = False
     with _lifecycle.saved_path(), bound_commands(_lifecycle.COMMAND_SECONDS):
         for agent in settings.agents:
-            if placement(agent) != "local":
+            if not _targets.has_local_profile(agent):
                 continue
             folder = _targets.account_folder(home, agent)
             if not _home.owner_path_safe(folder, home):
@@ -149,7 +148,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
 
             # Recover a missing program needed by an existing account before refreshing its plugin.
             settings = _settings_io.load_or_empty(home)
-            managed = {agent.tool for agent in settings.agents if placement(agent) == "local"}
+            managed = {agent.tool for agent in settings.agents if _targets.has_local_profile(agent)}
             pending = dict.fromkeys(tools)
             for name in list(pending):
                 step = name

@@ -322,9 +322,10 @@ The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Public hints point to a command the owner types. A missing coding CLI
+Public hints point to a command the owner types. A missing plugin CLI
 points to `legion install` when an account on this machine uses it,
-otherwise to `legion account add <tool>`, which offers to install it. A
+otherwise to `legion account add <tool>`, which offers to install it. For a reviewer
+without a plugin, open `legion` and ask how to install the CLI. A
 missing helper tool is named in plain words with "open `legion` and ask to
 install it"; the skill then previews the hidden `tool install` and runs it
 after the owner's yes.

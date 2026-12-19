@@ -158,11 +158,11 @@ Start with a failing `tests/python/legion/test_<id>.py` and get it passing capab
 - [ ] **Docs.** The client is named in `docs/reference.md`, `AI.md` and `DESIGN.md`; see "Docs to update" below.
   *Test:* review.
 
-Not supported yet: sign-in verified only through a separate command such as `whoami --json`.
+For a reviewer without a plugin, put the instructions in [review.md](../plugins/legion/skills/legion-agy/review.md). Legion prepends its fixed boundaries. In [limits.py](../plugins/legion/skills/legion-agy/limits.py), export `local_preflight(agent, home)` to check sign-in before quota or staging. Return `None` on success or a refusal message on failure.
 
 ## Descriptor fields
 
-Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the fixture descriptor as models.
+Use the [descriptor schema](../plugins/legion/schemas/tool.schema.json) and the fixture descriptor as models. The table covers tools with a plugin.
 
 | Field | Need | Meaning |
 | --- | --- | --- |

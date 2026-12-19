@@ -145,7 +145,7 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
     assert {"tools.json", "hooks/sample-hooks.json"} <= changed
     assert all(name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/sample-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json")) for name in changed)
-    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
+    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").entries] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
     runner = CliRunner()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output

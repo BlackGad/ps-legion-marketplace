@@ -1,5 +1,6 @@
 # Assemble Legion context from local sources without writing or delivering it.
 
+import json
 import re
 import stat
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._plugin import NAME_PATTERN, packaged_skills
+from legion.core._plugin import NAME_PATTERN, packaged_skills, skill_file
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -150,14 +151,18 @@ def _section(heading: str, *parts: str) -> str:
     return f"## {heading}\n\n{body}".rstrip("\n")
 
 
-def _require_packaged_tool(tool: str) -> None:
-    if tool not in packaged_skills():
+def _require_packaged_tool(tool: str) -> Path:
+    folder = packaged_skills().get(tool)
+    if folder is None:
         raise ValueError("Context pack requires a valid tool")
+    return folder
 
 
 # The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.
 def build_member_pack(tool: str) -> str:
-    _require_packaged_tool(tool)
+    folder = _require_packaged_tool(tool)
+    if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
+        return f"{_FIXED_HEADER}\n\n" + skill_file(folder, "review.md").read_text(encoding="utf-8")
     sections = [
         f"{_FIXED_HEADER} If still unclear, ask the overseer.",
         _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"),

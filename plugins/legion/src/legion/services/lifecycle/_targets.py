@@ -40,6 +40,10 @@ class PluginError(ValueError):
     pass
 
 
+def has_local_profile(agent: Agent) -> bool:
+    return placement(agent) == "local" and agent.has_profile
+
+
 def account_folder(home: Path, agent: Agent) -> Path:
     return full_path(home_path(agent.config_dir, home))
 
@@ -56,6 +60,8 @@ def folder_key(folder: Path) -> str:
 
 
 def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | None:
+    if tool.plugin is None:
+        return None
     value = tool.plugin.default_config_dir
     return full_path(home_path(value, home)) if value else None
 
@@ -113,6 +119,8 @@ def plugin_copy(
     version: str | None = None,
     origin: Path | tuple[str, object] | None = None,
 ) -> tuple[str, Path] | None:
+    if tool.plugin is None:
+        return None
     names = plugin_names(pin) if pin else {}
     name = names.get("legion", "legion")
     manifest_path = Path(tool.plugin.manifest_path)

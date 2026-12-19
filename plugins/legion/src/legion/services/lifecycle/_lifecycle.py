@@ -56,7 +56,7 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
-from legion.core._validate import load_tool_descriptor, placement_refusal
+from legion.core._validate import load_tool_descriptor, placement_refusal, settings_issues
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
 from legion.services.installation import (
@@ -74,6 +74,7 @@ from legion.services.lifecycle._catalog import (
 )
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
+from legion.services.dispatch._tool_version import require_local_member_version
 from legion.services.dispatch import DispatchError
 from legion.services.workers import (
     WorkerError,
@@ -464,7 +465,7 @@ def _plan_install_command(
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
     wiki_folders = set()
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
+        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if _targets.has_local_profile(agent)}
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
@@ -664,10 +665,12 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 return _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors, remote=True)
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
+            if tool.plugin is None and agent in settings.agents:
+                click.echo(f"skip: account {account} (already done)")
+                return 0
             binding.append(agent.model_dump_json())
-            _profile_add_steps(changes, home, settings, tool, agent, source)
-            if (summary := changes.summary or "").startswith("Sign in: legion "):
-                changes.summary = summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
+            changes.summary = f"Sign in: {legion} account signin {account}"
+            _account_add_steps(changes, home, settings, tool, agent, source)
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -770,6 +773,25 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
     return "verified"
 
 
+def _account_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
+    if tool.plugin is None:
+        account = agent.id
+        candidate = settings.model_copy(update={"agents": [*settings.agents, agent]})
+        if issues := settings_issues(candidate):
+            raise _settings_io.SettingsError("; ".join(issues))
+
+        def check_command() -> None:
+            require_local_member_version(tool, _launchers.target(agent, tool, home))
+
+        def register(_say: Say) -> str:
+            _accounts.record_profile(home, agent, None, check_command)
+            return "registered"
+
+        changes.steps.append(Step(f"Register {account} as a local {tool_label(tool.id)} reviewer.", account, settings_path(home).parent, register))
+    else:
+        _profile_add_steps(changes, home, settings, tool, agent, source)
+
+
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
     account = agent.id
     existing = next((row for row in settings.agents if row.id == account), None)
@@ -781,7 +803,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
     location = where if file.is_file() else f"{where} in {file}"
-    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -1056,7 +1077,7 @@ def _knowledge_steps(
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
-    for agent in (agent for agent in agents if placement(agent) == "local"):
+    for agent in (agent for agent in agents if _targets.has_local_profile(agent)):
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:

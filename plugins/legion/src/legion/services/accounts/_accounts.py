@@ -79,6 +79,10 @@ def check_new_id(settings: PersonalisationSettings, account: str) -> None:
 
 
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
+    if get_tool(tool).plugin is None:
+        for agent in settings.agents:
+            if agent.tool == tool:
+                return agent.id
     number = 1
     while True:
         account = f"{tool}{number}"
@@ -133,7 +137,8 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
-    data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
+    config_dir = full_path(folder) if get_tool(tool).plugin is None else new_folder(home, account)
+    data = {"id": account, "tool": tool, "configDir": str(config_dir)}
     if worker is not None:
         data["worker"] = worker
     return Agent.model_validate(data)
@@ -377,6 +382,8 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
+        if not old.has_profile:
+            raise AccountError(f"Account {account} cannot be renamed. Remove it and add it again with the new id.")
         if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id

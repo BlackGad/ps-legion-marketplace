@@ -13,6 +13,7 @@ from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
 from legion.core._run import _native_command, launch_environment
 from legion.core._settings_models import Agent
+from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
@@ -54,6 +55,10 @@ class LocalRun:
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
         self._require_resume_session(agent)
+        if not agent.has_profile:
+            problem = load_limits(agent.tool, "local_preflight").local_preflight(agent, self.home)
+            if problem is not None:
+                raise RunRefusalError(problem)
 
     def _require_resume_session(self, agent: Agent) -> None:
         if self.resume_session is None:

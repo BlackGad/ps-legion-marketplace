@@ -180,7 +180,7 @@ def _channel_token_warnings(home: Path, settings: PersonalisationSettings | None
             config_dirs.setdefault(tool.id, []).append(folder)
     if settings is not None:
         for agent in settings.agents:
-            if placement(agent) == "local":
+            if _targets.has_local_profile(agent):
                 config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
     seen: set[str] = set()
     warnings = []
@@ -312,7 +312,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
         elif kind == "container":
             ready = _container_login_file(home, agent, settings, tool)
             accounts.append(AccountStatus(id=agent.id, tool=name, placement=kind, config_dir=agent.config_dir if tool else None, login_file_present=ready))
-        elif tool is not None:
+        elif tool is not None and tool.plugin is not None:
             config = _targets.account_folder(home, agent)
             version = _targets.installed_version(config, tool)
             if settings.knowledge_enabled and not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None):

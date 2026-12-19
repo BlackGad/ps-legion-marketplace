@@ -356,6 +356,40 @@ def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: Line
     return code, (root / STOP).exists()
 
 
+def _empty_output(root: Path) -> Path:
+    cwd = _checked_path(root, root / "out")
+    if any(cwd.iterdir()):
+        raise RunRefusalError("output directory is not empty")
+    return cwd
+
+
+def _collect_worker_report(root: Path, tool: str, code: int | None) -> str | None:
+    missing = f"{tool} returned no report"
+    try:
+        errors = root / exchange.RESULT_STDERR
+        if not _regular(root, errors):
+            return missing
+        with errors.open("rb") as source:
+            while stderr := source.read(4096):
+                stderr = stderr.lstrip()
+                if stderr:
+                    break
+        if not stderr and code != 0:
+            return missing
+        stdout = b"" if stderr else _read(root, exchange.RESULT_STDOUT, _LIMIT + 1)
+        if len(stdout) > _LIMIT:
+            return missing
+        response, failure = load_skill(tool, "plan.py", "collect").collect(stdout, stderr)
+        if failure or not response:
+            return failure or missing
+        report = _checked_path(root, root / "out" / exchange.RESULT_REPORTS[0])
+        with report.open("xb") as target:
+            target.write(response.encode("utf-8"))
+    except (OSError, ValueError, RecursionError, RunRefusalError):
+        return missing
+    return None
+
+
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
     atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
     if (root / STOP).exists():
@@ -370,13 +404,12 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
+        without_plugin = descriptor is not None and descriptor.plugin is None
+        cwd = _empty_output(root) if without_plugin else repo
         reader = load_limits(member.tool)
         stream_reader = load_output_stream(member.tool)
         reported_session_id = getattr(load_skill(member.tool, "plan.py"), "reported_session_id", None)
-    except RunRefusalError as error:
-        _seal(root, code=1, failure=str(error))
-        return
-    except PackagedToolsError as error:
+    except (RunRefusalError, PackagedToolsError) as error:
         _seal(root, code=1, failure=str(error))
         return
     except (OSError, ValueError):
@@ -411,7 +444,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
         (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
         (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
-        _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
+        _lifetime.own(member.command, cwd=cwd, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
         out = LineStream(stdout, read_line)
         err = LineStream(stderr, lambda line: read_line(line, stderr=True))
@@ -421,6 +454,9 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand]) -> None:
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)
+    if without_plugin and not stopped and (failure := _collect_worker_report(root, member.tool, code)):
+        _seal(root, code=code or 1, failure=failure)
+        return
     if not uses_admitted_session and stdout_reader is not None and stdout_reader.session_id and valid_session_id(stdout_reader.session_id):
         session = stdout_reader.session_id
     elif session and not valid_session_id(session):

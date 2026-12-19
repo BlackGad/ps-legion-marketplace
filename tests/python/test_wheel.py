@@ -75,9 +75,10 @@ from legion.services.repository._repository import _check_templates
 assert Path(legion.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert version("legion") == sys.argv[1]
 tool_ids = json.loads(sys.argv[2])
-assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").tools] == tool_ids
+assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").entries] == tool_ids
 tools = load_tools()
 assert sorted(tool.id for tool in tools) == sorted(tool_ids)
+assert (PLUGIN_ROOT / "skills/legion-agy/references/install.md").is_file()
 assert find_recipe("uv").check == ["uv", "--version"]
 assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/takeover.md").is_file()

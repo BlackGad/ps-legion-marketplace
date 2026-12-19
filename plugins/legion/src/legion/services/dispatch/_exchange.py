@@ -176,14 +176,16 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         directory = Path(scratch)
         staged_brief = directory / INPUT_BRIEF
-        report_path = f"out/{RESULT_REPORTS[0]}"
-        header = (
-            "## Member report\n\n"
-            f"Write the report to `../{report_path}` from the root of the private checkout. "
-            f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
-            "This destination takes precedence over any report path in the task below.\n\n---\n\n"
-        )
-        staged_brief.write_bytes((build_member_pack(request["tool"]) + "\n---\n\n").encode() + header.encode() + brief.read_bytes())
+        header = build_member_pack(request["tool"]) + "\n---\n\n"
+        if get_tool(request["tool"]).plugin is not None:
+            report_path = f"out/{RESULT_REPORTS[0]}"
+            header += (
+                "## Member report\n\n"
+                f"Write the report to `../{report_path}` from the root of the private checkout. "
+                f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
+                "This destination takes precedence over any report path in the task below.\n\n---\n\n"
+            )
+        staged_brief.write_bytes(header.encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
@@ -470,6 +472,11 @@ def _read_outcome(result: Result) -> Outcome:
 def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
+    if has_stderr and get_tool(tool).plugin is None:
+        with stderr.open("rb") as stream:
+            reason = stream.readline(_DIAGNOSTIC_BYTES).decode("utf-8", errors="replace").strip()
+        if reason and reason.isprintable():
+            return reason
     if has_stderr and (unavailable_model := getattr(load_limits(tool), "unavailable_model", None)):
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)

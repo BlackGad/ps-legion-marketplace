@@ -1,24 +1,30 @@
 import hashlib
 import http.client
+import io
 import json
 import os
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Any, NoReturn
 
+import fake_agy
 import pytest
-from launcher_fakes import LIMITS_FAKE_CLI, write_executable
+from launcher_fakes import LIMITS_FAKE_CLI, only_on_path, write_executable
 
+from legion.core import _run
 from legion.core._process import process_started_at
 from legion.core._run import _native_command
 from legion.core._settings_models import Agent
 from legion.core._skill_limits import load_limits
-from legion.services.accounts._account_command import AccountCommand
+from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
+from legion.services.dispatch import _tool_version
 from legion.services.limits import check_account
 from legion.services.limits.limit_probes import (
     Measurement,
@@ -27,8 +33,125 @@ from legion.services.limits.limit_probes import (
     probe,
     probe_stdio,
 )
-from legion.services.limits.limit_probes import _stdio
+from legion.services.limits.limit_probes import _shared, _stdio
 from waiting import eventually
+
+
+@pytest.fixture
+def agy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agent:
+    fake_agy.install(tmp_path)
+    only_on_path(monkeypatch, tmp_path)
+    monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_kwargs: _run.RunResult(exit_code=0, output="1.5.30", error="", timed_out=False))
+    return Agent.model_validate({"id": "agy-a", "tool": "agy", "configDir": "~/.legion/agents/agy-a"})
+
+
+def agy_usage(groups: object, status: str = "SUCCESS") -> str:
+    return json.dumps({"status": status, "command": {"data": {"groups": groups}}, "response": "private diagnostic"})
+
+
+@contextmanager
+def usage_pipe(output: str) -> Iterator[_stdio.Stdio]:
+    replies: SimpleQueue[bytes | None] = SimpleQueue()
+    replies.put(output.encode())
+    replies.put(None)
+    with io.FileIO(os.devnull, "wb") as sink:
+        yield _stdio.Stdio(sink, replies, time.monotonic() + 5, False, None)
+
+
+def test_agy_probe_shares_deadline_and_skips_new_windows(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    buckets = [{"window": "daily"}, {"window": "5h", "remaining_fraction": 0, "reset_time": "2099-01-01T03:00:00+03:00"}]
+    output = agy_usage([{"name": "Group", "buckets": buckets}])
+    command = account_command(agy, tmp_path)
+    now = 10.0
+    calls = []
+
+    def version(_program: str, args: list[str], *_args: object, **_kwargs: object) -> _run.RunResult:
+        nonlocal now
+        calls.append(args)
+        now += 2
+        return _run.RunResult(exit_code=0, output="1.5.30", error="", timed_out=False)
+
+    @contextmanager
+    def usage(words: list[str], env: dict[str, str], cwd: Path, deadline: float, **_options: object) -> Iterator[_stdio.Stdio]:
+        assert json.loads(words[-1]) == _native_command(str(command.program), ["usage", "--json"])
+        calls.append(["usage", "--json"])
+        assert cwd == tmp_path
+        assert 0 < deadline - now <= 3
+        assert int(words[-2]) == _stdio.MAX_REPLY
+        assert "GOOGLE_PROJECT" not in env
+        assert "GH_USER" not in env
+        assert env["KEPT"] == "yes"
+        with usage_pipe(output) as pipe:
+            yield pipe
+
+    monkeypatch.setenv("GOOGLE_PROJECT", "fixture")
+    monkeypatch.setenv("GH_USER", "fixture")
+    monkeypatch.setenv("KEPT", "yes")
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(_tool_version, "run_command", version)
+    monkeypatch.setattr(_shared, "open_stdio", usage)
+    result = probe("agy", command, tmp_path, 15)
+    assert [(row.limit_id, row.window, row.left, row.reset_at) for row in result.rows] == [("Group", "5h", "0%", datetime(2099, 1, 1, tzinfo=UTC))]
+    assert result.identity is None
+    assert result.blocks == {}
+    with pytest.raises(ProbeError, match="check timed out"):
+        probe("agy", command, tmp_path, 13)
+    assert calls == [["--version"], ["usage", "--json"], ["--version"]]
+
+
+AGY_BUCKET = {"window": "weekly", "remaining_fraction": 1}
+AGY_GROUP = {"name": "A", "buckets": [AGY_BUCKET]}
+AGY_VALID = agy_usage([AGY_GROUP])
+
+
+def agy_buckets(*buckets: object) -> str:
+    return agy_usage([{"name": "A", "buckets": buckets}])
+
+
+def test_agy_skips_empty_group(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = agy_usage([{"name": "B", "buckets": []}, AGY_GROUP])
+    monkeypatch.setattr(_shared, "open_stdio", lambda *_args, **_kwargs: usage_pipe(output))
+    reading = probe("agy", account_command(agy, tmp_path), tmp_path, time.monotonic() + 5)
+    assert [(row.limit_id, row.window, row.left) for row in reading.rows] == [("A", "weekly", "100%")]
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        (AGY_VALID, "could not prepare the probe"),
+        (AGY_VALID, "check timed out"),
+        ("private diagnostic", "unreadable reply"),
+        (agy_usage([AGY_GROUP], "ERROR"), "check rejected by the tool"),
+        ('{"status":"SUCCESS","groups":[]}', "unreadable reply"),
+        (agy_usage([]), "no limit readout"),
+        (agy_usage([AGY_GROUP, None]), "unreadable reply"),
+        (agy_usage([AGY_GROUP, AGY_GROUP]), "unreadable reply"),
+        (agy_usage([AGY_GROUP | {"name": " "}]), "unreadable reply"),
+        (agy_usage([AGY_GROUP | {"name": "A\nB"}]), "unreadable reply"),
+        (agy_usage([AGY_GROUP, {"name": "B", "buckets": {}}]), "unreadable reply"),
+        (agy_buckets(), "no limit readout"),
+        (agy_buckets(AGY_BUCKET, {}), "unreadable reply"),
+        (agy_buckets(AGY_BUCKET, AGY_BUCKET), "unreadable reply"),
+        (agy_buckets({"window": "daily"}), "no limit readout"),
+        *((agy_buckets(AGY_BUCKET | {"remaining_fraction": value}), "unreadable reply") for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))),
+    ],
+)
+def test_agy_invalid_usage_is_unknown(agy: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str, reason: str) -> None:
+    if reason == "could not prepare the probe":
+        monkeypatch.setattr(_tool_version, "run_command", lambda *_args, **_kwargs: _run.RunResult(exit_code=0, output="1.5.29", error="", timed_out=False))
+
+    def usage(*_args: object, **_options: object) -> object:
+        if reason == "check timed out":
+            raise subprocess.TimeoutExpired("usage", 5)
+        return usage_pipe(output)
+
+    monkeypatch.setattr(_shared, "open_stdio", usage)
+    with pytest.raises(ProbeError) as error:
+        probe("agy", account_command(agy, tmp_path), tmp_path, time.monotonic() + 5)
+    report = check_account(tmp_path, agy)
+    assert report.state == "unknown"
+    assert report.reset_at is None
+    assert report.reason == error.value.reason == reason
 
 
 def claude_account(folder: Path, token: str, **fields: object) -> AccountCommand:

@@ -45,6 +45,7 @@ from legion.core._settings_models import (
     Agent,
     Placement,
     ResolvedWorker,
+    ToolDescriptor,
     WorkerSystem,
     container_name,
     resolve_worker,
@@ -188,6 +189,11 @@ def account_and_worker(home: Path, id: str) -> tuple[Agent, ResolvedWorker] | No
     return (agent, resolve_worker(settings, agent.worker)) if agent is not None else None
 
 
+def _require_member_mode(tool: ToolDescriptor, request: Request) -> None:
+    if tool.plugin is None and (request.mode != "review" or request.resume is not None):
+        raise _RefusalError(f"{tool.id} supports fresh reviews only")
+
+
 def _account_folder(home: Path, agent: Agent) -> Path:
     return _home.resolve_directory(_home.home_path(agent.config_dir, home))
 
@@ -232,8 +238,10 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
     environment = {}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
+    payload = request.model_dump(mode="json", include={"mode", "model"})
     payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo), run=str(layout.directory))
+    if request.attachments:
+        payload["inbox"] = str(layout.inbox)
     payload["resume"] = session
     failure = f"{agent.tool} plan failed"
     try:
@@ -854,6 +862,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                 tool = get_tool(agent.tool)
                 if "member" not in tool.roles:
                     raise _RefusalError(f"Tool {agent.tool} cannot run as a member. Choose a member account.")
+                _require_member_mode(tool, request)
                 bound_account = fingerprint(home, agent, worker)
                 destination = worker.kind
                 request, session, previous = _resume_record(home, request, worker, bound_account)

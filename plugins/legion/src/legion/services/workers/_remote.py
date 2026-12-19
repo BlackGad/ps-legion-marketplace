@@ -186,6 +186,7 @@ def _account(home: Path, verb: str, account: str) -> int:
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
+        assert tool.config_env is not None
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
         require_unlinked_login_config(folder, tool, include_ready=verb == "signin")
         if verb == "signin":
@@ -242,6 +243,7 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     require_member_reopen(folder, agent.id, tool, launch)
+    assert tool.config_env is not None
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
     try:
         env = account_command.environment(_environment(home))

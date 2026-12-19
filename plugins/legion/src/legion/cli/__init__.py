@@ -823,9 +823,12 @@ def remote_remove(context: click.Context, alias: str) -> None:
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
     from legion.core._settings_models import resolve_worker
+    from legion.services.accounts._account_command import account_command
     from legion.services.accounts._accounts import AccountError
-    from legion.services.accounts._launch import run_account_result
+    from legion.services.accounts._launch import run_account_result, signin_without_profile
     from legion.services.accounts._launchers import LauncherError
+    from legion.services.dispatch._security import SecurityError
+    from legion.services.dispatch._tool_version import require_local_member_version
     from legion.services.limits import _pool
     from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
@@ -842,15 +845,20 @@ def account_signin(context: click.Context, account_id: str) -> None:
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
-            result = run_account_result(agent, [], home)
-            code = 0 if result.stop_reason else result.code
+            if not agent.has_profile:
+                command = account_command(agent, home)
+                require_local_member_version(command.tool, command.program)
+                code = signin_without_profile(command)
+            else:
+                result = run_account_result(agent, [], home)
+                code = 0 if result.stop_reason else result.code
             if code:
                 click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
             context.exit(code)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
-    except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
+    except (AccountError, LauncherError, SecurityError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
 
