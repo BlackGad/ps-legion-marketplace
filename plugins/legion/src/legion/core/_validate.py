@@ -222,7 +222,7 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
             problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
         tool = tools.get(agent.tool) if tools is not None else None
         if tools is not None and tool is None:
-            problems.append(finding(f"{label} uses an unknown tool", "Set tool to a supported tool ID for this account's placement and provider"))
+            problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError:

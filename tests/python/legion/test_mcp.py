@@ -207,7 +207,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["problems"] == [
         {
             "problem": "personalisation.json channels[0].guardian (channel main): no usable Guardian profile",
-            "fix": "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
+            "fix": "Set guardian to the ID of an existing Guardian, or run legion channel remove --id main",
         }
     ]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}

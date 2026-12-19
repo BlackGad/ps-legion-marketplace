@@ -284,13 +284,12 @@ def _channel_status(
             # Keep bindings to a known Guardian whose profile needs repair.
             with suppress(OSError, ValueError):
                 known = guardian_profile(home, channel.guardian).parent.is_dir()
-            owner = f"Guardian {channel.guardian} has no usable profile" if known else "no usable Guardian profile"
-            problems.append(
-                finding(
-                    f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}",
-                    "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
-                )
-            )
+            owner = "no usable Guardian profile"
+            fix = f"Set guardian to the ID of an existing Guardian, or run legion channel remove --id {channel.id}"
+            if known:
+                owner = f"Guardian {channel.guardian} has no usable profile"
+                fix = "Restore this Guardian's profile.md"
+            problems.append(finding(f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}", fix))
         if show_rows and known:
             kind = channel.kind if kinds is not None else "unknown"
             channels.append(ChannelStatus(id=channel.id, kind=kind, guardian=channel.guardian, tools=support.get(kind, [])))
