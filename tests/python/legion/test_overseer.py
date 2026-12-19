@@ -1452,7 +1452,7 @@ def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
     assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
     lines = capsys.readouterr().err.splitlines()
     assert lines.count("telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session") == 1
-    assert ("Telegram: fixture send failed; the message may have arrived" in lines) == send_fails
+    assert ("Telegram: fixture send failed" in lines) == send_fails
 
 
 @pytest.mark.integration
