@@ -333,28 +333,27 @@ to `legion install`; with no CLI at all, to `legion account add <tool>`.
 
 | Rule | Example |
 | --- | --- |
-| Results go to standard output. Progress, warnings and errors go to standard error, in text and JSON mode alike. | `Checking limits for codex-a...` |
+| Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
 | A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
-| An error is one line, then the exit code says it failed. | `Error: account codex-z does not exist.` |
-
-**Not built:** today some progress goes to standard output in text mode,
-lists use single spaces, and error lines have no common prefix.
+| An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
 
 ```text
 $ legion status
 accounts
-  codex-a   codex   local      ~/.codex-a  legion 0.48.1
   claude-b  claude  container  login file present
+  codex-a   codex   local      ~/.codex-a  legion 0.48.1
 channels
   my-telegram  telegram  guardian-a  supports: claude, codex
 guardians
   guardian-a  asleep
 knowledge: on
-repo private   newest tag: none   handoff: yes
+repo Private   newest tag: none   handoff: yes
+assigned Guardian: guardian-a
+strategy: no current work | backlog: 0
 problems
   project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.
 1 problem found.
@@ -363,22 +362,17 @@ problems
 ```text
 $ legion account list
 accounts
-  codex-a   codex   local      legion 0.48.1
   claude-b  claude  container  login file present
+  codex-a   codex   local      legion 0.48.1
   codex-w   codex   ssh        worker build-box
 ```
 
+The update check prints `Checking the stable release...` to standard error.
+Its text result goes to standard output.
+
 ```text
-$ legion install
-Install plan:
-  Source: stable release
-  Install the legion plugin for codex in ~/.codex
-  Create notes.md
-  Add the uv tool folder to your PATH
-Apply? [y/N]
-y
-...
-Install completed.
+$ legion update --check
+Legion 0.48.1 is installed. Stable release 0.48.1 is available.
 ```
 
 ### Questions and approvals
@@ -456,8 +450,8 @@ that change things print text only. Every command uses the same exit codes.
 
 | Case | What happens |
 | --- | --- |
-| A plan step fails | Later steps run unless the failed one stops the plan. A `Results:` table shows each step, the last line is `<Plan> failed.` and the exit is 1. Run the command again to finish. |
-| Settings are missing, unreadable or invalid | `status` shows it as a problem with the fix. Other commands stop with the same line and exit 1. |
+| A plan step fails | Later steps run unless the failed one stops the plan. A `Results:` table shows each step, standard error ends with `Error: <Plan> failed.` and the exit is 1. Run the command again to finish. |
+| Settings are missing, unreadable or invalid | A fresh home shows how to add an account. `status` reports unreadable or invalid settings with a fix. Commands that need settings exit 1 with the reason. |
 | A tool is missing | The line names the tool and the owner command or request that installs it. |
 | A member calls a command | Legion refuses it before reading anything, except the hook, the runner and `mcp`, which keeps its own refusal. |
 | JSON was asked for | Failure is still one answer object on standard output. |

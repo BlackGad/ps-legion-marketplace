@@ -18,6 +18,7 @@ import click
 
 from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
@@ -175,7 +176,7 @@ def _report_overseer(
             )
         )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
 
 
@@ -233,12 +234,12 @@ def update(context: click.Context, check: bool, force: bool, as_json: bool, sour
         from legion.cli._answer import exit_with_error, print_answer
         from legion.services.installation import _update
 
-        click.echo("Checking the stable release...", err=as_json)
+        click.echo("Checking the stable release...", err=True)
         result = _update.get_update(_plugin.PLUGIN_ROOT, context.obj, force=force)
         if result is None:
             if as_json:
                 exit_with_error(context, _update.FAILURE)
-            click.echo(_update.FAILURE, err=True)
+            click.echo(error_line(_update.FAILURE), err=True)
             context.exit(1)
         if as_json:
             print_answer({"installed": result.installed, "available": result.available, "newer": result.newer})
@@ -268,7 +269,7 @@ def _run_lifecycle(
     from legion.core._apply import apply
 
     if intent in ("uninstall", "purge"):
-        click.echo("Checking Legion installations...")
+        click.echo("Checking Legion installations...", err=True)
     commands = bound_commands(_lifecycle.COMMAND_SECONDS) if intent == "update" else nullcontext()
     errors = _lifecycle.INSTALL_ERRORS if intent == "install" else _lifecycle.ERRORS
     try:
@@ -291,17 +292,17 @@ def _run_lifecycle(
                 _lifecycle.finish_install(home)
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
-                    click.echo(line)
+                    click.echo(line, err=True)
     except errors as error:
         message = " ".join(str(error).split())
         if intent == "update" and not message.startswith("Update failed"):
             message = f"Update failed. {message}"
-        click.echo(message, err=True)
+        click.echo(error_line(message), err=True)
         context.exit(1)
     except Exception as error:
         if intent != "update":
             raise
-        click.echo(f"Update failed. Unexpected error ({type(error).__name__}).", err=True)
+        click.echo(error_line(f"Update failed. Unexpected error ({type(error).__name__})."), err=True)
         context.exit(1)
     context.exit(code)
 
@@ -314,7 +315,7 @@ def _report_lines(context: click.Context, change: Callable[[], list[str]], error
             from legion.cli._answer import exit_with_error
 
             exit_with_error(context, str(error))
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
     if as_json:
         from legion.cli._answer import print_answer
@@ -444,15 +445,28 @@ def status(context: click.Context, as_json: bool) -> None:
     home = context.meta["session_home"]
     from legion.services.status import status as status_report
 
-    if as_json:
-        _report_result(context, lambda: status_report(Path.cwd(), home))
-        return
+    from legion.cli._answer import exit_with_error, print_answer
     from legion.services.lifecycle._lifecycle import first_run
+    from legion.services.repository._repository import RepositoryError
     from legion.services.status import _status
+    from legion.services.strategy import StrategyError
 
-    first_run(_home.legion_home(home), report_settings_errors=False)
-    for line in _status.status_lines(status_report(Path.cwd(), home)):
-        click.echo(line)
+    if not as_json:
+        first_run(_home.legion_home(home), report_settings_errors=False)
+    try:
+        report = status_report(Path.cwd(), home)
+    except (RepositoryError, StrategyError, OSError) as error:
+        if as_json:
+            exit_with_error(context, str(error))
+        click.echo(error_line(str(error)), err=True)
+        context.exit(1)
+    for warning in report.warnings:
+        click.echo(warning, err=True)
+    if as_json:
+        print_answer(report.model_dump(mode="json"))
+    else:
+        for line in _status.status_lines(report):
+            click.echo(line)
 
 
 @main.command(
@@ -485,15 +499,15 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         if not accounts and not as_json:
             accounts = tuple(agent.id for agent in configured_accounts(context.obj))
             if not accounts:
-                click.echo("No accounts yet; run legion account add.")
+                click.echo(NO_ACCOUNTS)
                 return
 
-        reports = limits_report(context.obj, accounts, progress=None if as_json else _limit_check_progress, remote_probe=probe_worker_account)
+        reports = limits_report(context.obj, accounts, progress=_limit_check_progress, remote_probe=probe_worker_account)
         lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
     except (LimitsError, PackagedToolsError) as error:
         if as_json:
             exit_with_error(context, str(error))
-        click.echo(str(error), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
     if as_json:
         print_answer([report.model_dump(mode="json") for report in reports])
@@ -513,14 +527,17 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
     except StrategyError as error:
         if as_json:
             exit_with_error(context, str(error))
-        raise click.ClickException(str(error)) from None
+        click.echo(error_line(str(error)), err=True)
+        context.exit(1)
+    if report.problems:
+        click.echo(f"problems: {'; '.join(report.problems)}", err=True)
+    if getattr(report, "interrupted", None):
+        click.echo(report.interrupted, err=True)
     if as_json:
         print_answer(report.model_dump(mode="json", by_alias=True))
-        return
-    for line in lines(report):
-        click.echo(line)
-    if getattr(report, "interrupted", None):
-        click.echo(report.interrupted)
+    else:
+        for line in lines(report):
+            click.echo(line)
 
 
 _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed result as JSON.")
@@ -584,18 +601,6 @@ _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=N
 
 def _limit_check_progress(account: str) -> None:
     click.echo(f"Checking limits for {account}...", err=True)
-
-
-def _report_result(context: click.Context, change: Callable[[], "BaseModel"]) -> None:
-    from legion.cli._answer import exit_with_error, print_answer
-    from legion.services.repository._repository import RepositoryError
-    from legion.services.strategy import StrategyError
-
-    try:
-        result = change()
-    except (RepositoryError, StrategyError, OSError) as error:
-        exit_with_error(context, str(error))
-    print_answer(result.model_dump(mode="json"))
 
 
 @main.command("dismiss", hidden=True, help="Release this repository from the legion: remove what setup added, then .legion/")
@@ -662,7 +667,7 @@ def _list_registered(context: click.Context, as_json: bool, view: Callable[["Sta
     except (RepositoryError, StrategyError, OSError) as error:
         if as_json:
             exit_with_error(context, str(error))
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
     rows, lines = view(report)
     note = _status.problem_note(report)
@@ -736,7 +741,7 @@ def channel_remove(context: click.Context, channel_id: str) -> None:
 def channel_check(context: click.Context, kind: str, accounts: tuple[str, ...], as_json: bool) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts)), as_json=as_json)
+    _report_channel(context, lambda: _channel.check(_home.legion_home(context.obj), kind, list(accounts), aligned=not as_json), as_json=as_json)
 
 
 @main.group(help="List, add, sign in to, rename or remove accounts")
@@ -847,7 +852,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
 
 
@@ -860,7 +865,7 @@ def _check_container_name(context: click.Context, name: str) -> None:
     from legion.core._settings_models import INVALID_CONTAINER_NAME, valid_container_name
 
     if not valid_container_name(name):
-        click.echo(INVALID_CONTAINER_NAME, err=True)
+        click.echo(error_line(INVALID_CONTAINER_NAME), err=True)
         context.exit(1)
 
 
@@ -884,7 +889,7 @@ def container_lock(context: click.Context, name: str, build_secret: tuple[str, .
             progress=lambda message: click.echo(message, err=True),
         )
     except (container_environments.ContainerEnvironmentError, SecurityError) as error:
-        click.echo(str(error), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
     click.echo(result)
 
@@ -945,12 +950,12 @@ def account_add(
     from legion.core._settings_models import NAME_PATTERN
 
     if remote is not None and container_name is not None:
-        click.echo("Choose either --remote or --container.", err=True)
+        click.echo(error_line("Choose either --remote or --container."), err=True)
         context.exit(1)
     worker_id = "local"
     if remote is not None:
         if not re.fullmatch(NAME_PATTERN, remote):
-            click.echo("Use a lowercase SSH alias starting with a letter.", err=True)
+            click.echo(error_line("Use a lowercase SSH alias starting with a letter."), err=True)
             context.exit(1)
         worker_id = f"ssh:{remote}"
     elif container_name is not None:
@@ -1071,7 +1076,7 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
     try:
         context.exit(run_account(account, list(arguments), _home.legion_home(context.obj)))
     except (AccountError, LauncherError, SettingsError, ValueError, OSError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
+        click.echo(error_line(str(error)), err=True)
         context.exit(1)
 
 

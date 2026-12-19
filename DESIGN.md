@@ -130,7 +130,7 @@ The milestone JSON owns its optional stage. Entering a stage uses the ordinary r
 
 The text from `legion goals list` is the canonical roadmap view, with closing progress derived from each current milestone's recorded stage.
 
-The CLI uses one answer model for `--json` commands. MCP tools that run a CLI child read its answer after process cleanup, validate the payload in `data` and return the tool's existing result. A child failure supplies `error.message` to the MCP caller. [CLI answer contract](AI.md#cli)
+Owner commands share the aligned list format and send progress and warnings to stderr. Results, plans and approval prompts go to stdout. The CLI uses one answer model for `--json` commands. MCP tools that run a CLI child read its answer after process cleanup, validate the payload in `data` and return the tool's existing result. A child failure supplies `error.message` to the MCP caller. [CLI answer contract](AI.md#cli)
 
 Status shares the file, schema and reference checks in `core/_validate.py` with settings and repository operations. It also scans Guardian folders and verifies channel owners. Findings identify affected records by their validated IDs and field locations. If a bundled descriptor fails to load, status reports that problem and retains the inventory with the available metadata. The CLI and MCP overview return the same problem and fix objects, and the text renderer prints one line per finding followed by the count. [Status report](docs/design/commands.md#status-shows-problems)
 

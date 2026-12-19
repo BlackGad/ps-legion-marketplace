@@ -93,7 +93,7 @@ def test_add_refusals_print_one_line_and_change_nothing(home: Path, capsys: pyte
     before = settings_path(home).read_bytes()
     assert legion(home, *words) == 1
     output = capsys.readouterr()
-    assert (output.out, output.err) == ("", message + "\n")
+    assert (output.out, output.err) == ("", "Error: " + message + "\n")
     assert settings_path(home).read_bytes() == before
 
 
@@ -102,7 +102,7 @@ def test_add_refuses_a_second_row_of_the_kind_for_the_guardian(home: Path, capsy
     capsys.readouterr()
     before = settings_path(home).read_bytes()
     assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == ["Channel second (channels[1]) conflicts with channel my-telegram (channels[0]). Guardian keeper already owns a channel of this kind."]
+    assert capsys.readouterr().err.splitlines() == ["Error: Channel second (channels[1]) conflicts with channel my-telegram (channels[0]). Guardian keeper already owns a channel of this kind."]
     assert settings_path(home).read_bytes() == before
 
 
@@ -123,7 +123,7 @@ def test_add_checks_only_the_requested_guardian_profile(home: Path, capsys: pyte
     capsys.readouterr()
     before = settings_path(home).read_bytes()
     assert legion(home, *add_words()) == 1
-    assert capsys.readouterr().err.splitlines() == ["Guardian keeper does not exist"]
+    assert capsys.readouterr().err.splitlines() == ["Error: Guardian keeper does not exist"]
     assert settings_path(home).read_bytes() == before
 
 
@@ -133,7 +133,7 @@ def test_conflicting_add_refuses_and_absent_remove_skips(home: Path, capsys: pyt
     before = settings_path(home).read_bytes()
     for words in (add_words("999"), add_words(guardian="other")):
         assert legion(home, *words) == 1
-        assert capsys.readouterr().err == "channel my-telegram exists with other values; remove it first\n"
+        assert capsys.readouterr().err == "Error: channel my-telegram exists with other values; remove it first\n"
     assert settings_path(home).read_bytes() == before
     assert legion(home, "remove", "--id", "my-telegram") == 0
     assert capsys.readouterr().out == "removed: channel my-telegram\n"
@@ -196,7 +196,7 @@ with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardi
             before = settings_path(home).read_bytes()
             assert legion(home, *REMOVE) == 1
             where = f" in {resolve_directory(repo)}" if receipt == "published" else ""
-            assert capsys.readouterr().err == f"Guardian keeper is awake{where}; close that session first\n"
+            assert capsys.readouterr().err == f"Error: Guardian keeper is awake{where}; close that session first\n"
             assert settings_path(home).read_bytes() == before
         finally:
             child.communicate(input="x", timeout=10)
@@ -283,7 +283,7 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
     if winner == "remove":
         assert legion(home, *REMOVE) == 0
         result = subprocess.run(command, cwd=repo, capture_output=True, text=True, check=False, timeout=15)
-        assert (result.returncode, result.stderr) == (1, "unknown channel 'my-telegram'\n")
+        assert (result.returncode, result.stderr) == (1, "Error: unknown channel 'my-telegram'\n")
         assert not entered.exists()
         return
 
@@ -299,7 +299,7 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
             )
             assert result.returncode == 1
             assert result.stderr.endswith("; close that session first\n")
-            assert result.stderr.startswith("Guardian keeper is awake in ")
+            assert result.stderr.startswith("Error: Guardian keeper is awake in ")
             assert saved_channels(home)[0]["id"] == "my-telegram"
         finally:
             release.touch()
@@ -316,7 +316,7 @@ def test_ids_and_kinds_are_named_options(home: Path, words: list[str]) -> None:
 @pytest.mark.parametrize("words", [add_words(), ["remove", "--id", "my-telegram"], ["check", "--kind", "telegram", "--account", "claude1"]], ids=["add", "remove", "check"])
 def test_verbs_without_settings_refuse(tmp_path: Path, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert legion(tmp_path, *words) == 1
-    assert capsys.readouterr().err == f'No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
+    assert capsys.readouterr().err == f'Error: No legion settings yet at "{tmp_path / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n'
     assert not settings_path(tmp_path).exists()
     assert not (tmp_path / ".legion/run").exists()
 
@@ -356,7 +356,7 @@ def test_rejects_non_telegram_listener(tmp_path: Path) -> None:
 
 def test_check_refuses_an_unknown_account(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert legion(home, "check", "--kind", "telegram", "--account", "nobody") == 1
-    assert capsys.readouterr().err == "unknown account 'nobody'\n"
+    assert capsys.readouterr().err == "Error: unknown account 'nobody'\n"
 
 
 def test_channel_check_json(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -364,7 +364,13 @@ def test_channel_check_json(home: Path, monkeypatch: pytest.MonkeyPatch, capsys:
     monkeypatch.setenv("PATH", str(bun.parent))
     words = ["check", "--kind", "telegram", "--account", "claude1", "--account", "codex1"]
     assert legion(home, *words) == 0
-    lines = capsys.readouterr().out.splitlines()
+    assert capsys.readouterr().out.splitlines() == [
+        "telegram check",
+        "  bun      found",
+        "  claude1  telegram plugin not found",
+        "  codex1   telegram plugin not needed",
+    ]
+    lines = ["bun        found", "claude1    telegram plugin not found", "codex1     telegram plugin not needed"]
     assert legion(home, *words, "--json") == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"ok": True, "data": lines, "warnings": [], "error": None}
@@ -395,7 +401,7 @@ def test_write_failure_prints_one_stderr_line_and_preserves_settings(home: Path,
     monkeypatch.setattr(os, "replace", fail_replace)
     assert legion(home, *add_words()) == 1
     output = capsys.readouterr()
-    assert (output.out, output.err) == ("", "disk write failed try again\n")
+    assert (output.out, output.err) == ("", "Error: disk write failed try again\n")
     assert settings_path(home).read_bytes() == before
     names = {path.name for path in settings_path(home).parent.iterdir()}
     assert names <= {"personalisation.json", "personalisation.json.lock"}
@@ -439,7 +445,7 @@ def test_check_reports_each_bot_folder_without_opening_the_token(home: Path, mon
     guard_token_file(monkeypatch, token)
     assert legion(home, "check", "--kind", "telegram", "--account", "claude1") == 0
     output = capsys.readouterr().out
-    assert output.splitlines()[-1] == "my-telegram bot folder: ready"
+    assert output.splitlines()[-1] == "  my-telegram  bot folder: ready"
     assert "fixture" not in output
 
 
@@ -470,6 +476,6 @@ def test_check_reports_bot_folder_per_row_from_requested_account_tools(home: Pat
     guard_token_file(monkeypatch, token)
     words = ["check", "--kind", "telegram", "--account", "copilot1"]
     assert legion(home, *words, "--account", "codex1", "--account", "claude1") == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "main       bot folder: ready"
+    assert capsys.readouterr().out.splitlines()[-1] == "  main      bot folder: ready"
     assert legion(home, *words, "--account", "claude1", "--account", "codex1") == 0
-    assert capsys.readouterr().out.splitlines()[-1] == f"main       bot folder: missing token ({SETUP})"
+    assert capsys.readouterr().out.splitlines()[-1] == f"  main      bot folder: missing token ({SETUP})"

@@ -9,6 +9,7 @@ import psutil
 from filelock import FileLock
 
 from legion.core import _settings_io, _stop_event
+from legion.core._output import list_lines
 from legion.core._home import (
     channel_folder,
     guardian_profile,
@@ -55,11 +56,6 @@ def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
     if worker.kind != "local":
         raise ChannelError(nonlocal_refusal(matches[0], worker.alias))
     return matches[0]
-
-
-# Hand-built, reason: check and launch share this user-facing readiness line.
-def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
-    return f"{channel_id:<10} bot folder: {'ready' if ready else f'missing token ({setup})'}"
 
 
 def add(
@@ -162,10 +158,10 @@ def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[
 
 
 # Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
-def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
+def check(home: Path, kind: str, accounts: list[str], *, aligned: bool = False) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
-    lines: list[str] = []
+    rows: list[tuple[str, str]] = []
     checked: set[str] = set()
     states = descriptor.states
     state = None
@@ -175,20 +171,23 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
             state = states.get(agent.tool)
         ref = descriptor.tools.get(agent.tool)
         if ref is None:
-            lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.tools)})")
+            rows.append((account, f"not supported ({kind} supports: {', '.join(descriptor.tools)})"))
             continue
         if ref.command and ref.command not in checked:
             checked.add(ref.command)
-            lines.append(f"{ref.command:<10} {'found' if shutil.which(ref.command) else 'not found'}")
+            rows.append((ref.command, "found" if shutil.which(ref.command) else "not found"))
         folder = ref.plugin_folder
         if not folder:
-            lines.append(f"{account:<10} {kind} plugin not needed")
+            rows.append((account, f"{kind} plugin not needed"))
             continue
         found = (home_path(agent.config_dir, home) / folder).is_dir()
-        lines.append(f"{account:<10} {kind} plugin {'found' if found else 'not found'}")
+        rows.append((account, f"{kind} plugin {'found' if found else 'not found'}"))
     if state is not None:
         for row in settings.channels:
             if row.kind == kind:
                 token = channel_folder(state.folder, row.id, home) / state.token_file
-                lines.append(bot_folder_line(row.id, token.is_file(), state.setup))
-    return lines
+                detail = "ready" if token.is_file() else f"missing token ({state.setup})"
+                rows.append((row.id, f"bot folder: {detail}"))
+    if aligned:
+        return list_lines(f"{kind} check", rows)
+    return [f"{name:<10} {detail}" for name, detail in rows]

@@ -119,7 +119,7 @@ def test_add_saves_the_account_and_writes_the_picker_but_no_launcher_and_a_repea
     calls = az_calls(bench)
     assert add(bench) == ["skip: account claude-dev (already done)"]
     assert az_calls(bench) == calls
-    assert models(bench) == ["skip: models claude-dev (no changes)"]
+    assert models(bench) == ["skip: models claude-dev (already done)"]
     assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in tracked] == stamps
 
 

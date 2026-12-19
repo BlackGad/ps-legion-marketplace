@@ -113,7 +113,7 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     remote = rows["claude-remote"]
     assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
     assert run(args) == 0
-    assert "  claude-remote  claude  SSH worker build-box" in capsys.readouterr().out.splitlines()
+    assert "  claude-remote  claude   ssh        worker build-box" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize(("tool", "ready"), [("claude", False), ("claude", True), ("copilot", None)])
@@ -267,7 +267,7 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
     _, home = parity_home
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     assert run(["--home", str(home), "status"]) == 0
-    assert "channels main (telegram) -> keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
+    assert "  main  telegram  keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
 
@@ -323,13 +323,16 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     before = snapshot(home), snapshot(repo)
     report = status(repo, home)
     assert (snapshot(home), snapshot(repo)) == before
+    tool_width = max((len(row.tool) for row in report.outlanders), default=0)
+    folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
     assert _status.status_lines(report) == [
         "accounts",
-        "  claude-a  claude  local  ~/.claude  legion missing",
-        "  codex-a  codex  local  ~/.codex  legion missing",
+        "  claude-a     claude   local      ~/.claude  legion missing",
+        "  codex-a      codex    local      ~/.codex  legion missing",
         "  copilot-box  copilot  container  login checked at run",
-        *(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion missing" for row in report.outlanders)] if report.outlanders else []),
-        "channels main (telegram) -> keeper  supports: claude, codex",
+        *(["outlanders", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  legion missing" for row in report.outlanders)] if report.outlanders else []),
+        "channels",
+        "  main  telegram  keeper  supports: claude, codex",
         "guardians",
         "  keeper  asleep",
         "knowledge: off (not asked)",
@@ -445,7 +448,7 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        f'No legion settings yet at "{home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.',
+        "No accounts yet. Add one: legion account add <tool>",
         "guardians: none",
         "knowledge: off (not asked)",
         "repo none",
@@ -514,7 +517,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
         assert stamp.read_text(encoding="utf-8") == "0.0.0\n"
 
 
-def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     folder = tmp_path / "custom-account"
     channel = next(kind for kind in _validate.load_descriptors(ChannelDescriptor, "channel.json") if kind.id == "telegram")
@@ -530,6 +533,15 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
     assert len(report.problems) == 1
     [warning] = report.warnings
     assert warning.startswith(str(stock_token))
+    args = ["--home", str(tmp_path), "status"]
+    for flags in ([], ["--json"]):
+        assert run([*args, *flags]) == 0
+        output = capsys.readouterr()
+        assert output.err == warning + "\n"
+        if flags:
+            assert json.loads(output.out)["data"]["warnings"] == [warning]
+        else:
+            assert warning not in output.out
     path.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
     report = status(tmp_path, tmp_path)
     assert any(warning.startswith(str(folder)) for warning in report.warnings)
@@ -888,8 +900,9 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert capsys.readouterr().out.splitlines() == [
         "accounts",
         "  claude-a  claude  local  ~/.claude  legion 0.6.0",
-        "  codex-a  codex  local  ~/.codex-work  legion missing",
-        "channels my-telegram (telegram) -> keeper  supports: claude, codex",
+        "  codex-a   codex   local  ~/.codex-work  legion missing",
+        "channels",
+        "  my-telegram  telegram  keeper  supports: claude, codex",
         "guardians",
         "  keeper  asleep",
         "knowledge: on",

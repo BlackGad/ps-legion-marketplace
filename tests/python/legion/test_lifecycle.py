@@ -588,7 +588,7 @@ def test_update_announces_marketplace_before_the_listing_returns(lifecycle: Life
 
     def listing(command: str, arguments: Sequence[str], **options: Any) -> RunResult:
         if "marketplace" in arguments and "list" in arguments:
-            seen.append(capsys.readouterr().out)
+            seen.append(capsys.readouterr().err)
         return run(command, arguments, **options)
 
     monkeypatch.setattr(_plugins, "run_command", listing)
@@ -609,7 +609,7 @@ def test_update_scans_the_plugin_cache_once_after_the_announced_probes(lifecycle
 
     def record_scan(folder: Path, pattern: str) -> Iterator[Path]:
         if folder == cache and pattern == "plugin.json":
-            progress.append(capsys.readouterr().out)
+            progress.append(capsys.readouterr().err)
         return scan(folder, pattern)
 
     monkeypatch.setattr(Path, "rglob", record_scan)
@@ -659,8 +659,8 @@ def test_update_reports_an_account_missing_from_the_selected_catalog(lifecycle: 
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
 
     ordered(output, "Checking the knowledge hub...", "codex1 knowledge check failed. The selected catalog does not list codex.", "Checking the installed Legion command...")
-    assert [line for line in output.splitlines() if line.startswith("Update failed")] == ["Update failed. Nothing changed."]
-    assert output.splitlines()[-1] == "Update failed. Nothing changed."
+    assert [line for line in output.splitlines() if line.startswith("Error: Update failed")] == ["Error: Update failed. Nothing changed."]
+    assert output.splitlines()[-1] == "Error: Update failed. Nothing changed."
 
 
 def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -671,7 +671,7 @@ def test_update_reports_one_result_when_planning_raises_unexpectedly(lifecycle: 
 
     output = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1).output
 
-    assert output.splitlines() == ["Checking the update source...", "Update failed. Unexpected error (RuntimeError)."]
+    assert output.splitlines() == ["Checking the update source...", "Error: Update failed. Unexpected error (RuntimeError)."]
 
 
 @pytest.mark.parametrize("interrupted", ["pointer", "initial-commit", None])
@@ -1409,7 +1409,7 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
         f"claude1  claude  local  {account}  legion {lifecycle.version}",
         "outlanders\n",
         f"claude  {claude}  legion {lifecycle.version}",
-        f"codex  {codex}  legion {lifecycle.version}",
+        f"codex   {codex}   legion {lifecycle.version}",
     )
     after = [calls(log) for log in logs]
     assert after == before
@@ -1647,12 +1647,13 @@ def test_status_after_version_change_reports_pending_work(knowledge_ready: Lifec
 
     result = lifecycle.invoke("status")
 
-    assert result.stderr == ""
     assert "Prepare the knowledge hub" not in result.output
     approval = "Some steps need approval. Run legion install."
     if missing == "legion":
+        assert result.stderr.splitlines()[-1] == approval
         ordered(result.output, "Finish plan:", "Install legion for claude", approval)
     elif missing == "wiki":
+        assert result.stderr.splitlines()[-1] == approval
         ordered(result.output, "Ensure llm-wiki", approval)
     else:
         assert "Finish plan:" not in result.output
@@ -1938,7 +1939,7 @@ def test_container_add_retries_an_occupied_folder_without_picking_an_id(lifecycl
     assert result.exit_code == 1, result.output
     assert "is occupied" in result.output
     prefix = f"legion --home '{home}'" if explicit_home else "legion"
-    assert result.output.splitlines()[-1] == f"Retry: {prefix} account add codex {' '.join(placement)}"
+    assert result.stderr.rstrip().endswith(f"Retry: {prefix} account add codex {' '.join(placement)}")
     assert result.output.count(" add codex ") == 1
     assert list(occupied.iterdir()) == [keep]
     assert keep.read_text(encoding="utf-8") == "preserve this profile"
@@ -2199,7 +2200,7 @@ def test_first_run_preserves_machine_output(lifecycle: Lifecycle) -> None:
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
     result = lifecycle.invoke("status", "--json")
-    report = json.loads(result.output)["data"]
+    report = json.loads(result.stdout)["data"]
     assert report["accounts"] == report["problems"] == []
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()
@@ -2385,7 +2386,7 @@ def assert_owner_data_unchanged(files: dict[Path, bytes]) -> None:
 
 def assert_only_old_rows_error(result: Result) -> None:
     assert result.stdout == ""
-    assert result.stderr == OLD_CHANNEL_ROWS + "\n"
+    assert result.stderr == "Error: " + OLD_CHANNEL_ROWS + "\n"
 
 
 @pytest.mark.integration
@@ -2445,8 +2446,8 @@ def test_update_by_the_new_binary_on_old_rows_prints_the_line_and_changes_nothin
     stamp.write_bytes(b"0.0.1\n")
     old_channel_rows[stamp] = stamp.read_bytes()
     result = lifecycle.invoke("update", "--yes", code=1)
-    assert result.stdout == "Checking the update source...\n"
-    assert result.stderr == f"Update failed. {OLD_CHANNEL_ROWS}\n"
+    assert result.stdout == ""
+    assert result.stderr == f"Checking the update source...\nError: Update failed. {OLD_CHANNEL_ROWS}\n"
     assert_owner_data_unchanged(old_channel_rows)
     assert not lifecycle.uv.exists()
 
@@ -2461,7 +2462,7 @@ def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip
         lifecycle.settings.write_bytes(b"{broken")
         result = lifecycle.invoke("update", "--yes", code=1)
         reason = "personalisation.json: invalid JSON"
-        assert result.stderr.startswith(f"Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
+        assert result.stderr.splitlines()[-1].startswith(f"Error: Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
         assert "Correct the JSON syntax in personalisation.json" in result.stderr
     result = lifecycle.invoke("uninstall", "--dry-run")
     assert f"skip: account folders (settings invalid: {reason}" in result.stdout
@@ -2549,8 +2550,8 @@ def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
     ("outcomes", "last", "reminder"),
     [
         (["updated"], "Legion updated.", RELAUNCH),
-        (["updated", OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", RELAUNCH_UPDATED),
-        ([OSError("boom")], "Update incomplete. Earlier steps may have succeeded. Run legion update again.", None),
+        (["updated", OSError("boom")], "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again.", RELAUNCH_UPDATED),
+        ([OSError("boom")], "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again.", None),
         (["already done", "off", "skipped (no successful plugin copy)"], "Legion is already up to date.", None),
         ([StepResult("scheduled", "Legion command replacement scheduled.")], "Legion command replacement scheduled.", RELAUNCH_SCHEDULED),
     ],
@@ -2559,7 +2560,7 @@ def update_step(target: str, outcome: str | StepResult | Exception) -> Step:
 def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | Exception], last: str, reminder: str | None) -> None:
     lines: list[str] = []
     steps = [update_step(f"target{number}", outcome) for number, outcome in enumerate(outcomes)]
-    apply(Plan("update", steps), yes=True, say=lines.append)
+    apply(Plan("update", steps), yes=True, say=lines.append, progress=lines.append)
     assert lines[-1] == last
     assert (reminder in lines) is bool(reminder)
     if reminder:
@@ -2571,7 +2572,7 @@ def test_update_reminds_to_relaunch_sessions(outcomes: list[str | StepResult | E
 def test_update_that_changes_nothing_does_not_remind(dry_run: bool, answer: str, last: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
     lines: list[str] = []
-    apply(Plan("update", [update_step("target", "updated")], dry_run=dry_run), say=lines.append)
+    apply(Plan("update", [update_step("target", "updated")], dry_run=dry_run), say=lines.append, progress=lines.append)
     assert lines[-1] == last
     assert not any(line.startswith("Relaunch") for line in lines)
 
@@ -2666,11 +2667,11 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     assert command in [" ".join(args[: len(command.split())]) for args in calls(log)[count:]]
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if flag == "--dry-run":
-        assert output.splitlines()[-1] == f"Update failed while checking Codex marketplaces for {folder} (timed out)."
+        assert output.splitlines()[-1] == f"Error: Update failed while checking Codex marketplaces for {folder} (timed out)."
         lifecycle.assert_plugin("codex", folder, lifecycle.version)
     else:
         ordered(output, f"Updating the Codex plugin for {folder}...", f"Codex for {folder} failed: the tool timed out.")
-        assert output.splitlines()[-1] == "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+        assert output.splitlines()[-1] == "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again."
         assert not plugin_root("codex", folder).exists()
         monkeypatch.delenv("FAKE_CLI_STALL")
         lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
@@ -2707,7 +2708,7 @@ def test_update_with_a_failed_target(installed_accounts: Lifecycle, monkeypatch:
         assert handovers == [UPDATED]
         assert result.output.splitlines()[-1] == f"Legion command replacement scheduled. Check {env.home / _uv_tool.HANDOVER_LOG} before restarting."
     else:
-        assert result.output.splitlines()[-1] == "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+        assert result.output.splitlines()[-1] == "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again."
     env.assert_plugin("claude", env.outlander("claude"), UPDATED)
     env.assert_plugin("claude", env.account("claude"), env.version)
     for folder in (env.outlander("codex"), env.account("codex")):
@@ -2726,7 +2727,7 @@ def test_windows_update_refuses_a_registered_ancestor(lifecycle: Lifecycle) -> N
     output = lifecycle.invoke_in_child("update", answer="y\n", code=1)
     assert output.splitlines() == [
         "Checking the update source...",
-        "Update failed. Close this Legion session, run `legion update` from a terminal, then reopen Legion.",
+        "Error: Update failed. Close this Legion session, run `legion update` from a terminal, then reopen Legion.",
     ]
     assert registration.is_file()
     assert lifecycle.uv.read_bytes() == before
@@ -3001,7 +3002,7 @@ def test_mixed_install_reports_already_done(lifecycle: Lifecycle) -> None:
     output = lifecycle.install().output
     assert f"skip: legion {lifecycle.version} in {lifecycle.outlander('claude')} (already done)" in output
     _, rows = output.split("Results:", 1)
-    assert "installed legion" in next(line for line in rows.splitlines() if line.startswith("codex "))
+    assert "installed legion" in next(line for line in rows.splitlines() if line.startswith("  codex "))
 
 
 @pytest.mark.parametrize("verb", ["install", "update"])

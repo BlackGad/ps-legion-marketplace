@@ -185,7 +185,7 @@ def test_lock_refusals_before_writes(owner_lock: OwnerLock, tmp_path: Path, monk
     else:
         source_folder(checkout).mkdir(parents=True)
     status, out, err = lock()
-    assert (status, out, err.splitlines()[-1]) == (1, "", message)
+    assert (status, out, err.splitlines()[-1]) == (1, "", message if message.startswith("Error: ") else "Error: " + message)
     assert not home.exists()
     assert not (source_folder(checkout) / "Dockerfile").exists()
     assert not docker.builds()
@@ -247,7 +247,7 @@ def test_owner_locks_pinned_image(owner_lock: OwnerLock) -> None:
     folder = source_folder(checkout)
     folder.mkdir(parents=True)
     (folder / "image").write_text(REFERENCE + "\n", encoding="utf-8")
-    assert lock("--build-secret", "PACKAGE_TOKEN")[2].splitlines()[-1] == "Build secrets require a Dockerfile source."
+    assert lock("--build-secret", "PACKAGE_TOKEN")[2].splitlines()[-1] == "Error: Build secrets require a Dockerfile source."
     assert not any("pull" in call for call in docker.calls())
     status, out, err = lock("--runtime-secret", "SERVICE_TOKEN")
     assert status == 0, err
@@ -287,7 +287,7 @@ def test_failed_relock_preserves_approval(owner_lock: OwnerLock, monkeypatch: py
     else:
         (docker.state / "base-check").write_text(failure if failure != "unknown" else "synthetic-build", encoding="utf-8")
     status, out, err = lock("--build-secret", "PACKAGE_TOKEN", "--runtime-secret", "SERVICE_TOKEN")
-    assert (status, out, err.splitlines()[-1]) == (1, "", expected)
+    assert (status, out, err.splitlines()[-1]) == (1, "", "Error: " + expected)
     assert "synthetic-build" not in err
     assert path.read_bytes() == previous
 
@@ -310,7 +310,7 @@ def test_relock_only_replaces_malformed_approval(owner_lock: OwnerLock, monkeypa
         with monkeypatch.context() as patch:
             patch.setattr(Path, "read_bytes", read_with_failure)
             status, out, err = lock()
-        assert (status, out, err.splitlines()[-1]) == (1, "", "Could not read the lock for analysis.")
+        assert (status, out, err.splitlines()[-1]) == (1, "", "Error: Could not read the lock for analysis.")
         assert docker.calls() == calls
         assert path.read_bytes() == previous
     else:

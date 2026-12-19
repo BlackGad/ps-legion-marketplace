@@ -71,7 +71,7 @@ def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path
     active.with_suffix(".launch").touch()
 
     assert start_launch(tmp_path, launch, in_place=True) == 0
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert "Legion context is " in output
     assert "Your parts: profile.md 49 KiB." in output
     assert not orphan.exists()
@@ -436,7 +436,7 @@ def test_cli_run_reaches_the_account_program_with_its_folder(tmp_path: Path) -> 
 def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config"))
     assert run(["--home", str(tmp_path), "run", "--account", "nobody", "--", "x"]) == 1
-    assert capsys.readouterr().err.strip() == "unknown account 'nobody'"
+    assert capsys.readouterr().err.strip() == "Error: unknown account 'nobody'"
 
 
 @pytest.mark.usefixtures("stock")
@@ -444,7 +444,7 @@ def test_cli_run_refuses_a_remote_account(tmp_path: Path, capsys: pytest.Capture
     settings = {"schemaVersion": 1, "agents": [{"id": "codex-remote", "tool": "codex", "worker": "build-box"}], "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}
     save_settings(tmp_path, PersonalisationSettings.model_validate(settings))
     assert run(["--home", str(tmp_path), "run", "--account", "codex-remote", "--", "x"]) == 1
-    assert capsys.readouterr().err.strip() == "account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."
+    assert capsys.readouterr().err.strip() == "Error: account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."
 
 
 @pytest.mark.integration

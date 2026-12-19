@@ -40,7 +40,7 @@ For the skill, descriptor and verification steps, see [Adding a CLI](docs/adding
 
 Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion --help` for owner commands and `legion <command> --help` for options, including on hidden commands. The first table lists commands with JSON output.
 
-Each command in the first table writes one answer to stdout in JSON mode. Progress goes to stderr.
+Each command in the first table writes one answer to stdout in JSON mode. Progress and diagnostics go to stderr. For a text command, read its result from stdout and look for `Error: <what>` on stderr when it exits with an expected failure. Plans and approval prompts are part of stdout.
 
 ```json
 {"ok":true,"data":[],"warnings":[],"error":null}

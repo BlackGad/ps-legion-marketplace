@@ -107,13 +107,14 @@ def test_json_with_a_wrong_home_answers_in_json(tmp_path: Path, capsys: pytest.C
     assert answer["error"]["code"] == "failed"
 
 
-@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"]])
-def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str]) -> None:
+@pytest.mark.parametrize("words", [["account", "list"], ["channel", "list"], ["status"]])
+@pytest.mark.parametrize("prefix", ["", "Error: "])
+def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str], prefix: str) -> None:
     def broken(_repo: Path, _home: Path | None) -> None:
-        raise OSError("cannot read the repository")
+        raise OSError(f"{prefix}cannot read\n the repository")
 
     monkeypatch.setattr(status_service, "status", broken)
     assert run(["--home", str(tmp_path), *words]) == 1
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err == "cannot read the repository\n"
+    assert output.err == "Error: cannot read the repository\n"

@@ -4,11 +4,15 @@ import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import click
 
+from legion.core._output import error_line, list_lines
+
 Say = Callable[[str], None]
+_progress = partial(click.echo, err=True)
 
 
 @dataclass
@@ -78,12 +82,13 @@ def apply(
     *,
     yes: bool = False,
     say: Say = click.echo,
+    progress: Say = _progress,
     errors: tuple[type[Exception], ...] = (OSError,),
 ) -> Results:
     for notice in changes.notices:
         say(notice)
     if changes.name == "update":
-        return _apply_update(changes, yes, say, errors)
+        return _apply_update(changes, yes, say, progress, errors)
     if not (changes.steps or changes.failures):
         say("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
         return Results([], set() if changes.dry_run else changes.current_targets.copy())
@@ -92,7 +97,7 @@ def apply(
     if changes.dry_run and changes.name == "install":
         say("Nothing changed (dry run).")
         return Results(list(changes.failures))
-    return apply_steps(changes, say=say, errors=errors)
+    return apply_steps(changes, say=say, progress=progress, errors=errors)
 
 
 def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
@@ -111,15 +116,17 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     return True
 
 
-def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
+def apply_steps(changes: Plan, *, say: Say = click.echo, progress: Say = _progress, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
     results = Results(list(changes.failures), changes.current_targets.copy())
     rows = [("Target", "Folder", "Result")]
     rows.extend((failure.target, str(failure.folder or ""), f"failed: {failure.reason}") for failure in changes.failures)
     summary = changes.summary
+    step_output = say if changes.dry_run else progress
     for step in changes.steps:
-        say(step.line)
+        if not changes.dry_run:
+            progress(step.line)
         try:
-            outcome = step.run(say)
+            outcome = step.run(step_output)
         except errors as error:
             result = f"failed: {' '.join(str(error).split())}"
             results.failures.append(Failure(step.target, result))
@@ -135,19 +142,18 @@ def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exce
                 results.ready_targets.add(step.target)
         rows.append((step.target, str(step.folder), result))
     if not changes.dry_run or results.failures:
-        say("Results:")
-        target_width = max(len(row[0]) for row in rows)
-        folder_width = max(len(row[1]) for row in rows)
-        for target, folder, result in rows:
-            say(f"{target.ljust(target_width)}  {folder.ljust(folder_width)}  {result}")
-        outcome = f"{changes.name.capitalize()} {'failed' if results.failures else 'completed'}."
-        say(summary if summary and not results.failures else outcome)
+        for line in list_lines("Results:", rows):
+            say(line)
+        if results.failures:
+            progress(error_line(f"{changes.name.capitalize()} failed."))
+        else:
+            say(summary or f"{changes.name.capitalize()} completed.")
     else:
         say("Nothing changed (dry run).")
     return results
 
 
-def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Exception], ...]) -> Results:
+def _apply_update(changes: Plan, yes: bool, say: Say, progress: Say, errors: tuple[type[Exception], ...]) -> Results:
     results = Results(list(changes.failures))
     if changes.steps:
         say("Planned changes")
@@ -156,7 +162,7 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
                 say(f"  {step.line}")
     if changes.dry_run or not changes.steps:
         if results.failures:
-            say("Update failed. Nothing changed.")
+            progress(error_line("Update failed. Nothing changed."))
         elif changes.dry_run:
             say("Preview complete. Nothing changed.")
         else:
@@ -170,13 +176,13 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
     scheduled = None
     for step in changes.steps:
         if step.progress:
-            say(step.progress)
+            progress(step.progress)
         try:
-            outcome = step.run(say)
+            outcome = step.run(progress)
         except errors as error:
             reason = " ".join(str(error).split())
             results.failures.append(Failure(step.target, reason))
-            say(f"{step.target} failed: {reason.rstrip('.')}.")
+            progress(error_line(f"{step.target} failed: {reason.rstrip('.')}."))
             if step.stop_on_failure:
                 break
         else:
@@ -187,20 +193,20 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
             changed = outcome not in ("already done", "off", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills)
-    _finish_update(say, results, updated, relaunch, scheduled)
+    _finish_update(say, progress, results, updated, relaunch, scheduled)
     return results
 
 
-def _finish_update(say: Say, results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
+def _finish_update(say: Say, progress: Say, results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
     if relaunch:
         when = "After the command replacement succeeds, relaunch" if scheduled else "Relaunch"
         targets = "for the updated targets " if results.failures else ""
         say(f"{when} open Legion sessions {targets}to load the new skills.")
     if scheduled:
         if results.failures:
-            say("Some targets failed. Run legion update again after the command replacement.")
+            progress("Some targets failed. Run legion update again after the command replacement.")
         say(scheduled)
     elif results.failures:
-        say("Update incomplete. Earlier steps may have succeeded. Run legion update again.")
+        progress(error_line("Update incomplete. Earlier steps may have succeeded. Run legion update again."))
     else:
         say("Legion updated." if updated else "Legion is already up to date.")
