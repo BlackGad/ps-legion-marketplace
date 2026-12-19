@@ -612,7 +612,7 @@ def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
 
 
-@main.group(help="Manage the Telegram bot, send messages or bridge them into the inbox")
+@main.group(help="Manage the Telegram bot or bridge its messages into the inbox")
 def telegram() -> None:
     pass
 
@@ -630,32 +630,6 @@ def telegram_menu(context: click.Context, channel: str) -> None:
         click.echo(f"telegram: {' '.join(str(error).split())}", err=True)
         context.exit(1)
     click.echo(result)
-
-
-@telegram.command("send", help="Send a message or files through a channel's bot")
-@click.option("--channel", required=True)
-@click.option("--chat", required=True)
-@click.option("--text", required=True)
-@click.option("--format", "text_format", type=click.Choice(["text", "markdownv2"]), default="text")
-@click.option("--reply-to", type=int)
-@click.option("--file", "files", multiple=True, type=click.Path(path_type=Path))
-@click.pass_context
-def telegram_send(context: click.Context, channel: str, chat: str, text: str, text_format: str, reply_to: Optional[int], files: tuple[Path, ...]) -> None:
-    from legion.services.channels import _telegram
-
-    context.exit(_telegram.send(channel, chat, text, text_format, reply_to, list(files), home=context.obj))
-
-
-@telegram.command("react", help="React to a message")
-@click.option("--channel", required=True)
-@click.option("--chat", required=True)
-@click.option("--message", required=True)
-@click.option("--emoji", required=True)
-@click.pass_context
-def telegram_react(context: click.Context, channel: str, chat: str, message: str, emoji: str) -> None:
-    from legion.services.channels import _telegram
-
-    context.exit(_telegram.react(channel, chat, message, emoji, home=context.obj))
 
 
 @telegram.command("bridge", help="Poll a channel's bot and write owner messages into its Guardian's inbox")

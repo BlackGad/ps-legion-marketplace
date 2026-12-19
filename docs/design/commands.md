@@ -198,6 +198,7 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
+| `channel_write` | `send` takes `text` or `files` (`path`, optional `as`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 | `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
 | `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
 
@@ -274,8 +275,8 @@ legion mcp context
 
 ## Channels and command forms
 
-`inbox` and `inbox_write` use the live Guardian launch to identify the caller.
+`channel_write`, `inbox` and `inbox_write` find the Guardian's channel or
+inbox from the live launch, for every channel kind.
 
-**Not built.** `channel` and `channel_write` find the Guardian's channel
-from the launch for every channel kind.
+**Not built:** `channel`, which reads the channel the same way.
 [Channels and Guardian messages](channels.md) holds the design.

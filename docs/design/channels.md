@@ -19,7 +19,7 @@ both, for every channel kind and every CLI that has a channel.
 
 ## The tools
 
-**Not built:** `channel` and `channel_write`.
+**Not built:** `channel`.
 
 | Tool | What it does |
 | --- | --- |
@@ -93,13 +93,13 @@ sequenceDiagram
     participant Owner
     Guardian->>Server: channel_write send (text, files)
     Server->>Server: launch, Guardian, channel, kind
-    Server->>Server: check owner, file sizes, emoji
+    Server->>Server: check owner and file sizes
     Server->>Bot: send with the bot token
     Bot->>Owner: message
     Server-->>Guardian: message IDs
 ```
 
-**Not built.** All sending goes through `channel_write`, Claude included.
+All sending goes through `channel_write`, Claude included.
 Claude's plugin also offers its own reply tools; the Claude channel
 reference tells the session to leave them unused. The launcher's warnings
 about a stopped receiver use the same sender.
@@ -150,7 +150,8 @@ about a stopped receiver use the same sender.
 - The session transcribes a voice file offline with the voice skill. A
   file in `files` of `channel_write` can ask to go `as` `voice`, `photo` or
   `document`; by default the suffix decides.
-- `format` is `text` or `markdown`; the provider renders it for the kind.
+- `format` is `text` or `markdown`. `markdown` is the kind's own markup
+  (MarkdownV2 for Telegram); Legion converts nothing.
 
 An inbox message has `id`, `from`, `at` and `text`. The file name supplies
 the ID. Both inbox tools require a live Guardian launch.
@@ -165,8 +166,9 @@ the ID. Both inbox tools require a live Guardian launch.
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. **Not built:** the channel part. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. A Telegram bot can download files up to 20 MB. The session asks the owner for a smaller file or another route. |
-| An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram). |
-| An emoji the kind does not accept | `react` fails with a plain error. Each kind keeps its own list. |
+| An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
+| A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived, so nobody resends blindly; it also names the IDs already sent. |
+| An emoji the kind does not accept | `react` passes the kind's rejection back as a plain error, since the accepted set varies by chat and kind. |
 
 ## Security
 
@@ -182,6 +184,10 @@ the ID. Both inbox tools require a live Guardian launch.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
   server, the shell bridge and the `legion` command group refuse it, as the
   [member boundary](members.md) describes.
+- **Outgoing files.** A session never sends a file from Legion's channel
+  folders, links followed, or a file named like a channel's token file,
+  wherever it lies. Each file is opened once before the first send, and the
+  checked handle is the one uploaded.
 - **Saved files are untrusted data.** The session reads them and never runs
   them.
 
@@ -223,8 +229,8 @@ references against packaged tools.
 
 - **A channel kind:** add the skill with `channel.json` and one reference
   per supported CLI, and a provider in Legion with five parts: listen
-  (poll and write queue records with saved files), send, react with its
-  emoji list, the command menu, and its size limits. Test it with the
+  (poll and write queue records with saved files), send, react (reporting
+  the kind's own rejection), the command menu, and its size limits. Test it with the
   fixture channel. The tools and the queue stay the same.
 - **A CLI:** add one `references/tools/<cli>.md` to each channel skill it
   supports. It says whether the CLI receives by its own push (with
