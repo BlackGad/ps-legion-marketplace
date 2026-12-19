@@ -886,6 +886,16 @@ def test_codex_inventory_requires_connected_legion_with_status() -> None:
     assert runner.codex_legion_server([{**listed, "runtimeStatus": "failed"}]) is None
 
 
+def test_codex_member_listing_must_show_legion_absent_or_disabled() -> None:
+    legion = {"name": "legion", "runtimeStatus": "connected", "tools": {"limits": {}}}
+    assert runner.codex_member_legion_problem([]) is None
+    assert runner.codex_member_legion_problem([{"name": "other", "runtimeStatus": "connected"}]) is None
+    assert runner.codex_member_legion_problem([{**legion, "runtimeStatus": "disabled"}]) is None
+    assert "started the legion MCP server" in str(runner.codex_member_legion_problem([legion]))
+    assert "still starting" in str(runner.codex_member_legion_problem([{**legion, "runtimeStatus": "starting"}]))
+    assert "failed (failed)" in str(runner.codex_member_legion_problem([{**legion, "runtimeStatus": "failed"}]))
+
+
 FAKE_APP_SERVER = """
 import json, sys
 lists = 0
@@ -903,6 +913,19 @@ for line in sys.stdin:
         result = {"data": listed if lists >= LISTS_BEFORE_LEGION else []}
     else:
         result = {}
+    print(json.dumps({"id": message["id"], "result": result}), flush=True)
+"""
+
+
+FAKE_MEMBER_SERVER = """
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    result = {"thread": {"id": "t1"}} if message["method"] == "thread/start" else {}
+    if message["method"] == "mcpServerStatus/list":
+        result = {"data": [{"name": "legion", "runtimeStatus": STATUS}]}
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """
 
@@ -952,3 +975,17 @@ time.sleep(120)
 @pytest.mark.integration
 def test_codex_probe_retries_until_legion_appears(tmp_path: Path) -> None:
     assert runner.codex_legion_server(probe(tmp_path, "LISTS_BEFORE_LEGION = 3" + FAKE_APP_SERVER, 30)) is not None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("status", "problem"),
+    [("disabled", None), ("connected", "started the legion MCP server"), ("failed", "failed (failed)"), ("starting", "still starting")],
+)
+def test_codex_member_probe_judges_the_listed_legion_server(tmp_path: Path, status: str, problem: str | None) -> None:
+    start = time.monotonic()
+    servers = probe(tmp_path, f"STATUS = {status!r}" + FAKE_MEMBER_SERVER, 3)
+    reason = runner.codex_member_legion_problem(servers)
+    assert (reason is None) if problem is None else (problem in str(reason))
+    # A listed server that has settled ends the probe at once; only a starting one waits out the limit.
+    assert (time.monotonic() - start < 3) == (status != "starting")
