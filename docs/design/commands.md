@@ -198,6 +198,7 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
+| `channel_write` | `send` takes `text` or `files` (`path`, optional `as`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and

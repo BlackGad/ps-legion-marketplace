@@ -402,16 +402,10 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
             if failed and not stopping():
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
                 if kind == "telegram":
-                    _telegram.send(
-                        channel,
-                        binding.target,
-                        "Telegram stopped listening for this session; close and reopen it to hear you again.",
-                        "plain",
-                        None,
-                        [],
-                        home=home,
-                        quiet=True,
-                    )
+                    try:
+                        _telegram.send(channel, binding.target, "Telegram stopped listening for this session; close and reopen it to hear you again.", "text", None, [], home=home)
+                    except _telegram.TelegramError as error:
+                        click.echo(" ".join(str(error).split()), err=True)
 
         thread = threading.Thread(target=watch)
     thread.start()
