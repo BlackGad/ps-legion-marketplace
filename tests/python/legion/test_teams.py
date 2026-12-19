@@ -77,7 +77,7 @@ def test_vault_probe_is_bounded_and_reports_only_the_stage(teams_home: tuple[Pat
         raise subprocess.TimeoutExpired(command, kwargs["timeout"], output="sensitive output")
 
     patch_probe(monkeypatch, timeout)
-    assert _channel.check(home, "teams", ["codex-a"])[-1] == "chat       Teams vault check for client secret timed out; check the OS vault and try again"
+    assert _channel.check(home, "teams", ["codex-a"])[-1] == "  chat     Teams vault check for client secret timed out; check the OS vault and try again"
     assert len(calls) == 1
 
 
@@ -106,10 +106,10 @@ def test_teams_check_reports_plugin_in_selected_claude_config(teams_home: tuple[
 
     assert run(args) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "claude-a   Teams dependencies installed",
-        "claude-a   Legion plugin not found; run legion install",
-        "codex-a    Teams dependencies installed",
-        "chat       Teams binding and vault: ready",
+        "  claude-a  Teams dependencies installed",
+        "  claude-a  Legion plugin not found; run legion install",
+        "  codex-a   Teams dependencies installed",
+        "  chat      Teams binding and vault: ready",
     ]
     installed = home / "claude" / cache
     installed.parent.mkdir(parents=True)
@@ -117,16 +117,16 @@ def test_teams_check_reports_plugin_in_selected_claude_config(teams_home: tuple[
     for reason in ("could not find the client secret", "unlock or restore access to the OS vault"):
         assert run(args) == 0
         *accounts, binding = capsys.readouterr().out.splitlines()
-        assert accounts == ["claude-a   Teams dependencies installed", "claude-a   Legion plugin found", "codex-a    Teams dependencies installed"]
-        assert binding.startswith("chat       Teams ")
+        assert accounts == ["  claude-a  Teams dependencies installed", "  claude-a  Legion plugin found", "  codex-a   Teams dependencies installed"]
+        assert binding.startswith("  chat      Teams ")
         assert reason in binding
     monkeypatch.setitem(sys.modules, "keyring", None)
     assert run(args) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "claude-a   Teams dependencies are missing; run legion install --teams",
-        "claude-a   Legion plugin found",
-        "codex-a    Teams dependencies are missing; run legion install --teams",
-        "chat       Teams dependencies are missing; run legion install --teams",
+        "  claude-a  Teams dependencies are missing; run legion install --teams",
+        "  claude-a  Legion plugin found",
+        "  codex-a   Teams dependencies are missing; run legion install --teams",
+        "  chat      Teams dependencies are missing; run legion install --teams",
     ]
 
 
@@ -344,7 +344,7 @@ def test_passive_status_reports_the_binding_without_probing_the_vault(teams_home
     }
     write_teams_binding(home, row)
     assert run(args) == 0
-    assert "channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked, receiver stopped, socket stopped)" in capsys.readouterr().out
+    assert "channels\n  chat  teams  keeper  supports: claude, codex  (binding ready, dependencies installed, vault unchecked, receiver stopped, socket stopped)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("tool", "pid_file"), [("claude", "bot.pid"), ("codex", "listener.pid")])
@@ -369,7 +369,7 @@ def test_teams_status_separates_live_claim_from_socket_readiness(
         assert channel["teams"] == {"binding": "ready", "extra": "installed", "vault": "unchecked", "receiver_running": running, "socket": socket}
         assert run(args) == 0
         receiver = "running" if running else "stopped"
-        assert f"channels chat (teams) -> keeper (binding ready, dependencies installed, vault unchecked, receiver {receiver}, socket {socket})" in capsys.readouterr().out
+        assert f"channels\n  chat  teams  keeper  supports: claude, codex  (binding ready, dependencies installed, vault unchecked, receiver {receiver}, socket {socket})" in capsys.readouterr().out
 
     account = f"{tool}-a"
     claim = folder / pid_file
@@ -423,7 +423,7 @@ def test_purge_deletes_the_registered_teams_vault_entry_and_skips_on_repeat(team
     assert _home.settings_path(home).is_file()
     vault.locked = False
     assert run(words) == 0
-    assert "Removing the Teams vault entry for chat" in capsys.readouterr().out
+    assert "Removing the Teams vault entry for chat" in capsys.readouterr().err
     assert not _home.settings_path(home).exists()
     assert not vault.values
     assert run(words) == 0

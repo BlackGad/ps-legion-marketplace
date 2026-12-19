@@ -2,8 +2,6 @@
 
 Use the [remember guide](remember.md) to save durable owner choices. Read `~/.legion/configuration/notes.md` before selecting accounts, dispatching, communicating or knowledge work; an overseer with a context pack follows the pack ([rule](../../legion-overseer/SKILL.md#follow-pack)). Follow stated models, exclusions, account purposes, reviewer and worker order, careful-use choices and paid-use approval. Use [legion-overseer](../../legion-overseer/SKILL.md) for model tiers and when to pass a model. Re-read after edits. Current owner instructions win. Scripts never parse notes.
 
-Telegram supports emoji reactions. A long or multi-step job, a wait or the result of a choice can call for a short text acknowledgement. A playful profile might say "Your wish is my command."
-
 Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missing. Any chosen session may oversee without channels.
 
 | Field | Operational consumer and purpose |
@@ -26,13 +24,9 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 
 ## Check settings
 
-Never save secrets. Check each edit against the bundled schema. Status checks required fields, unique lowercase IDs, channel bindings, the default deployment and the HTTPS host. Read the problems and their fixes.
+Never save secrets. Check each edit against the bundled schema. For a read-only check, run `legion status --json`. Check top-level `ok`, then read `data.problems` for each problem and its fix. A successful exit means status built the report.
 
-```text
-legion status
-```
-
-Status also checks Guardian profiles, including the owner of each channel, and the current repository's project file when present. To select a different home, run `legion --home <home> status`. With `--json`, check `data.problems` after reading the report. A successful exit means status built the report.
+For a roster alone, use `legion account list` or `legion channel list`. Put `--home <home>` before the verb to select another home. Text status can finish pending setup, so use it when that work is intended.
 
 Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Explain unknown fields and make only corrections the owner requests. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
 
@@ -42,6 +36,6 @@ For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 Create a local account with `legion account add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with the account folder set. Use the matching tool's account guide for commands.
 
-Each local account needs a registered marketplace and an enabled legion plugin in its recorded config folder. Install repairs a missing registration or disabled plugin. Use the update flow to change versions. Explain the install and get the owner's yes. Reuse approval already given. Expand `~/` against the chosen home. Use `legion install` and `legion account add` after the owner approves installing a missing CLI or legion. Report setup as incomplete if installation fails or is declined.
+Each local account needs a registered marketplace and an enabled Legion plugin in its recorded config folder. Use [setup and approval](create.md) for missing CLIs, a missing registration or a disabled plugin. Use the update flow to change versions.
 
 For an SSH account, follow the [remote account commands](create.md#ssh-worker-accounts) and the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers).

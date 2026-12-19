@@ -86,7 +86,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   outcome and history reason. Inspect the Git diff for one owning-repo commit
   that creates the goal, removes the source and updates history.
 - `overseer-refusals.log`: match the member-marked MCP request with
-  `Legion members cannot write strategy items`. For the stale replay, confirm the
+  `Legion members do not use MCP tools`. For the stale replay, confirm the
   earlier revision, successful competing update and resulting error
   `changed since you read it; read it again`. For each failed call, compare the
   actual before and after snapshots for unchanged HEAD and state file bytes.

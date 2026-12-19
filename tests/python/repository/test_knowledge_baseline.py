@@ -72,9 +72,9 @@ def test_checkpoint_carries_the_method_index_and_full_methods_verbatim() -> None
 @pytest.mark.parametrize(
     ("file", "section", "method", "minimum_rules"),
     [
-        ("legion-member/SKILL.md", "Repository layout", "Repository Topology", 1),
+        ("legion-member/references/task.md", "Repository layout", "Repository Topology", 1),
         ("legion-overseer/references/reviews.md", "Repository layout", "Repository Topology", 1),
-        ("legion-member/SKILL.md", "Documentation", "Documentation Stratification", 2),
+        ("legion-member/references/task.md", "Documentation", "Documentation Stratification", 2),
         ("legion-overseer/references/reviews.md", "Documentation", "Documentation Stratification", 1),
         ("legion-member/SKILL.md", "Requested work", "Constructive Dissent", 1),
         ("legion-overseer/references/roadmap.md", "System coherence", "System Coherence", 2),
@@ -174,8 +174,8 @@ def test_task_brief_step_places_files_and_docs_by_method() -> None:
 
 
 def test_member_checks_docs_before_commit_and_overseer_review_applies_the_checks() -> None:
-    member = (SKILLS / "legion-member/SKILL.md").read_text(encoding="utf-8")
-    step = next(line for line in member.splitlines() if line.startswith("3. Run focused"))
+    task = (SKILLS / "legion-member/references/task.md").read_text(encoding="utf-8")
+    step = next(line for line in task.splitlines() if line.startswith("- Before committing, search"))
     assert "(Documentation Stratification)" in step
     loop = (SKILLS / "legion-overseer/references/task-loop.md").read_text(encoding="utf-8")
     assert '"Repository layout" and "Documentation" checks in [reviews.md]' in loop

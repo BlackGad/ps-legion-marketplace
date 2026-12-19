@@ -9,14 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, TextIO
 
-from legion.core import _home, _run
-from legion.core._launch_record import (
-    LAUNCH_ID,
-    LAUNCH_ID_PATTERN,
-    GuardianLaunch,
-    launch_path,
-    read_guardian_launch,
-)
+from legion.core import _home, _launch_record
 from legion.services.channels import _channel, _listener
 
 from . import transport as _teams
@@ -25,13 +18,13 @@ _OWNERSHIP_INTERVAL = 1
 _INSTRUCTIONS = "Teams messages arrive as channel events. Reply with Legion’s channel_write tool."
 
 
-def _candidate(home: Path) -> GuardianLaunch | None:
-    launch_id = os.environ.get(LAUNCH_ID, "")
-    if _run.is_member(os.environ) or not LAUNCH_ID_PATTERN.fullmatch(launch_id):
+def _candidate(home: Path) -> _launch_record.GuardianLaunch | None:
+    launch_id = os.environ.get(_launch_record.LAUNCH_ID, "")
+    if _launch_record.is_member(os.environ) or not _launch_record.LAUNCH_ID_PATTERN.fullmatch(launch_id):
         return None
-    if not _home.owner_path_safe(launch_path(home, launch_id), home):
+    if not _home.owner_path_safe(_launch_record.launch_path(home, launch_id), home):
         return None
-    receipt = read_guardian_launch(home, launch_id)
+    receipt = _launch_record.read_guardian_launch(home, launch_id)
     return receipt if receipt is not None and receipt.channel and receipt.tool == "claude" else None
 
 
@@ -47,7 +40,7 @@ async def _watch_claim(require_claim: Callable[[], None], receiver: asyncio.Task
             return
 
 
-async def _serve(home: Path, candidate: GuardianLaunch | None, protocol: TextIO) -> None:
+async def _serve(home: Path, candidate: _launch_record.GuardianLaunch | None, protocol: TextIO) -> None:
     # Decide the receipt path before loading the optional MCP extra. Its stdio
     # transport handles UTF-8 JSON-RPC and the pinned server negotiates revisions.
     from anyio import wrap_file
@@ -69,7 +62,7 @@ async def _serve(home: Path, candidate: GuardianLaunch | None, protocol: TextIO)
             frame = types.JSONRPCNotification(jsonrpc="2.0", method="notifications/claude/channel", params={"content": text})
             await outgoing.send(SessionMessage(types.JSONRPCMessage(frame)))
 
-        async def receive(receipt: GuardianLaunch) -> int:
+        async def receive(receipt: _launch_record.GuardianLaunch) -> int:
             try:
                 with _listener.receiver(home, receipt.channel, receipt.repo, receipt.launch_id, push_kind="teams") as (row, pid_file, require_owner):
                     return await _teams.listen(home, row, receipt.launch_id, pid_file, require_owner, notify=notify, on_claim=on_claim)

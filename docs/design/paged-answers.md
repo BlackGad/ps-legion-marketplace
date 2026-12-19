@@ -85,7 +85,7 @@ answer this is the tag shared by every page of the saved snapshot.
 The [tools](commands.md#tools-by-noun) that page their answers are
 `context`, `goals`, `backlog`, `activity` and both `status` views. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1.
 
-`inbox` returns a batch with `more`. Call it again while `more` is true.
+`inbox` and `channel` return a batch with `more`. Call it again while `more` is true.
 It uses the same character budget and includes the first message even if
 it exceeds that budget.
 

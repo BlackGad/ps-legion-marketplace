@@ -31,11 +31,13 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. If installation succeeds and `legion` is on PATH (including the saved Windows PATH) but no Guardian CLI has a working plugin, open a new terminal and run `legion account add <tool>` as suggested, which offers to install the CLI, or follow the platform instructions. After installing the CLI, run `legion install` again. If every Guardian CLI failed the check, put a supported CLI first on PATH and rerun install. To install a CLI with a local account, run `legion account add <tool>`.
 
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
-- **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Nothing to do. Legion is already up to date.`
+- **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Legion is already up to date.`
 - **Missing command** — install offers to install a missing CLI used by a registered local account. A broken custom command needs repair. Update reports missing commands, and uninstall skips their folders.
-- **Install and uninstall results** — targets that need no changes show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show the plan and end with `Nothing changed (dry run).` Install names any known failure in the plan and its dry run exits 1 when it finds one.
+- **Install and uninstall results** — completed steps show `skip: <what> (already done)`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show the plan and end with `Nothing changed (dry run).` Install names any known failure in the plan and its dry run exits 1 when it finds one.
 
 Each CLI skill supplies the listing and installed manifest formats. Legion checks the marketplace source and the installed copies before reusing them. The default release source refuses an unverified marketplace. With a selected checkout, explicit repository or main ref, Legion can replace an unverified registration after approval. A malformed listing, a linked root or ambiguous copies can stop the affected target.
+
+Approval plans, questions and results appear on standard output. Automatic finish plans and their diagnostics appear on standard error. Progress, warnings and lines beginning with `Error:` appear on standard error. A successful install that applies changes ends its results with `Install completed.`.
 
 ### Running sessions and the stop event
 
@@ -216,11 +218,11 @@ An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when
 
 ### Read status before making changes
 
-Run `legion status`. It reads local plugin versions from disk without launching CLIs. Set the home with `legion --home <folder> status`. Otherwise Legion uses `LEGION_HOME` when set or your login home.
+For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Put `--home <folder>` before the verb to select a home. Otherwise Legion uses `LEGION_HOME` when set or your login home. Text status can finish pending setup.
 
 Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem has a line with its fix and identifies affected records by their IDs. The last line gives the count.
 
-For scripts, `legion status --json` exits 0 when it can build the report. Check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
+`legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
 
 For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
@@ -304,7 +306,7 @@ A plugin added this way belongs to that account only. `legion update` updates on
 | `legion remote deploy <alias> [--tool claude\|codex\|copilot]... [--ref main] [--yes]` | Preview and prepare or update an SSH worker after approval. Repeat `--tool` once per tool. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Approve a [named container base](#named-container-base) in an interactive owner terminal. |
-| `legion container info [<name>] [--json]` | Inspect sources, approval, local images per tool and matching accounts. JSON puts each report line in `data` in the order shown in text. |
+| `legion container info [<name>] [--json]` | Inspect sources, approval, local images per tool and matching accounts. JSON puts the same aligned rows shown in text in `data`. |
 
 To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#remote-workers).
 
@@ -393,7 +395,7 @@ If close asks you to remove leftover files, find the run's attachment folder und
 
 #### Account limits
 
-`legion limits [--id <id>]... [--details] [--json]` checks quota and counts live members. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs and puts the account readings in `data`. `--details` applies to text output.
+`legion limits [--id <id>]... [--details] [--json]` checks quota and counts live members. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output.
 
 The default readout shows five-cell bars and percentages left. Any positive percentage fills at least one cell. The 5 hours and week columns show the five-hour and all-models weekly windows for 🟠 Claude and 🔵 Codex. For ⚫ Copilot, the 5 hours, week and month columns show its Session, Weekly and monthly included budgets. A missing window in a tool's readout shows `—`, and an unknown reading shows `?` with a short reason for a failed check. Columns that do not apply to a tool stay blank. A paid line appears when there is a paid percentage. An account-wide block shows `out until` with the reset time in local 24-hour time.
 
@@ -456,7 +458,7 @@ When planning or closing a goal or milestone, a read-only member checks every op
 
 ##### Write, move or close work
 
-Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 characters on one line. Picking up a parked request creates linked work and closes the original in one commit. Writes run only in the main checkout, need a session opened through Legion for the repository (a plain shell is refused with `open this repository through Legion`), and a close, drop, move or pick-up refuses to delete a file that is not saved in the last commit (`commit or restore <path> first`). MCP writes must send the tags from a read and are refused if a file the write guards has changed (`{}` only when the write touches no existing file and no order file; a missing order file needs its `none`). Follow the refusal's log hint when it gives one, and reread the affected work before retrying. [MCP action guide](../plugins/legion/skills/legion-overseer/references/read-tools.md#strategy)
+Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 characters on one line. Picking up a parked request creates linked work and closes the original in one commit. Writes run only in the main checkout, need a session opened through Legion for the repository (a plain shell is refused with `open this repository through Legion`), and a close, drop, move or pick-up refuses to delete a file that is not saved in the last commit (`commit or restore <path> first`). MCP writes must send the tags from a read and are refused if a file the write guards has changed (`{}` only when the write touches no existing file and no order file; a missing order file needs its `none`). Follow the refusal's log hint when it gives one, and reread the affected work before retrying. [MCP action guide](../plugins/legion/skills/legion-overseer/references/strategy-writes.md)
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. Tasks have no companion.
 
@@ -480,7 +482,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 | --- | --- |
 | `legion --pair <id> [--guardian <g>]` | Pair a new Telegram channel using interactive Claude. |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
-| `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts each report line in `data` in the order shown in text. |
+| `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts the same aligned rows shown in text in `data`. |
 | `legion channel list [--json]` | List channel IDs, kinds, Guardians and supported tools. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 
@@ -512,7 +514,7 @@ Claude sessions can download incoming Telegram attachments through their plugin.
 
 For offline voice recognition and spoken replies on any channel, see [legion-voice](../plugins/legion/skills/legion-voice/SKILL.md). For incoming voice messages, the overseer checks for usable audio before asking to set up transcription. When audio is unavailable, it uses a usable caption or asks for text or a caption. The overseer sets up voice with the owner's approval in `<home>/.legion/temp/voice`, shared across repositories. uv and ffmpeg are host prerequisites.
 
-The console and each connected channel are equal; the rules are in the [personalisation skill](../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules).
+The console and each connected channel have equal priority. A Guardian posts each question to the console and sends a copy through each connected channel. Each send uses one channel admitted by the live Guardian launch. [Owner communication rules](../plugins/legion/skills/legion-personalisation/references/communication.md)
 
 ## Modes
 
@@ -554,7 +556,7 @@ Use `--override` for an explicit owner override in either personal layer. It fil
 
 The overseer follows your recorded review preferences. The reviewer is separate from the agent that wrote the change. For task and ad hoc reviews your notes leave open, the overseer prefers another provider when you have an eligible account there. Otherwise it uses a distinct eligible account on the builder's provider. The milestone Judge uses another provider where one is eligible. For the remaining choices, the overseer picks among eligible accounts by task, capacity and cost, and says which account it chose. Runs pass no model flag by default; a flag is passed only when owner notes name a model or allow a tier ([model tiers](../plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers)). See [default routing](../plugins/legion/skills/legion-overseer/references/task-loop.md#default-routing).
 
-Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Model preferences for work remain in notes.
+Foundry agents use one Azure endpoint per agent, such as `https://<resource>.cognitiveservices.azure.com`, and the owner's `az` login. For an explicit provider configuration request, use the matching account guide with values already supplied by the owner. Verify the saved mapping on the affected account. Use install when setup or repairs are pending. Model preferences for work remain in notes.
 
 The tool's packaged skill supplies its provider configuration and standard mapping preference. Legion removes any temporary provider file when the launch ends, including when the tool fails to start.
 
@@ -869,11 +871,13 @@ Run `legion install --knowledge` to enable knowledge or `legion install --no-kno
 ### Import the shipped checkpoint
 
 1. With knowledge enabled, the overseer uses the wiki plugin to verify the public checkpoint. It skips checkpoints already active or failing verification. A blocked import remains pending.
-2. Import and compile a verified new checkpoint into `legion-baseline-<12 hex>`, archive the previous active baseline if present, then record the new topic in `<hub>/.legion-baseline.json`. Codex and Copilot can read it as Markdown.
+2. Use the installed wiki skill to import and compile a verified new checkpoint into `legion-baseline-<12 hex>` and archive the previous active baseline if present. Then record the new topic in `<hub>/.legion-baseline.json`. Sessions can read it as Markdown.
 
 ### Apply methods and contribute a lesson
 
 The overseer consults the hub before planning and when a failure looks familiar. During planning, backlog entry and milestone naming or startup, it checks the method index, reads applicable methods and makes their instructions concrete. The baseline includes Milestone finalisation, Repository Topology, Documentation Stratification, Constructive Dissent and System Coherence.
+
+Members use note text supplied with their task. They report missing excerpts to the overseer.
 
 - **Precedence.** Your notes and topics take priority within their stated scope. The baseline fills gaps. For conflicts the overseer cites both and identifies the applicable lesson.
 - **Dissent.** The overseer places one `LEGION WARNING GATE - Constructive Dissent` at the start of its reply. Work continues and the owner decides. Members report material discoveries with evidence and consequence in ordinary prose.
@@ -885,7 +889,7 @@ The overseer consults the hub before planning and when a failure looks familiar.
 The overseer explains both ways when asked and acts only after the owner's yes.
 
 - **Whole hub, same owner:** the hub is a git repository (setup creates it). Push it to a private remote and clone it as the hub on the other machine. Never push it to a public remote.
-- **Checkpoint, another person or project:** the wiki's `checkpoint create` writes a sealed bundle into a repository after a mandatory privacy scan, with an audience of `private`, `team` or `public`. The other side runs `checkpoint import --wiki <name>` and receives it as source evidence; local articles are never overwritten.
+- **Checkpoint, another person or project.** Ask the wiki skill to create a sealed bundle in a repository after a privacy scan, for a private, team or public audience. The recipient uses the wiki skill to import it as source evidence and keeps their own articles.
 
 ## Skills
 

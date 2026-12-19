@@ -325,7 +325,6 @@ def menu(channel: str, home: Path) -> str:
     token = read_token(channel, home)
     commands = json.dumps(_MENU_COMMANDS)
     changed = False
-    print("checking: telegram menu", flush=True)
     for scope in scopes:
         fields = {"scope": json.dumps(scope)}
         current = _menu_call(token, "getMyCommands", fields)

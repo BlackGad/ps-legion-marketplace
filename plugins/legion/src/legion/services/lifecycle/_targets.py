@@ -22,8 +22,7 @@ from legion.core._settings_models import (
     PluginManifest,
     PluginPin,
     ToolDescriptor,
-    UnknownWorkerError,
-    resolve_worker,
+    placement,
 )
 from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
@@ -39,15 +38,6 @@ LEGION_PATH = Path("plugins/legion")
 
 class PluginError(ValueError):
     pass
-
-
-# Host setup and update maintain local accounts.
-def is_host_account(settings: PersonalisationSettings, agent: Agent) -> bool:
-    try:
-        return resolve_worker(settings, agent.worker).kind == "local"
-    except UnknownWorkerError:
-        # Lifecycle can inspect settings that still contain an unenrolled SSH account.
-        return False
 
 
 def account_folder(home: Path, agent: Agent) -> Path:
@@ -101,7 +91,7 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
 
 
 def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_stock: bool = True) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and is_host_account(settings, agent)]
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and placement(agent) == "local"]
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool) if include_stock else None
     for folder, command in ([stock] if stock else []) + accounts:

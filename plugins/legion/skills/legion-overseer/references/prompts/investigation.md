@@ -1,4 +1,5 @@
-You are a legion member investigating the intermittent failure in {TASK_FILE}. Load `legion-member`; read {RULES_FILE}, {PLAN}, {SPEC}, and the observations. Base: {BASE}. Write the member report; the overseer owns the handoff.
+Investigate the intermittent failure described in these observations: {OBSERVATIONS_OR_ATTACHMENT_BASENAME}. Read {RULES_FILE}, {PLAN} and {SPEC}. Base: {BASE}.
+Read any named attachment by basename from `LEGION_INBOX`.
 
 **Check command** {CHECK_COMMAND}. **Full suite** {FULL_SUITE_OWNER}.
 

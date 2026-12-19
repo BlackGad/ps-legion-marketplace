@@ -61,10 +61,10 @@ def installed() -> bool:
 
 
 def check_account(home: Path, agent: Agent) -> list[str]:
-    lines = [f"{agent.id:<10} {'Teams dependencies installed' if installed() else transport.MISSING_EXTRA}"]
+    lines = ["Teams dependencies installed" if installed() else transport.MISSING_EXTRA]
     if agent.tool == "claude" and agent.provider is None:
         version = _targets.installed_version(_targets.account_folder(home, agent), get_tool(agent.tool))
-        lines.append(f"{agent.id:<10} {'Legion plugin found' if version else 'Legion plugin not found; run legion install'}")
+        lines.append("Legion plugin found" if version else "Legion plugin not found; run legion install")
     return lines
 
 

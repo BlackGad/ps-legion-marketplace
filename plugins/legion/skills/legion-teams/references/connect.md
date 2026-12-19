@@ -8,6 +8,8 @@
 
 Use the same channel ID and Guardian for repair or secret rotation. Connect one machine to the bot at a time by closing the Legion session on the other machine before you pair or start the channel on a new one, since Teams can deliver a message, including a pairing code, to either machine when both are connected. If pairing fails during socket authentication, check both IDs, the current secret and Socket mode. For rejected credentials, a missing secret or binding, or an outdated chat, repeat the exchange with the current bot credentials and confirm the intended chat. If the binding is unreadable or its key mismatches settings, restore the matching verified binding. If pairing stops while saving, re-pair while stopped or run `legion channel remove --id <id>` to clear its saved binding and any saved secret. If the vault is locked or inaccessible, for example because an updated Python interpreter lost access, unlock it or restore access, then re-pair while the Guardian is stopped if the secret needs replacing.
 
+When removal warns that a Teams secret may remain, use the service and entries in the warning to delete it in the OS vault. If removal stops because the vault is temporarily unavailable, restore access and retry.
+
 ## Check and open the channel
 
 Run `legion channel check --kind teams --account <account>` to check the dependencies, verified binding and vault. From the repository terminal, start `legion --account <account> --channel <id>` with a local Claude or Codex subscription account. To switch clients, close the session and reopen with the other account and the same channel ID. Passive `legion status` shows binding, dependencies, receiver and socket state while leaving the vault unchecked.

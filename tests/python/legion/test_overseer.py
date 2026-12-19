@@ -26,7 +26,7 @@ from filelock import FileLock
 from launcher_fakes import recording_cli, write_executable
 from pydantic import JsonValue
 from settings_fakes import save_settings
-from teams_fakes import _teams, patch_probe, write_teams_binding
+import teams_fakes
 
 from legion.services.channels import (
     _listener,
@@ -215,7 +215,7 @@ def renamed_channel(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.integration
 def test_channel_and_no_channel_together_refuse(repo: Path, home: Path, recording_account: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a", "--channel", "main", "--no-channel"]) == 1
-    assert capsys.readouterr().err.splitlines() == ["choose --channel or --no-channel, not both"]
+    assert capsys.readouterr().err.splitlines() == ["Error: choose --channel or --no-channel, not both"]
     assert not recording_account.exists()
     assert not history(home).exists()
 
@@ -300,7 +300,7 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
     if contents in ("live", "unreadable"):
         assert code == 1
         message = f"{path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." if contents == "live" else f"cannot read {path}"
-        assert error.splitlines() == [message]
+        assert error.splitlines()[-1] == (message if kind == "telegram" else f"Error: {message}")
         assert not recording_account.exists()
         assert not history(home).exists()
     else:
@@ -327,7 +327,7 @@ def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
     monkeypatch.setattr(subprocess, "Popen", child)
     assert run(["--home", str(home), "--repo", str(unassigned_repo), "--guardian", "fixture", "--account", f"{tool}-a"]) == 1
     setup = TELEGRAM_SETUP if kind == "telegram" else "configure the fixture"
-    assert capsys.readouterr().err.splitlines() == [f"{token} is missing; {setup}"]
+    assert capsys.readouterr().err.splitlines()[-1] == f"Error: {token} is missing; {setup}"
     assert not token.parent.exists()
     assert not (unassigned_repo / ".legion/guardian").exists()
     assert not history(home).exists()
@@ -395,7 +395,7 @@ def test_status_warns_once_per_tool_default_token_folder(repo: Path, home: Path,
     assert len(token_warnings) == len(tokens)
     assert all(any(line.startswith(str(token)) for line in token_warnings) for token in tokens)
     assert run([*args, "status"]) == 0
-    output = capsys.readouterr().out
+    output = capsys.readouterr().err
     assert all(output.count(line) == 1 for line in token_warnings)
 
 
@@ -567,7 +567,7 @@ def test_fast_start_derives_an_available_guardian_id(
 
     assert run(["--home", str(home), "--no-channel"]) == 0
     output = capsys.readouterr()
-    assert output.err == ""
+    assert output.err == "starting overseer: claude-a, console only\n"
     assert output.out.count("Guardian name cannot be blank") == name_input.count("\n")
     assert f"Guardian id: {guardian}" in output.out
     assert output.out.count("Guardian id") == 1
@@ -591,7 +591,7 @@ def test_unattended_launcher_refuses_an_unprepared_repo(
     scripted_input(monkeypatch, "", terminal=False)
 
     assert run(["--home", str(home), "--guardian", "fixture"]) == 1
-    assert capsys.readouterr().err.splitlines() == ["This repository is not set up. Set it up (private)? [Y/n]"]
+    assert capsys.readouterr().err.splitlines() == ["Error: This repository is not set up. Set it up (private)? [Y/n]"]
     assert not (repo / ".legion").exists()
     assert not history(home).exists()
     assert exclude.read_bytes() == before
@@ -620,7 +620,7 @@ def test_launcher_first_run_keeps_the_home_stamp_but_never_assigns_on_refusal(
         assert "Type the number of a Guardian" in output.out
     else:
         assert "Type the number of a Guardian" not in output.out
-        assert output.err.splitlines()[-1] == f"no Guardian is assigned to {repo.resolve()}; run legion in a terminal or pass --guardian <id>"
+        assert output.err.splitlines()[-1] == f"Error: no Guardian is assigned to {repo.resolve()}; run legion in a terminal or pass --guardian <id>"
     assert not (repo / ".legion/guardian").exists()
     assert sorted(path.name for path in (home / ".legion/guardians").iterdir()) == ["fixture"]
     assert not history(home).exists()
@@ -1220,7 +1220,7 @@ def test_explicit_missing_foreign_or_incompatible_channel_refuses_before_launch(
         path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "--account", account, "--channel", channel]) == 1
-    assert capsys.readouterr().err.splitlines()[-1] == error
+    assert capsys.readouterr().err.splitlines()[-1] == f"Error: {error}"
     assert not history(home).exists()
 
 
@@ -1305,23 +1305,23 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
     if scenario == "connected":
         assert events == ["getMyCommands", "setMyCommands", "getMyCommands", "setMyCommands", "started account"]
         assert list(menus) == ['{"type": "default"}', '{"type": "chat", "chat_id": 123}']
-        assert output.out.splitlines() == ["checking: telegram menu", "set: telegram menu"]
-        assert output.err == ""
+        assert output.out.splitlines() == ["set: telegram menu"]
+        assert output.err == "checking: telegram menu\n"
         events.clear()
 
         assert _overseer.start_launch(repo, launch, in_place=True) == 0
         output = capsys.readouterr()
         assert events == ["getMyCommands", "getMyCommands", "started account"]
-        assert output.out.splitlines() == ["checking: telegram menu", "skip: telegram menu (already done)"]
-        assert output.err == ""
+        assert output.out.splitlines() == ["skip: telegram menu (already done)"]
+        assert output.err == "checking: telegram menu\n"
     elif scenario == "failed-menu":
         assert events == ["getMyCommands", "started account"]
-        assert output.out.splitlines() == ["checking: telegram menu"]
-        assert output.err.splitlines() == ["warning: Telegram menu for channel main: getMyCommands failed (network error)"]
+        assert output.out == ""
+        assert output.err.splitlines() == ["checking: telegram menu", "warning: Telegram menu for channel main: getMyCommands failed (network error)"]
     else:
         assert events == ["started account"]
         assert "telegram menu" not in output.out
-        assert output.err == ""
+        assert output.err == ("starting pairing for channel main on claude-a\n" if scenario == "pairing" else "")
 
 
 @pytest.mark.integration
@@ -1481,7 +1481,7 @@ def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionall
     lines = capsys.readouterr().err.splitlines()
     if not reason:
         assert not sends
-        assert not lines
+        assert lines == ["starting overseer: codex-a, channel main", "checking: telegram menu"]
         return
     assert sends == [("sendMessage", {"chat_id": "123", "text": f"Telegram stopped listening for this session: {reason}. Close and reopen it to hear you again."}, [])]
     assert lines.count(f"telegram: {reason}; close and reopen this session") == 1
@@ -1517,10 +1517,12 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
     output = capsys.readouterr()
     if scenario == "stopped":
         assert sends == []
-        assert output.err == ""
+        assert output.err.splitlines() == ["starting overseer: claude-a, channel main", "checking: telegram menu"]
     else:
         assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session: receiver for channel main stopped. Close and reopen it to hear you again."}, [])]
         assert output.err.splitlines() == [
+            "starting overseer: claude-a, channel main",
+            "checking: telegram menu",
             "telegram: receiver for channel main stopped; close and reopen this session",
             "Telegram: fixture send failed",
         ]
@@ -1558,7 +1560,8 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
         args.extend(["--pair", "main"])
     assert run(args) == 0
     out = capsys.readouterr()
-    assert out.err.splitlines() == [_launch.UPDATE_STOP]
+    start = "starting pairing for channel main on claude-a" if pairing else "starting overseer: claude-a, channel main"
+    assert out.err.splitlines() == [start, *([] if pairing else ["checking: telegram menu"]), _launch.UPDATE_STOP]
     assert "launched " not in out.out
     assert "failed with exit code" not in out.err
 
@@ -1854,7 +1857,7 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_accou
 
     monkeypatch.setattr(Path, "open", guarded)
     assert run(["--home", str(home), "--repo", str(repo), "--account", f"{tool}-a"]) == 0
-    assert capsys.readouterr().err == ""
+    assert capsys.readouterr().err == f"starting overseer: {tool}-a, channel main\n"
     assert token.stat().st_size == 0
     assert recording_account.exists()
 
@@ -1947,7 +1950,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     launch = launched[-1][1]
     assert launch.channels == {"telegram": "other-main"}
     assert run(["--home", str(home), "status"]) == 0
-    assert "channels main (telegram) -> fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
+    assert "  main        telegram  fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.integration
@@ -2280,7 +2283,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
         if stop_at:
             assert saved_launch(repo, home).session == THREAD
             output = capsys.readouterr()
-            assert output.err.splitlines() == [_launch.UPDATE_STOP]
+            assert output.err.splitlines() == ["starting overseer: codex-a, channel main", "checking: telegram menu", _launch.UPDATE_STOP]
             assert "launched " not in output.out
     finally:
         for child in listener_children:
@@ -2371,7 +2374,7 @@ def teams_folder(home: Path) -> Path:
     row = settings.channels[0].model_copy(update={"kind": "teams", "target": "fixture-key"})
     settings.channels = [row]
     save_settings(home, settings)
-    return write_teams_binding(home, row)
+    return teams_fakes.write_teams_binding(home, row)
 
 
 @pytest.mark.integration
@@ -2383,7 +2386,7 @@ def test_two_bound_kinds_attach_all_and_supervise_the_first(home: Path, repo: Pa
     folder = home / ".legion/channels/telegram/bot"
     folder.mkdir(parents=True)
     (folder / ".env").touch()
-    patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, _teams.CheckCode.READY))
+    teams_fakes.patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.READY))
     teams = "plugin:legion@ps-legion-marketplace"
     telegram = "plugin:telegram@claude-plugins-official"
     for account, channels, expected, plugins in (
@@ -2397,7 +2400,7 @@ def test_two_bound_kinds_attach_all_and_supervise_the_first(home: Path, repo: Pa
         assert record["receipt"]["channel"] == expected
         assert [arg for arg in record["argv"] if arg.startswith("plugin:")] == plugins
         assert record["argv"].count("--") == 1
-    patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, _teams.CheckCode.UNAVAILABLE_VAULT))
+    teams_fakes.patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.UNAVAILABLE_VAULT))
     assert _overseer.run(repo, home, account="claude-a") == 0
     record = json.loads(recording_account.read_bytes())
     assert record["receipt"]["channel"] == "bot"
@@ -2414,9 +2417,9 @@ def test_claude_vault_fallback_builds_argv_from_final_admission(home: Path, repo
     def probe(command: list[str], **options: Any) -> subprocess.CompletedProcess:
         assert options["timeout"] == 10
         with FileLock(_home.guardians_lock(home), timeout=0):
-            return subprocess.CompletedProcess(command, _teams.CheckCode.UNAVAILABLE_VAULT)
+            return subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.UNAVAILABLE_VAULT)
 
-    patch_probe(monkeypatch, probe)
+    teams_fakes.patch_probe(monkeypatch, probe)
     assert _overseer.run(repo, home, account="claude-a", channels=("main",), arguments=literals) == 0
 
     record = json.loads(recording_account.read_bytes())
@@ -2428,7 +2431,7 @@ def test_claude_vault_fallback_builds_argv_from_final_admission(home: Path, repo
 
 @pytest.mark.integration
 def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
+    teams_fakes.patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
     script = teams_folder / "fake_listener.py"
     script.write_text(
         "import json, os, sys, time\nfrom pathlib import Path\n"
@@ -2461,10 +2464,10 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
 
     def account(*_args: object, before_start: Any, launch_id: str, **_kwargs: Any) -> int:
         before_start({**os.environ, "LEGION_LAUNCH_ID": launch_id})
-        eventually(lambda: _teams.receiver_status(home, "main", launch_id) == (True, "starting"), "Teams listener to claim the socket")
+        eventually(lambda: teams_fakes._teams.receiver_status(home, "main", launch_id) == (True, "starting"), "Teams listener to claim the socket")
         for state in ("ready", "disconnected", "ready"):
             (teams_folder / state).touch()
-            eventually(lambda state=state: _teams.receiver_status(home, "main", launch_id) == (True, state), f"Teams socket to reach {state}")
+            eventually(lambda state=state: teams_fakes._teams.receiver_status(home, "main", launch_id) == (True, state), f"Teams socket to reach {state}")
         return 0
 
     monkeypatch.setattr(subprocess, "Popen", spawn)
@@ -2482,7 +2485,7 @@ def test_codex_launch_starts_and_stops_the_teams_receiver(home: Path, repo: Path
 def test_claude_launch_uses_the_managed_teams_channel_and_resumes(
     home: Path, repo: Path, teams_folder: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    patch_probe(monkeypatch, lambda command, **_kwargs: subprocess.CompletedProcess(command, _teams.CheckCode.READY))
+    teams_fakes.patch_probe(monkeypatch, lambda command, **_kwargs: subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.READY))
     monkeypatch.setenv("LeGiOn_TeAmS_StAtE_DiR", str(home / "decoy"))
     monkeypatch.setenv("tElEgRaM_sTaTe_DiR", str(home / "decoy"))
     script = recording_account.parent / "bin/record.py"
@@ -2511,8 +2514,7 @@ def test_claude_launch_uses_the_managed_teams_channel_and_resumes(
     environment = fresh["environment"]
     assert environment["TELEGRAM_STATE_DIR"] == str(home / ".legion/channels/telegram/.none")
     assert not (home / ".legion/channels/teams/.none").exists()
-    notice = "Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"
-    assert capsys.readouterr().err.splitlines() == [notice]
+    assert capsys.readouterr().err.splitlines() == ["starting overseer: claude-a, channel main", teams_fakes.CLAUDE_NOTICE]
     project = home / "claude/projects/fixture"
     project.mkdir(parents=True)
     (project / f"{session}.jsonl").touch()
@@ -2521,12 +2523,12 @@ def test_claude_launch_uses_the_managed_teams_channel_and_resumes(
     resumed = json.loads(recording_account.read_bytes())
     assert resumed["argv"] == ["--resume", session, *options, *suffix]
     assert resumed["receipt"]["channel"] == "main"
-    assert capsys.readouterr().err.splitlines() == [notice]
+    assert capsys.readouterr().err.splitlines() == ["resuming overseer: claude-a, channel main", teams_fakes.CLAUDE_NOTICE]
     assert _overseer.run(repo, home, no_channel=True) == 0
     console = json.loads(recording_account.read_bytes())
     assert console["argv"] == ["--resume", session, *options, "continue as the overseer"]
     assert console["receipt"]["channel"] == ""
-    assert capsys.readouterr().err == ""
+    assert capsys.readouterr().err.splitlines() == ["resuming overseer: claude-a, console only"]
     for name in ("bot.pid", "listener.pid"):
         claim = teams_folder / name
         claim.write_text(str(os.getpid()), encoding="ascii")
@@ -2547,20 +2549,20 @@ def test_automatic_teams_selection_falls_back_on_foundry_and_copilot(home: Path,
         path.write_text(json.dumps(data), encoding="utf-8")
     terminal_calls = capture_terminal(monkeypatch)
     calls = fake_account(monkeypatch, code=0)
-    patch_probe(monkeypatch, lambda *_args, **_kwargs: pytest.fail("Unsupported launch probed the Teams vault"))
+    teams_fakes.patch_probe(monkeypatch, lambda *_args, **_kwargs: pytest.fail("Unsupported launch probed the Teams vault"))
     assert _overseer.run(repo, home, tool=tool) == 0
     assert not terminal_calls
     [(account, _arguments, _home_folder, _cwd, _environment, channels)] = calls
     assert account == f"{tool}-a"
     assert channels == {}
-    assert capsys.readouterr().err.splitlines() == ["Teams channel main needs a local Claude or Codex subscription account; starting console only"]
+    assert capsys.readouterr().err.splitlines() == ["Teams channel main needs a local Claude or Codex subscription account; starting console only", f"starting overseer: {account}, console only"]
     with pytest.raises(_overseer.OverseerError, match="does not support" if tool == "copilot" else "third-party providers"):
         _overseer.run(repo, home, account=account, channels=("main",))
 
 
 @pytest.mark.parametrize("ending", ["claim-lost", "stop", "missing"])
 def test_claude_teams_watcher_announces_only_failures(home: Path, repo: Path, teams_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ending: str) -> None:
-    patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
+    teams_fakes.patch_probe(monkeypatch, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
     warnings = []
     now = 0.0
     claim = teams_folder / "bot.pid"
@@ -2596,7 +2598,7 @@ def test_claude_teams_watcher_announces_only_failures(home: Path, repo: Path, te
         before_start({"LEGION_LAUNCH_ID": launch_id})
         return 0
 
-    monkeypatch.setattr(_teams, "write", send_warning)
+    monkeypatch.setattr(teams_fakes._teams, "write", send_warning)
     monkeypatch.setattr(_receivers, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(
         _receivers,
@@ -2605,8 +2607,8 @@ def test_claude_teams_watcher_announces_only_failures(home: Path, repo: Path, te
     )
     monkeypatch.setattr(_overseer, "run_account", child)
     assert _overseer.run(repo, home, tool="claude") == 0
-    notice, *messages = capsys.readouterr().err.splitlines()
-    assert notice == "Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"
+    start, notice, *messages = capsys.readouterr().err.splitlines()
+    assert (start, notice) == ("starting overseer: claude-a, channel main", teams_fakes.CLAUDE_NOTICE)
     assert now == pytest.approx(60 if ending == "missing" else 2 * _receivers.POLL_INTERVAL + _receivers.RECEIVER_EXIT_GRACE)
     assert messages == ([] if ending == "stop" else ["teams: receiver for channel main stopped; close and reopen this session"])
     assert warnings == ([] if ending == "stop" else ["Teams stopped listening for this session: receiver for channel main stopped. Close and reopen it to hear you again."])
@@ -2637,13 +2639,13 @@ def test_teams_launch_falls_back_and_retries_while_preserving_generic_environmen
     inherited = ("CLIENT_ID", "CLIENT_SECRET", "TENANT_ID", "TEAMS_CLIENT_SECRET")
     for name in inherited:
         monkeypatch.setenv(name, "fixture-value")
-    results = iter([_teams.CheckCode.UNAVAILABLE_VAULT, _teams.CheckCode.READY])
+    results = iter([teams_fakes._teams.CheckCode.UNAVAILABLE_VAULT, teams_fakes._teams.CheckCode.READY])
 
     def probe(command: list[str], **_options: Any) -> subprocess.CompletedProcess:
         with FileLock(_home.guardians_lock(home), timeout=0):
             return subprocess.CompletedProcess(command, next(results))
 
-    patch_probe(monkeypatch, probe)
+    teams_fakes.patch_probe(monkeypatch, probe)
     assert _overseer.run(repo, home, account="codex-a", channels=("main",)) == 0
     assert "unlock or restore access to the OS vault; starting console only" in capsys.readouterr().err
     fallback = json.loads(recording_account.read_bytes())
@@ -2676,7 +2678,7 @@ def test_terminal_tab_teams_admission_rechecks_state_after_probe(
     capture = Mock(return_value=0)
     with monkeypatch.context() as parent:
         parent.setattr(_overseer, "start_launch", capture)
-        patch_probe(parent, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
+        teams_fakes.patch_probe(parent, lambda *_args, **_kwargs: SimpleNamespace(returncode=0))
         assert _overseer.run(repo, home, account="codex-a") == 0
     launch = capture.call_args.args[1]
     # Child receives ordinary JSON, so no in-process readiness from its parent is reused.
@@ -2692,7 +2694,7 @@ def test_terminal_tab_teams_admission_rechecks_state_after_probe(
                 (teams_folder / "listener.pid").write_text(str(os.getpid()), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0)
 
-    patch_probe(monkeypatch, probe)
+    teams_fakes.patch_probe(monkeypatch, probe)
     payload = base64.urlsafe_b64encode(child.model_dump_json().encode()).decode()
     with monkeypatch.context() as entry:
         entry.setattr(sys, "argv", [_overseer.__name__, str(repo), payload])
@@ -2760,7 +2762,7 @@ def test_explicit_ineligible_tool_or_account_is_refused(home: Path, repo: Path, 
 @pytest.mark.parametrize("oversees", [True, False])
 def test_fast_start_offers_pairing_only_when_its_tool_can_oversee(home: Path, unassigned_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], oversees: bool) -> None:
     save_settings(home, _settings_io.load(home).model_copy(update={"channels": []}))
-    monkeypatch.setattr(_teams, "installed", lambda: False)
+    monkeypatch.setattr(teams_fakes._teams, "installed", lambda: False)
     if not oversees:
         member_only(monkeypatch, "claude")
     monkeypatch.setattr(_overseer, "interactive", lambda: True)

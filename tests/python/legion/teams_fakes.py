@@ -24,6 +24,7 @@ provider = load_provider("teams")
 _teams = provider.transport
 
 
+CLAUDE_NOTICE = "Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"
 LAUNCH = "a" * 32
 VAULT_VALUE = "fixture-secret"
 

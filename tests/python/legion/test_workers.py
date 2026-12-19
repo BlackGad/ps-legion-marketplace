@@ -169,7 +169,7 @@ def test_deploy_refuses_unsettled_runs_before_ssh(home: Path, transport: Transpo
     assert reserve(home, "first", account="claude-remote", launch={"worker": "build-box", "remote": "pending"})
     result = CliRunner().invoke(main, ["--home", str(home), "remote", "deploy", "build-box", "--yes"])
     assert result.exit_code == 1
-    assert result.stderr.strip() == "worker build-box has runs to settle: first; collect them, then run this again."
+    assert result.stderr.splitlines()[-1] == "Error: " + "worker build-box has runs to settle: first; collect them, then run this again."
     assert not transport.calls
 
 
@@ -182,7 +182,7 @@ def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home:
     before = _home.settings_path(home).read_bytes()
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
+    assert result.stderr.splitlines()[-1] == "Error: " + f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
     assert _home.settings_path(home).read_bytes() == before
 
 
@@ -199,7 +199,7 @@ def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, m
     with FileLock(_home.run_folder(home) / "dispatch.lock"):
         result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.output.strip() == "another deploy or dispatch is being admitted on this machine; try again when it ends."
+    assert result.output.strip() == "Error: another deploy or dispatch is being admitted on this machine; try again when it ends."
     assert _home.settings_path(home).read_bytes() == before
 
 
@@ -223,7 +223,7 @@ def test_deploy_refuses_before_changing_the_record(home: Path, transport: Transp
     transport.reply(hello=hello_reply)
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.output.strip() == message.format(w="build-box")
+    assert result.output.strip() == "Error: " + message.format(w="build-box")
     if previous is not None:
         assert _home.settings_path(home).read_bytes() == previous
     else:
@@ -241,7 +241,7 @@ def test_deploy_refuses_duplicate_identity_with_conditional_cleanup_advice(home:
     transport.reply(hello=hello(IDENTITY))
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == f"worker build-box is managed by another Legion host or alias; Legion manages a login from one host only. {FREE_LOGIN}"
+    assert result.stderr.splitlines()[-1] == "Error: " + f"worker build-box is managed by another Legion host or alias; Legion manages a login from one host only. {FREE_LOGIN}"
     assert transport.verbs() == ([] if recorded else ["hello"])
 
 
@@ -283,7 +283,7 @@ def test_deploy_refuses_a_current_protocol_worker_missing_versions(home: Path, t
     before = _home.settings_path(home).read_bytes()
     result = deploy(home)
     assert result.exit_code == 1
-    assert result.stderr.strip() == "worker build-box: the worker refused the request."
+    assert result.stderr.splitlines()[-1] == "Error: " + "worker build-box: the worker refused the request."
     assert transport.calls == [("hello", _setup.PROTOCOL), ("versions", _setup.PROTOCOL, IDENTITY)]
     assert _home.settings_path(home).read_bytes() == before
 
@@ -292,7 +292,7 @@ def test_deploy_refuses_missing_posix_git_before_hello(home: Path, transport: Tr
     transport.git = None
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == _setup.NO_GIT.format(w="build-box")
+    assert result.stderr.splitlines()[-1] == "Error: " + _setup.NO_GIT.format(w="build-box")
     assert not transport.calls
 
 
@@ -312,7 +312,7 @@ def test_deploy_checks_older_workers_identity_at_bootstrap(home: Path, transport
     assert "Verify and refresh Legion" in preview.stdout
     result = deploy(home, "--yes")
     assert result.exit_code == 1, result.output
-    assert result.stderr.strip() == _setup.DIFFERENT_MACHINE.format(w="build-box")
+    assert result.stderr.splitlines()[-1] == "Error: " + _setup.DIFFERENT_MACHINE.format(w="build-box")
     assert transport.calls == [("hello", _setup.PROTOCOL)] * 3
     assert _home.settings_path(home).read_bytes() == previous
 
@@ -377,7 +377,7 @@ def test_approved_deploy_reports_copilot_progress_or_prerequisite(home: Path, tr
     settings = stored(home)
     assert settings.agents == []
     if ready:
-        assert "build-box: Copilot CLI 1.0.125 installed" in result.stdout
+        assert "build-box: Copilot CLI 1.0.125 installed" in result.stderr
         assert "Copilot CLI unavailable → 1.0.125" in result.stdout
         assert [worker.os for worker in settings.workers or []] == ["linux"]
     else:
@@ -432,7 +432,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
     changed = runner.invoke(main, [word if word != "claude1" else "claude2" for word in command])
     assert changed.exit_code == 1
-    assert changed.stderr.strip() == "The add plan changed. Review the current plan before applying."
+    assert changed.stderr.splitlines()[-1] == "Error: " + "The add plan changed. Review the current plan before applying."
     assert not (home / ".legion").exists()
 
     result = runner.invoke(main, args, input="y\n") if interactive else runner.invoke(main, command)
@@ -448,7 +448,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
         "build-box: Claude Code 2.1.38 installed",
         "enrolled: worker build-box",
     ]
-    assert [line for line in result.stdout.splitlines() if line in expected] == expected
+    assert [line for line in result.stderr.splitlines() if line in expected] == expected
     assert "is ready for sign-in." not in result.stdout
     assert result.stdout.splitlines()[-1] == f"Ready to sign in: legion --home '{home}' account signin claude1"
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
@@ -486,8 +486,8 @@ def test_deploy_requires_matching_bound_approval_for_pending_refresh(home: Path,
 
     result = CliRunner().invoke(main, applied(stale))
     assert result.exit_code == 0, result.output
-    assert "skip: uv on build-box (already done)" in result.stdout.splitlines()
-    assert result.stdout.splitlines()[-1].startswith("skip: worker build-box (already current:")
+    assert "skip: uv on build-box (already done)" in result.stderr.splitlines()
+    assert result.stdout.splitlines()[-1].startswith("skip: worker build-box with ")
     assert calls == [(IDENTITY, "verify", ["claude"], "release")]
 
 
@@ -520,7 +520,7 @@ def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Pa
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
     result = deploy(home, "--yes")
     assert result.exit_code == 0, result.output
-    lines = result.stdout.splitlines()
+    lines = result.output.splitlines()
     assert "build-box: Claude Code 2.1.38 refreshed with its official installer" in lines
     # A refreshed installer or changed plugin files is a change, not "already current".
     assert not lines[-1].startswith("skip:")
@@ -563,7 +563,7 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
     failed = deploy(home, "--yes")
     assert failed.exit_code == 1, failed.output
-    assert failed.stderr.strip() == f"worker build-box: {message}"
+    assert failed.stderr.splitlines()[-1] == "Error: " + f"worker build-box: {message}"
     assert MARKER not in failed.output
     assert [entry.os for entry in stored(home).workers or []] == [None]
     transport.reply(hello=hello(IDENTITY, version=older_version))
@@ -576,12 +576,12 @@ def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transpor
     retried = deploy(home, "--yes")
     assert retried.exit_code == 0, retried.output
     assert retried.stdout.splitlines()[-1] == f"worker build-box updated: Legion {older_version} → {LEGION_VERSION} (protocol 5)."
-    assert "enrolled: worker" not in retried.stdout
+    assert "enrolled: worker" not in retried.stderr
     assert calls == [IDENTITY, IDENTITY]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
     repeated = deploy(home, "--yes")
     assert repeated.exit_code == 0, repeated.output
-    assert repeated.stdout.splitlines()[-1] == f"skip: worker build-box (already current: Legion {LEGION_VERSION}, Claude Code 2.1.38)"
+    assert repeated.stdout.splitlines()[-1] == f"skip: worker build-box with Legion {LEGION_VERSION}, Claude Code 2.1.38 (already done)"
 
 
 @pytest.mark.parametrize(
@@ -616,12 +616,12 @@ def test_deploy_translates_worker_guards(home: Path, transport: Transport, monke
     monkeypatch.setattr(_ssh, "send_bootstrap", send)
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == message.format(w="build-box")
+    assert result.stderr.splitlines()[-1] == "Error: " + message.format(w="build-box")
     assert MARKER not in result.output
     assert transport.verbs() == ["hello", "hello"]
     assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == ([(IDENTITY, "linux")] if recorded else [])
     if marker == "runs refused":
-        assert result.stdout.splitlines() == ["Preparing build-box (this can take several minutes)..."]
+        assert result.stderr.splitlines()[:-1] == ["Preparing build-box (this can take several minutes)..."]
         transport.reply(account_remove=Reply(0, b"removed", None))
         assert _remove.remove(home, "claude-remote") == ["Config folder kept on worker build-box."]
         assert transport.calls[-1] == ("account-remove", _setup.PROTOCOL, IDENTITY, "claude-remote")
@@ -935,7 +935,7 @@ def test_deploy_prepares_a_fresh_windows_login_without_localized_diagnostics(hom
     monkeypatch.setattr(_ssh, "receive_bytes", send)
     result = deploy(home, "--yes")
     assert result.exit_code == 0, result.output
-    assert "enrolled: worker build-box" in result.stdout
+    assert "enrolled: worker build-box" in result.stderr
     assert [(entry.identity, entry.os) for entry in stored(home).workers or []] == [(identity, "windows")]
     preview = deploy(home)
     assert preview.exit_code == 0, preview.output
@@ -1097,7 +1097,7 @@ def test_stale_add_approval_skips_an_already_current_account(home: Path, transpo
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[-1] == "skip: account claude-remote (already done)"
     assert "Apply?" not in result.stdout
-    assert not result.stderr
+    assert result.stderr == "Checking SSH worker build-box...\n"
     assert "account-add" not in transport.verbs()
     assert _home.settings_path(home).read_bytes() == before
 
@@ -1148,7 +1148,7 @@ def test_automatic_add_retries_the_chosen_id_after_host_save_fails(home: Path, t
     assert result.stderr.splitlines()[-1].endswith("account add claude claude1 --remote build-box")
     assert stored(home).agents == []
 
-    command = shlex.split(result.stderr.splitlines()[-1].removeprefix("Retry: legion "))
+    command = shlex.split(result.stderr.splitlines()[-1].split(" Retry: legion ", 1)[1])
     transport.reply(account_add=Reply(0, b"skip: account claude1 (already done)", None))
     retried = runner.invoke(main, [*command, "--yes"])
     assert retried.exit_code == 0, retried.output
@@ -1195,7 +1195,7 @@ def test_interrupted_account_provisioning_names_the_id_and_the_repeat_finishes_i
     assert result.stderr.splitlines()[-1].endswith("account add claude claude1 --remote build-box")
     assert stored(home).agents == []
 
-    command = shlex.split(result.stderr.splitlines()[-1].removeprefix("Retry: legion "))
+    command = shlex.split(result.stderr.splitlines()[-1].split(" Retry: legion ", 1)[1])
     transport.reply(account_add=Reply(0, b"added", None))
     transport.replies["account"] = [account("absent")] * 3 + [account("ok")]
     retried = runner.invoke(main, [*command, "--yes"])
@@ -1226,7 +1226,7 @@ def test_add_remote_adds_on_the_worker_only_with_yes(home: Path, transport: Tran
     transport.replies["account"] = [account("absent", None), account("absent", None), account("absent", None), account("ok")]
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 0, result.output
-    assert result.stdout.count("New dispatches on this machine pause during worker preparation.") == 1
+    assert result.stderr.count("New dispatches on this machine pause during worker preparation.") == 1
     assert ("account-add", "5", IDENTITY, "claude-remote", "claude") in transport.calls
     assert [agent.id for agent in stored(home).agents] == ["claude-remote"]
     assert [worker.os for worker in stored(home).workers or []] == ["linux"]
@@ -1335,7 +1335,7 @@ def test_remote_add_reports_safe_ssh_diagnostics(home: Path, monkeypatch: pytest
     monkeypatch.setattr(_ssh.subprocess, "run", run)
     result = ssh_add(home, "claude-remote", "--yes")
     assert result.exit_code == 1
-    assert result.stderr.strip() == f"worker build-box: {message}"
+    assert result.stderr.splitlines()[-1] == "Error: " + f"worker build-box: {message}"
     assert MARKER not in result.output
     assert len(calls) == {"config": 0, "connection-timeout": 1}.get(case, 2)
     assert not _home.settings_path(home).exists()
@@ -1401,9 +1401,9 @@ def test_deploy_reports_bootstrap_transport_failures_and_keeps_pending_enrollmen
     monkeypatch.setattr(_ssh, "receive_bytes", receive)
     result = deploy(home, "--yes")
     assert result.exit_code == 1, result.output
-    assert result.stderr.strip() == f"worker build-box: {message}"
+    assert result.stderr.splitlines()[-1] == "Error: " + f"worker build-box: {message}"
     assert MARKER not in result.output
-    assert ("build-box: uv installed" in result.stdout) == (case == "timeout")
+    assert ("build-box: uv installed" in result.stderr) == (case == "timeout")
     assert "Python ready" not in result.stdout
     assert bootstrap_started == (not case.startswith("config-"))
     assert len(remote_calls) == (5 if case == "verification-host-key" else 4)
@@ -1458,7 +1458,8 @@ def test_remote_signin_reports_the_ssh_exit(home: Path, transport: Transport, co
     assert result.exit_code == code
     assert transport.calls == [(verb, _setup.PROTOCOL, IDENTITY, "claude-remote") for verb in ("account", "signin")]
     if code:
-        assert result.stdout.strip() == f"Retry: legion --home '{selected_home}' account signin claude-remote"
+        assert not result.stdout
+        assert result.stderr.strip().endswith(f"Retry: legion --home '{selected_home}' account signin claude-remote")
     else:
         assert "Sign-in complete for account claude-remote on build-box." in result.stdout
         assert "From a Legion session, dispatch and collect a small task" in result.stdout

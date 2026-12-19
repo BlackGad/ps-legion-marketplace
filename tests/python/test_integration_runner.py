@@ -154,6 +154,20 @@ def make_runner(tmp_path: Path) -> Any:
     return runner.Runner(Path(__file__).resolve().parents[2], tmp_path / "home", tmp_path / "results", False, uv=str(uv))
 
 
+@pytest.mark.parametrize("owner", [True, False])
+def test_legion_json_reads_only_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: bool) -> None:
+    instance = make_runner(tmp_path)
+    instance.legion_executable = Mock(return_value=instance.uv.with_name("legion"))
+
+    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert kwargs["stderr"] == subprocess.PIPE
+        return subprocess.CompletedProcess(argv, 0, '{"ok":true}\n', "fixture warning\n")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert json.loads(instance.legion("status", "--json", owner=owner)) == {"ok": True}
+    assert "fixture warning" in instance.log[-1]
+
+
 def test_nested_runners_isolate_uv_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     inherited = tmp_path / "inherited"
     uv_folders = {"UV_TOOL_DIR": "uv-tools", "UV_TOOL_BIN_DIR": ".local/bin", "UV_CACHE_DIR": "uv-cache"}
@@ -355,7 +369,7 @@ def test_update_first_reinstalls_a_tool_then_repeat_is_stable(tmp_path: Path, re
             output = f"Installing the Codex plugin for {instance.folder('codex')}...\n" if len(owner_calls) == 1 else ""
             raise RuntimeError(
                 f"legion exited 1\n{output}Claude (stock) failed: this tool does not support this local marketplace. Use its published source.\n"
-                "Update incomplete. Earlier steps may have succeeded. Run legion update again."
+                "Error: Update incomplete. Earlier steps may have succeeded. Run legion update again."
             )
         if len(owner_calls) == 1:
             return f"Installing the Codex plugin for {instance.folder('codex')}...\nLegion updated."
@@ -617,7 +631,8 @@ def test_full_uninstall_uses_owner_then_project_command_and_keeps_uv(tmp_path: P
     owner_command = [str(executable), *args]
     project_command = [uv, "run", "--project", str(instance.checkout / "plugins/legion"), "--frozen", "--quiet", "legion", "--home", str(instance.home), *args]
 
-    def run(argv: list[str], *, env: dict[str, str] | None = None, answers: str | None = None, cwd: Path | None = None) -> str:
+    def run(argv: list[str], *, env: dict[str, str] | None = None, answers: str | None = None, cwd: Path | None = None, stdout_only: bool = False) -> str:
+        assert not stdout_only
         assert answers is None
         assert cwd is None
         assert Path(argv[0]).is_file()

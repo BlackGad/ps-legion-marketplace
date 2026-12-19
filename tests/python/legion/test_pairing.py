@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from launcher_fakes import recording_cli
-from teams_fakes import _teams, patch_probe, write_teams_binding
+import teams_fakes
 
 from legion.core._home import REQUIRED_FILES
 from waiting import eventually
@@ -207,7 +207,7 @@ def test_kind_without_pairing_refuses_in_one_line_and_leaves_nothing(
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     input_text(monkeypatch, terminal=False)
     assert run([*words(home, repo), "--kind", "fixture"]) == 1
-    assert capsys.readouterr().err.splitlines() == ["fixture does not support pairing"]
+    assert capsys.readouterr().err.splitlines() == ["Error: fixture does not support pairing"]
     assert_unprepared(home, repo, record)
     assert not (home / ".legion/channels").exists()
 
@@ -427,7 +427,7 @@ def test_pairing_checks_both_receiver_pid_files(
         path = folder / filename
         path.write_text(str(os.getpid()), encoding="utf-8")
         assert run(words(home, repo)) == 1
-        assert capsys.readouterr().err.splitlines() == [f"{path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs."]
+        assert capsys.readouterr().err.splitlines() == [f"Error: {path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs."]
         path.unlink()
     assert not record.exists()
 
@@ -463,7 +463,7 @@ def test_two_second_runs_cannot_share_the_folder(
         try:
             wait_for_record(record)
             assert run(words(home, other, "second")) == 1
-            assert capsys.readouterr().err.splitlines() == ["channel bot is being paired in another session"]
+            assert capsys.readouterr().err.splitlines()[-1] == "Error: channel bot is being paired in another session"
         finally:
             release.touch()
 
@@ -494,7 +494,7 @@ def test_channel_add_from_the_pairing_session_completes(
             wait_for_record(record)
             assert run(added(home)) == 0
             assert run(words(home, other, "second")) == 1
-            assert "channel bot already exists" in capsys.readouterr().err.splitlines()
+            assert "Error: channel bot already exists" in capsys.readouterr().err.splitlines()
         finally:
             release.touch()
 
@@ -530,7 +530,7 @@ def test_pairing_rechecks_bindings_before_repository_setup(
 
     monkeypatch.setattr(sys, "stdin", SetupAnswer("y\n"))
     assert run(words(home, repo)) == 1
-    assert capsys.readouterr().err.splitlines() == ["channel bot already exists"]
+    assert capsys.readouterr().err.splitlines() == ["Error: channel bot already exists"]
     assert not (repo / ".legion").exists()
     assert not (home / FOLDER).exists()
     assert not record.exists()
@@ -620,10 +620,10 @@ def test_fast_start_console_choice_keeps_the_owned_channel(
     input_text(monkeypatch, "1\n1\n1\ny\n")
 
     assert run(["--home", str(home)]) == 0
-    output = capsys.readouterr().out
-    assert "1) Console only" in output
-    assert "2) Pair a Fixture Chat channel" in output.splitlines()
-    assert "starting overseer: claude-a, channel bot" in output
+    output = capsys.readouterr()
+    assert "1) Console only" in output.out
+    assert "2) Pair a Fixture Chat channel" in output.out.splitlines()
+    assert "starting overseer: claude-a, channel bot" in output.err
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == "bot"
     assert child["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
@@ -637,14 +637,14 @@ def test_fast_start_offers_telegram_and_preserves_the_owned_teams_channel(sessio
     data["channels"] = [{"id": "chat", "kind": "teams", "target": "fixture-key", "guardian": "first"}]
     path.write_text(json.dumps(data), encoding="utf-8")
     [row] = _settings_io.load(home).channels
-    write_teams_binding(home, row)
-    patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, _teams.CheckCode.READY))
+    teams_fakes.write_teams_binding(home, row)
+    teams_fakes.patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.READY))
     input_text(monkeypatch, "1\n1\n1\ny\n")
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr()
     assert "Pair a Telegram channel" in output.out
     assert "Pair a Teams channel" not in output.out
-    assert output.err.splitlines() == ["Teams on Claude: look for 'Channel notifications registered' in Claude's MCP log for the Legion Teams server before sending a DM"]
+    assert output.err.splitlines() == ["starting overseer: claude-a, channel chat", teams_fakes.CLAUDE_NOTICE]
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == "chat"
     assert (home / HISTORY).exists()

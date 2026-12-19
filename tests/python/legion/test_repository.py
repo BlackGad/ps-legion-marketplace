@@ -558,7 +558,7 @@ def test_cli_usage_and_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     refused = runner.invoke(main, ["repository", "setup", "--repo", str(tmp_path)])
     assert refused.exit_code == 1
     assert refused.stdout == ""
-    assert refused.stderr == "Repository setup needs a Git working tree\n"
+    assert refused.stderr == "Error: Repository setup needs a Git working tree\n"
     invalid = runner.invoke(main, ["repository", "setup", "--mode", "other"])
     assert invalid.exit_code == 2
 

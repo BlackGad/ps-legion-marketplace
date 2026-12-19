@@ -91,7 +91,7 @@ class Target:
         versions_match = all(current.get(key) is not None and versions.get(key) == current.get(key) for key in targets)
         if versions_match and before.protocol == after.protocol and not prepared.installed_components and not prepared.refreshed:
             labels = [f"{_part_name(key)} {current.get(key) or 'version unavailable'}" for key in targets]
-            return f"skip: worker {self.alias} (already current: {', '.join(labels)})"
+            return f"skip: worker {self.alias} with {', '.join(labels)} (already done)"
         prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
         legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
         tools = [f"{tool_label(key, full=True)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]

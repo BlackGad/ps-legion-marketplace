@@ -223,7 +223,7 @@ def test_an_invalid_first_add_creates_no_settings_folder(world: World, capsys: p
 @pytest.mark.parametrize("words", [["rename", "codex-a", "codex-b"], ["remove", "codex-a"]])
 def test_the_other_verbs_need_settings(world: World, capsys: pytest.CaptureFixture[str], words: list[str]) -> None:
     assert account(world, *words) == 1
-    assert says(capsys) == ("", f'No legion settings yet at "{world.home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n')
+    assert says(capsys) == ("", f'Error: No legion settings yet at "{world.home / ".legion/configuration/personalisation.json"}". Run legion account add <tool> to add an account.\n')
     assert list(world.home.iterdir()) == []
 
 
@@ -336,7 +336,7 @@ def test_rename_refusals_change_nothing(world: World, capsys: pytest.CaptureFixt
         ("nobody", "codex-d", "unknown account 'nobody'"),
     ):
         assert account(world, "rename", old, new) == 1
-        assert says(capsys) == ("", message + "\n")
+        assert says(capsys) == ("", "Error: " + message + "\n")
     assert world.settings_bytes() == before
 
 

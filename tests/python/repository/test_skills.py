@@ -34,6 +34,13 @@ OWNED = (
     "legion-teams/references/install.md",
     "legion-overseer/references/communication.md",
 )
+TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "codex", "copilot")}
+TOOL_WORKFLOW_LINKS = {
+    ("legion-overseer/references/task-loop.md", "dispatch-checklist"),
+    ("legion-overseer/references/task-loop.md", "settle-and-close"),
+    ("legion-overseer/references/task-loop.md", "when-an-account-hits-a-limit"),
+    ("legion-overseer/references/reviews.md", "frozen-review-route"),
+}
 
 # Recognize single-line inline links (including images), reference definitions and code spans.
 CODE_SPAN = r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)"
@@ -134,19 +141,27 @@ def test_personalisation_and_launcher_rules() -> None:
     launcher = read("legion-personalisation/references/launcher.md")
     assert "use `legion <verb>`" in launcher
     assert "finish setup first" in launcher
-    for rule in (
-        "exactly one question per message",
-        "Save preferences, rulings and lessons that must persist in shared legion files",
-        "independent channels with the same priority",
-        "first acknowledge it there at once",
-    ):
-        assert rule in personalisation
-    overseer = read("legion-overseer/SKILL.md")
-    assert "will not respond for a while" in overseer
-    assert "Keep the main session responsive" in overseer
+    assert "## Completion checklist" in personalisation
+    assert "`legion` or `legion pick`" in launcher
+    assert "`legion run --account <id> -- <tool arguments>`" in launcher
+    pending = read("legion-overseer/references/pending-results.md")
+    assert "will not respond for a while" in pending
+    assert "Keep the main session responsive" in pending
     assert "Only the owner logs in" in read("legion-personalisation/references/fields.md")
     for tool in ("claude", "codex", "copilot"):
         assert "## Foundry agent" in read(f"legion-{tool}/references/accounts.md")
+
+
+def test_personalisation_checks_settings_without_finishing_setup() -> None:
+    fields = read("legion-personalisation/references/fields.md")
+    for phrase in ("`legion status --json`", "`ok`", "`data.problems`", "`legion account list`", "`legion channel list`"):
+        assert phrase in fields
+
+
+def test_member_knowledge_requires_supplied_note_text() -> None:
+    knowledge = read("legion-knowledge/SKILL.md")
+    assert "only the note text supplied" in knowledge
+    assert "a title or index entry alone" in knowledge
 
 
 def test_setup_request_routes_before_the_orchestrated_repo_guard() -> None:
@@ -258,16 +273,26 @@ def test_member_report_starts_with_factual_summary() -> None:
 def test_member_skills_use_attached_host_facts() -> None:
     member = read("legion-member/SKILL.md")
     assert "Never use Legion's MCP tools or run Legion commands" in member
-    assert "exception is a task-required" not in member
     task = read("legion-member/references/task.md")
-    for required in ("whole JSON dumps", "inbox basename", "what the overseer must supply"):
+    for required in ("whole JSON dumps", "by basename", "Only stop the affected work if the evidence is essential", "exactly what the overseer must supply"):
         assert required in task
-    assert "legion mcp" not in task
+    assert "Ask the overseer for the exact history extract you need" in task
     assert "evidence fallback" not in read("legion-claude/SKILL.md")
     overseer = "legion-overseer/references"
     assert "Member strategy reads" not in read(f"{overseer}/read-tools.md")
     assert "attached JSON dumps for the goal, milestone and backlog candidates" in read(f"{overseer}/prompts/plan-skeleton.md")
     assert "attached JSON dumps for the full open backlog and the goal with its milestones" in read(f"{overseer}/prompts/backlog-sweep.md")
+
+
+def test_member_markers_apply_without_a_brief() -> None:
+    member = read("legion-member/SKILL.md")
+    assert "either `LEGION_ROLE=member` or `LEGION_TASK` is set, even without a brief" in member
+    assert "Stop if the brief is missing or unreadable or you cannot resolve its report destination" in member
+
+
+def test_member_reports_run_folder_read_refusals() -> None:
+    task = read("legion-member/references/task.md")
+    assert "report the refused path and the tool's refusal as evidence" in task
 
 
 def test_judge_summary_and_body_require_matching_verdict() -> None:
@@ -312,13 +337,19 @@ def test_packaged_skill_links_stay_in_plugin(file: Path) -> None:
 
 def assert_public_skill_links(source: Path, skills: Path) -> None:
     root = resolve_directory(skills)
-    owner = root / source.resolve().relative_to(root).parts[0]
+    relative_source = source.resolve().relative_to(root)
+    owner = root / relative_source.parts[0]
     for link, path in skill_link_targets(source, root):
         target = path.resolve()
         if not is_under(target, root):
             continue
         sibling = root / target.relative_to(root).parts[0]
         if sibling.is_dir() and not same_path(sibling, owner):
+            route = (target.relative_to(root).as_posix(), link.fragment)
+            if relative_source.as_posix() in TOOL_RUN_GUIDES and route in TOOL_WORKFLOW_LINKS:
+                continue
+            if relative_source.as_posix() == "legion-copilot/references/run.md" and route == ("legion-member/references/task.md", "task-inputs-and-checks"):
+                continue
             assert same_path(target, sibling / "SKILL.md"), f"{link_location(source, link)}: use {sibling.name}/SKILL.md"
 
 
@@ -463,21 +494,19 @@ def test_skill_stops_when_a_required_skill_is_missing(skill: str) -> None:
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_tool_skills_keep_owner_approval_and_resume_constraints(tool: str) -> None:
+def test_tool_skills_keep_owner_approval_and_route_to_shared_workflow(tool: str) -> None:
     folder = f"legion-{tool}/references"
     accounts = read(f"{folder}/accounts.md")
     run = read(f"{folder}/run.md")
     install = read(f"{folder}/install.md")
     assert re.search(r"owner.*log in|owner.*login", accounts, re.IGNORECASE)
-    assert re.search(r"same account and worktree", run, re.IGNORECASE)
     assert "--yes" in install
     if tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
-    assert "dispatch with `request.mode` set to `review`" in run
-    assert "legion wait <id>" in run
-    review_dispatch = next(line for line in run.splitlines() if "dispatch with `request.mode` set to `review`" in line)
-    assert "[legion-overseer](../../legion-overseer/SKILL.md)" in review_dispatch
+    for path, anchor in TOOL_WORKFLOW_LINKS:
+        assert run.count(f"../../{path}#{anchor}") == 1
+    assert "request.mode" not in run
 
 
 def test_frozen_review_route() -> None:
@@ -496,7 +525,8 @@ def test_foundry_limits() -> None:
 
 def test_knowledge_installation_needs_owner_approval() -> None:
     knowledge = read("legion-knowledge/references/llm-wiki-setup.md")
-    assert "never run" in knowledge
+    assert "The owner runs the command" in knowledge
+    assert "never install it or its dependencies" in knowledge
     assert "only when" in knowledge
     assert "A summoned unit cannot summon" in read("legion-member/SKILL.md")
 
@@ -532,7 +562,6 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     assert "without preferences" not in reviews.lower()
     for file in ("SKILL.md", "references/reviews.md", "references/task-loop.md"):
         content = read(f"legion-overseer/{file}")
-        assert "default routing" in content, file
         assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider|not provider-independent|same-provider fallback", content, re.IGNORECASE), file
 
 
@@ -609,6 +638,12 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
     assert "completion notice" in claude
 
 
+def test_copilot_routes_run_folder_refusal_to_member_report() -> None:
+    guide = read("legion-copilot/references/run.md")
+    assert "legion-member/references/task.md#task-inputs-and-checks" in guide
+    assert "Legion leaves the verdict to the overseer" in guide
+
+
 def test_lanes_limit_full_suites_and_use_numbered_scratch() -> None:
     lanes = read("legion-overseer/references/lanes.md")
     assert "allow two lanes to run the full test suite at once" in lanes
@@ -628,6 +663,7 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
         "routing line",
         "handoff row",
         "dispatch message",
+        "Resume only on the original account and worktree.",
         "clear quota error from the account establishes exhaustion",
     ):
         assert phrase in checklist[0], phrase
@@ -639,6 +675,24 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
     assert "task-loop.md#dispatch-checklist" in read("legion-overseer/SKILL.md")
     assert "task-loop.md#dispatch-checklist" in read("legion-overseer/references/reviews.md")
     assert "#dispatch-checklist" in task
+
+
+def test_overseer_reads_snapshot_pages_before_using_the_answer() -> None:
+    tools = read("legion-overseer/references/read-tools.md")
+    pages = tools.partition("## Paged reads\n")[2].partition("\n## ")[0]
+    for phrase in ("same arguments and budget", "snapshot `tag`", "until `next` is empty", "start again at page one"):
+        assert phrase in pages
+    assert "read-tools.md#paged-reads" in read("legion-overseer/references/takeover.md")
+
+
+def test_overseer_collects_and_records_run_evidence_before_closure() -> None:
+    for file in ("read-tools.md", "reviews.md", "lanes.md"):
+        assert "task-loop.md#settle-and-close" in read(f"legion-overseer/references/{file}")
+    task = read("legion-overseer/references/task-loop.md")
+    settlement = task.split("### Settle and close\n", 1)[1].split("\n### ", 1)[0]
+    steps = ("`action: collect`", "Read the report", "record the exact `Next action`", "`action: close`")
+    positions = [settlement.index(step) for step in steps]
+    assert positions == sorted(positions)
 
 
 def test_task_prompt_has_a_docs_scope_slot() -> None:
@@ -660,14 +714,22 @@ def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
     close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))
-    assert "](#backlog-sweep)" in point_a
-    assert "](#backlog-sweep)" in close_out
+    assert point_a.index("](#backlog-sweep)") < point_a.index("](milestone-flow.md#align-with-specs)")
+    assert "](milestone-flow.md#close-out)" in close_out
     sweep = roadmap.split("## Backlog sweep\n", 1)[1].split("\n## ", 1)[0]
     assert "(prompts/backlog-sweep.md)" in sweep
     flow = read("legion-overseer/references/milestone-flow.md")
+    research = next(line for line in flow.splitlines() if line.startswith("| Research |"))
+    assert "](roadmap.md#planning-scope)" in research
     close_out_row = next(line for line in flow.splitlines() if line.startswith("| Close-out |"))
     assert "](roadmap.md#backlog-sweep)" in close_out_row
     assert "roadmap.md#pick-up-and-extract-scope" not in close_out_row
+
+
+def test_large_design_gets_a_frozen_review_before_owner_approval() -> None:
+    flow = read("legion-overseer/references/milestone-flow.md")
+    spec = next(line for line in flow.splitlines() if line.startswith("| Spec |"))
+    assert spec.index("another provider") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:
@@ -708,6 +770,9 @@ def test_playground_reference_keeps_the_judge_apart_from_the_overseer() -> None:
     playground = read("legion-overseer/references/playground.md")
     for phrase in ("light-tier judge", "never the judge", "leak scan", "deterministic test first", "only on the owner's word", "scripts/index.md"):
         assert phrase in playground, phrase
+    brief = next(line for line in playground.splitlines() if line.startswith("3. "))
+    assert "`docker exec -i`" in brief
+    assert "install it from the copied source" in brief
 
 
 FINALISATION = (REPO / "docs/knowledge-sources/legion-baseline/methods/milestone-finalisation.md").read_text(encoding="utf-8")
@@ -825,18 +890,22 @@ VOICE_FILES = (
 
 def test_owner_messages_follow_the_guardians_profile() -> None:
     personalisation = read("legion-personalisation/SKILL.md")
+    communication = read("legion-personalisation/references/communication.md")
     for rule in (
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
         "Every owner-facing message follows it on the console and every channel.",
         "Never show the profile path to the owner.",
         'In a "No Guardian" session',
-        "awake Guardian's `profile.md`",
+        "exactly one question per message",
+        "one admitted channel per call",
+        "the console and each connected channel",
+        "first acknowledge it there at once",
     ):
-        assert rule in personalisation, rule
-    assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
-    overseer = read("legion-overseer/SKILL.md")
-    assert "When the owner tells you a file changed, read your launch context again in full." in overseer
-    assert "legion-overseer/SKILL.md#follow-pack" in personalisation
+        assert rule in communication, rule
+    takeover = read("legion-overseer/references/takeover.md")
+    assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in takeover
+    assert "When the owner tells you a file changed, read your launch context again in full." in takeover
+    assert "legion-overseer/SKILL.md#follow-pack" in communication
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):
         assert stale not in personalisation

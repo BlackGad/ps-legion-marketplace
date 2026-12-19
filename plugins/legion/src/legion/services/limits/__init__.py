@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from legion.core import _stop_event
+from legion.core._output import NO_ACCOUNTS, list_lines
 from legion.core._home import (
     home_path,
     legion_home,
@@ -144,7 +146,7 @@ def _configured_settings(home: Optional[Path]) -> PersonalisationSettings:
 
 
 def configured_accounts(home: Optional[Path]) -> list[Agent]:
-    return _configured_settings(home).agents
+    return _configured_settings(home).agents if os.path.lexists(settings_path(legion_home(home))) else []
 
 
 def limits(
@@ -356,17 +358,5 @@ def report_lines(reports: list[AccountLimits]) -> list[str]:
             status = rows[-1][-1]
             rows[-1][-1] = note if status == "-" else f"{status} · {note}"
     if not rows:
-        return ["No accounts yet; run legion account add."]
-    return table_lines(rows)
-
-
-# As PowerShell's Format-Table -AutoSize: a blank line, the header, dashes, then the rows;
-# columns as wide as their longest text, one space apart, the last one not padded.
-def table_lines(rows: list[list[str]]) -> list[str]:
-    table = [COLUMNS, ["-" * len(name) for name in COLUMNS], *rows]
-    widths = [max(len(row[column]) for row in table) for column in range(len(COLUMNS))]
-    lines = [""]
-    for row in table:
-        cells = [cell.ljust(width) for cell, width in zip(row, widths, strict=True)]
-        lines.append(" ".join([*cells[:-1], row[-1]]))
-    return lines
+        return [NO_ACCOUNTS]
+    return list_lines("limits", [COLUMNS, ["-" * len(name) for name in COLUMNS], *rows])
