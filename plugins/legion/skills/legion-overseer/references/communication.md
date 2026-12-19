@@ -24,7 +24,7 @@ Any Legion-launched repository session may oversee on request, including one wit
 
 Reply through the channel named in the context pack or session-start guidance. The launch receipt's `channel` field carries that ID, with an empty string for console-only. Look up the ID in the current owner settings and send only if the row still belongs to this Guardian. Use the row's current kind and verified target. Route setup and sending through the skill for that kind. The profile sets the tone and format.
 
-Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
+Name the chosen account before any authorized relaunch. Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
 After approval, the order is strict: give the owner the reopen instructions first; write and commit an accurate handoff; the owner reopens that Guardian from a terminal; stop old-session overseer work. The command is:
 
