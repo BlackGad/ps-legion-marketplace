@@ -6,7 +6,7 @@ Call `inbox` to read this live Guardian's messages from any folder. Call again w
 
 Use `inbox_write` with `action: send`, `text` and exactly one address. Use `guardian` for a specific Guardian or `repo` for a repository's assigned Guardian. Legion sets the sender to `Guardian <id>` from the live launch. To reply, pass that ID as `guardian`.
 
-From the Guardian's shell, check the JSON answer and exit code. Check stderr if the shell returns no JSON answer.
+From the Guardian's shell, follow the [shell answer contract](read-tools.md#shell-answers).
 
 ```text
 legion mcp inbox

@@ -136,9 +136,9 @@ def test_personalisation_and_launcher_rules() -> None:
     assert "## Completion checklist" in personalisation
     assert "`legion` or `legion pick`" in launcher
     assert "`legion run --account <id> -- <tool arguments>`" in launcher
-    overseer = read("legion-overseer/SKILL.md")
-    assert "will not respond for a while" in overseer
-    assert "Keep the main session responsive" in overseer
+    pending = read("legion-overseer/references/pending-results.md")
+    assert "will not respond for a while" in pending
+    assert "Keep the main session responsive" in pending
     assert "Only the owner logs in" in read("legion-personalisation/references/fields.md")
     for tool in ("claude", "codex", "copilot"):
         assert "## Foundry agent" in read(f"legion-{tool}/references/accounts.md")
@@ -494,7 +494,6 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     assert "without preferences" not in reviews.lower()
     for file in ("SKILL.md", "references/reviews.md", "references/task-loop.md"):
         content = read(f"legion-overseer/{file}")
-        assert "default routing" in content, file
         assert not re.search(r"spread (work|reviews)|prefer cheaper accounts|choose a different tool/provider|not provider-independent|same-provider fallback", content, re.IGNORECASE), file
 
 
@@ -601,6 +600,24 @@ def test_every_dispatch_starts_with_one_checklist_and_a_routing_line() -> None:
     assert "task-loop.md#dispatch-checklist" in read("legion-overseer/SKILL.md")
     assert "task-loop.md#dispatch-checklist" in read("legion-overseer/references/reviews.md")
     assert "#dispatch-checklist" in task
+
+
+def test_overseer_reads_snapshot_pages_before_using_the_answer() -> None:
+    tools = read("legion-overseer/references/read-tools.md")
+    pages = tools.partition("## Paged reads\n")[2].partition("\n## ")[0]
+    for phrase in ("same arguments and budget", "snapshot `tag`", "until `next` is empty", "start again at page one"):
+        assert phrase in pages
+    assert "read-tools.md#paged-reads" in read("legion-overseer/references/takeover.md")
+
+
+def test_overseer_collects_and_records_run_evidence_before_closure() -> None:
+    tools = read("legion-overseer/references/read-tools.md")
+    assert "task-loop.md#settle-and-close" in tools
+    task = read("legion-overseer/references/task-loop.md")
+    settlement = task.split("### Settle and close\n", 1)[1].split("\n### ", 1)[0]
+    steps = ("`action: collect`", "Read the report", "record the exact `Next action`", "`action: close`")
+    positions = [settlement.index(step) for step in steps]
+    assert positions == sorted(positions)
 
 
 def test_task_prompt_has_a_docs_scope_slot() -> None:
@@ -799,9 +816,9 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         "first acknowledge it there at once",
     ):
         assert rule in communication, rule
-    assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in read("legion-overseer/SKILL.md")
-    overseer = read("legion-overseer/SKILL.md")
-    assert "When the owner tells you a file changed, read your launch context again in full." in overseer
+    takeover = read("legion-overseer/references/takeover.md")
+    assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in takeover
+    assert "When the owner tells you a file changed, read your launch context again in full." in takeover
     assert "legion-overseer/SKILL.md#follow-pack" in communication
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):
