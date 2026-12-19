@@ -2373,7 +2373,7 @@ def test_update_across_accounts_and_outlanders(installed_accounts: Lifecycle) ->
     ordered(
         result.output,
         "Warning: dispatch working (claude-a, started pending)",
-        "Settle any outstanding result with legion mcp dispatch -p action collect -p id working before reusing its worktree.",
+        "In the Guardian session for the dispatch's repository, run legion mcp dispatch -p action collect -p id working before reusing its worktree.",
         "Planned changes",
         *(f"Update the {tool.capitalize()} plugin for " for tool, _ in targets),
         QUESTION + "\n",

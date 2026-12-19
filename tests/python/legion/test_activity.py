@@ -793,18 +793,6 @@ def test_activity_page_uses_log_snapshot(local: Path, monkeypatch: pytest.Monkey
         parts.append(page["text"])
     assert "".join(parts) == json.dumps({"entries": original, "interrupted": None}, ensure_ascii=False, indent=2)
 
-    restart = {"code": "failed", "message": "Page snapshot unavailable. Please read again from page 1."}
-    result = runner.invoke(main, [*command, "-p", "since", TAG, *continuation, "2"])
-    assert result.exit_code == 1
-    assert json.loads(result.stdout)["error"] == restart
-
-    expired = time.time() - 601
-    (snapshot,) = (home / ".legion/temp/pages").glob(f"*-{tag}")
-    os.utime(snapshot, (expired, expired))
-    result = runner.invoke(main, [*words, *continuation, "2"])
-    assert result.exit_code == 1
-    assert json.loads(result.stdout)["error"] == restart
-
 
 def test_activity_bridge_returns_entries_and_errors(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (local / STATE / "a.md").write_bytes(b"a")

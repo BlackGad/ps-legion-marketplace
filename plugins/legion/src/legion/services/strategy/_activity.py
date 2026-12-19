@@ -566,6 +566,6 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
             return StrategySummary(), {}, str(error)
 
 
-def activity(repo: Path, since: str, home: Path | None = None) -> ActivityLog:
-    with session(repo, home, operation="activity") as current:
+def activity(repo: Path, since: str) -> ActivityLog:
+    with session(repo, None, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

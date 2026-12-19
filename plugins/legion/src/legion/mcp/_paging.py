@@ -19,6 +19,7 @@ PageBudget = Annotated[int | None, Field(ge=0)]
 _DIGEST = r"[0-9a-f]{64}"
 _RESTART = "Page snapshot unavailable. Please read again from page 1."
 _LIFETIME = 600
+type Scope = list[str | bool | None]
 
 
 class Page(BaseModel):
@@ -34,7 +35,7 @@ async def paged[T](
     produce: Callable[[], Awaitable[T]],
     *,
     home: Path,
-    scope: str = "",
+    scope: Scope,
     page: int = 1,
     tag: str | None = None,
     max_tokens: int | None = None,
@@ -70,7 +71,8 @@ async def paged[T](
         elif not budget:
             return data
         else:
-            rendered = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
+            value = data.model_dump(mode="json", by_alias=True) if isinstance(data, BaseModel) else data
+            rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
         pages = _split(rendered, budget) if budget else [rendered]
         if len(pages) == 1:
             if complete is not None and version is not None:
@@ -100,10 +102,10 @@ def _split(rendered: str, budget: int) -> list[str]:
     return pages
 
 
-def _path(home: Path, tool: str, scope: str, budget: int, tag: str) -> Path:
+def _path(home: Path, tool: str, scope: Scope, budget: int, tag: str) -> Path:
     if not re.fullmatch(_DIGEST, tag):
         raise ValueError(_RESTART)
-    operation = text_tag(f"{tool}\0{scope}\0{budget}")
+    operation = text_tag(f"{tool}\0{json.dumps(scope)}\0{budget}")
     path = home / ".legion/temp/pages" / f"{operation}-{tag}"
     if not owner_path_safe(path, home):
         raise ValueError("unsafe page snapshot path")

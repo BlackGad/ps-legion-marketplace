@@ -26,8 +26,8 @@ token.
 
 ## The answer
 
-Legion renders the whole answer once from one snapshot. Strategy and status tools
-render indented JSON.
+Legion renders the whole answer once from one snapshot. Goals, backlog,
+activity and status render indented JSON.
 If the answer fits on one page, the tool returns its usual
 [`data`](commands.md#the-answer).
 
