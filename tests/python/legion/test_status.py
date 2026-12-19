@@ -127,6 +127,7 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     channels = _validate.load_descriptors(ChannelDescriptor, "channel.json")
     telegram = next(channel for channel in channels if channel.id == "telegram")
     state = telegram.states["claude"]
+    assert state.token_file is not None
     write(folder / state.folder / state.token_file, "fixture")
     write(
         home / ".legion/configuration/personalisation.json",
@@ -508,6 +509,7 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
     folder = tmp_path / "custom-account"
     channel = next(kind for kind in _validate.load_descriptors(ChannelDescriptor, "channel.json") if kind.id == "telegram")
     state = channel.states["claude"]
+    assert state.token_file is not None
     write(folder / state.folder / state.token_file, "fixture")
     stock_token = write(tmp_path / ".claude" / state.folder / state.token_file, "fixture")
     account = {"id": "account-a", "tool": "claude", "configDir": str(folder)}
@@ -690,9 +692,10 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     ]
 
 
-def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("kind", ["telegram", "teams"])
+def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
+    row = {"kind": kind, "target": "1", "guardian": "keeper"}
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": name} for name in ("first", "second", "third")]}
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     profile = write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")

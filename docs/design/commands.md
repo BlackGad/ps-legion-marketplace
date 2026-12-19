@@ -316,7 +316,7 @@ it is the answer, such as a printed recovery hint.
 | `repair` | The overseer, after an interrupted strategy write | Error messages print it as the fix. |
 | `forget-container` | The owner at the terminal, led by the printed recovery hint | Only a person at the machine can confirm the Docker engine is gone. The name stays. |
 | `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, Bun and the Azure CLI. |
-| `channel listen`, `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The launcher, the dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
+| `channel listen`, `channel probe`, `channel serve`, `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The launcher, the dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
 
 The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
@@ -395,7 +395,8 @@ knowledge hub. A member gets no question; Legion refuses it first.
 the plugin for each eligible CLI and each registered local account, local
 account profile repairs, the first settings and notes when missing, the knowledge choice
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH
-entry, and the home's version record. One plan, one yes, safe to run again.
+entry, and the home's version record. Add `--teams` to include the optional
+Teams dependencies. Later installs and updates keep them.
 
 The bare launcher and text `status` finish safe steps, such as restoring missing
 notes. The finish plan, its results and any approval notice go to standard

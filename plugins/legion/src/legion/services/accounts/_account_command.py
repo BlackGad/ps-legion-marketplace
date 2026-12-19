@@ -75,12 +75,17 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
         if state is None:
             continue
         selected = channels.get(descriptor.id) if channels else None
+        if state.credential == "os-vault" and selected is None:
+            continue
         folder = selected if selected is not None else channel_folder(state.folder, ".none", home)
         if selected is None:
             _empty_directory(folder, home)
-        elif not owner_path_safe(path := folder / state.token_file, home):
-            raise LauncherError(link_refusal(path))
-        environment[state.variable] = str(folder)
+        else:
+            path = folder / state.token_file if state.token_file is not None else folder
+            if not owner_path_safe(path, home):
+                raise LauncherError(link_refusal(path))
+        if state.token_file is not None:
+            environment[state.variable] = str(folder)
     if agent.provider is None:
         folder = full_path(home_path(agent.config_dir, home))
         return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, tool, clear, home=home)

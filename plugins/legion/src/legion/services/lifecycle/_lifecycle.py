@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -59,6 +60,8 @@ from legion.core._skill_limits import tool_label
 from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
+from legion.services.channels._channel import vault_provider
+from legion.services.channels._provider import ProviderError
 from legion.services.installation import (
     _knowledge_hub,
     _tool_install,
@@ -106,6 +109,7 @@ ERRORS = (
     _tool_install.ToolInstallError,
     _uv_tool.UvToolError,
     _knowledge_hub.KnowledgeError,
+    ProviderError,
     FootprintError,
     OSError,
 )
@@ -145,8 +149,11 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
     finishing: bool = False,
 ) -> Plan:
+    if teams and platform.system() == "Windows" and platform.machine().upper() == "ARM64":
+        raise LifecycleError("legion install --teams is not available on Windows ARM64.")
     updating = intent == "update"
     if updating:
         click.echo("Checking the update source...", err=True)
@@ -165,7 +172,7 @@ def plan(
     roots: list[Copy] = []
     if not updating:
         _home_steps(changes, home)
-    _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing)
+    _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing, teams=teams)
     return changes
 
 
@@ -244,7 +251,7 @@ def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected
 
 
 def _installation_steps(
-    changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, knowledge: bool | None, finishing: bool
+    changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, knowledge: bool | None, finishing: bool, teams: bool
 ) -> None:
     updating = changes.name == "update"
     copies: list[Copy] = []
@@ -302,7 +309,7 @@ def _installation_steps(
     if not updating and knowledge is not None:
         _plan_knowledge_choice(changes, home, settings, catalog, knowledge)
     _knowledge_steps(changes, home, catalog.tools, settings, knowledge_agents, catalog.wiki, enabled)
-    _plan_command(changes, home, source, roots, copies, fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change, finishing=finishing)
+    _plan_command(changes, home, source, roots, copies, fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change, finishing=finishing, teams=teams)
     # Keep failed version checks visible even when the command is already current.
     changes.notices.extend(skipped)
 
@@ -375,7 +382,7 @@ def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationS
     changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, choice)))
 
 
-def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool) -> None:
+def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool, teams: bool) -> None:
     updating = changes.name == "update"
     if fallback and source.explicit and not source.checkout:
         if updating:
@@ -389,7 +396,10 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating) or (not updating and _uv_tool.path_repair_needed(uv))
+        teams_needed = teams and uv is not None and not _uv_tool.installed_teams(uv, require_support=True)
+        existing = _uv_tool.installed_version(uv, updating=updating) if uv is not None else None
+        replacing = uv is None or _uv_tool.replacement_needed(uv, _uv_tool.plugin_version(expected_root), existing, home, receipt, updating=updating)
+        command_needed = replacing or teams_needed or (uv is not None and not updating and _uv_tool.path_repair_needed(uv))
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
@@ -412,7 +422,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         return
 
     _plan_install_command(
-        changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, refresh=command_needed or plugins_may_change, pending_plugins=plugins_may_change, finishing=finishing
+        changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, refresh=command_needed, pending_plugins=plugins_may_change, finishing=finishing, teams=teams
     )
 
 
@@ -428,6 +438,7 @@ def _plan_install_command(
     fallback: bool,
     refresh: bool,
     pending_plugins: bool,
+    teams: bool,
     finishing: bool,
 ) -> None:
     if uv is None:
@@ -437,19 +448,20 @@ def _plan_install_command(
         changes.notices.append("skip: legion command (no successful plugin copy)")
         return
     version = _uv_tool.plugin_version(expected_root)
+    refresh |= pending_plugins
     stamp_needed = not finishing and not _version_recorded(home, version) and not changes.failures
     if not refresh and not _uv_tool.reachable():
         changes.failures.append(Failure(COMMAND_TARGET, "Legion is not on PATH. Check that the command is available in a new terminal", home))
         return
     if refresh or stamp_needed:
-        step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
+        step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt, teams=teams)
         if not finishing:
             if not refresh:
                 step.line = "Record the installed Legion version"
             elif not changes.failures:
                 step.line += " and record the installed version"
             if changes.dry_run:
-                outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+                outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt, teams=teams)
                 step.line += "\n  " + "\n  ".join(outcome.lines)
         changes.steps.append(step)
     else:
@@ -546,6 +558,13 @@ def _remove_from(entry: CatalogTool, folder: Path, arguments: list[list[str]], d
 def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitStack, say: Say, *, purge: bool, dry_run: bool) -> str | StepResult:
     if dry_run:
         return "previewed"
+    if purge and owner_path_safe(settings_path(home), home):
+        for channel in _load_settings(home, []).channels:
+            if provider := vault_provider(channel.kind):
+                say(f"Removing the {channel.kind.capitalize()} vault entry for {channel.id}")
+                warning = provider.delete_registered_secret(home, channel.id)
+                if warning:
+                    say(warning)
     for line in _user_path.remove(home, purge):
         say(line)
     with_knowledge = False
@@ -596,8 +615,9 @@ def _newest(roots: list[Copy]) -> Copy:
     return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
 
 
-def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, updating: bool = False) -> Step:
-    line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
+def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, updating: bool = False, teams: bool = False) -> Step:
+    extra = " with the Teams extra" if teams else ""
+    line = f"Refresh the legion command with uv{extra} (running Legion sessions end before replacement)"
     if not updating:
         line += " and put uv's tool folder on your PATH if needed"
 
@@ -606,7 +626,7 @@ def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_roo
             return StepResult("skipped (no successful plugin copy)", ready=False)
         root = checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
         version = _uv_tool.plugin_version(root)
-        outcome = _uv_tool.install(root, home, update_shell=not updating, updating=updating, progress=say, receipt=receipt)
+        outcome = _uv_tool.install(root, home, update_shell=not updating, updating=updating, progress=say, receipt=receipt, teams=teams)
         if outcome.state == "already done":
             if not updating:
                 for line in outcome.lines:

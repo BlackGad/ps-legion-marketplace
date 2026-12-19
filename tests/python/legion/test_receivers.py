@@ -162,8 +162,9 @@ def receiver() -> Iterator[subprocess.Popen[bytes]]:
             child.wait(timeout=5)
 
 
+@pytest.mark.parametrize("track_claim", [False, True])
 @pytest.mark.parametrize("reused", [False, True])
-def test_claude_receiver_end_or_pid_reuse_warns_once_and_sends_nothing(tmp_path: Path, receiver: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch, reused: bool) -> None:
+def test_claude_receiver_end_or_pid_reuse_warns_once_and_sends_nothing(tmp_path: Path, receiver: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch, reused: bool, track_claim: bool) -> None:
     pid_file = tmp_path / "bot.pid"
     pid_file.write_text(str(receiver.pid), encoding="utf-8")
     clock = Clock()
@@ -180,7 +181,7 @@ def test_claude_receiver_end_or_pid_reuse_warns_once_and_sends_nothing(tmp_path:
                 receiver.wait(timeout=5)
         return clock.wait(seconds)
 
-    assert watch_receiver(pid_file, Event().is_set, wait=wait, clock=clock.time, home=tmp_path)
+    assert watch_receiver(pid_file, Event().is_set, wait=wait, clock=clock.time, home=tmp_path, track_claim=track_claim)
     assert clock.time() == pytest.approx(3.2)
 
 

@@ -26,6 +26,6 @@ For Legion maintainers: follow [openai/codex#46804](https://github.com/openai/co
 
 ## Keep the session responsive
 
-Once the session hook records the active thread, a pointer can prompt you to read owner messages with `channel` or Guardian messages with `inbox`. Check both when connected to a channel. [Owner communication](../../legion-personalisation/SKILL.md#owner-communication) · [Telegram guidance](../../legion-telegram/SKILL.md)
+Once the session hook records the active thread, a pointer can prompt you to read owner messages with `channel` or Guardian messages with `inbox`. Check both when connected to a channel. [Owner communication](../../legion-personalisation/SKILL.md#owner-communication) · [Telegram guidance](../../legion-telegram/SKILL.md) · [Teams guidance](../../legion-teams/SKILL.md)
 
 Codex gets no completion notice. Use `legion wait <id> --timeout <seconds>` for dispatches in the overseer's bounded foreground cycle.

@@ -6,8 +6,10 @@ from typing import Literal, Optional
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
 )
 
+from legion.services.channels import _channel
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
 from legion.services.repository._repository import (
     PROJECT_FILE,
@@ -87,6 +89,19 @@ class OutlanderStatus(BaseModel):
     legion_version: Optional[str]
 
 
+type HealthState = Literal["starting", "ready", "disconnected", "stale", "stopped"]
+
+
+class TeamsReadiness(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    binding: Literal["ready", "unavailable"]
+    extra: Literal["installed", "missing"]
+    vault: Literal["unchecked"] = "unchecked"
+    receiver_running: bool
+    socket: HealthState
+
+
 class ChannelStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -94,6 +109,7 @@ class ChannelStatus(BaseModel):
     kind: str
     guardian: str
     tools: list[str]
+    teams: TeamsReadiness | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RepositoryStatus(BaseModel):
@@ -186,6 +202,8 @@ def _channel_token_warnings(home: Path, settings: PersonalisationSettings | None
     warnings = []
     for channel in channels:
         for tool_id, state in channel.states.items():
+            if state.token_file is None:
+                continue
             for config in config_dirs.get(tool_id, []):
                 folder = config / state.folder
                 token = folder / state.token_file
@@ -248,6 +266,19 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     return SettingsState(state=state, path=str(file)), settings, problems
 
 
+def _guardian_status(home: Path, guardians: list[str]) -> tuple[list[GuardianStatus], dict[tuple[str, str], str]]:
+    awake = {guardian: (key, launch_id) for guardian, key, launch_id in awake_launches(home)} if guardians else {}
+    rows = []
+    active_channels = {}
+    for guardian in guardians:
+        key, launch_id = awake.get(guardian, ("", ""))
+        receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
+        if receipt and receipt.channel:
+            active_channels[guardian, receipt.channel] = launch_id
+        rows.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
+    return rows, active_channels
+
+
 def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
     if tool is None or (filename := tool.login_files.get("ready")) is None:
         return None
@@ -272,7 +303,7 @@ def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
 
 
 def _channel_status(
-    home: Path, settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, show_rows: bool
+    home: Path, settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem], kinds: list[ChannelDescriptor] | None, *, active: dict[tuple[str, str], str], show_rows: bool
 ) -> list[ChannelStatus]:
     if settings is None:
         return []
@@ -292,7 +323,10 @@ def _channel_status(
             problems.append(finding(f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}", fix))
         if show_rows and known:
             kind = channel.kind if kinds is not None else "unknown"
-            channels.append(ChannelStatus(id=channel.id, kind=kind, guardian=channel.guardian, tools=support.get(kind, [])))
+            provider = _channel.vault_provider(kind) if kinds is not None else None
+            launch_id = active.get((channel.guardian, channel.id))
+            readiness = provider.readiness(home, channel, launch_id) if provider and hasattr(provider, "readiness") else None
+            channels.append(ChannelStatus(id=channel.id, kind=kind, guardian=channel.guardian, tools=support.get(kind, []), teams=readiness))
     return channels
 
 
@@ -351,7 +385,8 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         warnings.append("The uv tool folder is missing from your PATH. Run legion install to add it.")
     repository = repository_status(repo)
     guardians = _guardian_profiles(home, problems)
-    channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
+    guardian_status, active_channels = _guardian_status(home, guardians)
+    channels = _channel_status(home, parsed_settings, guardians, problems, kinds, active=active_channels, show_rows=settings is not None)
     if repository.mode != "none":
         guardian = None
         try:
@@ -360,12 +395,6 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             warnings.append(str(error))
         own = handoff_path(repo, guardian) if guardian is not None else None
         repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings), "guardian": guardian, "handoff": own is not None and owner_path_safe(own, repo) and own.is_file()})
-    awake = {guardian: (key, launch_id) for guardian, key, launch_id in awake_launches(home)} if guardians else {}
-    guardian_status = []
-    for guardian in guardians:
-        key, launch_id = awake.get(guardian, ("", ""))
-        receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
-        guardian_status.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
     dispatch_repo = repo
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
