@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import psutil
 from filelock import FileLock, Timeout
@@ -23,9 +23,11 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch
 from legion.core._settings_models import Channel
 from legion.services.channels import _channel, _inbox, _telegram
-from legion.services.channels._queue import ChannelMessage
+from legion.services.channels._queue import ChannelFile, ChannelMessage
 from legion.services.channels._telegram import (
     Access,
+    Attachment,
+    Message,
     Post,
     TelegramError,
     Update,
@@ -104,24 +106,50 @@ def _allow_from(path: Path) -> list[str]:
     return access.allow_from
 
 
-def _owner_messages(updates: list[Update], allowed: list[str], target: str) -> Iterator[tuple[str, ChannelMessage]]:
+def _files(message: Message, token: str, target: Path, home: Path) -> list[ChannelFile]:
+    photo = max(message.photo, key=lambda item: (item.width * item.height, item.file_size or 0), default=None)
+    kinds: tuple[tuple[Literal["voice", "audio", "photo", "video", "document"], Attachment | None], ...] = (
+        ("voice", message.voice),
+        ("audio", message.audio),
+        ("photo", photo),
+        ("video", message.video),
+        ("document", message.document),
+    )
+    files: list[ChannelFile] = []
+    for kind, attachment in kinds:
+        if attachment is None:
+            continue
+        name = attachment.file_name.replace(token, "[hidden]") if attachment.file_name else None
+        file = ChannelFile(kind=kind, name=name, size=attachment.file_size)
+        try:
+            path, file.size = _telegram.download_file(token, attachment, target.with_name(f"{target.name}-{len(files)}"), home)
+            file.path = str(path)
+        except TelegramError as error:
+            file.skipped = str(error)
+        files.append(file)
+    return files
+
+
+def _owner_messages(updates: list[Update], allowed: list[str], target: str, token: str, queue: Path, home: Path) -> Iterator[tuple[str, ChannelMessage]]:
     for item in updates:
         message = item.message
         if message is None or message.sender is None or message.chat.type != "private" or str(message.chat.id) != target or str(message.sender.id) not in allowed:
             continue
-        text = message.text or message.caption
-        if not text:
+        stem = f"{item.update_id:020d}"
+        name = f"{stem}.json"
+        # Only this receiver writes records; a reader can move an existing record from new to done.
+        if (queue / "new" / name).exists() or (queue / "done" / name).exists():
             continue
         sender = message.sender
         yield (
-            f"{item.update_id:020d}.json",
+            name,
             ChannelMessage(
                 id=str(message.message_id),
                 sender=" ".join(str(sender.username or sender.first_name or sender.id).split()),
                 at=(message.date or datetime.now(UTC)).isoformat(),
-                text=text,
+                text=(message.text or message.caption or "").replace(token, "[hidden]"),
                 reply_to=str(message.reply_to_message.message_id) if message.reply_to_message else None,
-                files=[],
+                files=_files(message, token, queue / "files" / stem, home),
             ),
         )
 
@@ -158,7 +186,7 @@ def _poll(
             _require_real_file(access, root)
             queue = message_folder(root, launch.guardian, channel)
             try:
-                for name, message in _owner_messages(updates, _allow_from(access), row.target):
+                for name, message in _owner_messages(updates, _allow_from(access), row.target, token, queue, root):
                     stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
             except (OSError, Timeout):
                 pass

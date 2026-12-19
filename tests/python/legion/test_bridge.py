@@ -171,10 +171,14 @@ def saved_messages(home: Path) -> list[dict[str, Any]]:
 
 
 @pytest.mark.usefixtures("bot_folder")
-def test_delivers_only_allowlisted_private_text(tmp_path: Path) -> None:
-    batch = [update(1), update(2, sender=7), update(3, chat_type="group"), update(4, text=None), update(5, text="")]
+def test_delivers_only_allowlisted_private_messages(tmp_path: Path) -> None:
+    sticker = update(4, text=None)
+    sticker["message"]["sticker"] = {"file_id": "sticker-id"}
+    location = update(5, text=None)
+    location["message"]["location"] = {"latitude": 0, "longitude": 0}
+    batch = [update(1), update(2, sender=7), update(3, chat_type="group"), sticker, location]
     assert run(tmp_path, Script(batch, KeyboardInterrupt())) == 0
-    assert [message["id"] for message in saved_messages(tmp_path)] == ["10"]
+    assert [(message["id"], message["text"], message["files"]) for message in saved_messages(tmp_path)] == [("10", "hello", []), ("40", "", []), ("50", "", [])]
 
 
 @pytest.mark.usefixtures("bot_folder")
