@@ -21,4 +21,4 @@ The overseer handles offline voice directly. Get the owner's yes before any inst
 ## Stop and verification
 
 - [ ] Setup and generated audio are in the shared voice folder. The owner approved any missing work before it began.
-- [ ] The owner received the transcript as heard. Any spoken reply used a checked voice.
+- [ ] The owner received the transcript as heard. Any spoken reply was requested or allowed by the profile and used a checked voice.
