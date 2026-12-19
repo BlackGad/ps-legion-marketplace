@@ -20,9 +20,9 @@ from legion.core._apply import (
 )
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import guardians_lock, repo_key
-from legion.core._launch_record import LAUNCH_ID
+from legion.core._launch_record import LAUNCH_ID, is_member
 from legion.core._output import error_line
-from legion.core._run import is_member, run_command
+from legion.core._run import run_command
 from legion.core._stop_event import awake_launches
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.repository._guard import guard

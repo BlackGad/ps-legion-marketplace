@@ -100,7 +100,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
 
 
 def _is_member() -> bool:
-    from legion.core._run import is_member
+    from legion.core._launch_record import is_member
 
     return is_member(os.environ)
 
