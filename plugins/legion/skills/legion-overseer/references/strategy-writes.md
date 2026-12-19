@@ -4,7 +4,7 @@ Use the [strategy tag and recovery rules](read-tools.md#strategy) before writing
 
 ## Add
 
-Send creation fields and the [owner's shaped words](read-tools.md#owner-intent) for a backlog item, goal or milestone. Check the returned item and its `markdown` companion. Tasks have no companion. Use `item.reason` for why a request is parked in the backlog and top-level `why` for an operation such as a drop.
+Send creation fields and the [owner's shaped words](read-tools.md#owner-intent) for a backlog item, goal or milestone. Check the returned item and its `markdown` companion. Tasks have no companion. Legion places a new task in the order by its number, so it needs no reorder. Use `item.reason` for why a request is parked in the backlog and top-level `why` for an operation such as a drop.
 
 For example, to create task 2.2, save the following as `.legion/temp/task.json`. Substitute the parent IDs and milestone task-order tag from `goals list` (`none` when the order file does not exist). From the main checkout in the Guardian session, call `legion mcp goals_write --input .legion/temp/task.json`.
 

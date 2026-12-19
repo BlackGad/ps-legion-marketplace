@@ -8,7 +8,7 @@ Save with the plugin's `context_write` tool using action `add`. It accepts `text
 legion mcp context_write -p action add -p text "<line>"
 ```
 
-Omit scope for a personal repository choice. Pass `-p scope` with `global`, `team` or `knowledge` for the other scopes. Add `-p override true` for an explicit owner override or `-p repo <repo>` to select a repository.
+Omit scope for a personal repository choice. If the owner's words leave the reach open, as "always" can, save the choice for this repository and say so in your reply, so the owner can widen it. Pass `-p scope` with `global`, `team` or `knowledge` for the other scopes. Add `-p override true` for an explicit owner override or `-p repo <repo>` to select a repository.
 
 | Scope | Lands in | Use for |
 | --- | --- | --- |
