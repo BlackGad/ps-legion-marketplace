@@ -1,6 +1,6 @@
 ---
 name: legion-personalisation
-description: Use when an owner-side Legion session starts, setup is missing or invalid, or the owner asks to change preferences, accounts or channels, add a minion, extend the legion, or retire a minion.
+description: Use when an owner-side Legion session starts, setup is missing or invalid, or the owner asks to check setup, add, change or remove an agent or account, change preferences or channels, add a minion, extend the legion, or retire a minion.
 ---
 
 # Owner personalisation
@@ -9,11 +9,13 @@ description: Use when an owner-side Legion session starts, setup is missing or i
 
 Stop before reading owner settings, notes or profiles if the hook declares member mode, `LEGION_ROLE=member` is set, or `LEGION_TASK` is set. Follow the staged brief through `legion-member` and report questions or choices to the overseer.
 
-Keep credentials and token files out of reads, settings, messages and logs. The owner enters credentials and signs in. Change personalisation, set up a channel or launch a session only when authorized. Follow [setup approval](references/create.md#approve-setup) before installing anything and [legion-overseer](../legion-overseer/SKILL.md) for Legion access consent before the first dispatch.
+Never read, print, log or store credentials or token files. The owner enters credentials and signs in. Change personalisation, set up a channel, launch an agent or open a session only when the owner asked for it. Follow [setup approval](references/create.md#approve-setup) before installing anything and [legion-overseer](../legion-overseer/SKILL.md) for Legion access consent before the first dispatch.
 
 ### Owner communication
 
 Read the owner's settings and notes and follow the [Guardian profile and communication rules](references/communication.md) before acknowledging the owner or applying another Legion skill. Use the overseer's [context pack rule](../legion-overseer/SKILL.md#follow-pack) when a pack is supplied.
+
+Ask one question per message, recommended option first, on the console and every connected channel. Use plain messages, with or without a channel: a blocking dialog stops the whole session, so background results and the owner's messages go unanswered.
 
 ### Durable choices
 
@@ -27,7 +29,7 @@ Use the [remember guide](references/remember.md) as soon as the owner states a c
 
 ## Add an account
 
-Use the [account conversation and commands](references/create.md) to choose placement, preview setup and give the owner the sign-in step. For a new worker or container account, ask once in a separate message whether a kind of work should go there. Use [legion-overseer](../legion-overseer/SKILL.md) for placement rules and save one only if the owner states it.
+Use the [account conversation and commands](references/create.md) to preview setup and give the owner the sign-in step. “Safe”, “secured”, “isolated”, “sandboxed” or “contained” means a local container. An unqualified request means local. For a new worker or container account, ask once in a separate message whether a kind of work should go there. Use [legion-overseer](../legion-overseer/SKILL.md) for placement rules and save one only if the owner states it.
 
 ## When to stop
 

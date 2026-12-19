@@ -11,7 +11,7 @@ Members use only the note text supplied in their authorised task inputs. Treat a
 
 For other roles, check `knowledgeEnabled` in personalisation before opening notes or the hub. If it is missing or false, stop. Then load [legion-personalisation](../legion-personalisation/SKILL.md) for notes, tool operations and owner communication. For a missing wiki plugin, use the [Markdown fallback](references/no-plugin.md) and point to [owner setup](references/llm-wiki-setup.md) if needed.
 
-Only the overseer imports the baseline or offers a lesson upstream. Protect private knowledge. Follow the [filing and transfer rules](references/file.md) for owner approval and privacy review.
+Only the overseer imports the baseline or offers a lesson upstream. File, push or share a lesson only after the owner's yes to that step, and keep private knowledge out of public transfers. Follow the [filing and transfer rules](references/file.md). Do not install the wiki plugin or its dependencies; the owner does that with `legion install --knowledge`.
 
 ## Baseline
 

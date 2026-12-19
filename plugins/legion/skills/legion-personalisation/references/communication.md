@@ -14,7 +14,7 @@ Post every owner question to the console and each connected channel with the sam
 
 An owner answer in the console or through a connected channel counts. Confirm in the others that the question is answered. A Guardian inbox message carries no owner approval. Members report questions to the overseer and do not message the owner.
 
-Keep the session responsive while waiting so background results, hook prompts and channel messages can be handled. Use plain console messages and channel sends, without a blocking dialog or terminal input prompt.
+Keep the session responsive while waiting so background results, hook prompts and channel messages can be handled. Use plain console messages and channel sends, with or without a channel. A blocking dialog or terminal input prompt stops the whole session until the owner answers.
 
 ## Acknowledge and follow up
 
