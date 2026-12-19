@@ -437,29 +437,34 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
     return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]
 
 
-@main.command("status", help="Show accounts, channels, Guardians and this repository")
-@click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
-@click.pass_context
-def status(context: click.Context, as_json: bool) -> None:
-    _select_home(context, context.obj, as_json=as_json)
-    home = context.meta["session_home"]
-    from legion.services.status import status as status_report
-
-    from legion.cli._answer import exit_with_error, print_answer
+def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: bool = False) -> "StatusReport":
+    from legion.cli._answer import exit_with_error
     from legion.services.lifecycle._lifecycle import first_run
     from legion.services.repository._repository import RepositoryError
-    from legion.services.status import _status
+    from legion.services.status import status as status_report
     from legion.services.strategy import StrategyError
 
-    if not as_json:
+    _select_home(context, context.obj, as_json=as_json)
+    home = context.meta["session_home"]
+    if finish_setup:
         first_run(_home.legion_home(home), report_settings_errors=False)
     try:
-        report = status_report(Path.cwd(), home)
+        return status_report(Path.cwd(), home)
     except (RepositoryError, StrategyError, OSError) as error:
         if as_json:
             exit_with_error(context, str(error))
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
+
+
+@main.command("status", help="Show accounts, channels, Guardians and this repository")
+@click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
+@click.pass_context
+def status(context: click.Context, as_json: bool) -> None:
+    from legion.cli._answer import print_answer
+    from legion.services.status import _status
+
+    report = _read_status_report(context, as_json, finish_setup=not as_json)
     for warning in report.warnings:
         click.echo(warning, err=True)
     if as_json:
@@ -659,20 +664,10 @@ def channel() -> None:
 
 def _list_registered(context: click.Context, as_json: bool, view: Callable[["StatusReport"], tuple[Sequence["BaseModel"], list[str]]]) -> None:
     # Reads the report `status` builds. The coding CLIs are not started, no SSH opens and no quota is read.
-    from legion.cli._answer import exit_with_error, print_answer
-    from legion.services.repository._repository import RepositoryError
+    from legion.cli._answer import print_answer
     from legion.services.status import _status
-    from legion.services.status import status as status_report
-    from legion.services.strategy import StrategyError
 
-    _select_home(context, context.obj, as_json=as_json)
-    try:
-        report = status_report(Path.cwd(), context.meta["session_home"])
-    except (RepositoryError, StrategyError, OSError) as error:
-        if as_json:
-            exit_with_error(context, str(error))
-        click.echo(error_line(str(error)), err=True)
-        context.exit(1)
+    report = _read_status_report(context, as_json)
     rows, lines = view(report)
     note = _status.problem_note(report)
     if as_json:
