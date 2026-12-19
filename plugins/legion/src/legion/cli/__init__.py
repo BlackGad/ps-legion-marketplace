@@ -747,10 +747,6 @@ def _limit_check_progress(account: str) -> None:
     click.echo(f"Checking limits for {account}...", err=True)
 
 
-def _activity_warning(message: str) -> None:
-    click.echo(f"warning: {' '.join(message.splitlines())}", err=True)
-
-
 def _report_result(context: click.Context, change: Callable[[], "BaseModel"]) -> None:
     from legion.cli._answer import exit_with_error, print_answer
     from legion.services.repository._repository import RepositoryError
@@ -1162,23 +1158,6 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     for line in result.lines:
         click.echo(line, err=result.code == 2)
     context.exit(result.code)
-
-
-@main.command("collect", help="Settle a dispatched member's result from a Guardian session for its repository")
-@click.argument("dispatch_id")
-@click.option("--abandon", is_flag=True, help="Give up an unsettled result with the owner's approval.")
-@click.pass_context
-def collect_command(context: click.Context, dispatch_id: str, abandon: bool) -> None:
-    from legion.services.dispatch import DispatchError, collect
-    from legion.services.dispatch._exchange import CollectError
-    from legion.services.repository._repository import RepositoryError
-
-    try:
-        result = collect(_home.legion_home(context.meta["session_home"]), dispatch_id, abandon=abandon, warn=_activity_warning)
-    except (DispatchError, RepositoryError, OSError, ValueError) as error:
-        click.echo(" ".join(str(error).split()), err=True)
-        context.exit(error.exit_code if isinstance(error, CollectError) else 1)
-    click.echo(result)
 
 
 @main.command("forget-container", help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")

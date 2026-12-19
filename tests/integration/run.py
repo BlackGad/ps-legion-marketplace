@@ -508,6 +508,12 @@ class Runner:
     def active(self) -> list[str]:
         return [tool for tool in TOOLS if tool not in self.not_tested]
 
+    def target_failure(self, tool: str, message: str, output: str) -> str:
+        version = self.versions.get(tool, ("unknown", ""))[0]
+        notice = next((line for line in output.splitlines() if line.startswith(f"skip: {tool} (")), "")
+        failure = f"{tool} {message} (CLI {version})"
+        return f"{failure}. Legion reported {notice}" if notice else failure
+
     def home_snapshot(self, update: bool = False) -> dict[str, str]:
         runtime = {"claude": [], "codex": ["tmp", r"tmp/arg0-(windows|linux|macos)(/codex-arg0[^/]+(/.*)?)?"], "copilot": ["logs", r"logs/\.?process-[0-9]+-[0-9]+\.log(\.lock)?"]}
         folders = [(tool, self.folder(tool)) for tool in TOOLS]
@@ -634,9 +640,12 @@ class Runner:
         expected = json.loads((self.checkout / "plugins/legion/plugin.json").read_text(encoding="utf-8"))["version"]
         self.check_tool(expected)
         for tool in self.active():
-            if not self.listing(tool, self.folder(tool)):
-                shown = "\n".join(self.listing_output(tool, self.folder(tool)).splitlines()[:20])
-                raise AssertionError(f"{tool} does not list enabled legion; the listing was:\n{shown}")
+            listing = self.listing_output(tool, self.folder(tool))
+            if not listed(self.catalog[tool], listing):
+                detail = "no enabled Legion entry" if listing.strip() else "empty output"
+                message = self.target_failure(tool, f"plugin list exited 0 with {detail}", output)
+                shown = "\n".join(listing.splitlines()[:20])
+                raise AssertionError(f"{message}\n{shown}".rstrip())
             control = self.work / f"control-{tool}"
             control.mkdir(exist_ok=True)
             require(not self.listing(tool, control, include_disabled=True), f"{tool} lists legion in empty control folder")
@@ -801,7 +810,8 @@ class Runner:
         else:
             require(output.splitlines()[-1:] == ["Legion updated."], output)
         for tool in TOOLS:
-            require(upgrade.version(tool, upgrade.folder(tool)) == version, f"{tool} did not update to {version}")
+            found = upgrade.version(tool, upgrade.folder(tool))
+            require(found == version, self.target_failure(tool, f"did not update to {version}, found {found or 'no plugin version'}", output))
         upgrade.wait_tool_version(version, handover=WINDOWS)
         upgrade.check_tool(version)
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")

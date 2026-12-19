@@ -59,13 +59,8 @@ error and exits 2, so scripts can detect usage errors even without JSON.
 A refusal inside a command or tool, such as a missing Guardian launch,
 arrives as `failed` with the original refusal message.
 
-Two commands use distinct exit codes so scripts can act on the state of
-a dispatch. Neither takes `--json`.
-
-- `wait` returns 0 for done, 1 for failed, 2 for an unknown ID or bad usage,
-  3 for stopped, 4 for lost and 5 for pending or overdue.
-- `collect` returns 0 for settled or abandoned, 1 for refused or failed,
-  4 for an unreachable placement or unconfirmed Docker stop and 5 for still active.
+`wait` prints plain text and returns 0 for done, 1 for failed, 2 for an
+unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 
 ## Which commands answer in JSON
 
@@ -85,8 +80,8 @@ Warnings that belong to a status report or takeover brief stay in
 
 `data` is the tool's own result, never a protocol wrapper around it, so
 `status` gives the selected report object or a page, `limits` gives an
-array, dispatch start gives a receipt, and dispatch progress and close
-give strings.
+array, and dispatch gives a receipt for start, a state and message for
+collect, or a string for progress and close.
 When a tool runs a CLI command in turn, the caller still gets only one
 answer: the command's `data` on success or its `error.message` on
 failure.
@@ -204,7 +199,7 @@ The status views, context tools and `dispatch` are available.
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
-| `dispatch` | `start` takes `request`. `progress` and `close` take `id`. |
+| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
@@ -215,12 +210,11 @@ notes. `dispatch` is the one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
 members. Approving `dispatch` automatically covers all its actions.
 
-**Not built.** The `dispatch` action `collect` takes `id` and an optional
-`abandon` flag. Only `collect` accepts `abandon`. The error codes are
-`usage`, `refused` and `failed`. On success, `data` holds the state
-(`settled`, `abandoned`, `unreachable` or `active`) and a message.
-Legion gives `collect` more time than an ordinary call so it can contact
-the worker and recover the result.
+The `collect` action returns `data.state` (`settled`, `abandoned`,
+`unreachable` or `active`) and `data.message`. The `unreachable` and
+`active` states leave the reservations in place. Only an explicit
+`abandon: true` gives up a result. Collection uses the placement's
+operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context
 
@@ -260,24 +254,21 @@ or `legion mcp status -p view takeover` from a Guardian shell.
 
 Read the activity log through MCP or `legion mcp activity -p since <tag>`.
 
-Start a member with the `dispatch` tool. Its `progress` and `close` actions
-are available through MCP and the shell bridge. Use `legion collect <id>`
-for manual settlement.
+Start a member with the `dispatch` tool. Use `collect` for manual
+settlement. Printed recovery hints include the action and dispatch ID.
 
 ```sh
 legion mcp dispatch --input start.json
 legion mcp dispatch -p action progress -p id <id>
+legion mcp dispatch -p action collect -p id <id>
 legion mcp dispatch -p action close -p id <id>
 ```
 
-Context reads and saved notes are tool calls only. **Not built.** So is
-dispatch collection. If the MCP server is unreachable, use
-`legion mcp <tool>` to run the same tool in memory. Printed recovery
-hints show the exact collect command for the dispatch ID.
+Context reads and saved notes are tool calls only. If the MCP server is
+unreachable, use `legion mcp <tool>` to run the same tool in memory.
 
 ```sh
 legion mcp context
-legion mcp dispatch -p action collect -p id <id>
 ```
 
 ## Channels and command forms

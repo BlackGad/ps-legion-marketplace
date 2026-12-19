@@ -1190,8 +1190,9 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     output = result.stdout + Path(receipt.log).read_text(encoding="utf-8")
     assert all(private not in output for private in (str(source), source.name, "private attachment sentinel"))
     assert not (containers.state / "member.json").exists()
-    with pytest.raises(CollectError, match="Docker has not confirmed Contained cleanup"):
-        collect_run(dispatch.home, "boxed")
+    result = collect_run(dispatch.home, "boxed")
+    assert result.state == "unreachable"
+    assert "Docker has not confirmed Contained cleanup" in result.message
     assert len(list(containers.state.glob("*.container"))) == 1
     fail_remove.unlink()
     collect_run(dispatch.home, "boxed")
@@ -1551,13 +1552,14 @@ def test_contained_retries_removal_of_only_the_recorded_container(dispatch: Disp
     foreign = containers.state / ("e" * 64 + ".container")
     foreign.write_text(json.dumps(record | {"Id": foreign.stem}), encoding="utf-8")
     before = len(containers.calls())
-    with pytest.raises(CollectError, match="Docker has not confirmed Contained cleanup"):
-        collect_run(dispatch.home, "boxed")
+    result = collect_run(dispatch.home, "boxed")
+    assert result.state == "unreachable"
+    assert "Docker has not confirmed Contained cleanup" in result.message
     assert dict(journal_rows(dispatch))["boxed"]["container_pending"]
     assert not any(call[3:4] == ["rm"] for call in containers.calls()[before:])
     foreign.unlink()
 
-    assert collect_run(dispatch.home, "boxed") == "skip: dispatch boxed (already collected)"
+    assert collect_run(dispatch.home, "boxed").model_dump() == {"state": "settled", "message": "skip: dispatch boxed (already collected)"}
     assert not original.exists()
     assert "container_pending" not in dict(journal_rows(dispatch))["boxed"]
     assert not any(call[3:4] in (["cp"], ["stop"]) for call in containers.calls()[before:])
@@ -1885,12 +1887,12 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     result = dispatch.wait("boxed", CONTAINED_WAIT)
     assert result.returncode == 4, result.stdout
     assert "could not stop" in result.stdout
-    assert "legion collect boxed" in result.stdout
+    assert "legion mcp dispatch -p action collect -p id boxed" in result.stdout
     assert not (dispatch.temp / "boxed.md").exists()
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert len(list(containers.state.glob("*.container"))) == 1
     (containers.state / "fail-stop").unlink()
-    assert collect_run(dispatch.home, "boxed") == "collected: dispatch boxed"
+    assert collect_run(dispatch.home, "boxed").message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 
@@ -1929,13 +1931,14 @@ def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBen
     if pause == "stop":
         wait_for_guest_file(containers.state / "stop-completed")
     if pause == "absent":
-        with pytest.raises(CollectError, match="the Contained run has no verified container"):
-            collect_run(dispatch.home, "boxed")
+        result = collect_run(dispatch.home, "boxed")
+        assert result.state == "unreachable"
+        assert "the Contained run has no verified container" in result.message
         assert not (dispatch.temp / "boxed.md").exists()
         assert not spool.exists()
-        assert collect_run(dispatch.home, "boxed", abandon=True) == "abandoned: dispatch boxed; Docker cleanup done"
+        assert collect_run(dispatch.home, "boxed", abandon=True).message == "abandoned: dispatch boxed; Docker cleanup done"
         return
-    assert collect_run(dispatch.home, "boxed") == "collected: dispatch boxed"
+    assert collect_run(dispatch.home, "boxed").message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
@@ -1994,22 +1997,23 @@ def test_contained_engine_loss_preserves_result_and_recovery(dispatch: DispatchB
     offline = containers.state / "offline"
     offline.touch()
     try:
-        with pytest.raises(CollectError, match="engine is unavailable") as unreachable:
-            collect_run(dispatch.home, "boxed")
-        assert unreachable.value.exit_code == 4
+        unreachable = collect_run(dispatch.home, "boxed")
+        assert unreachable.state == "unreachable"
+        assert "engine is unavailable" in unreachable.message
         assert not (dispatch.temp / "boxed.md").exists()
     finally:
         offline.unlink()
     replacement = containers.state / "engine-replaced"
     replacement.touch()
     try:
-        with pytest.raises(CollectError, match="engine has changed"):
-            collect_run(dispatch.home, "boxed")
+        result = collect_run(dispatch.home, "boxed")
+        assert result.state == "unreachable"
+        assert "engine has changed" in result.message
         assert not any(call[3:4] == ["cp"] for call in containers.calls())
     finally:
         replacement.unlink()
         (containers.state / "fail-stop").unlink()
-    assert collect_run(dispatch.home, "boxed") == "collected: dispatch boxed"
+    assert collect_run(dispatch.home, "boxed").message == "collected: dispatch boxed"
     assert sum(call[3:4] == ["cp"] for call in containers.calls()) == 1
 
 
@@ -2146,7 +2150,7 @@ def test_contained_runner_loss_during_up_keeps_the_cleanup_obligation(dispatch: 
         hold.unlink(missing_ok=True)
     wait_for_guest_file(containers.state / "up-created")
     eventually(lambda: list(_home.run_folder(dispatch.home).glob("*/up.json")), "contained startup receipt")
-    assert "abandoned:" in collect_run(dispatch.home, "boxed", abandon=True)
+    assert collect_run(dispatch.home, "boxed", abandon=True).state == "abandoned"
 
     def reconciled() -> bool:
         _journal.reconcile(dispatch.home)
@@ -2187,7 +2191,7 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
             next(path for path in containers.state.glob("*.container") if path != sibling).unlink()
             close = dispatch.close_dispatch("boxed")
             assert close["isError"]
-            assert "run legion collect boxed" in close["content"][0]["text"]
+            assert "run legion mcp dispatch -p action collect -p id boxed" in close["content"][0]["text"]
             calls = containers.calls()
             unconfirmed = CliRunner().invoke(main, cli)
             assert unconfirmed.exit_code != 0
@@ -2205,11 +2209,11 @@ def test_contained_update_stops_the_guest_and_requires_daemon_confirmation(dispa
             assert containers.calls() == calls
         assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 3
         if engine_gone:
-            assert "abandoned:" in collect_run(dispatch.home, "boxed", abandon=True)
+            assert collect_run(dispatch.home, "boxed", abandon=True).state == "abandoned"
         else:
             with pytest.raises(CollectError, match="has a result ready"):
                 collect_run(dispatch.home, "boxed", abandon=True)
-            assert collect_run(dispatch.home, "boxed") == "collected: dispatch boxed"
+            assert collect_run(dispatch.home, "boxed").message == "collected: dispatch boxed"
             assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 3
             assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
         _uv_tool.stop_running(dispatch.home, updating=True)

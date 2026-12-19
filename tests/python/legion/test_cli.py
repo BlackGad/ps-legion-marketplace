@@ -206,7 +206,9 @@ def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect
         assert _journal.finish(pending_collect, "run-1", os.getpid(), "stopped", exit_code=None)
     _seal(pending_collect, b"", code, has_report=True)
 
-    assert collect(pending_collect, "run-1").startswith("collected: dispatch run-1")
+    result = collect(pending_collect, "run-1")
+    assert result.state == "settled"
+    assert result.message.startswith("collected: dispatch run-1")
     entry = test_activity.entries(local)[-1]
     assert (entry["what"], entry["by"], entry["files"]) == (f"dispatch: collected run-1 {state}", "guardian-a", [])
 
@@ -227,9 +229,9 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
         filesystem.setattr(shutil, "rmtree", deny_discard)
         with pytest.raises(CollectError, match="fixture denied discard"):
             collect(pending_collect, "run-1")
-    assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
+    assert collect(pending_collect, "run-1").model_dump() == {"state": "settled", "message": "skip: dispatch run-1 (already collected)"}
     assert not private_run.exists()
-    assert collect(pending_collect, "run-1") == "skip: dispatch run-1 (already collected)"
+    assert collect(pending_collect, "run-1").message == "skip: dispatch run-1 (already collected)"
     activity_before_close = test_activity.store(local)
     row_before_close = _journal.get(pending_collect, "run-1")
     with monkeypatch.context() as caller:
@@ -248,34 +250,45 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
 
 def test_cli_abandon_requires_guardian_and_logs_entry(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("LEGION_HOME", str(pending_collect))
-    command = ["collect", "run-1", "--abandon"]
+    command = ["mcp", "dispatch", "-p", "action", "collect", "-p", "id", "run-1", "-p", "abandon", "true"]
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
         assert run(command) == 1
-        assert "no Guardian launch for" in capsys.readouterr().err
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert error["code"] == "failed"
+        assert "no Guardian launch for" in error["message"]
     assert run(command) == 0
-    assert capsys.readouterr().out == "abandoned: dispatch run-1; local cleanup done\n"
+    assert json.loads(capsys.readouterr().out)["data"] == {"state": "abandoned", "message": "abandoned: dispatch run-1; local cleanup done"}
     entry = test_activity.entries(local)[-1]
     assert (entry["what"], entry["by"], entry["files"]) == ("dispatch: abandoned run-1", "guardian-a", [])
 
 
-def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path) -> None:
+def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _seal(pending_collect, b"", 0, has_report=True)
     before = test_activity.entries(local)
-    with pytest.raises(CollectError, match="dispatch run-1 has a result ready; run legion collect run-1"):
-        collect(pending_collect, "run-1", abandon=True)
+    command = ["--home", str(pending_collect), "mcp", "dispatch", "-p", "action", "collect", "-p", "id", "run-1"]
+    assert run([*command, "-p", "abandon", "true"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == {
+        "code": "failed",
+        "message": "dispatch run-1 has a result ready; run legion mcp dispatch -p action collect -p id run-1",
+    }
     assert test_activity.entries(local) == before
-    assert collect(pending_collect, "run-1") == "collected: dispatch run-1"
+    assert collect(pending_collect, "run-1").message == "collected: dispatch run-1"
     assert [entry["what"] for entry in test_activity.entries(local)[len(before) :]] == ["dispatch: collected run-1 done"]
 
 
 def test_busy_log_does_not_fail_collect(local: Path, pending_collect: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     _seal(pending_collect, b"", 0, has_report=True)
     hold_activity_log(local, monkeypatch)
-    assert run(["--home", str(pending_collect), "collect", "run-1"]) == 0
+    assert run(["--home", str(pending_collect), "mcp", "dispatch", "-p", "action", "collect", "-p", "id", "run-1"]) == 0
     output = capsys.readouterr()
-    assert output.out == "collected: dispatch run-1\n"
-    assert output.err == "warning: activity log not updated: activity log busy; try again\n"
+    assert json.loads(output.out) == {
+        "ok": True,
+        "data": {"state": "settled", "message": "collected: dispatch run-1"},
+        "warnings": ["activity log not updated: activity log busy; try again"],
+        "error": None,
+    }
+    assert output.err == "Collecting dispatch run-1...\n"
 
 
 @pytest.mark.integration
@@ -677,7 +690,7 @@ def test_help_offers_wait_but_no_dispatch_command(capsys: pytest.CaptureFixture[
     output = capsys.readouterr().out
     assert "Wait for a dispatched member and print its result" in output
     assert "_dispatch-run" not in output
-    for verb in ("dispatch", "dispatch-close", "progress"):
+    for verb in ("dispatch", "dispatch-close", "progress", "collect"):
         assert f"  {verb} " not in output
         assert run([verb, "--help"]) == 2
         assert f"No such command {verb!r}" in capsys.readouterr().err

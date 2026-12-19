@@ -51,9 +51,11 @@ from legion.mcp._paging import (
     paged,
 )
 from legion.services.dispatch import (
+    CollectResult,
     Receipt,
     Request,
     close_dispatch,
+    collect,
     progress as dispatch_progress,
     start,
 )
@@ -235,11 +237,14 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
         description=(
             "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
             "Use progress with id for the latest output, including skipped bytes. "
-            "Use close with id to record closure and show account limits. Start and close require a Guardian launch."
+            "Use collect with id to recover a result. Set abandon only with the owner's approval. "
+            "Use close with id to record closure and show account limits. Start, collect and close require a Guardian launch."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
-    async def dispatch(ctx: Context, action: Literal["start", "progress", "close"], request: Request | None = None, id: DispatchId | None = None) -> Receipt | str:
+    async def dispatch(
+        ctx: Context, action: Literal["start", "progress", "collect", "close"], request: Request | None = None, id: DispatchId | None = None, abandon: bool = False
+    ) -> Receipt | CollectResult | str:
         dispatch_home = legion_home(_resolve_home(home))
         if action == "progress":
             assert id is not None  # Required by action validation.
@@ -251,6 +256,14 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
             return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
 
         assert id is not None
+        if action == "collect":
+
+            def settle() -> CollectResult:
+                if progress is not None:
+                    progress(f"Collecting dispatch {id}...")
+                return collect(dispatch_home, id, abandon=abandon, warn=_call_warnings.get().append)
+
+            return await _finish_in_thread(settle)
         return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
 
 
@@ -315,6 +328,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
 _DISPATCH_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {  # Required and optional keys by action.
     "start": ({"request"}, set()),
     "progress": ({"id"}, set()),
+    "collect": ({"id"}, {"abandon"}),
     "close": ({"id"}, set()),
 }
 
