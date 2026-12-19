@@ -15,7 +15,12 @@ from legion.services.dispatch._journal import (
     reconcile,
     record_update_stop,
 )
-from legion.services.dispatch._runner import CollectResult, collect, progress, run_dispatch
+from legion.services.dispatch._runner import (
+    CollectResult,
+    collect,
+    progress,
+    run_dispatch,
+)
 from legion.services.dispatch._wait import WaitResult, wait
 
 __all__ = [

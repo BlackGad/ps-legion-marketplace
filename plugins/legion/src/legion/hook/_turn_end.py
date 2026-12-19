@@ -10,7 +10,13 @@ from pathlib import Path
 import psutil
 
 from legion.core._context import READ_CONTEXT, ContextFiles, overseer_pack
-from legion.core._home import find_repo_root, owner_path_safe, resolve_directory, same_path, settings_path
+from legion.core._home import (
+    find_repo_root,
+    owner_path_safe,
+    resolve_directory,
+    same_path,
+    settings_path,
+)
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
