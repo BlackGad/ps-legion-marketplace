@@ -446,7 +446,8 @@ def test_hub_over_the_cap_lists_topic_names_only(repo: Path, tmp_path: Path) -> 
     assert "One" not in "".join(lines)
 
 
-def test_member_gets_no_hub_lines(repo: Path, tmp_path: Path) -> None:
+def test_member_gets_no_hub_lines(repo: Path, tmp_path: Path, no_baseline_bundle: Path) -> None:
+    ship_baseline(no_baseline_bundle, SHIPPED_ID)
     home = tmp_path / "home"
     make_hub(home, {"alpha": ["One"]})
     assert mode_text(repo, {"LEGION_HOME": str(home), "LEGION_ROLE": "member", "LEGION_TASK": "x.md"}) == MEMBER

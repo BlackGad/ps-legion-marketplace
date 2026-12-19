@@ -68,10 +68,9 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
             launch = read_guardian_launch(home, launch_id)
             if launch is not None and same_path(launch.repo, resolve_directory(repo)):
                 guardian = guardian_text(home, launch)
-                if not environment.get("LEGION_TASK"):
-                    if event:
-                        record_thread(home, launch, event)
-                    return f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}\n{READ_CONTEXT}"
+                if event:
+                    record_thread(home, launch, event)
+                return f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}\n{READ_CONTEXT}"
         except PackagedToolsError as error:
             update = f"\n{error}"
         except Exception:
