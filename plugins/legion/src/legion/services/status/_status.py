@@ -39,16 +39,20 @@ def _account_line(agent: AccountStatus) -> str:
     return f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"
 
 
-def _aligned(section: str, rows: list[list[str]], empty: str) -> list[str]:
-    if not rows:
-        return [empty]
+def _aligned(section: str, rows: list[list[str]]) -> list[str]:
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]) - 1)]
-    return [section, *("  " + "  ".join([*(cell.ljust(width) for cell, width in zip(row, widths, strict=False)), row[-1]]) for row in rows)]
+    lines = [section]
+    for row in rows:
+        cells = [cell.ljust(widths[column]) for column, cell in enumerate(row[:-1])]
+        lines.append("  " + "  ".join([*cells, row[-1]]))
+    return lines
 
 
-def account_list_lines(accounts: list[AccountStatus]) -> list[str]:
+def account_list(report: StatusReport) -> tuple[list[AccountStatus], list[str]]:
+    if not report.accounts:
+        return [], ["No accounts yet. Add one: legion account add <tool>"]
     rows = []
-    for agent in accounts:
+    for agent in report.accounts:
         if agent.placement == "ssh":
             detail = f"worker {agent.worker}"
         elif agent.placement == "container":
@@ -56,12 +60,14 @@ def account_list_lines(accounts: list[AccountStatus]) -> list[str]:
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
         rows.append([agent.id, agent.tool, agent.placement, detail])
-    return _aligned("accounts", rows, "No accounts yet. Add one: legion account add <tool>")
+    return report.accounts, _aligned("accounts", rows)
 
 
-def channel_list_lines(channels: list[ChannelStatus]) -> list[str]:
-    rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in channels]
-    return _aligned("channels", rows, "No channels yet. Add one: legion channel add --id <id> --kind <kind> --target <target> --guardian <guardian>")
+def channel_list(report: StatusReport) -> tuple[list[ChannelStatus], list[str]]:
+    if not report.channels:
+        return [], ["No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"]
+    rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in report.channels]
+    return report.channels, _aligned("channels", rows)
 
 
 def problem_note(report: StatusReport) -> str | None:
