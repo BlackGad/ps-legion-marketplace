@@ -19,14 +19,14 @@ both, for every channel kind and every CLI that has a channel.
 
 ## The tools
 
-**Not built:** `channel`, `inbox` and `inbox_write`.
+**Not built:** `channel`.
 
 | Tool | What it does |
 | --- | --- |
 | `channel` | Returns the launch's channel (ID, kind, whether its receiver runs) and its unread owner messages, then marks them read. |
 | `channel_write` | `action` is `send` (`text`, optional `format`, `reply_to` and `files`) or `react` (`message`, `emoji`). Returns the sent message IDs. |
-| `inbox` | Returns the calling Guardian's unread Guardian messages, then marks them read. |
-| `inbox_write` | `action` is `send`, with `text` and exactly one of `guardian` or `repo`. |
+| `inbox` | Returns an oldest-first batch of the calling Guardian's unread messages and marks the returned messages read. Call again while `more` is true. |
+| `inbox_write` | `action` is `send`, with nonempty `text` and exactly one of `guardian` or `repo`. Returns the message ID and recipient Guardian. |
 
 From a session's shell the same calls read:
 
@@ -34,6 +34,7 @@ From a session's shell the same calls read:
 legion mcp channel
 legion mcp channel_write -p action send -p text "Tests pass. Merge?"
 legion mcp channel_write -p action react -p message 812 -p emoji "👍"
+legion mcp inbox
 legion mcp inbox_write -p action send -p guardian guardian-b -p text "Release is out"
 ```
 
@@ -77,9 +78,10 @@ flowchart LR
   `channel`. **Not built:** the queue, saved files and the `channel` read.
 - **Copilot** has no channel. A bare launch skips Copilot's bindings and an
   explicit `--channel` request fails before launch.
-- **Guardian messages** go to the recipient's inbox. The inbox holds only
-  messages from Guardians. Codex gets the same wake pointer. Every
-  Guardian checks its inbox at takeover and after each task.
+- **Guardian messages** go to the recipient's inbox. The recipient can be asleep when the
+  message is saved. Codex gets a wake pointer for a live thread. Every
+  Guardian checks its inbox at takeover and after each task. The Telegram
+  bridge delivers owner text to this queue with `from: telegram`.
 
 ## How a reply goes out
 
@@ -108,7 +110,7 @@ about a stopped receiver use the same sender.
 | --- | --- |
 | The server resolves the channel from the launch receipt; no tool takes a channel or chat. | A message reaches only the chat the owner bound, whatever text the session reads. |
 | A call needs a live Guardian launch that owns and admitted the channel. A shell without that launch is refused. | Another terminal or another Guardian cannot speak with this Guardian's bot. |
-| Owner messages arrive only through the channel (or the Claude push); Guardian messages only through the inbox. | A peer's message can never pass as the owner's approval. |
+| Owner messages arrive only through the channel (or the Claude push); Guardian messages only through the inbox. **Not built:** until the channel queue is built, the Telegram bridge saves owner text in the inbox as `telegram`. | A peer's message can never pass as the owner's approval. |
 | The server sets the sender of an inbox message from the launch. | A Guardian cannot sign as someone else. |
 | Message text is a field, never a header line. | Text cannot fake a sender or a second message. |
 | Reading marks a message read; nothing unread expires. | The owner's words are not lost while a session is busy. |
@@ -151,8 +153,8 @@ about a stopped receiver use the same sender.
 - `format` is `text` or `markdown`. `markdown` is the kind's own markup
   (MarkdownV2 for Telegram); Legion converts nothing.
 
-An inbox message has `id`, `from` (the sending Guardian), `repo`, `at` and
-`text`.
+An inbox message has `id`, `from`, `at` and `text`. The file name supplies
+the ID. Both inbox tools require a live Guardian launch.
 
 ## When something goes wrong
 
@@ -195,7 +197,7 @@ Setup stays with the owner: `legion channel list`, `add`, `remove` and
 `check`, and pairing with `legion --guardian <g> --pair <id>`. The
 launcher starts the listener through a hidden `legion channel listen`.
 **Not built:** `channel list`, `channel listen`, and the removal of the
-`legion telegram` and `legion inbox` command groups.
+`legion telegram` command group.
 
 ## Channel skill files
 
