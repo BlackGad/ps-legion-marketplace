@@ -468,7 +468,7 @@ def test_local_copilot_missing_stock_cli_keeps_install_hint(dispatch: DispatchBe
     which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda command, *args, **kwargs: None if command == "copilot" else which(command, *args, **kwargs))
 
-    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion tool install --tool copilot$"):
+    with pytest.raises(DispatchError, match=r"^copilot is not installed; run legion install$"):
         dispatch.admit("copilot-missing", tool="copilot")
     assert _journal.get(dispatch.home, "copilot-missing") is None
     assert not dispatch.private.exists()

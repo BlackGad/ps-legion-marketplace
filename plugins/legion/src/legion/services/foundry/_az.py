@@ -47,7 +47,7 @@ class AzDeployment(AzModel):
 def az() -> Path:
     found = shutil.which("az")
     if found is None:
-        raise ValueError("az is not installed; run legion tool install --tool az")
+        raise ValueError("Azure CLI is not installed; open `legion` and ask to install it")
     return Path(found)
 
 

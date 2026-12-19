@@ -80,7 +80,7 @@ WAITING = "Waiting for running Legion sessions to exit..."
 REMOVAL = "legion command removal scheduled." if sys.platform == "win32" else "legion command removed."
 PURGE = "legion command removal scheduled, followed by Legion data removal." if sys.platform == "win32" else "legion command removed and Legion data purged."
 NO_CLI = "No coding CLI that can host a Legion Guardian was found."
-NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion tool install --tool claude` to preview.\nAdd `--yes` to install the CLI.\nThen run `legion install` again to install the plugin.\n"
+NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion account add claude`, which offers to install the CLI.\nThen run `legion install` again to install the plugin.\n"
 QUESTION = "Apply? [y/N]"
 UPDATED = "987.6.5"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion status."
@@ -809,10 +809,10 @@ def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatc
 
     assert "skip: claude (could not verify the Claude Code version on PATH)" in output
     if len(rejected) == 1:
-        assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
+        assert output.endswith(NEXT_CLI.replace("add claude", "add codex"))
     else:
         ordered(output, NO_CLI, "command on PATH is not the real CLI")
-        assert "legion tool install" not in output
+        assert "legion account add" not in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -851,11 +851,11 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     if scenario == "recipe":
-        assert output.endswith(NEXT_CLI.replace("--tool claude", "--tool codex"))
+        assert output.endswith(NEXT_CLI.replace("add claude", "add codex"))
     elif scenario == "hints":
         assert output.endswith(f"{NO_CLI}\nNext: follow the CLI install hints.\nLinux instructions for codex\nLinux instructions for copilot\nThen run `legion install` again to install the plugin.\n")
         assert "install.ps1" not in output
-        assert "legion tool install" not in output
+        assert "legion account add" not in output
     elif scenario in ("linux", "macos"):
         assert "skip: copilot (not installed)\nprepare copilot\ninstall copilot\n" in output
         assert "install.ps1" not in output
@@ -938,7 +938,7 @@ def test_install_omits_guardian_hint_when_plugin_failure_skips_command(lifecycle
     output = lifecycle.install(code=1).output
     ordered(output, "failed: codex exited 1", "skipped (no successful plugin copy)", "Install failed.")
     assert NO_CLI not in output
-    assert "legion tool install" not in output
+    assert "legion account add" not in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3078,7 +3078,7 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     if location == "missing":
         ordered(result.output.splitlines()[-1], "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.")
         assert NO_CLI not in result.output
-        assert "legion tool install" not in result.output
+        assert "legion account add" not in result.output
         repeat = lifecycle.install()
         assert "not on PATH" in repeat.output
         assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1

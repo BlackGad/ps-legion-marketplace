@@ -319,7 +319,7 @@ it is the answer, such as a printed recovery hint.
 | `repository setup`, `dismiss` | The overseer's setup skill, at the owner's request | The owner asks in words; the skill runs the plan. |
 | `repair` | The overseer, after an interrupted strategy write | Error messages print it as the fix. |
 | `forget-container` | The owner at the terminal, led by the printed recovery hint | Only a person at the machine can confirm the Docker engine is gone. The name stays. |
-| `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, Bun and the Azure CLI. |
+| `tool install` | Skills, after the owner's yes; hidden from `legion --help` | Installs helper tools such as Git, Bun and the Azure CLI. |
 | `channel listen`, `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The launcher, the dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
 
 The installer scripts keep calling `install`, `update` and `uninstall` with
@@ -342,8 +342,8 @@ Public hints point to a command the owner types. A missing coding CLI
 points to `legion account add <tool>`, which offers to install it. A
 missing helper tool is named in plain words with "open `legion` and ask to
 install it"; the skill then previews the hidden `tool install` and runs it
-after the owner's yes. **Not built:** today these hints print
-`legion tool install --tool <id>`.
+after the owner's yes. A coding CLI missing for a registered account points
+to `legion install`; with no CLI at all, to `legion account add <tool>`.
 
 ### One look
 

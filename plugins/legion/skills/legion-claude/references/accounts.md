@@ -20,6 +20,6 @@ legion account models --id <id> --deployment claude-opus-x --deployment claude-s
 
 Omit `--alias` to keep aliases for retained names. Pass `--alias ''` to clear them.
 
-Start it with `legion --account <id>` or `legion pick`. Legion sets `CLAUDE_CONFIG_DIR`, the Foundry endpoint, default, and alias variables. Claude uses its own Azure token refresh. Pass a model flag only when owner notes name a model or allow a tier for the run. Use [legion-overseer](../../legion-overseer/SKILL.md) for Foundry run routing. Keep the same agent and endpoint when resuming. A missing CLI stops with `claude is not installed; run legion tool install --tool claude`.
+Start it with `legion --account <id>` or `legion pick`. Legion sets `CLAUDE_CONFIG_DIR`, the Foundry endpoint, default, and alias variables. Claude uses its own Azure token refresh. Pass a model flag only when owner notes name a model or allow a tier for the run. Use [legion-overseer](../../legion-overseer/SKILL.md) for Foundry run routing. Keep the same agent and endpoint when resuming. A missing CLI stops with `claude is not installed; run legion install`.
 
 Use [legion-personalisation](../../legion-personalisation/SKILL.md) for launcher selection and launch-field examples. The base `claude` executable may be the `command` for a separately named account such as `agent-a`. Account IDs must not shadow commands on PATH.
