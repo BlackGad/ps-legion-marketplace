@@ -77,8 +77,8 @@ If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
 A whole context answer or its last page completes the read for that launch.
-The saved context snapshot carries both the displayed tag and the context tag
-without reader notices, so completion records the context the reader received.
+Completion records the tag of the full text the reader received. For a paged
+answer this is the tag shared by every page of the saved snapshot.
 
 ## Where it applies
 
