@@ -60,6 +60,7 @@ from legion.services.dispatch import (
     start,
     wait,
 )
+from legion.services.dispatch import _admit
 from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
@@ -83,6 +84,7 @@ from legion.services.runs._named_run import MemberCommand, NamedRun
 from legion.services.status import status
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
+from strategy_fixtures import write_orchestrated_scaffold
 
 if sys.platform == "win32":
     import _winapi
@@ -271,7 +273,7 @@ def test_fixture_prepares_local_member(sample: Agent, tmp_path: Path, packaged_f
     assert command.words(plan["args"]) == [str(tmp_path / "bin" / EXECUTABLE), "work", "--brief", str(layout.brief)]
     assert command.environment({})["SAMPLE_HOME"] == sample.config_dir
     assert plan["stdin"] == "none"
-    assert plan["fallback"] == f"{layout.report}.txt"
+    assert plan["fallback"] == f"{layout.report}.stdout.md"
 
 
 class ReachedProbeError(Exception):
@@ -1016,3 +1018,174 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
         json.loads((packaged_fixture / "plugins/legion/plugin.json").read_bytes())["version"],
     )
     assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None
+
+
+GUIDE = REPO / "docs/design/tools.md"
+
+
+def page_blocks(section: str) -> dict[str, list[str]]:
+    # The code blocks under one "Add a tool" heading, by language, so the tests run the page itself.
+    body = GUIDE.read_text(encoding="utf-8").split(f"\n### {section}\n", 1)[1].split("\n### ", 1)[0]
+    blocks: dict[str, list[str]] = {}
+    for language, code in re.findall(r"^```(\w+)\n(.*?)^```$", body, re.MULTILINE | re.DOTALL):
+        blocks.setdefault(language, []).append(code)
+    return blocks
+
+
+@pytest.fixture
+def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, request: pytest.FixtureRequest) -> Agent:
+    # Build Quill from the page: the shared part plus the role path named by the test's parameter.
+    shared, path = page_blocks("Shared part (both paths)"), page_blocks(request.param)
+    skill = packaged_fixture / "plugins/legion/skills/legion-quill"
+    skill.mkdir()
+    (skill / "tool.json").write_text(json.dumps(json.loads(shared["json"][0]) | json.loads(path["json"][0])), encoding="utf-8")
+    (skill / "limits.py").write_text(shared["python"][0], encoding="utf-8")
+    (skill / "plan.py").write_text(path["python"][0], encoding="utf-8")
+    (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
+    result = CliRunner().invoke(generator.main)
+    assert result.exit_code == 0, result.output
+    program = tmp_path / "bin/quill"
+    program.parent.mkdir(exist_ok=True)
+    program.touch()
+    profile = tmp_path / ".legion/agents/quill-a"
+    profile.mkdir(parents=True)
+    agent = Agent.model_validate({"id": "quill-a", "tool": "quill", "configDir": str(profile), "command": str(program)})
+    write_settings(tmp_path, agent)
+    return agent
+
+
+def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_plugins.Copy | None, str]:
+    # A fake Quill that answers the page's plugin commands with the page's listing keys.
+    entry = _catalog.catalog_tool(_catalog.load_catalog(checkout, "release"), agent.tool)
+    installed = Path(agent.config_dir) / (entry.plugin.installed_root or "plugins/cache/legion")
+    state = {"registered": False}
+
+    def quill(_program: str, args: list[str], **_options: object) -> RunResult:
+        rows: list[dict[str, object]] = []
+        if args == [*entry.plugin.marketplace_add[:-1], checkout.as_posix()]:
+            state["registered"] = True
+        elif args == entry.plugin.install:
+            shutil.copytree(checkout / "plugins/legion", installed)
+        elif args == entry.plugin.marketplace_list and state["registered"]:
+            rows = [{"name": "ps-legion-marketplace", "path": str(checkout)}]
+        elif args == entry.plugin.list_command and installed.is_dir():
+            rows = [{"id": "legion@ps-legion-marketplace", "enabled": True}]
+        return RunResult(exit_code=0, output=json.dumps(rows), error="", timed_out=False)
+
+    monkeypatch.setattr(_plugins, "run_command", quill)
+    source = _plugins.Source.resolve(checkout, "release", True)
+    return _plugins.install(entry, Path(agent.config_dir), source, False, lambda _line: None)
+
+
+def check_page_quota(agent: Agent, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The reader's unknown result and bars for a row with a limit ID.
+    @contextmanager
+    def pipe(*_args: object, **_options: object) -> Iterator[object]:
+        yield object()
+
+    monkeypatch.setattr(_shared, "open_stdio", pipe)
+    reading = check_account(home, agent)
+    assert (reading.state, reading.reason) == ("unknown", "no limit readout")
+    assert bars_lines([AccountLimits(account=agent.id, tool=agent.tool, running=0, state="current", rows=[LimitRow(window="5h", used="30%", limit_id="model-a")])])
+
+
+def guardian_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    # An orchestrated repository with a build worktree, opened by a Guardian launch.
+    repo, worktree = home / "repo", home / "worktree"
+    repo.mkdir()
+    git = shutil.which("git")
+    assert git is not None
+
+    def run(*words: str) -> None:
+        subprocess.run([git, "-C", str(repo), *words], check=True, capture_output=True, timeout=20)
+
+    run("init", "--quiet", "--template=")
+    (repo / ".gitignore").write_text("/.legion/temp/\n", encoding="utf-8")
+    write_orchestrated_scaffold(repo)
+    run("add", ".gitignore", ".legion")
+    run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+    run("worktree", "add", "-qb", "fixture", str(worktree))
+    authorize(repo, monkeypatch, home=home)
+    create_guardian(home, "guardian-a", "# Guardian\n")
+    (worktree / ".legion/temp").mkdir(parents=True)
+    (worktree / ".legion/temp/brief.md").write_text("# Task\n\nRead the code.\n", encoding="utf-8")
+    return repo, worktree
+
+
+def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
+    return Request(
+        id=f"{agent.tool}-run",
+        repo=repo,
+        worktree=worktree,
+        account=agent.id,
+        mode="build",
+        brief=worktree / ".legion/temp/brief.md",
+        report=worktree / ".legion/temp/report.md",
+        intent="Check the example.",
+        task="Example",
+    )
+
+
+@pytest.mark.parametrize("page_tool", ["Overseer only"], indirect=True)
+@pytest.mark.usefixtures("sample")
+def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_tool(page_tool.tool).roles == ["overseer"]
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+    check_page_quota(page_tool, tmp_path, monkeypatch)
+
+    repo, worktree = guardian_repo(tmp_path, monkeypatch)
+    captured: list[_overseer.Launch] = []
+    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: captured.append(launch) or 0)
+    assert _overseer.run(repo, tmp_path, no_channel=True, guardian="guardian-a") == 0
+    (launch,) = captured
+    assert launch.arguments == ["continue as the overseer"]
+
+    class ReachedChildError(Exception):
+        pass
+
+    def before_start(environment: dict[str, str]) -> None:
+        assert environment["LEGION_LAUNCH_ID"] == "b" * 32
+        raise ReachedChildError
+
+    with pytest.raises(ReachedChildError):
+        _launch.run_account_result(page_tool, launch.arguments, tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+    with pytest.raises(DispatchError, match="cannot run as a member"):
+        start(tmp_path, member_request(repo, worktree, page_tool))
+
+
+@pytest.mark.parametrize("page_tool", ["Member only"], indirect=True)
+@pytest.mark.usefixtures("sample")
+def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_tool(page_tool.tool).roles == ["member"]
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+    check_page_quota(page_tool, tmp_path, monkeypatch)
+
+    repo, worktree = guardian_repo(tmp_path, monkeypatch)
+    with pytest.raises(_overseer.OverseerError, match="cannot oversee"):
+        _overseer.run(repo, tmp_path, no_channel=True, account=page_tool.id, guardian="guardian-a")
+    monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
+    request = member_request(repo, worktree, page_tool)
+    start(tmp_path, request)
+    row = _journal.get(tmp_path, request.id)
+    assert row is not None
+    assert json.loads(row["request"])["fallback"] == str(request.report)
+    process = psutil.Process()
+    assert _journal.claim(tmp_path, request.id, process.pid, process.create_time())
+    assert _journal.finish(tmp_path, request.id, process.pid, "done", exit_code=0, session_id="13131313-1313-1313-1313-131313131313", settlement_cleanup=True, result_collected=True)
+    with pytest.raises(DispatchError, match="quill plan failed: resume is not supported"):
+        start(tmp_path, request.model_copy(update={"id": "again", "resume": request.id}))
+
+
+def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = tmp_path / "bin" / EXECUTABLE
+    program.parent.mkdir()
+    program.touch()
+    sample = sample.model_copy(update={"command": str(program)})
+    write_settings(tmp_path, sample)
+    repo, worktree = guardian_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
+    request = member_request(repo, worktree, sample)
+    start(tmp_path, request)
+    row = _journal.get(tmp_path, request.id)
+    assert row is not None
+    assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"
