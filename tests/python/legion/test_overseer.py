@@ -741,7 +741,7 @@ def test_two_live_guardians_share_repository_operations(
                 assert ("# Second profile" in context) == (launch == peer)
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, first.launch_id)
-            assert run(["--home", str(home), "inbox", "send", "--guardian", "second", "--text", "for the peer"]) == 0
+            assert run(["--home", str(home), "mcp", "inbox_write", "-p", "action", "send", "-p", "guardian", "second", "-p", "text", "for the peer"]) == 0
             assert not _inbox.has_pending("fixture", home)
             assert _inbox.has_pending("second", home)
             item = write_strategy(repo, "backlog", "add", {"title": "Idea", "origin": "owner", "reason": "Later"}, intent="Record the idea", tags={}, home=home)
@@ -753,10 +753,9 @@ def test_two_live_guardians_share_repository_operations(
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, peer.launch_id)
             capsys.readouterr()
-            _inbox.read_caller(home)
-            inbox = capsys.readouterr().out
-            assert "from: Guardian fixture" in inbox
-            assert "for the peer" in inbox
+            assert run(["mcp", "inbox"]) == 0
+            [message] = json.loads(capsys.readouterr().out)["data"]["messages"]
+            assert (message["from"], message["text"]) == ("Guardian fixture", "for the peer")
             with pytest.raises(StrategyError, match="changed since you read it"):
                 write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home)
             assert _admit.close_dispatch(home, "prior-run").splitlines()[0] == "closed: dispatch prior-run"
@@ -832,7 +831,7 @@ def test_real_registration_reaches_status_bridge_and_inbox(repo: Path, home: Pat
         str(_home.resolve_directory(repo)),
         "main",
         _bridge.STOPPED,
-        ["queue", "--thread", THREAD, "--message", "New legion inbox message from repo-a; read it as the legion-overseer inbox reference describes (inbox.md)."],
+        ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."],
     )
 
 
