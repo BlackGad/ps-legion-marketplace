@@ -495,8 +495,8 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   `hooks.threadEvidence` too when the tool reports its ID at startup.
   Without it: a fresh session each launch.
 - [ ] **Naming** *(optional)*. `overseerNameArgs`. Without it: no name.
-- [ ] **Inbox nudge** *(optional)*. `inboxQueueArgs`, which needs a saved
-  conversation ID. Without it: the overseer reads stored messages.
+- [ ] **Inbox nudge** *(optional)*. `inboxQueueArgs`, which needs
+  the conversation ID that `hooks.threadEvidence` records. Without it: the overseer reads stored messages.
 - [ ] **Channels** *(optional)*. One `references/tools/<id>.md` in each
   supported channel skill, following the
   [channel reference format](channels.md). Without it: console only.
