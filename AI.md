@@ -34,7 +34,7 @@ In tool descriptors, `plugin.list` returns JSON and can use `{marketplace}` from
 
 The `roles` field declares whether a tool supports `overseer`, `member` or both. [Tool role contract](docs/design/tools.md#roles)
 
-For the skill, descriptor and verification steps, see [Adding a CLI](docs/adding-a-cli.md).
+For the skill, descriptor and verification steps, see [Tools, roles and accounts](docs/design/tools.md).
 
 ## CLI
 

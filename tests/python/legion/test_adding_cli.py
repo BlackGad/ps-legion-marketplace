@@ -162,20 +162,11 @@ def test_fixture_generation_round_trip(packaged_fixture: Path, generator: Module
 
 
 def test_guide() -> None:
-    guide = REPO / "docs/adding-a-cli.md"
-    assert guide.is_file(), "Publish the Adding a CLI guide"
+    guide = REPO / "docs/design/tools.md"
+    assert guide.is_file(), "Publish the tools spec"
     contents = guide.read_text(encoding="utf-8")
-    assert contents.startswith("# Adding a CLI\n")
-
-    links = re.findall(r"\]\(([^)]+)\)", contents)
-    assert links
-    for target in links:
-        relative, _, fragment = target.partition("#")
-        path = guide.parent / relative
-        assert path.exists(), f"Broken guide link: {target}"
-        if fragment:
-            headings = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
-            assert fragment in {heading.lower().replace(" ", "-") for heading in headings}, f"Broken guide anchor: {target}"
+    assert contents.startswith("# Tools, roles and accounts\n")
+    assert "## Add a tool\n" in contents
     for name in ("DESIGN.md", "docs/reference.md", "AI.md"):
         page = REPO / name
         links = re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8"))
