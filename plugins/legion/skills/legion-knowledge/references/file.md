@@ -12,7 +12,7 @@ Before and after writing, check:
 
 Replace specifics with roles such as “the service” or “the readiness signal.” If removing specifics destroys the lesson, drop it. A behavior-changing lesson also belongs in the [owner's notes](consult.md).
 
-After the note passes the checks, commit it in the [configured hub](consult.md). Commit only if the hub is its own git repository, meaning `git -C <hub> rev-parse --show-toplevel` prints the hub itself; otherwise skip the commit and say so. Stage by path only the files this filing changed (the note, its indexes, the log) with `git -C <hub> add -- <paths>`, never `git add -A`, then `git -C <hub> commit -m "file: <note title>"`.
+After the note passes the checks, commit it in the [configured hub](consult.md). Commit only if the hub is its own git repository, meaning `git -C <hub> rev-parse --show-toplevel` prints the hub itself; otherwise skip the commit and say so. Use the [Git attribution check](../../legion-overseer/SKILL.md#commit-attribution) in the hub. Stage by path only the files this filing changed (the note, its indexes, the log) with `git -C <hub> add -- <paths>`, never `git add -A`, then `git -C <hub> commit -m "file: <note title>"`.
 
 ## Offer a lesson upstream
 
@@ -22,6 +22,6 @@ Show the full diff for the new file and name the destination, `docs/knowledge-so
 
 ## Move knowledge
 
-The hub is a git repository: the owner pushes it to a private remote with `git -C <hub> push`, and clones it as the hub on the other machine.
+After the [Git attribution check](../../legion-overseer/SKILL.md#commit-attribution), the owner pushes the hub to a private remote with `git -C <hub> push` and clones it as the hub on the other machine.
 
 For a checkpoint, the wiki's `checkpoint create` writes a sealed bundle into a repository after a privacy scan, for an audience of private, team or public. The other side runs `checkpoint import --wiki <name>`; their own articles are never overwritten.

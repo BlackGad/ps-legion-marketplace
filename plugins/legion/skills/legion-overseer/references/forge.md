@@ -8,7 +8,7 @@ Read `git remote get-url origin`. A host of github.com (or a GitHub Enterprise h
 
 ## Open
 
-After the branch exists: if it has no commit of its own, make an empty start commit (`git commit --allow-empty -m "chore: start <purpose>"`). Run `legion check push --repo <repo> --base <base> --body <page>` (it fails on an attribution trailer or footer and on a foreign author), then push and open the draft with the progress page as its description.
+After the branch exists, check the Git identity. If the branch has no commit of its own, make an empty start commit (`git commit --allow-empty -m "chore: start <purpose>"`). [Check the commits and page](#check-commit-attribution) before pushing and opening the draft with the progress page as its description.
 
 | Forge | Open as draft |
 | --- | --- |
@@ -32,7 +32,19 @@ The description is the purpose in one or two plain sentences, then the numbered 
 | Azure DevOps | `az repos pr update --id <pr> --description "$(cat <page>)"` |
 | Azure DevOps (PowerShell) | `az repos pr update --id <pr> --description (Get-Content -Raw <page>)` |
 
-This is an edit, never a push, so it starts no CI run. Task commits stay local until the next authorized push, as [pending results](pending-results.md) says. Run the same push check on the page before every write.
+This is an edit, never a push, so it starts no CI run. Task commits stay local until the next authorized push, as [pending results](pending-results.md) says. [Check the commits and page](#check-commit-attribution) before every write.
+
+## Check commit attribution
+
+Run these in the repository you are publishing. Replace `<base>` with the last commit excluded from the check.
+
+```text
+git config user.email
+git rev-parse --verify --end-of-options '<base>^{commit}'
+git --no-pager log --no-notes --no-show-signature --format='%h %ae%n%(trailers:key=Co-Authored-By,unfold=true)%n%B' '<base>..HEAD' --
+```
+
+Stop if the email is missing or blank, the base is unknown, or a command fails. For every commit, compare the author address on its first line with the configured address. The next field, read by Git's trailer parser, must be empty. Read each commit message and the entire proposed pull request body before publishing. Look for any line starting with `Generated with`, ignoring case, leading whitespace and an optional 🤖 prefix. Resolve any findings before pushing or writing the body.
 
 ## Ready
 

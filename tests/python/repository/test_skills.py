@@ -639,7 +639,9 @@ def test_forge_reference_covers_every_forge_and_the_draft_flow() -> None:
         "az repos pr update --id <pr> --draft false",
         "--allow-empty",
         "never a push",
-        "legion check push",
+        "git config user.email",
+        "trailers:key=Co-Authored-By",
+        "Generated with",
         "tell the owner once",
     ):
         assert phrase in forge, phrase

@@ -254,7 +254,7 @@ Open the repository with `legion` and read the Guardian's context with `context`
 
 ### Legion commands
 
-Run `legion help` for the full list.
+Run `legion --help` for the owner commands. Use `legion <command> --help` for options.
 
 #### Install and maintain Legion
 
@@ -325,7 +325,6 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | --- | --- |
 | `legion repository setup --repo <path> [--mode shared] [--gate <command>] [--rules-file <file>]` | Set up repository orchestration |
 | `legion dismiss [--yes]` | Release this repository from the legion and report the results |
-| `legion check push --repo <path> --base <ref> [--body <file>]` | Check commit attribution and optionally the pull request body |
 
 A bare `legion` offers to set up Private orchestration when the repository needs setup. Ask the tool for [Private or Shared](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live) storage and a repository check command when needed.
 
@@ -473,9 +472,7 @@ Closing a milestone writes a receipt for each remaining dropped task, using its 
 
 #### Push check
 
-Run `legion check push --repo . --base <ref>` before pushing. Use a ref or commit that refers to the last commit you want to exclude. The command checks each commit in `<ref>..HEAD` for `Co-Authored-By:` trailers, `Generated with` footers, and an author email different from the repository's effective `git config user.email`. Add `--body <file>` to check the proposed pull request body for the same footer before publishing it.
-
-The check is read-only. It prints one line per finding and exits 1 if it finds any. A clean check prints `push check: ok` and exits 0. Set `user.email` before running the check.
+Use the [Git attribution check](../plugins/legion/skills/legion-overseer/references/forge.md#check-commit-attribution) before pushing or writing a pull request description.
 
 ### Pairing Telegram
 
@@ -565,7 +562,7 @@ Before the first dispatch to a placement, the overseer explains the account's ac
 
 - **Host access.** A local member runs with your user rights, installed SDKs, PATH and tools. Its private one-commit checkout lives under `<home>/.legion/run/local/`. Include needed history in the brief and extra files in attachments.
 - **Assignment.** The overseer assigns a worktree and task. Members leave pushes and tool installation to the owner and report missing or incompatible tools. A member has the rights of the login running its coding tool.
-- **Strategy access.** Legion refuses member MCP calls and every `legion` shell command except its turn-end hook and runner, `mcp` (which refuses with its own answer) and `check push`. The overseer attaches whole JSON dumps of the needed host records to the read-only inbox. Each Guardian edits only its own handoff. Strategy writes require a Guardian launch receipt for the repository.
+- **Strategy access.** Members use no Legion commands or MCP tools. The turn-end hook and runner are internal entry points, and `mcp` returns its own refusal. The overseer attaches whole JSON dumps of the needed host records to the read-only inbox. Each Guardian edits only its own handoff. Strategy writes require a Guardian launch receipt for the repository.
 
 ### One run lifecycle
 

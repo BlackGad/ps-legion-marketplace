@@ -542,7 +542,8 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
 
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--help"]) == 0
-    lines = [line for line in capsys.readouterr().out.split("Commands:")[1].splitlines() if line.strip()]
+    commands = capsys.readouterr().out.partition("Start work:\n")[2]
+    lines = [line for line in commands.splitlines() if line.startswith("  ")]
     verbs = [line.split()[0] for line in lines]
     assert "run" in verbs
     assert "Run an account's tool" in lines[verbs.index("run")]

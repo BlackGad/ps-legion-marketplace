@@ -41,13 +41,30 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
 
 
 # A member reaches no Legion tool, so every command is refused for it except these: the turn-end
-# hook, the runner Legion starts for the member, `mcp` (it refuses with its own JSON and stdio answers)
-# and `check`, which the member skill tells a member to run for `legion check push`.
-_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp", "check"}
+# hook, the runner Legion starts for the member, and `mcp` (which keeps its own refusal).
+_MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
+
+_LAUNCH_HELP = "Start the overseer"
+_OWNER_COMMAND_GROUPS = (
+    ("Start work", ("pick", "run")),
+    ("See how things are", ("status", "limits", "goals", "backlog")),
+    ("Keep Legion installed", ("install", "update", "uninstall")),
+    ("Accounts and machines", ("account", "remote", "container")),
+    ("Talking to the overseer", ("channel",)),
+    ("Tools from a shell", ("mcp",)),
+)
 
 
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
 class _LegionGroup(click.Group):
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        for heading, names in _OWNER_COMMAND_GROUPS:
+            rows = [(name, self.commands[name].get_short_help_str(limit=68)) for name in names]
+            if heading == "Start work":
+                rows.insert(0, ("legion", _LAUNCH_HELP))
+            with formatter.section(heading):
+                formatter.write_dl(rows)
+
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         ctx.meta["words"] = list(args)
         return super().parse_args(ctx, args)
@@ -161,7 +178,7 @@ def _report_overseer(
 
 
 def _launch_command(verb: str) -> click.Command:
-    @click.command(verb, help="Choose which account leads the overseer" if verb else "Start the overseer")
+    @click.command(verb, help="Choose which account leads the overseer" if verb else _LAUNCH_HELP)
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
@@ -192,32 +209,7 @@ def _launch_command(verb: str) -> click.Command:
     return launch
 
 
-@main.group("check", help="Run read-only checks")
-def check() -> None:
-    pass
-
-
-@check.command("push", help="Check commits and an optional PR body for attribution")
-@click.option("--repo", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option("--base", required=True, help="Base commit or ref to compare with HEAD.")
-@click.option("--body", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="File containing the PR body.")
-@click.pass_context
-def check_push(context: click.Context, repo: Path, base: str, body: Path | None) -> None:
-    from legion.services.repository import _push_check
-    from legion.services.repository._repository import RepositoryError
-
-    try:
-        issues = _push_check.findings(repo, base, body)
-    except (RepositoryError, OSError, ValueError) as error:
-        raise click.ClickException(str(error)) from error
-    if issues:
-        for issue in issues:
-            click.echo(issue)
-        context.exit(1)
-    click.echo("push check: ok")
-
-
-@main.command("update", help="Check for updates, or update legion to the newest version of its track")
+@main.command("update", help="Check for updates, or update legion to the newest version of its track", short_help="Check for updates or update Legion")
 @click.option("--check", is_flag=True, help="Check for updates without installing.")
 @click.option("--force", is_flag=True, help="Check again even if today's result is cached; requires --check.")
 @click.option("--json", "as_json", is_flag=True, help="Print the check result as JSON. Requires --check.")
@@ -342,7 +334,7 @@ def install(context: click.Context, source: str, ref: str, dry_run: bool, yes: b
     _run_lifecycle(context, "install", yes, source=source, ref=ref, dry_run=dry_run, knowledge=knowledge)
 
 
-@main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.")
+@main.command("uninstall", help="Remove legion. Use --purge to also delete settings, notes and logins.", short_help="Remove Legion")
 @click.option("--purge", is_flag=True)
 @click.option("--dry-run", is_flag=True)
 @click.option("--yes", is_flag=True)
@@ -354,7 +346,12 @@ def uninstall(context: click.Context, purge: bool, dry_run: bool, yes: bool) -> 
 _MCP_USAGE = "legion mcp [TOOL] [-p PATH VALUE]... [--input FILE|-]"
 
 
-@main.command("mcp", add_help_option=False, help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer")
+@main.command(
+    "mcp",
+    add_help_option=False,
+    help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer",
+    short_help="Call a Legion tool from the shell or run the MCP server",
+)
 @click.argument("tool", required=False)
 @click.option("--help", "show_help", is_flag=True, help="List the tools, or with a tool name show its description and input schema.")
 @click.option("-p", "assignments", nargs=2, multiple=True, metavar="PATH VALUE", help="Set one argument, for example -p action list. Repeat for more.")
@@ -437,7 +434,7 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
     return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]
 
 
-@main.command("status", help="Show accounts, commands, channels, Guardians and this repository")
+@main.command("status", help="Show accounts, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
@@ -458,6 +455,7 @@ def status(context: click.Context, as_json: bool) -> None:
 
 @main.command(
     "limits",
+    short_help="Check account quota",
     help=(
         "Read account quota live without a model turn, with one check per account. Each call shows that call's reading, or unknown with the reason, and live member counts. "
         "A bare text call selects all accounts. JSON and the MCP tool require explicit account IDs."
@@ -527,7 +525,7 @@ _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed re
 _ALL = click.option("--all", "all_items", is_flag=True, help="Also read closed items from history.")
 
 
-@main.group(help="Read and change goals, milestones and tasks")
+@main.group(help="Read the roadmap of goals, milestones and tasks")
 def goals() -> None:
     pass
 
@@ -553,7 +551,7 @@ def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
     _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
 
 
-@main.group(help="Read and change parked requests and scope that was cut")
+@main.group(help="Read parked requests and scope that was cut")
 def backlog() -> None:
     pass
 
@@ -598,7 +596,7 @@ def _report_result(context: click.Context, change: Callable[[], "BaseModel"]) ->
     print_answer(result.model_dump(mode="json"))
 
 
-@main.command("dismiss", help="Release this repository from the legion: remove what setup added, then .legion/")
+@main.command("dismiss", hidden=True, help="Release this repository from the legion: remove what setup added, then .legion/")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
@@ -612,7 +610,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
         context.exit(1)
 
 
-@main.command("repair", help="Repair the strategy activity record after an interrupted write or a lost tag record")
+@main.command("repair", hidden=True, help="Repair the strategy activity record after an interrupted write or a lost tag record")
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
@@ -626,7 +624,7 @@ def repair(context: click.Context, repo: Path | None) -> None:
         context.exit(1)
 
 
-@main.group(help="Set up this repository for legion orchestration")
+@main.group(hidden=True, help="Set up this repository for legion orchestration")
 def repository() -> None:
     pass
 
@@ -1020,7 +1018,7 @@ def _finite_seconds(_context: click.Context, _parameter: click.Parameter, value:
     return value
 
 
-@main.command("wait", help="Wait for a dispatched member and print its result")
+@main.command("wait", hidden=True, help="Wait for a dispatched member and print its result")
 @click.argument("dispatch_id")
 @click.option("--timeout", type=click.FloatRange(min=0), callback=_finite_seconds, help="stop waiting after this many seconds")
 @click.pass_context
@@ -1037,7 +1035,7 @@ def wait_command(context: click.Context, dispatch_id: str, timeout: float | None
     context.exit(result.code)
 
 
-@main.command("forget-container", help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
+@main.command("forget-container", hidden=True, help="Clear pending cleanup for a dispatch whose Docker engine is permanently gone")
 @click.argument("dispatch_id")
 @click.option("--engine-gone", is_flag=True, required=True, expose_value=False, help="Confirm that the recorded engine and its containers are permanently gone.")
 @click.pass_context
@@ -1136,11 +1134,3 @@ def turn_end_command(context: click.Context) -> None:
 
     text = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
     click.echo(turn_end(text, _home.legion_home(context.meta["session_home"]), os.environ))
-
-
-@main.command("help", help="Show the legion commands")
-@click.pass_context
-def help_command(context: click.Context) -> None:
-    if context.parent is None:
-        return
-    click.echo(context.parent.get_help())
