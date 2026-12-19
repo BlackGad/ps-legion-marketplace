@@ -381,12 +381,6 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
     return settings, problems
 
 
-def validate_text(kind: str, text: str, *, references: bool = True) -> list[str]:
-    model = PersonalisationSettings if kind == "personalisation" else ProjectSettings
-    _, problems = check_text(model, text, references=references)
-    return [OLD_CHANNEL_ROWS if problem["fix"] == OLD_CHANNEL_FIX else problem_line(problem) for problem in problems]
-
-
 def settings_issues(settings: PersonalisationSettings) -> list[str]:
     data = settings.model_dump(by_alias=True, exclude_none=True)
     try:

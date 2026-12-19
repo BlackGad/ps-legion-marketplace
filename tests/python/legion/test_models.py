@@ -21,7 +21,7 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_alias,
 )
-from legion.core._validate import read_channel, validate_text
+from legion.core._validate import check_text, problem_line, read_channel
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -39,6 +39,10 @@ LTS_ZIP: dict[str, JsonValue] = {
     "arguments": [],
     "pathFolder": "tool",
 }
+
+
+def issue_lines(model: type[PersonalisationSettings] | type[ProjectSettings], text: str) -> list[str]:
+    return [problem_line(problem) for problem in check_text(model, text)[1]]
 
 
 # A tool case is the real descriptor with one edit: the value at a JSON pointer path, or no property there.
@@ -289,7 +293,7 @@ def test_account_placement_records_match_the_schema(account: dict[str, JsonValue
     settings = PersonalisationSettings.model_validate(data)
     assert (placement(settings.agents[0]), ssh_alias(settings.agents[0])) == (destination, alias)
     assert schema_problems(data) == 0
-    assert validate_text("personalisation", json.dumps(data)) == []
+    assert issue_lines(PersonalisationSettings, json.dumps(data)) == []
 
 
 @pytest.mark.parametrize(("selector", "name"), [("container", None), ("container:analysis", "analysis"), ("container:analysis-2", "analysis-2"), ("container:com0", "com0")])
@@ -313,7 +317,7 @@ def test_container_selector_is_preserved_without_an_ssh_alias(selector: str, nam
 )
 def test_settings_refuse_reserved_named_container_selectors(selector: str, message: str) -> None:
     data = personalisation([LOCAL_ACCOUNT | {"worker": selector}])
-    [issue] = validate_text("personalisation", json.dumps(data))
+    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
     assert "agents[0].worker" in issue
     assert message in issue
     assert schema_problems(data) == 1
@@ -329,15 +333,15 @@ def test_container_name_requires_a_valid_container_suffix(selector: str) -> None
 def test_old_reserved_alias_binding_requires_qualification(alias: str) -> None:
     workers: list[dict[str, JsonValue]] = [{"id": alias, "identity": IDENTITY}]
     data = personalisation([REMOTE_ACCOUNT | {"worker": alias}], workers)
-    [issue] = validate_text("personalisation", json.dumps(data))
+    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
     assert "agents[0].worker (account claude-remote)" in issue
     assert "Prefix this account's worker alias with ssh:" in issue
-    assert validate_text("personalisation", json.dumps(personalisation([REMOTE_ACCOUNT | {"worker": f"ssh:{alias}"}], workers))) == []
+    assert issue_lines(PersonalisationSettings, json.dumps(personalisation([REMOTE_ACCOUNT | {"worker": f"ssh:{alias}"}], workers))) == []
 
 
 def test_qualified_alias_requires_ssh_enrollment() -> None:
     data = personalisation([REMOTE_ACCOUNT | {"worker": "ssh:container"}])
-    [issue] = validate_text("personalisation", json.dumps(data))
+    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
     assert "Account claude-remote (agents[0]) uses an unknown worker." in issue
     assert "ssh:container" not in issue
 
@@ -345,18 +349,18 @@ def test_qualified_alias_requires_ssh_enrollment() -> None:
 @pytest.mark.parametrize("value", [True, False, None])
 def test_guest_is_rejected_by_presence_with_a_fix(value: bool | None) -> None:
     data = personalisation([LOCAL_ACCOUNT | {"guest": value}])
-    [issue] = validate_text("personalisation", json.dumps(data))
+    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
     assert "agents[0] (account claude-a): guest is no longer supported" in issue
     assert ("set worker to container" if value is not False else "Remove guest from this local account row") in issue
     repaired = LOCAL_ACCOUNT | ({"worker": "container"} if value is not False else {})
-    assert validate_text("personalisation", json.dumps(personalisation([repaired]))) == []
+    assert issue_lines(PersonalisationSettings, json.dumps(personalisation([repaired]))) == []
     assert schema_problems(data) > 0
 
 
 @pytest.mark.parametrize("value", ["standard", "contained", None, False])
 def test_project_security_level_is_rejected_by_presence(value: str | bool | None) -> None:
     data = {"schemaVersion": 1, "securityLevel": value}
-    [issue] = validate_text("project", json.dumps(data))
+    [issue] = issue_lines(ProjectSettings, json.dumps(data))
     assert "Remove securityLevel from project.json. Choose where a member runs with its account's worker." in issue
     assert not Draft7Validator(json.loads(generated_schemas()["project.schema.json"])).is_valid(data)
 
