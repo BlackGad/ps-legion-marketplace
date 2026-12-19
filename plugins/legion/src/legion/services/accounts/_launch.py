@@ -17,11 +17,15 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    is_member,
+    launch_path,
+    publish_launch,
+)
 from legion.core._line_stream import LineStream
 from legion.core._run import (
     _cmd_line,
-    is_member,
 )
 from legion.core._settings_models import Agent
 from legion.core._session_id import valid_session_id

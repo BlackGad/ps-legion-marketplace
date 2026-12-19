@@ -18,6 +18,7 @@ from legion.core._home import (
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import (
     LAUNCH_ID,
+    is_member,
     read_guardian_launch,
     record_thread,
 )
@@ -28,11 +29,9 @@ MEMBER = (
     "Do not load legion-overseer. A summoned unit cannot summon: never start other agents. "
     "Read installed skills and plugin files in place. Keep interactive programs, real agent CLIs, credentials, session history, and other accounts' folders off-limits."
 )
-MEMBER_WITHOUT_TASK = "legion: LEGION_ROLE=member without LEGION_TASK; ignored."
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
 ASK_PLAINLY = "Ask the owner in plain messages; never use a blocking question dialog."
 NO_GUARDIAN = "No Guardian: this session was not started by legion here."
-MEMBER_KNOWLEDGE = "Before you start, open only the notes whose titles match your task; do not read the whole hub."
 FAILURE = "legion: mode detection failed; continuing without mode context."
 
 
@@ -56,11 +55,8 @@ def write_line(text: str) -> None:
 
 def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, object] | None = None) -> str:
     configured_home = environment.get("LEGION_HOME")
-    if environment.get("LEGION_ROLE", "").lower() == "member":
-        if not environment.get("LEGION_TASK"):
-            return MEMBER_WITHOUT_TASK
-        hub = knowledge_hub(configured_home)
-        return MEMBER if hub is None else f"{MEMBER}\nKnowledge hub index: {hub / '_index.md'}\n{MEMBER_KNOWLEDGE}"
+    if is_member(environment):
+        return MEMBER
     repo = find_repo_root(folder)
     if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
         return ""

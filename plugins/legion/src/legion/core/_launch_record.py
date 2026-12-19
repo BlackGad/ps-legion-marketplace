@@ -35,6 +35,11 @@ class GuardianLaunch:
     pairing: tuple[str, str] | None = None
 
 
+# Either marker alone makes a session a member. The session-start hook needs this without third-party packages.
+def is_member(environment: Mapping[str, str]) -> bool:
+    return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
+
+
 # A hook rule from the tool's descriptor, such as "turnEnd" or "threadEvidence"; empty when the tool declares none.
 def hook_rule(tool: str, name: str) -> list[str]:
     return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"].get(name) or []
