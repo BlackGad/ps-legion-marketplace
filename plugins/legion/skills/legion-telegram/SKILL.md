@@ -29,6 +29,6 @@ Follow [connection](references/connect.md) for private pairing. Stop before a co
 
 ## Completion checklist
 
-- [ ] Read all batches and respond to the owner. Check the send result or report the problem on the console.
+- [ ] Read all batches and respond to the owner. Check the send result or report the problem on the console. If a send may have arrived, ask the owner before sending it again.
 - [ ] For a new binding, check that Legion confirmed pairing and the connected launch uses the intended binding. Run the [agreed delivery test](references/send.md#delivery-test) and ask the owner to confirm the text and bundled image arrived.
 - [ ] Keep incomplete setup or verification under Finish later in the notes with “Finish my legion setup”.
