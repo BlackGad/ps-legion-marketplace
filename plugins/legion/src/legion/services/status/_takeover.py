@@ -17,7 +17,7 @@ from legion.core._home import (
     owner_path_safe,
     resolve_directory,
 )
-from legion.core._run import is_member
+from legion.core._launch_record import is_member
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _queue
 from legion.services.channels._inbox import has_pending

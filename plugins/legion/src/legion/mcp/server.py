@@ -40,7 +40,8 @@ from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._run import hidden_creation_flags, is_member
+from legion.core._launch_record import is_member
+from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
