@@ -286,7 +286,7 @@ def test_remove_validates_remaining_settings(world: World, capsys: pytest.Captur
     before = world.settings_bytes()
     capsys.readouterr()
     assert account(world, "remove", "codex-a") == 1
-    assert "unknown-kind" in says(capsys)[1]
+    assert "channels[0].kind: unknown channel kind. Fix: Choose a supported channel kind." in says(capsys)[1]
     assert world.settings_bytes() == before
 
 

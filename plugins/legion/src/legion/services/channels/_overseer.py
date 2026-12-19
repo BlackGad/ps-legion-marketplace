@@ -527,7 +527,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
 
 
 def _validate_project(project: Path) -> None:
-    issues = _validate.validate("project", project)
+    issues = _validate.project_issues(project)
     if issues:
         raise OverseerError("; ".join(issues))
 

@@ -6,6 +6,8 @@ If `status` returns pages, follow `next` until empty with the same arguments and
 
 Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
+Read `problems` in the MCP overview or `data.problems` in CLI JSON status. Each item gives the problem and its fix. An empty list means the checks found no problems. Read `warnings` for notices such as stray bot-token files.
+
 Use `data.dispatches` in CLI JSON status for this repository's active runs and finished runs awaiting closure. For recent results, `data.recent_dispatches` lists the last 24 hours of closed runs, up to 20, newest end time first. Start a member with `dispatch` and `action: start` from a Guardian session for the repository. If the call disconnects, follow [dispatch recovery](takeover.md#reconcile-running-work). Collect the result with `legion wait <id>`, then call `dispatch` with `action: close` and its ID. [Dispatch inputs and results](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#mcp-tools)
 
 ## Placement and system

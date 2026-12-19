@@ -83,7 +83,7 @@ NO_CLI = "No coding CLI that can host a Legion Guardian was found."
 NEXT_CLI = NO_CLI + "\nNext: open a new terminal and run `legion tool install --tool claude` to preview.\nAdd `--yes` to install the CLI.\nThen run `legion install` again to install the plugin.\n"
 QUESTION = "Apply? [y/N]"
 UPDATED = "987.6.5"
-OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
+OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion status."
 
 
 def read_json(file: Path) -> dict[str, Any]:
@@ -2146,17 +2146,14 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     assert "Finish plan" not in lifecycle.invoke("status").output
 
 
-@pytest.mark.parametrize("args", [("validate",), ("status", "--json")])
-def test_first_run_preserves_machine_output(lifecycle: Lifecycle, args: tuple[str, ...]) -> None:
+def test_first_run_preserves_machine_output(lifecycle: Lifecycle) -> None:
     lifecycle.settings.parent.mkdir(parents=True)
     lifecycle.settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
-    result = lifecycle.invoke(*args)
-    if args[0] == "validate":
-        assert result.output == ""
-    else:
-        assert json.loads(result.output)["data"]["accounts"] == []
+    result = lifecycle.invoke("status", "--json")
+    report = json.loads(result.output)["data"]
+    assert report["accounts"] == report["problems"] == []
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     assert not lifecycle.settings.with_name("notes.md").exists()
 
@@ -2316,15 +2313,16 @@ def test_update_by_the_new_binary_on_old_rows_prints_the_line_and_changes_nothin
 
 @pytest.mark.parametrize("old_rows", [False, True])
 @pytest.mark.integration
-def test_update_on_malformed_settings_keeps_the_framed_error_and_uninstall_keeps_the_skip_notice(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], old_rows: bool) -> None:
+def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip_notice(lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], old_rows: bool) -> None:
     if old_rows:
         reason = OLD_CHANNEL_ROWS
     else:
         old_channel_rows[lifecycle.settings] = b"{broken"
         lifecycle.settings.write_bytes(b"{broken")
         result = lifecycle.invoke("update", "--yes", code=1)
-        assert result.stderr.startswith(f"Update failed. Fix invalid settings in {lifecycle.settings}: $: ")
-        reason = "$: "
+        reason = "personalisation.json: invalid JSON"
+        assert result.stderr.startswith(f"Update failed. Fix invalid settings in {lifecycle.settings}: {reason}")
+        assert "Correct the JSON syntax in personalisation.json" in result.stderr
     result = lifecycle.invoke("uninstall", "--dry-run")
     assert f"skip: account folders (settings invalid: {reason}" in result.stdout
     assert_owner_data_unchanged(old_channel_rows)
@@ -2346,8 +2344,10 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
         assert_only_old_rows_error(lifecycle.invoke(*args, code=1))
     status = lifecycle.invoke("status")
     assert status.stderr == ""
-    assert status.stdout.splitlines().count(OLD_CHANNEL_ROWS) == 1
-    assert json.loads(lifecycle.invoke("status", "--json").stdout)["data"]["settings"]["state"] == "outdated"
+    report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]
+    assert report["settings"]["state"] == "outdated"
+    [problem] = [item for item in report["problems"] if item["problem"] == "personalisation.json: channel rows still use accounts"]
+    assert status.stdout.splitlines().count(f"  {problem['problem']}. Fix: {problem['fix']}.") == 1
     assert_owner_data_unchanged(old_channel_rows)
     assert not (configured_repo / ".legion/guardian").exists()
     assert not (lifecycle.home / ".legion/state/overseer-launches.json").exists()

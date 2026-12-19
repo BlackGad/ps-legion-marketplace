@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from legion.core._settings_io import missing_settings_message
-from legion.core._validate import OLD_CHANNEL_ROWS
+from legion.core._validate import problem_line
 
 if TYPE_CHECKING:
     from legion.services.status import AccountStatus, RepositoryStatus, StatusReport
@@ -36,17 +36,11 @@ def _account_lines(agent: AccountStatus) -> list[str]:
 
 def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
+    lines = []
     if settings.state == "ok":
-        lines = ["accounts", *(line for agent in report.accounts for line in _account_lines(agent))]
+        lines.extend(["accounts", *(line for agent in report.accounts for line in _account_lines(agent))])
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
-    elif settings.state == "outdated":
-        lines = [OLD_CHANNEL_ROWS]
-    elif settings.diagnostic:
-        lines = [settings.diagnostic]
-    else:
-        problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
-        lines = [f"legion settings {problem}: {settings.path}; run legion setup"]
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(f"channels {channel.id} ({channel.kind}) -> {channel.guardian}  supports: {', '.join(channel.tools) or 'none'}" for channel in report.channels)
@@ -73,4 +67,8 @@ def status_lines(report: StatusReport) -> list[str]:
         for row in report.dispatches:
             lines.append(f"  {row.id}  {row.task or 'untitled'}  {row.account}  {row.mode}  {row.state}  started {row.started or 'pending'}  report {row.report}")
     lines.extend(report.warnings)
+    if report.problems:
+        lines.extend(["problems", *(f"  {problem_line(problem)}" for problem in report.problems)])
+        count = len(report.problems)
+        lines.append(f"{count} {'problem' if count == 1 else 'problems'} found.")
     return lines

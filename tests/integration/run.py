@@ -912,10 +912,15 @@ asyncio.run(main())
         for agent in agents:
             require(self.version(agent["tool"], self.resolve_folder(agent["configDir"])) == expected, f"{agent['id']} has wrong legion version")
 
+    def check_status(self, cwd: Path | None = None) -> None:
+        report = json.loads(self.legion("status", "--json", owner=True, cwd=cwd))["data"]
+        require(report["settings"]["state"] == "ok", "home settings are unavailable")
+        require(report["problems"] == [], f"Status reported setup problems: {report['problems']}")
+
     def setup_first(self) -> str:
         output = self.setup_accounts()
         settings_path = self.home / ".legion/configuration/personalisation.json"
-        self.legion("validate", owner=True)
+        self.check_status()
         require((settings_path.parent / "notes.md").is_file(), "notes.md missing")
         agents = self.settings()["agents"]
         for tool in self.active():
@@ -926,7 +931,7 @@ asyncio.run(main())
             require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
-        for verb in ("channel", "validate", "setup", "status", "account", "remote", "container"):
+        for verb in ("channel", "setup", "status", "account", "remote", "container"):
             contains(help_text, f"  {verb} ")
         self.state["snapshot"] = self.home_snapshot()
         return output + "\n" + help_text
@@ -990,7 +995,7 @@ asyncio.run(main())
         output = self.legion(*args, owner=True)
         for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff/.gitkeep"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
-        self.legion("validate", owner=True, cwd=repo)
+        self.check_status(repo)
         if mode == "private":
             require(self.commit_count(repo / ".legion") >= 1, "inner repository has no commit")
             require(self.commit_count(repo) == 1 and not self.run(["git", "-C", str(repo), "status", "--porcelain"]), "outer repository changed")

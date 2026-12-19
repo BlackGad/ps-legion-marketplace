@@ -102,7 +102,7 @@ def test_add_refuses_a_second_row_of_the_kind_for_the_guardian(home: Path, capsy
     capsys.readouterr()
     before = settings_path(home).read_bytes()
     assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'my-telegram'"]
+    assert capsys.readouterr().err.splitlines() == ["personalisation.json channels[1].guardian: already owns a channel of this kind at channels[0]. Fix: Choose a different Guardian for this channel."]
     assert settings_path(home).read_bytes() == before
 
 

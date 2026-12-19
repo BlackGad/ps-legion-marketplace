@@ -153,7 +153,7 @@ def plan(
     file = settings_path(home)
     origin = _plugins.Source.resolve(source, ref, source_explicit)
     catalog = load_catalog(origin.checkout or origin.location, origin.ref)
-    settings = _load_settings(home)
+    settings = _load_settings(home, references=finishing)
     label = _source_label(origin)
     if updating:
         click.echo(f"Source: {label}")
@@ -179,10 +179,10 @@ def plan(
     return changes
 
 
-def _load_settings(home: Path, notices: list[str] | None = None) -> PersonalisationSettings:
+def _load_settings(home: Path, notices: list[str] | None = None, *, references: bool = False) -> PersonalisationSettings:
     file = settings_path(home)
     try:
-        return _settings_io.load_unchecked(home) if file.exists() else _settings_io.load_or_empty(home)
+        return _settings_io.load_or_empty(home, references=references)
     except _settings_io.SettingsError as error:
         if notices is None:
             if isinstance(error, _settings_io.OldChannelRowsError):
@@ -1029,7 +1029,7 @@ def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: Pl
     return bool(prepared.commands)
 
 
-def first_run(home: Path, *, setup_completed: bool = False) -> None:
+def first_run(home: Path, *, setup_completed: bool = False, report_settings_errors: bool = True) -> None:
     stamp = home / ".legion/version"
     if not run_folder(home).is_dir() and not stamp.exists():
         return
@@ -1064,4 +1064,6 @@ def first_run(home: Path, *, setup_completed: bool = False) -> None:
     except SETUP_ERRORS as error:
         if setup_completed:
             raise
-        click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)
+        settings_error = isinstance(error, _settings_io.SettingsError) or isinstance(error.__cause__, _settings_io.SettingsError)
+        if report_settings_errors or not settings_error:
+            click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)

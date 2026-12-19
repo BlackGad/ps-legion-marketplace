@@ -584,8 +584,8 @@ def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: 
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
     assert set(brief["files"]) == {"project", "scripts", "handoff"}
     assert brief["files"]["handoff"]["state"] == "missing"
-    for name in ("project", "scripts"):
-        assert brief["files"][name]["text"] == "fixture"
+    assert json.loads(brief["files"]["project"]["text"]) == {"schemaVersion": 1}
+    assert brief["files"]["scripts"]["text"] == "fixture"
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]

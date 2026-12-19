@@ -32,6 +32,7 @@ from test_limits import (
 )
 from test_strategy_writes import make_repo
 
+from legion.core._home import settings_path
 from legion.core._launch_record import launch_path
 from legion.mcp import server
 from legion.mcp.server import build
@@ -360,7 +361,12 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     handoff.write_text(preview + "omitted", encoding="utf-8")
     local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
     accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]
-    write_settings(home, accounts)
+    settings = settings_path(home)
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "worker-a", "identity": "a" * 32}]}),
+        encoding="utf-8",
+    )
     for number in range(51):
         assert reserve(home, f"dispatch-{number:02}", repo=repo)
 
@@ -381,6 +387,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
     assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
+    assert cli["problems"] == [{"problem": "project.json schemaVersion: Field required", "fix": "Correct this field in project.json"}]
     if view == "overview":
         assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli

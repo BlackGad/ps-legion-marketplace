@@ -204,6 +204,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     assert expected["repository"]["newest_tag"] == "0abcdefghi"
     assert expected["repository"]["handoff"] is False
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
+    assert expected["problems"] == [{"problem": "personalisation.json channels[0].guardian: no usable Guardian profile", "fix": "Choose a Guardian with a usable profile.md"}]
     before = {str(path): path.read_bytes() for path in home.rglob("*") if path.is_file()}
 
     async def check() -> None:

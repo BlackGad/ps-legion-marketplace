@@ -285,7 +285,7 @@ callable but out of that list. Every command looks and answers the same
 way, so learning one teaches the rest.
 
 **Not built:** the list below is the intended `legion --help`. Today it
-also shows `help`, `check`, `validate`, `setup`, `tool`, `wait`,
+also shows `help`, `check`, `setup`, `tool`, `wait`,
 `forget-container`, `repository`, `dismiss` and `repair`.
 
 ### What a person sees
@@ -427,9 +427,9 @@ this plan and `install` covers only the plugins and the command.
 
 ### Status shows problems
 
-`status` checks everything `validate` checks: the settings file and what it
-refers to, each Guardian's folder and profile, the Guardians that channels
-name, and this repository's project file. Each problem is one plain line
+`status` checks the settings file and what it refers to, each Guardian's
+folder and profile, the Guardians that channels name, and this repository's
+project file. Each problem is one plain line
 with its fix, and the last line says how many were found. A problem never
 quotes a value from the settings file, so a mistyped token cannot leak.
 
@@ -437,8 +437,8 @@ A script runs `legion status --json` and reads `data.problems`: a list of
 `{"problem": ..., "fix": ...}` objects, empty when everything is valid.
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
-the report, problems or not, because the call itself worked. **Not built:**
-`problems` and the checks status does not yet run.
+the report. The MCP overview returns the same report. A fresh home points
+to `legion account add <tool>` when there are no settings yet.
 
 ### Push and author check in skills
 

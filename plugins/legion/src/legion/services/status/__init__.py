@@ -7,7 +7,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    ValidationError,
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
@@ -30,6 +29,7 @@ from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE, PackagedToolsError
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
+    guardian_profile,
     handoff_path,
     legion_home,
     owner_path_safe,
@@ -39,22 +39,23 @@ from legion.core._home import (
 from legion.core._launch_record import read_registered_guardian_launch
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
-    REMOVED_SECURITY_LEVEL,
     Agent,
     ChannelDescriptor,
     PersonalisationSettings,
     Placement,
-    ProjectSettings,
     ToolDescriptor,
-    UnknownWorkerError,
     resolve_worker,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
 from legion.core._validate import (
-    OLD_CHANNEL_ROWS,
+    GUEST_FIX,
+    INSTALL_FIX,
+    OLD_CHANNEL_FIX,
+    Problem,
+    check_text,
     load_descriptors,
     read_text,
-    validate_text,
+    project_problems,
 )
 
 
@@ -151,6 +152,7 @@ class StatusReport(BaseModel):
     strategy: Optional[StrategySummary] = None
     dispatches: list[DispatchStatus]
     recent_dispatches: list[RecentDispatchStatus]
+    problems: list[Problem]
     warnings: list[str]
 
 
@@ -171,29 +173,33 @@ def _newest_tag(repo: Path, warnings: list[str]) -> Optional[str]:
     return None
 
 
-def channel_token_warnings(home: Path, settings: PersonalisationSettings | None) -> list[str]:
+def _channel_token_warnings(home: Path, settings: PersonalisationSettings | None, *, verified: bool) -> list[str]:
     try:
         channels = load_descriptors(ChannelDescriptor, "channel.json")
         tools = load_descriptors(ToolDescriptor, "tool.json")
     except (OSError, ValueError):
         return []
-    config_dirs: dict[str, list[Path]] = {}
+    config_dirs: dict[str, list[tuple[Path, int | None]]] = {}
     for tool in tools:
         if folder := _targets.default_folder(home, tool):
-            config_dirs.setdefault(tool.id, []).append(folder)
+            config_dirs.setdefault(tool.id, []).append((folder, None))
     if settings is not None:
-        for agent in (agent for agent in settings.agents if _targets.is_host_account(settings, agent)):
-            config_dirs.setdefault(agent.tool, []).append(_targets.account_folder(home, agent))
+        for index, agent in enumerate(settings.agents):
+            if _targets.is_host_account(settings, agent):
+                config_dirs.setdefault(agent.tool, []).append((_targets.account_folder(home, agent), index))
     seen: set[str] = set()
     warnings = []
     for channel in channels:
         for tool_id, state in channel.states.items():
-            for config in config_dirs.get(tool_id, []):
+            for config, index in config_dirs.get(tool_id, []):
                 folder = config / state.folder
                 token = folder / state.token_file
                 if token.is_file() and (key := _targets.folder_key(folder)) not in seen:
                     seen.add(key)
-                    warnings.append(f"{token} holds a bot token outside Legion's channel folders. A second poller can steal messages. Move it into ~/.legion/channels/{channel.id}/<id>/ or delete it.")
+                    location = str(token) if verified or index is None else f"The tool-default channel folder for personalisation.json agents[{index}]"
+                    warnings.append(
+                        f"{location} holds a bot token outside Legion's channel folders. A second poller can steal messages. Move it into ~/.legion/channels/{channel.id}/<id>/ or delete it."
+                    )
     return warnings
 
 
@@ -215,59 +221,42 @@ def _recent_dispatch_status(repo: Path, home: Path, warnings: list[str]) -> list
         return []
 
 
-def _has_removed_setting(error: ValidationError) -> bool:
-    return any(problem["type"] == "removed_setting" for problem in error.errors(include_input=False))
-
-
-def _project_warnings(repo: Path) -> list[str]:
+def _project_problems(repo: Path) -> list[Problem]:
     file = repo / PROJECT_FILE
-    if owner_path_safe(file, repo):
-        try:
-            ProjectSettings.model_validate_json(read_text(file))
-        except ValidationError as error:
-            if _has_removed_setting(error):
-                return [REMOVED_SECURITY_LEVEL]
-        except (OSError, ValueError):
-            pass
-    return []
+    try:
+        file.lstat()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return [{"problem": "project.json cannot be accessed", "fix": "Restore access to .legion/configuration/project.json"}]
+    if not owner_path_safe(file, repo):
+        return [{"problem": "project.json is reached through a link", "fix": "Use a real file and folders for .legion/configuration/project.json"}]
+    return project_problems(file)
 
 
-def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSettings | None]:
+def read_settings_state(home: Path, *, references: bool = False) -> tuple[SettingsState, PersonalisationSettings | None, list[Problem]]:
     file = settings_path(home)
     settings = None
     diagnostic = None
     state: Literal["ok", "missing", "unreadable", "invalid", "outdated"] = "ok"
-    # Never expose broken settings or validation errors containing their values.
+    problems: list[Problem] = []
     try:
         text = read_text(file)
-        try:
-            settings = PersonalisationSettings.model_validate_json(text)
-        except ValidationError as error:
-            state = "invalid"
-            if _has_removed_setting(error):
-                diagnostic = (
-                    "Remove guest from local account records in personalisation.json. For a former container account, remove its record, keep its folder, and re-add it with --container default."
-                )
-            else:
-                issues = validate_text("personalisation", text, references=False)
-                if issues and issues[0] == OLD_CHANNEL_ROWS:
-                    state = "outdated"
     except FileNotFoundError:
         state = "missing"
     except OSError:
         state = "unreadable"
+        problems.append({"problem": "personalisation.json cannot be read", "fix": "Restore access to personalisation.json"})
     except ValueError:
         state = "invalid"
-    return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings
-
-
-def _account_placement(settings: PersonalisationSettings, agent: Agent) -> tuple[Placement, str | None]:
-    try:
-        worker = resolve_worker(settings, agent.worker)
-    except UnknownWorkerError as error:
-        # Status can still display accounts from settings whose SSH enrollment is missing.
-        return "ssh", error.alias
-    return worker.kind, worker.alias
+        problems.append({"problem": "personalisation.json has an unreadable text encoding", "fix": "Save personalisation.json as UTF-8"})
+    else:
+        settings, problems = check_text(PersonalisationSettings, text, references=references)
+        if problems:
+            state = "outdated" if problems[0]["fix"] == OLD_CHANNEL_FIX else "invalid"
+            if any(item["fix"] == GUEST_FIX for item in problems):
+                diagnostic = f"{GUEST_FIX}."
+    return SettingsState(state=state, path=str(file), diagnostic=diagnostic), settings, problems
 
 
 def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
@@ -279,15 +268,55 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
         return False
 
 
+def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
+    try:
+        guardians, issues = scan_guardians(home)
+    except (OSError, ValueError) as error:
+        problems.append({"problem": " ".join(str(error).split()), "fix": "Use a readable .legion/guardians folder without links"})
+        return []
+    for issue in issues:
+        fix = INSTALL_FIX if issue.endswith("/profile.md is missing") else "Use a real Guardian folder with a lowercase ID and a real profile.md"
+        problems.append({"problem": " ".join(issue.split()), "fix": fix})
+    return guardians
+
+
+def _channel_status(home: Path, settings: PersonalisationSettings | None, guardians: list[str], problems: list[Problem]) -> list[ChannelStatus]:
+    if settings is None:
+        return []
+    support = {}
+    with suppress(OSError, ValueError):
+        support = {kind.id: list(kind.tools) for kind in load_descriptors(ChannelDescriptor, "channel.json")}
+    channels = []
+    for index, channel in enumerate(settings.channels):
+        if channel.guardian not in guardians:
+            problems.append(
+                {
+                    "problem": f"personalisation.json channels[{index}].guardian: no usable Guardian profile",
+                    "fix": "Choose a Guardian with a usable profile.md",
+                }
+            )
+            # Keep bindings to a known Guardian whose profile needs repair.
+            try:
+                if not guardian_profile(home, channel.guardian).parent.is_dir():
+                    continue
+            except (OSError, ValueError):
+                continue
+        channels.append(ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian, tools=support.get(channel.kind, [])))
+    return channels
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
-    settings_state, settings = read_settings_state(home)
+    settings_state, parsed_settings, problems = read_settings_state(home, references=True)
+    # Invalid fields can contain misplaced secrets. Inventory uses verified settings.
+    settings = parsed_settings if settings_state.state == "ok" else None
     warnings = []
     try:
         tools = load_descriptors(ToolDescriptor, "tool.json")
     except PackagedToolsError as error:
         tools = []
-        warnings.append(str(error))
+        if parsed_settings is None:
+            warnings.append(str(error))
     except (OSError, ValueError):
         tools = []
     accounts = []
@@ -296,9 +325,10 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if knowledge else None
     if settings is not None:
         for agent in settings.agents:
-            destination, alias = _account_placement(settings, agent)
+            worker = resolve_worker(settings, agent.worker)
+            destination = worker.kind
             if destination == "ssh":
-                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=alias))
+                accounts.append(AccountStatus(id=agent.id, tool=agent.tool, placement=destination, worker=worker.alias))
                 continue
             matches = [tool for tool in tools if tool.id == agent.tool]
             tool = matches[0] if len(matches) == 1 else None
@@ -314,7 +344,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool)) for tool in tools if (target := _targets.outlander(home, tool)) is not None
     ]
-    warnings.extend(channel_token_warnings(home, settings))
+    warnings.extend(_channel_token_warnings(home, parsed_settings, verified=settings is not None))
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)
@@ -322,11 +352,8 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
         warnings.append("The uv tool folder is missing from your PATH. Run legion setup to add it.")
     repository = repository_status(repo)
-    try:
-        guardians, _ = scan_guardians(home)
-    except (OSError, ValueError) as error:
-        guardians = []
-        warnings.append(str(error))
+    guardians = _guardian_profiles(home, problems)
+    channels = _channel_status(home, parsed_settings, guardians, problems)
     if repository.mode != "none":
         guardian = None
         try:
@@ -345,15 +372,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
-    warnings.extend(_project_warnings(dispatch_repo))
-    support = {}
-    with suppress(OSError, ValueError):
-        support = {kind.id: list(kind.tools) for kind in load_descriptors(ChannelDescriptor, "channel.json")}
+    problems.extend(_project_problems(dispatch_repo))
     return StatusReport(
         settings=settings_state,
         accounts=accounts,
         outlanders=outlanders,
-        channels=[ChannelStatus(id=channel.id, kind=channel.kind, guardian=channel.guardian, tools=support.get(channel.kind, [])) for channel in settings.channels] if settings else [],
+        channels=channels if settings is not None else [],
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(
@@ -365,5 +389,6 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         strategy=summary(repo) if repository.mode != "none" else None,
         dispatches=dispatch_status(dispatch_repo, home, warnings),
         recent_dispatches=_recent_dispatch_status(dispatch_repo, home, warnings),
+        problems=problems,
         warnings=warnings,
     )

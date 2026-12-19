@@ -801,13 +801,13 @@ def test_private_repeat_needs_exact_skip(tmp_path: Path) -> None:
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    instance.legion = Mock(return_value="skip: unrelated")
+    instance.legion = Mock(side_effect=["skip: unrelated", json.dumps({"data": {"settings": {"state": "ok"}, "problems": []}})])
     instance.commit_count = lambda _path: 1
     instance.run = lambda *_args, **_kwargs: ""
     instance.state["inner_commits"] = 1
     with pytest.raises(AssertionError, match="Private orchestration"):
         instance.repository("private", True)
-    instance.legion.assert_called_with("validate", owner=True, cwd=repo)
+    instance.legion.assert_called_with("status", "--json", owner=True, cwd=repo)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="winget changes the Windows saved PATH")
