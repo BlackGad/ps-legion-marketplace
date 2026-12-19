@@ -100,13 +100,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 `core/_pack.py` builds the context pack in memory from the owner’s notes, repository workflow and session facts. The fixed boundaries apply before all other context. Repository personal notes and Overrides each take precedence over their global counterparts. Dates resolve conflicts within the same source and precedence tier. Personal Overrides come before Safety defaults. Legion ignores any Overrides section in the Shared workflow and reports it under Repository rules. The Guardian profile governs tone and message format. State records session facts and names the handoff and lesson candidates paths. The takeover brief provides the handoff status and preview.
 
-<<<<<<< HEAD
-`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. For plugin tools the pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
-||||||| 48c6879d
-`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
-=======
-`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. Callers own delivery and session state.
->>>>>>> upstream/main
+`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. For plugin tools the pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. Callers own delivery and session state.
 
 ### Session-start hook
 
@@ -188,13 +182,7 @@ Current subscription checks, including dispatch probes, let the host remember a 
 
 Dispatch close and takeover use the same per-account snapshot cache under `<home>/.legion/temp/limits/readings/`. The key includes the configured account and its binding. Legion atomically replaces snapshots from the existing limit check and uses `observed_at` to refresh at five minutes. Takeover uses one thread per configured local account and keeps settings order in the brief. Close uses the binding for the dispatch's account, including its SSH worker when available. Sign-in clears the reading for the account's binding when it returns. Each read renders the window marks against the current time. The cache holds quota snapshots and no login data. An unavailable refresh yields an unknown reading. Explicit limits and dispatch runners perform live checks.
 
-<<<<<<< HEAD
-The limits CLI renders compact bars from the first selected account with a current reading in each pool. A skill can select a limit ID for the bars with `bar_scope(rows)` when the provider supplies the group names at runtime. If every selected reading is unknown, it shows the first selected account. The row adds the live member counts from the selected accounts. `--details` renders the full table. JSON and MCP return the account snapshots used by those renderers.
-||||||| 48c6879d
-The limits CLI renders compact bars from the first selected account with a current reading in each pool. If every selected reading is unknown, it shows the first selected account. The row adds the live member counts from the selected accounts. `--details` renders the full table. JSON and MCP return the account snapshots used by those renderers.
-=======
-The limits CLI renders compact bars from the first selected account with a current reading in each pool. If every selected reading is unknown, it shows the first selected account. The row adds the live member counts from the selected accounts. `--details` renders the full table. The CLI's JSON `data` and the MCP tool result carry the account snapshots used by those renderers.
->>>>>>> upstream/main
+The limits CLI renders compact bars from the first selected account with a current reading in each pool. A skill can select a limit ID for the bars with `bar_scope(rows)` when the provider supplies the group names at runtime. If every selected reading is unknown, it shows the first selected account. The row adds the live member counts from the selected accounts. `--details` renders the full table. The CLI's JSON `data` and the MCP tool result carry the account snapshots used by those renderers.
 
 The text table rounds both window resets and account block resets to the nearest minute in UTC. Structured snapshots retain the exact timestamps used for admission.
 
@@ -252,7 +240,7 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
 
-The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. When a skill declares `versionBanner`, install and update check the stock command on PATH against that banner and any `minimumMemberVersion`. A failed check skips the stock folder and fails accounts that depend on that command.
+The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legion install`, `update` or `uninstall`; everything else is Python. When a plugin tool declares `versionBanner`, install and update check the stock command on PATH against that banner and any `minimumMemberVersion`. A failed check skips the stock folder and fails accounts that depend on that command.
 
 Install uses the plugin copies on disk to decide whether to announce each version probe. It announces the probe when a target with a command has no installed copy. The probe still runs before planning plugin commands.
 

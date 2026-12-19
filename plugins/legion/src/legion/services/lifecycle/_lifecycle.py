@@ -52,13 +52,7 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import tool_label
-<<<<<<< HEAD
-from legion.core._validate import placement_refusal, settings_issues
-||||||| 48c6879d
-from legion.core._validate import placement_refusal
-=======
-from legion.core._validate import load_tool_descriptor, placement_refusal
->>>>>>> upstream/main
+from legion.core._validate import load_tool_descriptor, placement_refusal, settings_issues
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
 from legion.services.installation import (

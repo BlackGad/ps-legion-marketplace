@@ -10,14 +10,8 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
-<<<<<<< HEAD
-from lease_fakes import register_launch
-from launcher_fakes import fake_cli
-||||||| 48c6879d
-from lease_fakes import register_launch
-=======
 from launch_fakes import register_launch
->>>>>>> upstream/main
+from launcher_fakes import fake_cli
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult

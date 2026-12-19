@@ -93,20 +93,12 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
             scratch = Path(folder)
             environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
-<<<<<<< HEAD
             environment = tool_environment(environment, descriptor, probe=scratch)
             if descriptor.config_env is not None:
                 environment[descriptor.config_env] = folder
-            result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
-||||||| 48c6879d
-            environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
-            result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], 5, environment, scratch, stdout_limit=_LIMIT)
-=======
-            environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], _VERSION_TIMEOUT_SECONDS, environment, scratch, stdout_limit=_LIMIT)
         if result.timed_out:
             raise VersionProbeTimeoutError(refusal)
->>>>>>> upstream/main
         if (version := reported_version(descriptor, result)) is None:
             raise SecurityError(refusal)
         if identity is not None:

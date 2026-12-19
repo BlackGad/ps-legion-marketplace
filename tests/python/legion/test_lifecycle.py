@@ -52,16 +52,9 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._home import create_guardian
-<<<<<<< HEAD
-from legion.core._run import RunResult
-from settings_fakes import save_settings, settings_for
-||||||| 48c6879d
-from legion.core._run import RunResult
-from settings_fakes import settings_for
-=======
+from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult
 from settings_fakes import save_settings, settings_for
->>>>>>> upstream/main
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
@@ -832,7 +825,7 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         monkeypatch.setattr(_tool_install, "sys", SimpleNamespace(platform="linux"))
     elif scenario in ("linux", "macos"):
         monkeypatch.setattr(_tool_install, "current_platform", lambda: scenario)
-    for tool in CONFIG:
+    for tool in packaged_skills():
         skill = Path("skills") / f"legion-{tool}"
         (plugin / skill).mkdir(parents=True)
         (plugin / skill / "SKILL.md").touch()
@@ -870,11 +863,19 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         assert "install.ps1" not in output
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_with_only_agy_on_path(lifecycle: Lifecycle) -> None:
+    fake_agy.install(lifecycle.bin_dir)
+    output = lifecycle.install().output
+    assert "skip: agy" not in output
+    assert output.endswith(NEXT_CLI)
+
+
 @pytest.mark.parametrize("member_only", [True, False])
 def test_guardian_without_an_install_hint(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, member_only: bool) -> None:
     lifecycle.enable("legion")
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "windows")
-    tool = _tool_install.load_tools()[0]
+    tool = next(tool for tool in _tool_install.load_tools() if "overseer" in tool.roles)
     if member_only:
         tool.roles = ["member"]
     else:
@@ -1709,6 +1710,10 @@ def test_agy_version_floor(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch
     if banner == "1.5.30\n":
         assert "account signin agy1" in lifecycle.add("agy").output
         probe.assert_called_once()
+        _, _, timeout, env, cwd = probe.call_args.args
+        assert timeout == 60
+        assert None not in env
+        assert env["HOME"] == str(cwd)
         return
 
     output = lifecycle.invoke("account", "add", "agy", "--yes", code=1).output
