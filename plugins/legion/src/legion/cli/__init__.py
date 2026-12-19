@@ -646,9 +646,39 @@ def repository_setup(context: click.Context, repo: Optional[Path], mode: Literal
     _report_lines(context, lambda: _repository.setup(repo or Path.cwd(), mode, gate, rules_file), (_repository.RepositoryError,))
 
 
-@main.group(help="Add, remove or check the owner's channel bindings")
+@main.group(help="List, add, remove or check the owner's channel bindings")
 def channel() -> None:
     pass
+
+
+def _list_registered(context: click.Context, part: Literal["accounts", "channels"], as_json: bool) -> None:
+    # Reads the report `status` builds: no CLI starts, no SSH opens, no quota is read.
+    from legion.cli._answer import exit_with_error, print_answer
+    from legion.services.repository._repository import RepositoryError
+    from legion.services.status import _status
+    from legion.services.status import status as status_report
+    from legion.services.strategy import StrategyError
+
+    _select_home(context, context.obj, as_json=as_json)
+    try:
+        report = status_report(Path.cwd(), context.meta["session_home"])
+    except (RepositoryError, StrategyError, OSError) as error:
+        exit_with_error(context, str(error))
+    if as_json:
+        print_answer([row.model_dump(mode="json") for row in getattr(report, part)])
+    else:
+        lines = _status.account_list_lines(report.accounts) if part == "accounts" else _status.channel_list_lines(report.channels)
+        for line in lines:
+            click.echo(line)
+    if note := _status.problem_note(report):
+        click.echo(note, err=True)
+
+
+@channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
+@click.option("--json", "as_json", is_flag=True, help="Print the channel rows as JSON.")
+@click.pass_context
+def channel_list(context: click.Context, as_json: bool) -> None:
+    _list_registered(context, "channels", as_json)
 
 
 @channel.command("listen", hidden=True)
@@ -722,6 +752,13 @@ def _report_account(context: click.Context, change: Callable[[], list[str]]) -> 
 
 
 _account_id_option = click.option("--id", "account_id", required=True, help="the account id")
+
+
+@account.command("list", help="List the accounts: ID, tool, placement and plugin version")
+@click.option("--json", "as_json", is_flag=True, help="Print the account rows as JSON.")
+@click.pass_context
+def account_list(context: click.Context, as_json: bool) -> None:
+    _list_registered(context, "accounts", as_json)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")

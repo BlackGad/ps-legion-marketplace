@@ -306,7 +306,7 @@ also shows `help`, `check`, `setup`, `tool`, `wait`,
 registered accounts with tool, placement and plugin version, and the
 channel bindings with kind, Guardian and supported tools. They start no
 CLI, open no SSH connection and read no quota or sign-in state; `limits`,
-`account signin` and `channel check` do that. **Not built:** both lists.
+`account signin` and `channel check` do that.
 
 ### What is hidden and why it still exists
 
