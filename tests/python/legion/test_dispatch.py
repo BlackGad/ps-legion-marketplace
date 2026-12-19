@@ -1923,9 +1923,15 @@ def test_foundry_runner_reports_a_missing_azure_cli_not_a_sign_in(dispatch: Disp
     write_executable(tmp_path, "copilot", {})
     git_exe = shutil.which("git")
     assert git_exe is not None
-    monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
     if os.name == "nt":
+        monkeypatch.setenv("PATH", os.pathsep.join((str(tmp_path), str(Path(git_exe).parent))))
         monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+    else:
+        # Git's own folder can also hold a real az.
+        git = tmp_path / "git"
+        git.write_text(f'#!/bin/sh\nexec {shlex.quote(git_exe)} "$@"\n', encoding="utf-8")
+        git.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
     dispatch.start("foundry", account="foundry-a", tool="copilot")
     result = dispatch.wait("foundry")
     assert result.returncode == 1
