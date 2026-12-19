@@ -224,14 +224,14 @@ Repository notes and Overrides outrank their global counterparts.
 The Guardian profile decides tone and message format.
 
 A whole answer or the final page completes a read for the calling launch.
-The server records the tag of that snapshot's context without reader notices,
-the completion time and the owner-source fingerprints. Saving a choice leaves
-the read record alone. Edits during paging make the next stop request a reread
-after the reader finishes its saved answer.
+The server records the tag of the full text served and the completion time.
+Saving a choice leaves the read record alone. Edits during paging make the next
+stop request a reread after the reader finishes its saved answer.
 
 The turn-end hook requests a reread when the record is missing or invalid,
 the context tag changes or the `reread_hours` interval elapses.
-Zero disables only the timer.
+Zero disables only the timer. When the context changes, the stop reason asks the
+overseer to read it again and tell the owner in one line if it affects work in progress.
 
 ### Paged reads
 

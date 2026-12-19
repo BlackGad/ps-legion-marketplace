@@ -25,6 +25,7 @@ from legion.core._launch_record import (
     hook_rule,
     read_guardian_launch,
 )
+from legion.core._pack import text_tag
 from legion.core._run import is_member
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
@@ -79,8 +80,8 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         return {}
     reason = attention_reason(found)
     try:
-        if time.monotonic() < deadline and _context_due(home, launch):
-            reason = f"{reason}\n{READ_CONTEXT}" if reason else READ_CONTEXT
+        if time.monotonic() < deadline and (context_reason := _context_reason(home, launch)):
+            reason = f"{reason}\n{context_reason}" if reason else context_reason
             if versions := stale_skills(launch.tool, environment):
                 loaded, installed = versions
                 reason += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
@@ -89,12 +90,14 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
 
 
-def _context_due(home: Path, launch: GuardianLaunch) -> bool:
+def _context_reason(home: Path, launch: GuardianLaunch) -> str:
     prior = ContextFiles(home, launch).read_state()
     if prior is None:
-        return True
+        return READ_CONTEXT
+    if prior.tag != text_tag(overseer_pack(home, launch).text):
+        return "Your context changed since your last read. Read it again with the context tool. If it changes work in progress, tell the owner in one line."
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
-    return (hours > 0 and time.time() - prior.read_at >= hours * 3600) or prior.tag != overseer_pack(home, launch).tag
+    return f"Your context reread is due. {READ_CONTEXT}" if hours > 0 and time.time() - prior.read_at >= hours * 3600 else ""

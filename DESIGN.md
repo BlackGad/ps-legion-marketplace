@@ -100,7 +100,7 @@ What must stay true: scripts are safe to run again and report `skip: <what> (alr
 
 `core/_pack.py` builds the context pack in memory from the owner’s notes, repository workflow and session facts. The fixed boundaries apply before all other context. Repository personal notes and Overrides each take precedence over their global counterparts. Dates resolve conflicts within the same source and precedence tier. Personal Overrides come before Safety defaults. Legion ignores any Overrides section in the Shared workflow and reports it under Repository rules. The Guardian profile governs tone and message format. State records session facts and names the handoff and lesson candidates paths. The takeover brief provides the handoff status and preview.
 
-`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. The builder returns owner-source fingerprints for comparing reads across line-ending styles. Callers own delivery and session state.
+`build_pack` serves the overseer. A member gets `build_member_pack`: fixed text only, with no owner notes, repository text or host path, so one pack is valid for every placement. The staged brief and read-only inbox carry task-specific evidence. The pack names the skills required for the role, tool and channel. A warning above 48 KiB of UTF-8 names only owner-owned sources, with their sizes, and the builder preserves the content. Callers own delivery and session state.
 
 ### Session-start hook
 
@@ -110,7 +110,7 @@ Sessions with the hook wait for it, so it uses only the standard library and run
 
 Activation stays with the owner's request. The hook gives member or repository guidance as applicable. If uv or Python is missing the hook prints an installer hint and the session still starts.
 
-`context` renders one source snapshot in memory and uses the shared paging store. The server checks the Guardian receipt before serving every page and scopes saved pages to the launch. The receipt supplies pairing. The last page or whole answer atomically records its context tag, owner-source fingerprints and completion time in the launch's `state.json`. The tag excludes reader-specific notices. Saved pages carry that record's inputs from their own snapshot. The Guardian launcher previews the pack and prints the size warning above 48 KiB. At startup it removes context directories whose launch receipts are gone.
+`context` renders one source snapshot in memory and uses the shared paging store. The server checks the Guardian receipt before serving every page and scopes saved pages to the launch. The receipt supplies pairing. The last page or whole answer atomically records the tag of the full text served and the completion time in the launch's `state.json`. The Guardian launcher previews the pack and prints the size warning above 48 KiB. At startup it removes context directories whose launch receipts are gone.
 
 ### Turn-end hook
 
