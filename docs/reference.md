@@ -101,7 +101,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 ### Tools catalog
 
-Contributors can follow [Adding a CLI](adding-a-cli.md) to add and verify a tool skill.
+Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
 - `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps. Skills call it after the owner agrees; it is hidden from `legion --help`.
