@@ -209,7 +209,6 @@ A session that closes after saving a batch and before Telegram confirms its offs
 Setup stays with the owner: `legion channel list`, `add`, `remove` and
 `check`, and pairing with `legion --guardian <g> --pair <id>`. The
 launcher starts the listener through a hidden `legion channel listen`.
-**Not built:** `channel list`.
 
 ## Channel skill files
 
