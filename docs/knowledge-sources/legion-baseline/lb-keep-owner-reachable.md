@@ -8,4 +8,4 @@
 
 **Reason:** A blocking terminal dialog pauses the session and leaves incoming channel messages unanswered. One outstanding question makes it clear which decision a reply answers.
 
-**Public evidence:** [Owner personalisation](../../../plugins/legion/skills/legion-personalisation/SKILL.md#identity-and-hard-rules) and [Pending results](../../../plugins/legion/skills/legion-overseer/references/pending-results.md)
+**Public evidence:** [Owner personalisation](../../../plugins/legion/skills/legion-personalisation/SKILL.md#owner-communication) and [Pending results](../../../plugins/legion/skills/legion-overseer/references/pending-results.md)

@@ -2,7 +2,7 @@
 
 For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting on every connected channel.
 
-Write every owner message in the [Guardian's profile](../../legion-personalisation/SKILL.md#identity-and-hard-rules). Use [legion-personalisation](../../legion-personalisation/SKILL.md) for fields and owner notes, and follow repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Follow the [console and channels rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules) for immediate receipt and follow-up.
+Write every owner message in the [Guardian's profile](../../legion-personalisation/SKILL.md#owner-communication). Use [legion-personalisation](../../legion-personalisation/SKILL.md) for fields and owner notes, and follow repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Follow the [console and channels rule](../../legion-personalisation/SKILL.md#owner-communication) for immediate receipt and follow-up.
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
@@ -42,4 +42,4 @@ Use the reference for your CLI in the connected channel skill. It tells you whet
 
 ## Owner questions
 
-Before every owner question after the context read, write the exact decision needed in the handoff and commit it. Questions before the read write nothing. Ask real design, scope, API, budget or tool choices. Follow the [one-question rule](../../legion-personalisation/SKILL.md#identity-and-hard-rules), recommended option first, and explain tradeoffs briefly. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+Before every owner question after the context read, write the exact decision needed in the handoff and commit it. Questions before the read write nothing. Ask real design, scope, API, budget or tool choices. Follow the [one-question rule](../../legion-personalisation/SKILL.md#owner-communication), recommended option first, and explain tradeoffs briefly. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.

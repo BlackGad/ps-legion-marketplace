@@ -1,12 +1,12 @@
 {
   "audience": "public",
-  "checkpoint_id": "sha256:c7e2618177e0c5f8fa2bfcafc4d613f543a53843c79b1daed3d0535d77bf419d",
+  "checkpoint_id": "sha256:0a078e69af59dd94ccb7bf37b17c50f4400ed07cba3de7791cc5fe075978a64a",
   "coverage": {
     "knowledge_word_count": 10766,
     "minimum_retention_ratio": 0.2,
     "mode": "comprehensive",
     "omissions": [],
-    "retention_ratio": 0.8862,
+    "retention_ratio": 0.886,
     "section_map": [
       {
         "section": "How the work fits together",
@@ -98,7 +98,7 @@
         ]
       }
     ],
-    "source_word_count": 12149
+    "source_word_count": 12151
   },
   "created_at": "2026-11-29T18:07:00Z",
   "exclusions": [
@@ -163,9 +163,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-documentation-stratification.md",
       "reason": "Guides documentation changes by audience and the current contract.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "6e50311505c68892921683bf5ec2b059d5e4d13ee512a08b61ba21b314deef48",
+      "sha256": "6398e39c8dce6d245f5cd660b76b514b4073f8f37d3be983f408dddd2f1f44fa",
       "wiki": "legion-baseline",
-      "words": 74
+      "words": 75
     },
     {
       "access": "public",
@@ -207,7 +207,7 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-keep-owner-reachable.md",
       "reason": "Covers responsive waits and owner questions.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "45563b11de7e17d49b73e82b3b02d1a90226bb5c9cf0b391b7193420e879629b",
+      "sha256": "6a9620a3f943450cd62d1f06cd73e7775f69bcd56bd8b2604fec55e1645de536",
       "wiki": "legion-baseline",
       "words": 117
     },
@@ -306,9 +306,9 @@
       "path": "docs/knowledge-sources/legion-baseline/lb-repository-topology.md",
       "reason": "Points to the full Repository Topology method.",
       "reuse": "Public guidance with evidence linked in the lesson.",
-      "sha256": "1f3cf86e73e2199ae34f5ff72d8e05e823e4486466cbb68ec37516cfad0a3ec8",
+      "sha256": "f57f29983896c65640c57be3a4cf44abc70feebaaebd71b2283235d1872f7493",
       "wiki": "legion-baseline",
-      "words": 79
+      "words": 80
     },
     {
       "access": "public",
@@ -444,7 +444,7 @@
     }
   ],
   "project": {
-    "revision": "cd3266012b5c0064b557caa5d98f8bb6a2f0f01f",
+    "revision": "12e318e09811cdace5b946d29be8b9d1cbd4bec8",
     "revision_scope": "Base revision at authoring time. Source hashes identify the reviewed files.",
     "slug": "legion-baseline",
     "title": "Legion baseline"

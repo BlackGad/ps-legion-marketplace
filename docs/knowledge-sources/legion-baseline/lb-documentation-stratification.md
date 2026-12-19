@@ -8,4 +8,4 @@
 
 **Reason:** Readers can complete their tasks and rely on what the documentation tells them.
 
-**Public evidence:** [Member task rules](../../../plugins/legion/skills/legion-member/SKILL.md#identity-and-hard-rules)
+**Public evidence:** [Member task rules](../../../plugins/legion/skills/legion-member/references/task.md#build-guidance)
