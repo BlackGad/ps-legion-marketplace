@@ -6,7 +6,7 @@ Claude members start without MCP servers. Supply strategy evidence as attachment
 
 For an SSH run, the report fallback holds the collected tail of stdout.
 
-The Claude skill reads usage errors from bounded stream lines in `stream.py`. A rejected window event alone leaves the run active. A terminal quota error fails the run. Other errors use the general failure output. When wait reports a quota hit, follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit).
+A rejected quota window alone leaves the run active. A terminal quota error fails the run. Other errors use the general failure output. When wait reports a quota hit, follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit).
 
 For interactive launches, use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance). Claude reopens the saved conversation only when its exact transcript exists in the account's projects folder. Legion sets the session name to `<guardian-id> · <repository-folder>` on start and resume.
 

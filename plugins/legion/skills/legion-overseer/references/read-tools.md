@@ -12,7 +12,7 @@ Use `data.dispatches` in CLI JSON status for this repository's active runs and f
 
 ## Shell answers
 
-Use native tool discovery for names and input schemas. The [CLI contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) explains the JSON answer on stdout (`ok`, `data`, `warnings`, `error`), diagnostics on stderr and when to use `--input`. Check the answer before you act, including warnings and any problems inside the result. For a nested write, use the [strategy example](#strategy).
+Use native tool discovery for names and input schemas. The [CLI contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) explains the JSON answer on stdout (`ok`, `data`, `warnings`, `error`), diagnostics on stderr and when to use `--input`. Check the answer before you act, including warnings and any problems inside the result. For a nested write, use the [strategy example](strategy-writes.md#add).
 
 ## Paged reads
 
@@ -55,31 +55,16 @@ Only the overseer can fall back to those CLI commands when MCP strategy reads ar
 
 To see what changed since a tag you hold, call `activity(since, repo?)` or run `legion mcp activity -p since <tag>` from the main checkout. It lists entries from that tag onward, oldest first, with `by`, `what` and `files`. Dispatch starts, collections, abandonments and closes have no files, as do note saves. An empty `by` means no Guardian was recorded, as with a hand edit or automatic collection. On `read fresh`, reread goals or backlog for current tags.
 
-For changes, use `goals_write(action, item, repo?, why?, target?, intent?, tags)` and `backlog_write(action, item, repo?, why?, target?, intent?, tags)`. `tags` is required. Take each tag from the read that returns it: `goals list` gives the goal, milestone and task files and every order file, including `goals/order.json`; `goals show <goal>` gives every file in that goal's folder, hidden tasks included, and its order files; `backlog list` gives the item files and `backlog/order.json`; `backlog show <id>` gives the item and its companion. An order file that does not exist yet reads as `none`. Send `{}` only when the write touches no existing file and no order file, such as adding a goal, a milestone or a backlog item. The first task in a milestone, or a reorder where the order file is missing, needs that order file's `none`. A close, drop or move needs the `show` tags for the folder or companion and the `list` tags for each parent order it changes. `repo` selects the checkout. `target` carries `kind` and its parent IDs for add or pick-up where needed. A milestone needs `goalId`. A task needs `goalId`, `milestoneId` and its plan number in `target.number`. Use the [strategy schemas](../../../schemas/) for item fields. A title is at most 60 characters; the `goals_write` schema shows it as `item.properties.title.maxLength`.
+For changes, use `goals_write(action, item, repo?, why?, target?, intent?, tags)` and `backlog_write(action, item, repo?, why?, target?, intent?, tags)`. `tags` is required. Take each tag from the read that returns it: `goals list` gives the goal, milestone and task files and every order file, including `goals/order.json`; `goals show <goal>` gives every file in that goal's folder, hidden tasks included, and its order files; `backlog list` gives the item files and `backlog/order.json`; `backlog show <id>` gives the item and its companion. An order file that does not exist yet reads as `none`. A close, drop or move needs the show tags for its folder or companion and the list tags for each parent order it changes. The takeover brief carries the goals and backlog list tags. `repo` selects the checkout.
 
-| Action | What to send and check |
+| Routine write | What to send and check |
 | --- | --- |
-| `add` | Send creation fields and the [owner's shaped words](#owner-intent) for a backlog item, goal or milestone. The tool commits the item and its quoted companion together and returns the item and `markdown` path. It assigns the ID (except for a task), revision and starting status. Tasks have no companion. |
-| `set` / backlog `move` | Send the full stored item with its read revision and the desired edit or status. Omit projected children, order and queue fields. `set` preserves status. For each milestone stage entry, set `item.stage` to the exact name in the [stage table](milestone-flow.md). |
+| `set` / backlog `move` | Send the full stored item with its read revision and the desired edit or status. Omit projected children, order and queue fields. `set` preserves status. For each milestone stage entry, set `item.stage` to the exact name in the [stage table](milestone-flow.md#milestone-state-machine). |
 | Goals `move` | Read the current item. Send only the named fields: `item.id`, its integer `revision`, the requested `status`, required `tags` and `target.kind`. Include source parent IDs only to resolve ambiguity and `item.waitingOn` when entering waiting or changing its reason. For a reparent, send the destination in `target.goalId`. Give `why` and capture milestone detail before dropping it. After reparenting, check the milestone's tasks and its place in the new goal's order. [Move contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#dispatch-and-strategy) |
-| `reorder` | Send the collection scope in `target` (`kind` and parent IDs) and the full replacement order as `target.order`. Use open sibling IDs and include every resident task when ordering tasks. |
-| `close` | Send the full stored item at its read revision with `why`. Goals, milestones and tasks must be `done` or `dropped`. For a goal or milestone, set `target.historyFile` to an existing file inside `state/history/`. For a task, use `target.kind: task` and keep its number and parent IDs in `item`. Closing a milestone records a receipt for every remaining dropped task before removing the folder. Each receipt uses the task's drop reason when recorded and falls back to the milestone's close reason. Check the receipt in history. |
-| `pick_up` | Use `backlog_write` with the full source item at its read revision, `target` for kind and parents, and the target creation fields. Send the `backlog show` tags for the source item and companion, the `backlog list` tag for `backlog/order.json`, and for a task destination the `tasks/order.json` tag from `goals list`. Check `fromBacklog`, source removal and the history receipt. If the target has a `markdown` companion, the tool carries over any parked text. |
 
-For example, to create task 2.2, save the following as `.legion/temp/task.json`. Substitute the parent IDs and milestone task-order tag from `goals list` (`none` when the order file does not exist). From the main checkout in the Guardian session, call `legion mcp goals_write --input .legion/temp/task.json`.
+When you need to [add](strategy-writes.md#add), [reorder](strategy-writes.md#reorder), [pick up](strategy-writes.md#pick-up) or [close](strategy-writes.md#close) an item, open that write recipe.
 
-```json
-{
-  "action": "add",
-  "item": {"title": "Fix links"},
-  "target": {"kind": "task", "goalId": "20261101-100000-a001", "milestoneId": "20261101-100200-b001", "number": "2.2"},
-  "tags": {"goals/20261101-100000-a001/milestones/20261101-100200-b001/tasks/order.json": "none"}
-}
-```
-
-Use `item.reason` for why a request is parked in the backlog and top-level `why` for the reason for an operation such as a drop.
-
-The tools validate and lock changes, commit each effective call in the Git repository that owns `.legion/state`, and skip an identical edit. Use the file tools for Markdown companions and milestone evidence. Keep JSON, order and history indexes under the write tools. Writes and `legion repair` need a session opened through Legion for this repository. If a write says `open this repository through Legion: no Guardian launch for <repo>`, stop and tell the owner to open the repository through Legion; do not retry from a plain shell.
+Use the file tools for Markdown companions and milestone evidence. Use the write tools for JSON, order and history indexes. Never edit them by hand. Writes and `legion repair` need a session opened through Legion for this repository. If a write says `open this repository through Legion: no Guardian launch for <repo>`, stop and tell the owner to open the repository through Legion; do not retry from a plain shell.
 
 If a write says `read <path> first`, read the affected work with the read that gives that file's tag (see above). If the refusal says `read the log from <tag>`, call `activity` from that tag. Then reread the affected work. When the refusal or log says `read fresh`, go straight to rereading. A file marked `(you saw no tag)` was outside your read, so read it with `goals show` for its goal before retrying. If the log or reread confirms a change, tell the owner in one line what changed and who made the change if the log gives a name. Then retry the adjusted change with fresh tags, drop it, or ask the other overseer.
 

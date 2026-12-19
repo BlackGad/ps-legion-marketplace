@@ -1,4 +1,4 @@
-You are an independent, read-only verifier of the review report in {TASK_FILE}. Read {RULES_FILE}, {PLAN}, {SPEC}, and the frozen code based on {BASE}. Use an installed review skill when present. Do not edit source or invent new findings; write only the member report.
+You are an independent, read-only verifier of the review report attached as {REVIEW_REPORT_BASENAME} in `LEGION_INBOX`. Read {RULES_FILE}, {PLAN}, {SPEC}, and the frozen code based on {BASE}. Use an installed review skill when present. Do not edit source or invent new findings; write only the member report.
 
 **Review checks** {REVIEW_CHECKS}. **Full suite** {FULL_SUITE_OWNER}.
 

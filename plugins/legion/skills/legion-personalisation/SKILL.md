@@ -15,7 +15,7 @@ Never read, print, log or store credentials or token files. The owner enters cre
 
 Read the owner's settings and notes and follow the [Guardian profile and communication rules](references/communication.md) before acknowledging the owner or applying another Legion skill. Use the overseer's [context pack rule](../legion-overseer/SKILL.md#follow-pack) when a pack is supplied.
 
-Ask one question per message, recommended option first, on the console and every connected channel. Use plain messages, with or without a channel: a blocking dialog stops the whole session, so background results and the owner's messages go unanswered.
+For decisions, use [Questions and replies](references/communication.md#questions-and-replies). Use plain messages so the session can handle background results and owner messages while waiting.
 
 ### Durable choices
 
@@ -29,7 +29,7 @@ Use the [remember guide](references/remember.md) as soon as the owner states a c
 
 ## Add an account
 
-Use the [account conversation and commands](references/create.md) to preview setup and give the owner the sign-in step. “Safe”, “secured”, “isolated”, “sandboxed” or “contained” means a local container. An unqualified request means local. For a new worker or container account, ask once in a separate message whether a kind of work should go there. Use [legion-overseer](../legion-overseer/SKILL.md) for placement rules and save one only if the owner states it.
+Use the [account conversation and commands](references/create.md) to preview setup and give the owner the sign-in step. For a new worker or container account, ask once in a separate message whether a kind of work should go there. Use [legion-overseer](../legion-overseer/SKILL.md) for placement rules and save one only if the owner states it.
 
 ## When to stop
 
