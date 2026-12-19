@@ -3,7 +3,7 @@ import logging
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, BinaryIO, Optional
 from urllib.parse import parse_qs
 
 import httpx
@@ -31,14 +31,17 @@ def bot_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class FakePost:
-    def __init__(self, error: Optional[TelegramError] = None) -> None:
-        self.calls: list[tuple[str, str, dict[str, str], list[tuple[str, Path]]]] = []
+    def __init__(self, error: Optional[TelegramError] = None, result: Any = None) -> None:
+        self.result = result
+        self.calls: list[tuple[str, str, dict[str, str], list[tuple[str, BinaryIO]]]] = []
         self.error = error
 
-    def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]]) -> Any:
+    def __call__(self, token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]]) -> Any:
         self.calls.append((token, method, fields, files))
         if self.error:
             raise self.error
+        if self.result is not None:
+            return self.result
         return {"message_id": 100 + len(self.calls), "chat": {"id": 42, "type": "private"}, "date": 0}
 
 
@@ -82,14 +85,14 @@ def test_send_files_photo_or_document(tmp_path: Path) -> None:
     files = [OutgoingFile(path=str(image)), OutgoingFile(path=str(document))]
     _telegram.send("main", "42", "see", "text", None, files, post=post)
     assert [call[1] for call in post.calls] == ["sendMessage", "sendPhoto", "sendDocument"]
-    assert post.calls[1][3] == [("photo", image)]
-    assert post.calls[2][3] == [("document", document)]
+    assert [(field, Path(handle.name)) for field, handle in post.calls[1][3]] == [("photo", image)]
+    assert [(field, Path(handle.name)) for field, handle in post.calls[2][3]] == [("document", document)]
     assert post.calls[1][2] == {"chat_id": "42"}
 
 
 @pytest.mark.usefixtures("bot_folder")
 def test_react() -> None:
-    post = FakePost()
+    post = FakePost(result=True)
     _telegram.react("main", "42", "9", "\N{THUMBS UP SIGN}", post=post)
     _, method, fields, _ = post.calls[0]
     assert method == "setMessageReaction"
@@ -342,7 +345,8 @@ def test_real_post_sends_multipart(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     use_transport(monkeypatch, accept)
     attachment = tmp_path / "a b.txt"
     attachment.write_bytes(b"payload")
-    result = _telegram.call_bot(BOT_KEY, "sendDocument", {"chat_id": "42"}, [("document", attachment)])
+    with attachment.open("rb") as handle:
+        result = _telegram.call_bot(BOT_KEY, "sendDocument", {"chat_id": "42"}, [("document", handle)])
     assert result == {"message_id": 5, "chat": {"id": 42, "type": "private"}}
     assert seen["url"] == f"https://api.telegram.org/bot{BOT_KEY}/sendDocument"
     assert seen["type"].startswith("multipart/form-data; boundary=")
@@ -404,10 +408,10 @@ def respond(request: httpx.Request, status: int, body: dict[str, Any], headers: 
 
 
 @pytest.mark.parametrize("case", ["success", "http error", "network error", "location echo"])
-def test_http_loggers_are_silent_during_a_telegram_call_and_restored_after(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+def test_no_request_url_reaches_the_log_with_info_enabled_even_after_an_earlier_call(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if case == "network error":
-            logging.getLogger("httpcore.connection").debug("connect_tcp.failed %s", request.url)
+            logging.getLogger("httpcore.connection").info("connect_tcp.failed %s", request.url)
             raise httpx.ConnectError("no route", request=request)
         if case == "http error":
             return respond(request, 409, {"ok": False, "error_code": 409, "description": "Conflict"})
@@ -417,19 +421,14 @@ def test_http_loggers_are_silent_during_a_telegram_call_and_restored_after(monke
     use_transport(monkeypatch, handler)
     collector = Collector()
     root = logging.getLogger()
-    monkeypatch.setattr(root, "level", logging.DEBUG)
+    monkeypatch.setattr(root, "level", logging.INFO)
     root.addHandler(collector)
-    httpx_logger = logging.getLogger("httpx")
-    monkeypatch.setattr(httpx_logger, "level", logging.DEBUG)
-    child = logging.getLogger("httpcore.http11")
-    before = [(logger.level, logger.propagate) for logger in (httpx_logger, logging.getLogger("httpcore"), child)]
     try:
-        with contextlib.suppress(TelegramError):
-            _telegram.call_bot(BOT_KEY, "getUpdates", {}, [])
+        for _ in range(2):
+            with contextlib.suppress(TelegramError):
+                _telegram.call_bot(BOT_KEY, "getUpdates", {}, [])
         assert [record for record in collector.records if record.name.startswith(("httpx", "httpcore"))] == []
-        assert before == [(logger.level, logger.propagate) for logger in (httpx_logger, logging.getLogger("httpcore"), child)]
-        logging.getLogger("httpx").info("after the call")
-        assert [record.getMessage() for record in collector.records] == ["after the call"]
+        assert all(BOT_KEY not in record.getMessage() for record in collector.records)
     finally:
         root.removeHandler(collector)
 
@@ -467,9 +466,20 @@ def test_access_defaults_match_the_plugin() -> None:
 
 @pytest.mark.usefixtures("bot_folder")
 def test_send_refuses_a_reply_that_is_not_a_message() -> None:
-    def post(_token: str, _method: str, _fields: dict[str, str], _files: list[tuple[str, Path]]) -> JsonValue:
+    def post(_token: str, _method: str, _fields: dict[str, str], _files: list[tuple[str, BinaryIO]]) -> JsonValue:
         return True
 
     with pytest.raises(TelegramError) as raised:
         _telegram.send("main", "42", "hi", "text", None, [], post=post)
-    assert str(raised.value) == "Telegram: unexpected reply to sendMessage"
+    assert str(raised.value) == "Telegram: unexpected reply to sendMessage; the message may have arrived"
+
+
+@pytest.mark.usefixtures("bot_folder")
+@pytest.mark.parametrize("result", [False, None, {"message_id": 1}])
+def test_a_reaction_result_other_than_true_is_an_error(result: JsonValue) -> None:
+    def post(_token: str, _method: str, _fields: dict[str, str], _files: list[tuple[str, BinaryIO]]) -> JsonValue:
+        return result
+
+    with pytest.raises(TelegramError) as raised:
+        _telegram.react("main", "42", "9", "\N{THUMBS UP SIGN}", post=post)
+    assert str(raised.value) == "Telegram: unexpected reply to setMessageReaction"

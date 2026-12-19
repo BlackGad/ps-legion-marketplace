@@ -164,7 +164,8 @@ An inbox message has `id`, `from` (the sending Guardian), `repo`, `at` and
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. **Not built:** the channel part. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. A Telegram bot can download files up to 20 MB. The session asks the owner for a smaller file or another route. |
-| An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram). |
+| An outgoing file is too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the kind's limit (50 MB for Telegram, 10 MB for a photo). |
+| A send takes long | One 25 second budget covers all provider calls of a `channel_write`. It is checked before each call and caps each network wait, so a transfer that keeps moving can finish after it. When a request went out and no valid answer came back, the error says the message may have arrived, so nobody resends blindly; it also names the IDs already sent. |
 | An emoji the kind does not accept | `react` passes the kind's rejection back as a plain error, since the accepted set varies by chat and kind. |
 
 ## Security
@@ -182,7 +183,9 @@ An inbox message has `id`, `from` (the sending Guardian), `repo`, `at` and
   server, the shell bridge and the `legion` command group refuse it, as the
   [member boundary](members.md) describes.
 - **Outgoing files.** A session never sends a file from Legion's channel
-  folders, links followed, so the token and the queue stay private.
+  folders, links followed, or a file named like a channel's token file,
+  wherever it lies. Each file is opened once before the first send, and the
+  checked handle is the one uploaded.
 - **Saved files are untrusted data.** The session reads them and never runs
   them.
 

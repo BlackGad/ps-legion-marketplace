@@ -62,6 +62,8 @@ from legion.services.repository import _repository
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
 PARENT_VARIABLES = {"NO_COLOR", "TERM", "LEGION_ROLE", "LEGION_TASK"}
+# The stopped-receiver warning must not hold up the end of the session.
+WARNING_SECONDS = 5.0
 CHANNEL_CHANGED = "channel settings changed since this launch was prepared; run legion again"
 
 
@@ -403,7 +405,16 @@ def _start_receivers(launch: Launch, repo: Path, home: Path, settings: Personali
                 click.echo(f"{kind} receiver for channel {channel} stopped; close and reopen this session", err=True)
                 if kind == "telegram":
                     try:
-                        _telegram.send(channel, binding.target, "Telegram stopped listening for this session; close and reopen it to hear you again.", "text", None, [], home=home)
+                        _telegram.send(
+                            channel,
+                            binding.target,
+                            "Telegram stopped listening for this session; close and reopen it to hear you again.",
+                            "text",
+                            None,
+                            [],
+                            home=home,
+                            deadline=time.monotonic() + WARNING_SECONDS,
+                        )
                     except _telegram.TelegramError as error:
                         click.echo(" ".join(str(error).split()), err=True)
 

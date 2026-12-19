@@ -1,9 +1,10 @@
+import contextlib
 import json
 import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import anyio
 import httpx
@@ -19,7 +20,7 @@ from legion.core._settings_models import Channel
 from legion.mcp import server
 from legion.services.channels import _outgoing, _telegram
 from legion.services.channels._channel import ChannelError
-from legion.services.channels._telegram import TelegramError
+from legion.services.channels._telegram import OutgoingFile, TelegramError
 
 BOT_KEY = "123456:secret-token"
 LAUNCH_ID = "a" * 32
@@ -38,11 +39,11 @@ def write_settings(home: Path, channels: list[dict[str, str]]) -> None:
     settings.write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": channels}), encoding="utf-8")
 
 
-def own_launch(home: Path, *, guardian: str = "fixture", channel: str = "main", kind: str = "telegram", pid: int | None = None) -> None:
-    path = run_folder(home) / f"{os.getpid() if pid is None else pid}.pid"
+def own_launch(home: Path, *, guardian: str = "fixture", channel: str = "main", kind: str = "telegram", repo: Path | None = None) -> None:
+    path = run_folder(home) / f"{os.getpid()}.pid"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join((str(os.getpid() if pid is None else pid), "claude", "account-a", LAUNCH_ID, "fixture", repo_key(home))), encoding="utf-8")
-    publish_launch(launch_path(home, LAUNCH_ID), "claude", "account-a", guardian=guardian, repo=home, channel=channel, channel_kind=kind if channel else "")
+    path.write_text("\n".join((str(os.getpid()), "claude", "account-a", LAUNCH_ID, "fixture", repo_key(home))), encoding="utf-8")
+    publish_launch(launch_path(home, LAUNCH_ID), "claude", "account-a", guardian=guardian, repo=repo or home, channel=channel, channel_kind=kind if channel else "")
 
 
 @pytest.fixture
@@ -101,11 +102,10 @@ def test_channel_write_schema_names_no_chat_or_channel() -> None:
     schema = anyio.run(read)
     properties = schema["properties"]
     assert set(properties) == {"action", "text", "format", "reply_to", "files", "message", "emoji"}
-    assert not {"chat", "chat_id", "channel", "target"} & set(properties)
     assert set(schema["$defs"]["OutgoingFile"]["properties"]) == {"path", "as"}
 
 
-@pytest.mark.parametrize("case", ["no-launch", "console-only", "row-removed", "other-guardian", "other-kind", "dead-registration"])
+@pytest.mark.parametrize("case", ["no-launch", "console-only", "row-removed", "other-guardian", "other-kind", "dead-registration", "other-repository", "linked-receipt"])
 def test_channel_write_refusals(bound: Path, bot: Bot, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str) -> None:
     expected = "does not own channel main"
     if case == "no-launch":
@@ -120,8 +120,22 @@ def test_channel_write_refusals(bound: Path, bot: Bot, monkeypatch: pytest.Monke
         write_settings(bound, [{"id": "main", "kind": "telegram", "target": TARGET, "guardian": "other"}])
     elif case == "other-kind":
         own_launch(bound, kind="slack")
-    else:
+    elif case == "dead-registration":
         (run_folder(bound) / f"{os.getpid()}.pid").unlink()
+        expected = "channel_write needs a Guardian launch"
+    elif case == "other-repository":
+        # A receipt for another repository under the same launch ID does not match the registration.
+        own_launch(bound, repo=bound / "elsewhere")
+        expected = "channel_write needs a Guardian launch"
+    else:
+        receipt = launch_path(bound, LAUNCH_ID)
+        copy = bound / "receipt-copy"
+        receipt.replace(copy)
+        try:
+            receipt.symlink_to(copy)
+        except OSError as error:
+            pytest.skip(f"symlinks unavailable: {error}")
+        expected = "channel_write needs a Guardian launch"
     code, result = call(capsys, bound, "-p", "action", "send", "-p", "text", "hi")
     assert code == 1
     assert expected in result["error"]["message"]
@@ -135,8 +149,8 @@ def pictures(tmp_path: Path) -> Path:
     return folder
 
 
-@pytest.mark.parametrize("case", ["relative", "missing", "too-large", "large-photo", "channel-folder", "link-into-it"])
-def test_files_checked_before_anything_is_sent(bound: Path, bot: Bot, pictures: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str) -> None:
+@pytest.mark.parametrize("case", ["relative", "missing", "too-large", "large-photo", "channel-folder", "link-into-it", "token-file-elsewhere"])
+def test_files_checked_before_anything_is_sent(bound: Path, bot: Bot, pictures: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     good = pictures / "notes.txt"
     good.write_text("x", encoding="utf-8")
     bad = pictures / "bad.bin"
@@ -146,15 +160,19 @@ def test_files_checked_before_anything_is_sent(bound: Path, bot: Bot, pictures: 
     elif case == "missing":
         path, expected = str(pictures / "gone.txt"), "is not a file"
     elif case in ("too-large", "large-photo"):
-        monkeypatch.setattr(_telegram, "_size", lambda _path: (60 if case == "too-large" else 12) * 1024 * 1024)
         bad = pictures / ("big.bin" if case == "too-large" else "big.png")
-        bad.write_bytes(b"x")
+        with bad.open("wb") as stream:
+            stream.truncate((60 if case == "too-large" else 12) * 2**20)
         path = str(bad)
         expected = "Telegram accepts up to 50 MB" if case == "too-large" else "Telegram accepts up to 10 MB"
     else:
         folder = bound / ".legion/channels/telegram/main"
         path = str(folder / ".env")
-        expected = "is inside a channel folder; Legion does not send it"
+        expected = "is a channel token file or inside a channel folder; Legion does not send it"
+        if case == "token-file-elsewhere":
+            elsewhere = pictures / ".env"
+            elsewhere.write_text("TELEGRAM_BOT_TOKEN=other\n", encoding="utf-8")
+            path = str(elsewhere)
         if case == "link-into-it":
             link = pictures / "innocent.txt"
             try:
@@ -182,6 +200,25 @@ def test_files_go_out_as_photo_or_document(bound: Path, bot: Bot, pictures: Path
     assert b"parse_mode" in bot.requests[0].content
 
 
+def test_the_sent_bytes_are_those_of_the_checked_file(bound: Path, pictures: Path) -> None:
+    document = pictures / "notes.txt"
+    document.write_bytes(b"checked")
+    other = pictures / "other.txt"
+    other.write_bytes(b"swapped")
+    uploaded: list[bytes] = []
+
+    def post(_token: str, method: str, _fields: dict[str, str], files: list[tuple[str, BinaryIO]]) -> JsonValue:
+        if method == "sendMessage":
+            # Where the system lets an open file be replaced, the swap must not reach the upload.
+            with contextlib.suppress(OSError):
+                other.replace(document)
+        uploaded.extend(handle.read() for _field, handle in files)
+        return {"message_id": 7, "chat": {"id": 42, "type": "private"}, "date": 0}
+
+    _telegram.send("main", TARGET, "see", "text", None, [OutgoingFile(path=str(document))], home=bound, post=post)
+    assert uploaded == [b"checked"]
+
+
 def test_send_needs_text_or_files(bound: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, result = call(capsys, bound, "-p", "action", "send")
     assert (code, result["error"]["code"]) == (2, "usage")
@@ -202,7 +239,7 @@ def test_react_sets_the_reaction_on_the_target_chat(bound: Path, bot: Bot, capsy
 
 
 def test_send_over_deadline_reports_sent_ids(bound: Path) -> None:
-    def slow(_token: str, _method: str, _fields: dict[str, str], _files: list[tuple[str, Path]]) -> JsonValue:
+    def slow(_token: str, _method: str, _fields: dict[str, str], _files: list[tuple[str, BinaryIO]]) -> JsonValue:
         time.sleep(0.2)  # wait-ok: the fake provider call must outlast the deadline
         return {"message_id": 7, "chat": {"id": 42, "type": "private"}, "date": 0}
 
@@ -223,6 +260,18 @@ def test_a_provider_failure_names_what_was_sent(bound: Path, bot: Bot, capsys: p
     assert result["error"]["message"] == "Telegram: Bad Request: chat not found; sent before the failure: 101"
 
 
+def test_a_lost_answer_says_the_message_may_have_arrived(bound: Path, bot: Bot, capsys: pytest.CaptureFixture[str]) -> None:
+    def lose_second(request: httpx.Request) -> httpx.Response:
+        if len(bot.requests) == 2:
+            raise httpx.ReadTimeout("no answer", request=request)
+        return bot.sent(request)
+
+    bot.reply = lose_second
+    code, result = call(capsys, bound, "-p", "action", "send", "-p", "text", "a" * 4000 + "\n" + "b" * 4000)
+    assert code == 1
+    assert result["error"]["message"] == "Telegram: network error; the message may have arrived; sent before the failure: 101"
+
+
 def test_rejected_reaction_is_a_plain_error(bound: Path, bot: Bot, capsys: pytest.CaptureFixture[str]) -> None:
     bot.reply = lambda _request: httpx.Response(400, json={"ok": False, "error_code": 400, "description": "Bad Request: REACTION_INVALID"})
     code, result = call(capsys, bound, "-p", "action", "react", "-p", "message", "9", "-p", "emoji", "🦄")
@@ -236,5 +285,6 @@ def test_unknown_kind_cannot_send(bound: Path) -> None:
         _outgoing.send(bound, row, text="hi", fmt=None, reply_to=None, files=[], deadline=time.monotonic() + 5)
 
 
-def test_the_old_command_group_is_gone() -> None:
-    assert run(["telegram", "send", "--channel", "main", "--chat", "42", "--text", "hi"]) == 2
+@pytest.mark.parametrize("verb", ["send", "react"])
+def test_the_old_commands_are_gone(verb: str) -> None:
+    assert run(["telegram", verb]) == 2

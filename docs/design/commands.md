@@ -272,6 +272,6 @@ legion mcp context
 
 ## Channels and command forms
 
-**Not built.** `channel`, `channel_write`, `inbox` and `inbox_write` find
-the Guardian's channel or inbox from the launch for every channel kind.
+**Not built:** `channel`, `inbox` and `inbox_write` find
+the Guardian's channel or inbox from the launch, as `channel_write` does for every channel kind.
 [Channels and Guardian messages](channels.md) holds the design.

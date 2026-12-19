@@ -1,12 +1,14 @@
 import json
 import logging
 import math
+import os
 import re
+import stat
 import time
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Literal, Optional
+from typing import BinaryIO, Literal, Optional
 
 import httpx
 from filelock import Timeout
@@ -47,7 +49,7 @@ _MENU_COMMANDS = [
 ]
 
 # post(token, method, fields, files) returns the Bot API "result" or raises TelegramError.
-Post = Callable[[str, str, dict[str, str], list[tuple[str, Path]]], JsonValue]
+Post = Callable[[str, str, dict[str, str], list[tuple[str, BinaryIO]]], JsonValue]
 
 
 # The Telegram plugin's access.json. The bridge reads only the policy and allowlist; the plugin's other
@@ -158,31 +160,19 @@ def read_token(channel: str, home: Optional[Path] = None) -> str:
     raise TelegramError(f"no bot token for channel '{channel}' in {path}; {state.setup}")
 
 
-# httpx and httpcore log request URLs and response headers, and a Telegram URL holds the bot token. During a
-# Telegram call their loggers (and every child logger) are silent and cut off from the handlers above them.
-@contextmanager
-def _http_logging_silenced() -> Iterator[None]:
-    names = {"httpx", "httpcore"}
-    names.update(name for name in logging.Logger.manager.loggerDict if name.startswith(("httpx.", "httpcore.")))
-    saved = [(logger, logger.level, logger.propagate) for logger in map(logging.getLogger, names)]
-    try:
-        for logger, _level, _propagate in saved:
-            logger.setLevel(logging.CRITICAL + 1)
-            logger.propagate = False
-        yield
-    finally:
-        for logger, level, propagate in saved:
-            logger.setLevel(level)
-            logger.propagate = propagate
+# httpx and httpcore log request URLs, and a Telegram URL holds the bot token. Their loggers stay silent for the whole
+# process, so overlapping calls and later calls never print a URL; child loggers inherit the level.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.CRITICAL + 1)
+    logging.getLogger(_name).propagate = False
 
 
 # The response, or None for any failure of the HTTP layer: its errors can quote the URL, which holds the token.
-def _post(url: str, fields: dict[str, str], files: list[tuple[str, Path]], timeout: float) -> Optional[httpx.Response]:
+def _post(url: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], timeout: float) -> Optional[httpx.Response]:
     try:
-        with ExitStack() as stack, _http_logging_silenced():
-            uploads = {name: (path.name, stack.enter_context(path.open("rb"))) for name, path in files}
-            with https_client(timeout) as client:
-                return client.post(url, data=fields, files=uploads or None)
+        uploads = {name: (Path(handle.name).name, handle) for name, handle in files}
+        with https_client(timeout) as client:
+            return client.post(url, data=fields, files=uploads or None)
     except Exception:
         return None
 
@@ -202,7 +192,7 @@ def _explanation(reply: Optional[Reply], token: str) -> Optional[str]:
 
 
 # Every error is raised outside an except block, so no HTTP-layer error is chained or shown.
-def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]], timeout: float = PROVIDER_TIMEOUT) -> JsonValue:
+def call_bot(token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], timeout: float = PROVIDER_TIMEOUT) -> JsonValue:
     response = _post(f"https://api.telegram.org/bot{token}/{method}", fields, files, timeout)
     if response is None:
         raise TelegramError("network error", 0)
@@ -326,39 +316,46 @@ class OutgoingFile(BaseModel):
     send_as: Optional[Literal["photo", "document"]] = Field(default=None, alias="as")
 
 
-def _size(path: Path) -> int:
-    return path.stat().st_size
+def _token_file_names() -> set[str]:
+    return {os.path.normcase(state.token_file) for descriptor in _channel.descriptors() for state in descriptor.states.values()}
 
 
-def _megabytes(size: int) -> int:
-    return math.ceil(size / 2**20)
-
-
-# Every file is checked before anything is sent: a real file by absolute path, outside the bots' folders, within Telegram's size limits.
-def _checked_files(files: list[OutgoingFile], home: Path) -> list[tuple[Path, bool]]:
+# Every file is opened once, before anything is sent. The open handle is what gets checked and what gets uploaded:
+# a real file by absolute path, not a token file or inside the channels folders, within Telegram's size limits.
+def _open_files(files: list[OutgoingFile], home: Path, stack: ExitStack) -> list[tuple[BinaryIO, bool]]:
     channels = resolve_directory(home / ".legion" / "channels")
-    checked: list[tuple[Path, bool]] = []
+    token_names = _token_file_names()
+    opened: list[tuple[BinaryIO, bool]] = []
     for file in files:
         path = Path(file.path)
         if not path.is_absolute():
             raise TelegramError(f"{file.path} must be an absolute path")
         if not path.is_file():
             raise TelegramError(f"{path} is not a file")
-        if is_under(path.resolve(), channels):
-            raise TelegramError(f"{path} is inside a channel folder; Legion does not send it")
+        resolved = path.resolve()
+        if is_under(resolved, channels) or os.path.normcase(resolved.name) in token_names:
+            raise TelegramError(f"{path} is a channel token file or inside a channel folder; Legion does not send it")
+        try:
+            handle = stack.enter_context(path.open("rb"))
+        except OSError:
+            raise TelegramError(f"cannot read {path}") from None
+        size = os.fstat(handle.fileno())
+        if not stat.S_ISREG(size.st_mode):
+            raise TelegramError(f"{path} is not a file")
         photo = file.send_as == "photo" or (file.send_as is None and path.suffix.lower() in PHOTO_SUFFIXES)
         limit = MAX_PHOTO_BYTES if photo else MAX_FILE_BYTES
-        if (size := _size(path)) > limit:
-            raise TelegramError(f"{path.name} is {_megabytes(size)} MB; Telegram accepts up to {_megabytes(limit)} MB")
-        checked.append((path, photo))
-    return checked
+        if size.st_size > limit:
+            raise TelegramError(f"{path.name} is {math.ceil(size.st_size / 2**20)} MB; Telegram accepts up to {limit // 2**20} MB")
+        opened.append((handle, photo))
+    return opened
 
 
-# One call to the provider inside the deadline of the whole tool call.
-def _call(post: Optional[Post], token: str, method: str, fields: dict[str, str], files: list[tuple[str, Path]], deadline: Optional[float]) -> JsonValue:
+# One call to the provider. The deadline of the whole tool call is checked before the call and caps each network wait;
+# a transfer that keeps moving can finish after it. Code 408 marks a call that was never started.
+def _call(post: Optional[Post], token: str, method: str, fields: dict[str, str], files: list[tuple[str, BinaryIO]], deadline: Optional[float]) -> JsonValue:
     remaining = None if deadline is None else deadline - time.monotonic()
     if remaining is not None and remaining <= 0:
-        raise TelegramError("the call took too long")
+        raise TelegramError("the call took too long", 408)
     if post is not None:
         return post(token, method, fields, files)
     if remaining is None:
@@ -379,36 +376,39 @@ def send(
     deadline: Optional[float] = None,
 ) -> list[str]:
     root = legion_home(home)
-    uploads = _checked_files(files, root)
-    if reply_to is not None and not reply_to.isdecimal():
-        raise TelegramError(f"reply_to {reply_to} is not a Telegram message ID")
-    token = read_token(channel, root)
-    reply = {"reply_parameters": ReplyParameters(message_id=int(reply_to)).model_dump_json()} if reply_to else {}
-    ids: list[str] = []
+    with ExitStack() as stack:
+        uploads = _open_files(files, root, stack)
+        if reply_to is not None and not reply_to.isdecimal():
+            raise TelegramError(f"reply_to {reply_to} is not a Telegram message ID")
+        token = read_token(channel, root)
+        reply = {"reply_parameters": ReplyParameters(message_id=int(reply_to)).model_dump_json()} if reply_to else {}
+        ids: list[str] = []
 
-    def deliver(method: str, fields: dict[str, str], attached: list[tuple[str, Path]]) -> None:
-        try:
-            sent = _sent(_call(post, token, method, fields | reply, attached, deadline), method)
-        except TelegramError as error:
-            reason = f"Telegram: {error}" + (f"; sent before the failure: {', '.join(ids)}" if ids else "")
-            raise TelegramError(reason, error.code) from None
-        ids.append(str(sent.message_id))
-        reply.clear()
+        def deliver(method: str, fields: dict[str, str], attached: list[tuple[str, BinaryIO]]) -> None:
+            try:
+                sent = _sent(_call(post, token, method, fields | reply, attached, deadline), method)
+            except TelegramError as error:
+                # Code 0 means the request went out and no valid answer came back.
+                reason = f"Telegram: {error}" + ("; the message may have arrived" if error.code == 0 else "")
+                raise TelegramError(reason + (f"; sent before the failure: {', '.join(ids)}" if ids else ""), error.code) from None
+            ids.append(str(sent.message_id))
+            reply.clear()
 
-    for part in _split(text) if text else []:
-        fields = {"chat_id": chat, "text": part}
-        if fmt == "markdown":
-            fields["parse_mode"] = "MarkdownV2"
-        deliver("sendMessage", fields, [])
-    for path, photo in uploads:
-        deliver("sendPhoto" if photo else "sendDocument", {"chat_id": chat}, [("photo" if photo else "document", path)])
-    return ids
+        for part in _split(text) if text else []:
+            fields = {"chat_id": chat, "text": part}
+            if fmt == "markdown":
+                fields["parse_mode"] = "MarkdownV2"
+            deliver("sendMessage", fields, [])
+        for handle, photo in uploads:
+            deliver("sendPhoto" if photo else "sendDocument", {"chat_id": chat}, [("photo" if photo else "document", handle)])
+        return ids
 
 
 def react(channel: str, chat: str, message: str, emoji: str, *, home: Optional[Path] = None, post: Optional[Post] = None, deadline: Optional[float] = None) -> None:
     fields = {"chat_id": chat, "message_id": message, "reaction": _REACTIONS.dump_json([EmojiReaction(emoji=emoji)]).decode()}
     try:
-        _call(post, read_token(channel, home), "setMessageReaction", fields, [], deadline)
+        if _call(post, read_token(channel, home), "setMessageReaction", fields, [], deadline) is not True:
+            raise TelegramError("unexpected reply to setMessageReaction")
     except TelegramError as error:
         # Which emoji a chat accepts varies, so Telegram's own rejection is the answer.
         if error.code == 400 and "REACTION_INVALID" in str(error):
