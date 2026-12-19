@@ -1,14 +1,17 @@
-# Channel bindings in the owner's settings: add, remove, and a files-only readiness check.
+# Channel bindings in the owner's settings and explicit readiness checks.
 
+import os
 import re
 import shutil
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
+from types import ModuleType
 
 import psutil
 from filelock import FileLock
 
-from legion.core import _settings_io, _stop_event
+from legion.core import _run, _settings_io, _stop_event
 from legion.core._home import (
     channel_folder,
     guardian_profile,
@@ -29,6 +32,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
+from legion.services.channels._provider import ProviderError, load_provider
 from legion.services.repository._repository import RepositoryError, require_registered_guardian
 
 
@@ -62,6 +66,13 @@ def bot_folder_line(channel_id: str, ready: bool, setup: str) -> str:
     return f"{channel_id:<10} bot folder: {'ready' if ready else f'missing token ({setup})'}"
 
 
+def token_path(folder: Path, filename: str, home: Path, error: type[Exception] = ChannelError) -> Path:
+    token = folder / filename
+    if not owner_path_safe(token, home):
+        raise error(link_refusal(token))
+    return token
+
+
 def add(
     home: Path,
     channel_id: str,
@@ -74,6 +85,8 @@ def add(
 ) -> str:
     if not re.fullmatch(NAME_PATTERN, channel_id):
         raise ChannelError(f"id '{channel_id}' must match ^{NAME_PATTERN}$")
+    if vault_provider(kind):
+        raise ChannelError(f"Pair {kind.capitalize()} with legion --pair {channel_id} --kind {kind}")
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
@@ -96,23 +109,83 @@ def add(
         return f"added: channel {channel_id}"
 
 
-def remove(home: Path, channel_id: str) -> str:
+def remove(home: Path, channel_id: str, *, warn: Callable[[str], None] = print) -> str:
     path = settings_path(home)
-    if not path.is_file():
+    if not path.is_file() and _removal_provider(home, channel_id, []) is None:
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
-    with FileLock(guardians_lock(home)), _settings_io.writer(home):
+
+    def current() -> tuple[PersonalisationSettings | None, list[Channel]]:
+        if not path.exists():
+            return None, []
         settings = _settings_io.load_unchecked(home)
-        kept = [channel for channel in settings.channels if channel.id != channel_id]
-        if len(kept) == len(settings.channels):
-            return f"skip: channel remove {channel_id} (already done)"
-        guardians = {channel.guardian for channel in settings.channels if channel.id == channel_id}
-        for guardian, key, launch_id in _stop_event.awake_launches(home):
-            if guardian in guardians:
-                receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
-                where = f" in {receipt.repo}" if receipt else ""
-                raise ChannelError(f"Guardian {guardian} is awake{where}; close that session first")
-        _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
-        return f"removed: channel {channel_id}"
+        return settings, [channel for channel in settings.channels if channel.id == channel_id]
+
+    lock = guardians_lock(home)
+    with ExitStack() as claim:
+        with FileLock(lock), _settings_io.writer(home, require_existing=False):
+            settings, rows = current()
+            provider = _removal_provider(home, channel_id, rows)
+            if not rows and provider is None:
+                if settings is None:
+                    raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
+                return f"skip: channel remove {channel_id} (already done)"
+            guardians = {row.guardian for row in rows}
+            for guardian, key, launch_id in _stop_event.awake_launches(home):
+                if guardian in guardians:
+                    receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
+                    where = f" in {receipt.repo}" if receipt else ""
+                    raise ChannelError(f"Guardian {guardian} is awake{where}; close that session first")
+            if provider is None:
+                assert settings is not None
+                _remove_rows(home, settings, channel_id)
+                return f"removed: channel {channel_id}"
+            provider.reserve(home, channel_id, claim)
+        warning = provider.delete_registered_secret(home, channel_id)
+        with FileLock(lock), _settings_io.writer(home, require_existing=False):
+            settings, current_rows = current()
+            if current_rows != rows:
+                raise ChannelError(f"channel {channel_id} changed; run channel remove again")
+            provider.remove_binding(home, channel_id)
+            if settings is not None and rows:
+                _remove_rows(home, settings, channel_id)
+    if warning:
+        warn(warning)
+    return f"removed: channel {channel_id}"
+
+
+def _remove_rows(home: Path, settings: PersonalisationSettings, channel_id: str) -> None:
+    kept = [channel for channel in settings.channels if channel.id != channel_id]
+    _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
+
+
+def vault_provider(kind: str) -> ModuleType | None:
+    if kind == "telegram":
+        return None
+    for descriptor in descriptors():
+        if descriptor.id == kind and descriptor.uses_vault:
+            return load_provider(kind)
+    return None
+
+
+def command_environment() -> dict[str, str]:
+    names = {name.casefold() for item in descriptors() for state in item.states.values() if state.credential == "os-vault" for name in (state.variable, *state.remove)}
+    return {name: value for name, value in _run.launch_environment().items() if name.casefold() not in names}
+
+
+def _removal_provider(home: Path, channel_id: str, rows: list[Channel]) -> ModuleType | None:
+    if not re.fullmatch(NAME_PATTERN, channel_id):
+        return None
+    for descriptor in descriptors():
+        if not descriptor.uses_vault or (rows and all(row.kind != descriptor.id for row in rows)):
+            continue
+        provider = load_provider(descriptor.id)
+        if rows or provider.has_pairing_state(home, channel_id):
+            return provider
+    return None
+
+
+def receiver_paths(folder: Path, descriptor: ChannelDescriptor) -> list[Path]:
+    return [folder / name for name in descriptor.receiver_pid_files.values()]
 
 
 # The channel row this live Guardian launch owns. The receipt counts only when it matches the live registration, and
@@ -124,7 +197,18 @@ def owned_channel(home: Path, tool: str, *, launch_id: str | None = None) -> tup
         raise ChannelError(str(error)) from None
     if not launch.channel:
         raise ChannelError("this launch has no channel; relaunch with --channel <id>")
-    for row in _settings_io.load(home).channels:
+    settings = _settings_io.load(home)
+    if tool == "channel listen" or vault_provider(launch.channel_kind):
+        registration = _stop_event.guardian_registration(home, launch.launch_id, account=launch.account)
+        if registration is None or _stop_event.stop_raised(home, pid=os.getpid()) or _stop_event.stop_raised(home, pid=registration[0].pid):
+            raise ChannelError("the channel launch is no longer active")
+        try:
+            agent = require_agent(settings, launch.account)
+        except ChannelError:
+            agent = None
+        if agent is None or agent.tool != launch.tool or agent.provider is not None or launch.tool not in _descriptor(launch.channel_kind).tools:
+            raise ChannelError("the channel requires the active local subscription account")
+    for row in settings.channels:
         if row.id == launch.channel and row.kind == launch.channel_kind and row.guardian == launch.guardian:
             return launch, row
     raise ChannelError(f"this launch does not own channel {launch.channel}")
@@ -161,12 +245,13 @@ def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[
     return receiver_identity(pid)
 
 
-# Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
+# Explicit readiness checks probe the vault or check the token path.
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
     descriptor = _descriptor(kind)
     lines: list[str] = []
     checked: set[str] = set()
+    provider = load_provider(kind) if descriptor.uses_vault else None
     states = descriptor.states
     state = None
     for account in accounts:
@@ -176,6 +261,9 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
         ref = descriptor.tools.get(agent.tool)
         if ref is None:
             lines.append(f"{account:<10} not supported ({kind} supports: {', '.join(descriptor.tools)})")
+            continue
+        if provider:
+            lines.extend(provider.check_account(home, agent))
             continue
         if ref.command and ref.command not in checked:
             checked.add(ref.command)
@@ -188,7 +276,16 @@ def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
         lines.append(f"{account:<10} {kind} plugin {'found' if found else 'not found'}")
     if state is not None:
         for row in settings.channels:
-            if row.kind == kind:
-                token = channel_folder(state.folder, row.id, home) / state.token_file
+            if row.kind != kind:
+                continue
+            if provider:
+                try:
+                    provider.vault_ready(home, row)
+                except ProviderError as error:
+                    lines.append(f"{row.id:<10} {error}")
+                else:
+                    lines.append(f"{row.id:<10} {provider.READY}")
+            elif state.token_file is not None:
+                token = token_path(channel_folder(state.folder, row.id, home), state.token_file, home)
                 lines.append(bot_folder_line(row.id, token.is_file(), state.setup))
     return lines

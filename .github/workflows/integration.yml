@@ -167,7 +167,7 @@ jobs:
             'rest' { ($contained + $dispatch) | ForEach-Object { "--ignore=$_" } }
             default { throw "Unknown process shard $env:PROCESS_SHARD" }
           }
-          uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection
+          uv run --project plugins/legion --frozen --extra mcp --extra teams --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -31,6 +31,7 @@ OWNED = (
     "legion-overseer/references/setup.md",
     "legion-telegram/references/connect.md",
     "legion-telegram/references/install.md",
+    "legion-teams/references/install.md",
     "legion-overseer/references/communication.md",
 )
 
@@ -162,6 +163,62 @@ def test_reference_lists_bundled_skills() -> None:
     cli_skills = {path.name for path in packaged_skills(SKILLS.parent).values()}
     other_skills = {path.parent.name for path in SKILLS.glob("*/SKILL.md") if not path.with_name("tool.json").is_file()}
     assert listed == cli_skills | other_skills
+
+
+def test_teams_skill_guides_private_setup_and_confirmed_replies() -> None:
+    skill = read("legion-teams/SKILL.md")
+    assert len(skill.splitlines()) <= 20
+    for reference in ("install", "connect", "send"):
+        assert f"(references/{reference}.md)" in skill
+    install = read("legion-teams/references/install.md")
+    for phrase in (
+        "owner approves",
+        "Teams-managed bots",
+        "public preview",
+        "admin consent",
+        "App validation",
+        "Permissions needed. Ask your IT admin",
+        "Teams on the web",
+        "awaiting live verification",
+        "legion account add claude",
+        "Organization settings → Claude Code → Channels",
+        "channelsEnabled: true",
+        "allowedChannelPlugins",
+        '"marketplace":"ps-legion-marketplace","plugin":"legion"',
+        "replaces the default",
+        '"marketplace": "claude-plugins-official"',
+        "Restart the Claude session after changing the policy.",
+        "channels not enabled by org policy",
+        "is not on the approved channels allowlist",
+        "not on your org's approved channels list",
+    ):
+        assert phrase in install
+    connect = read("legion-teams/references/connect.md")
+    for phrase in (
+        "Never paste the secret into the ID prompts",
+        "hidden **Teams client secret** prompt",
+        "re-pair while the Guardian is stopped",
+        "legion channel check --kind teams --account <account>",
+        "Claude's MCP log for the Legion Teams server",
+        "Channel notifications registered",
+        "replies still send, but incoming DMs are lost",
+        "2025-11-25",
+        "idle",
+    ):
+        assert phrase in connect
+    send = read("legion-teams/references/send.md")
+    assert sum(len(text.splitlines()) for text in (skill, install, connect, send)) <= 75
+    for phrase in (
+        "legion mcp channel_write -p action send -p text",
+        "reply_to",
+        "after Teams confirms",
+        "active Claude or Codex Guardian",
+        "`action: react`",
+        "`channel`",
+        "before the first DM",
+    ):
+        assert phrase in send
+    assert "--target" not in send
 
 
 def test_milestone_flow_matches_model_stages() -> None:

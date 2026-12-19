@@ -55,6 +55,8 @@ from legion.core._skill_limits import tool_label
 from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
+from legion.services.channels._channel import vault_provider
+from legion.services.channels._provider import ProviderError
 from legion.services.installation import (
     _knowledge_hub,
     _tool_install,
@@ -63,11 +65,7 @@ from legion.services.installation import (
 )
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
-from legion.services.lifecycle._catalog import (
-    CatalogError,
-    catalog_tool,
-    load_catalog,
-)
+from legion.services.lifecycle._catalog import CatalogError, catalog_tool, load_catalog
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.dispatch import DispatchError
@@ -102,6 +100,7 @@ ERRORS = (
     _tool_install.ToolInstallError,
     _uv_tool.UvToolError,
     _knowledge_hub.KnowledgeError,
+    ProviderError,
     FootprintError,
     OSError,
 )
@@ -141,6 +140,7 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
     finishing: bool = False,
 ) -> Plan:
     updating = intent == "update"
@@ -161,18 +161,26 @@ def plan(
         changes.source_label = label
     roots: list[Copy] = []
     if intent == "setup":
+        uv = _uv_tool.find_uv()
+        enabled_teams = teams and uv is not None and _uv_tool.installed_teams(uv, require_support=True)
         agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
         pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
+        if teams and not agents:
+            for entry in catalog.tools:
+                stock = _targets.outlander(home, entry)
+                if stock and (copy := _plugins.registered_copy(entry, stock[0], source=origin)):
+                    roots.append(copy)
         if knowledge is not None:
             line = f"Turn knowledge {'on' if knowledge else 'off'}"
             changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
         enabled = knowledge if knowledge is not None else settings.knowledge_enabled
         _knowledge_steps(changes, home, catalog.tools, settings, agents, catalog.wiki, enabled, only_changes=finishing)
-        uv = _uv_tool.find_uv()
         existing = _uv_tool.installed_version(uv) if uv else None
+        teams_needed = teams and not enabled_teams
         expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
-        if pending_plugin or existing != expected or (uv and _uv_tool.path_missing(uv)):
-            changes.steps.append(_command_step(home, roots, changes, fallback=not agents))
+        command_needed = pending_plugin or existing != expected or teams_needed or bool(uv and _uv_tool.path_missing(uv))
+        if command_needed or teams:
+            changes.steps.append(_command_step(home, roots, changes, fallback=not agents, needed=command_needed, teams=teams))
         return changes
 
     _installation_steps(changes, home, catalog, settings, origin, roots, updating=updating)
@@ -297,9 +305,9 @@ def _installation_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settin
                 continue
             before = prepared.existing_copy
             needs_yes = bool(prepared.commands)
-            plugins_may_change = plugins_may_change or needs_yes
             if before:
                 copies.append(before)
+            plugins_may_change = plugins_may_change or needs_yes
             progress = None
             if target:
                 line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
@@ -325,10 +333,12 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         click.echo("Checking the installed Legion command...")
     uv = _uv_tool.find_uv()
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
-    expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
+    expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating) or (not updating and _uv_tool.path_repair_needed(uv))
+        existing = _uv_tool.installed_version(uv, updating=updating) if uv is not None else None
+        replacing = uv is None or _uv_tool.replacement_needed(_uv_tool.plugin_version(expected_root), existing, home, receipt)
+        command_needed = replacing or (uv is not None and not updating and _uv_tool.path_repair_needed(uv))
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
@@ -438,6 +448,13 @@ def _remove_from(entry: CatalogTool, folder: Path, arguments: list[list[str]], d
 def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitStack, say: Say, *, purge: bool, dry_run: bool) -> str | StepResult:
     if dry_run:
         return "previewed"
+    if purge and owner_path_safe(settings_path(home), home):
+        for channel in _load_settings(home, []).channels:
+            if provider := vault_provider(channel.kind):
+                say(f"Removing the {channel.kind.capitalize()} vault entry for {channel.id}")
+                warning = provider.delete_registered_secret(home, channel.id)
+                if warning:
+                    say(warning)
     for line in _user_path.remove(home, purge):
         say(line)
     with_knowledge = False
@@ -489,8 +506,22 @@ def _newest(roots: list[Copy]) -> Copy:
     return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
 
 
-def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, needed: bool = True, updating: bool = False) -> Step:
-    line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
+def _command_step(
+    home: Path,
+    roots: list[Copy],
+    changes: Plan,
+    *,
+    fallback: bool,
+    checkout_root: Path | None = None,
+    receipt: str | None = None,
+    needed: bool = True,
+    updating: bool = False,
+    teams: bool = False,
+) -> Step:
+    line = "Refresh the legion command with uv"
+    if teams:
+        line += " with the Teams extra"
+    line += " (running Legion sessions end before replacement)"
     if not updating:
         line += " and put uv's tool folder on your PATH if needed"
     if _uv_tool.find_uv() is None:
@@ -501,7 +532,7 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
             return StepResult("skipped (no successful plugin copy)", ready=False)
         root = checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
         version = _uv_tool.plugin_version(root)
-        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt)
+        outcome = _uv_tool.install(root, home, dry_run=changes.dry_run, update_shell=not updating, updating=updating, progress=say, receipt=receipt, teams=teams)
         if outcome.state in ("previewed", "already done"):
             if not updating:
                 for line in outcome.lines:
@@ -787,12 +818,13 @@ def _setup_steps(
         changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home)))
     _notes_step(changes, home)
 
-    by_tool = {entry.id: entry for entry in entries}
     missing_tools: set[str] = set()
     pending_plugin = False
     seen: set[tuple[str, str]] = set()
     for agent in agents:
-        entry = by_tool[agent.tool]
+        entry = next((entry for entry in entries if entry.id == agent.tool), None)
+        if entry is None:
+            raise CatalogError(f"unknown tool '{agent.tool}'")
         key = agent.tool, _targets.folder_key(_targets.account_folder(home, agent))
         if key in seen:
             continue

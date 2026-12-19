@@ -42,10 +42,10 @@ def test_old_rows_give_the_line_first_and_keep_schema_issues() -> None:
     assert _validate.validate_text("personalisation", '{"schemaVersion":1,"agents":[],"channels":[]}') == []
 
 
-def test_two_rows_of_one_kind_for_one_guardian_are_reported() -> None:
-    row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
+def test_guardian_cannot_own_two_teams_channels() -> None:
+    row = {"kind": "teams", "target": "1", "guardian": "keeper"}
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": "first"}, row | {"id": "second"}]}
-    assert _validate.validate_text("personalisation", json.dumps(data)) == ["channel 'second': Guardian keeper already owns telegram channel 'first'"]
+    assert _validate.validate_text("personalisation", json.dumps(data)) == ["channel 'second': Guardian keeper already owns teams channel 'first'; remove it first"]
 
 
 def write_bom_crlf(path: Path) -> Path:

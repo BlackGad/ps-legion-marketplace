@@ -97,12 +97,11 @@ def test_add_refusals_print_one_line_and_change_nothing(home: Path, capsys: pyte
     assert settings_path(home).read_bytes() == before
 
 
-def test_add_refuses_a_second_row_of_the_kind_for_the_guardian(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert legion(home, *add_words()) == 0
-    capsys.readouterr()
+def test_add_allows_one_channel_per_kind(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert legion(home, *add_words(channel_id="first")) == 0
     before = settings_path(home).read_bytes()
     assert legion(home, *add_words(channel_id="second")) == 1
-    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'my-telegram'"]
+    assert capsys.readouterr().err.splitlines() == ["channel 'second': Guardian keeper already owns telegram channel 'first'; remove it first"]
     assert settings_path(home).read_bytes() == before
 
 
@@ -344,13 +343,24 @@ def test_check_reports_bun_and_each_account_plugin(home: Path, monkeypatch: pyte
     assert _channel.check(home, "telegram", ["claude1"]) == ["bun        not found", "claude1    telegram plugin found"]
 
 
-def test_rejects_non_telegram_listener(tmp_path: Path) -> None:
+def test_teams_channel_uses_shared_vault_state_and_tool_receivers() -> None:
+    teams = _channel._descriptor("teams")
+    assert teams.state is not None
+    assert teams.state.credential == "os-vault"
+    assert teams.states == {"claude": teams.state, "codex": teams.state}
+    assert teams.receiver_pid_files == {"claude": "bot.pid", "codex": "listener.pid"}
+    assert teams.tools["codex"].listener
+    assert not teams.tools["claude"].listener
+    assert teams.tools["claude"].attach == ["--channels", "plugin:legion@ps-legion-marketplace"]
+
+
+def test_rejects_unsupported_listener(tmp_path: Path) -> None:
     path = tmp_path / "channel.json"
     path.write_text('{"schemaVersion":1,"id":"fixture"}', encoding="utf-8")
     tools = tmp_path / "references/tools"
     tools.mkdir(parents=True)
     (tools / "fourth.md").write_text('~~~json\n{"attach":[],"listener":true,"receiverPidFile":"test.pid"}\n~~~', encoding="utf-8")
-    with pytest.raises(ValueError, match="listener is only supported for Telegram"):
+    with pytest.raises(ValueError, match="a listener requires a packaged channel provider"):
         _validate.read_channel(path)
 
 

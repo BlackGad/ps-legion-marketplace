@@ -2,7 +2,7 @@
 
 - **Install or remove Legion** · [Requirements](#requirements) · [Install](#install) · [Bootstrap options](#installer-parameters) · [Update a running installation](#running-sessions-and-the-stop-event) · [Uninstall](#uninstall)
 - **Set up an account** · [First run](#first-run) · [Choose placement](#member-placement) · [Container bases](#named-container-base) · [SSH workers](#remote-workers)
-- **Operate a repository** · [Command lookup](#legion-commands) · [Modes](#modes) · [Strategy](#strategy-commands-and-tools) · [Telegram](#pairing-telegram)
+- **Operate a repository** · [Command lookup](#legion-commands) · [Modes](#modes) · [Strategy](#strategy-commands-and-tools) · [Telegram](#pairing-telegram) · [Teams](#pairing-and-repairing-teams)
 - **Run a member** · [Access and consent](#member-security) · [Run lifecycle](#one-run-lifecycle) · [Dispatch and collect](#member-dispatches) · [Account limits](#account-limits)
 - **Find configuration and guidance** · [Files and folders](#files-and-folders) · [Knowledge](#knowledge-baseline) · [Skills](#skills)
 
@@ -196,7 +196,7 @@ Install, update, uninstall, setup and `legion account add` show their plans and 
 
 Setup installs the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. The same plan includes `uv tool update-shell` to edit the shell profile or Windows user PATH. Dry runs list it. Without approval, setup makes no edits.
 
-The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
+The standard installation has prebuilt Windows ARM64 wheels wherever the lock includes Windows x64 wheels for CPython 3.12 to 3.15. The optional Teams dependency `dependency-injector` lacks a Windows ARM64 wheel. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
 If the command is installed but its folder is missing from PATH, status reports it and setup or install offers just the PATH repair. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
 
@@ -267,6 +267,7 @@ Run `legion help` for the full list.
 | `legion update --check [--force] [--json]` | Check for a newer release. `--force` refreshes the cached result. JSON puts `installed`, `available` and `newer` in `data` and sends progress to stderr. `--json` requires `--check`. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 | `legion setup [--yes]` | Finish Legion setup |
+| `legion setup --teams [--yes]` | Preview or approve adding the optional Teams dependencies to the Legion command. |
 | `legion setup --knowledge/--no-knowledge` | Choose whether accounts use llm-wiki. See [Knowledge baseline](#knowledge-baseline). |
 
 #### Manage accounts and placement
@@ -316,7 +317,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | Command | What it does |
 | --- | --- |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
-| `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
+| `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account. Repeat `--channel` to select several bindings in order. |
 | `legion mcp context` | Read this Guardian launch's full context as Markdown in `data`. Run it from the launch's repository. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading all of the launch context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
@@ -342,7 +343,7 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
 3. Run `legion` for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. Close a Guardian's session before reopening that Guardian here or moving it to another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
 
-The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion status` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
+The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch attaches the Guardian's supported channels in settings order. Legion supervises the first one. To receive Teams messages, select that channel explicitly or put it first. Use `legion status` to see which tools support each binding. Telegram and Teams work with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
@@ -484,7 +485,7 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 
 | Command | What it does |
 | --- | --- |
-| `legion --guardian <g> --pair <id> [--kind <kind>]` | Pair a new channel using interactive Claude. `--kind` defaults to `telegram`. |
+| `legion --pair <id> [--guardian <g>]` | Pair a new Telegram channel using interactive Claude. |
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts each report line in `data` in the order shown in text. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
@@ -492,6 +493,12 @@ The check is read-only. It prints one line per finding and exits 1 if it finds a
 On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion uses the Guardian ID when the profile has no name heading. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
 
 To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from the repository terminal. You can omit `--guardian` for the assigned Guardian. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. In the pairing session, message the bot privately and approve access with `/telegram:access`. At turn end, Legion saves the binding when exactly one chat is approved and that approval is still current. If several chats are approved, use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again. Once Legion confirms pairing, close the session and relaunch with `--channel <id>`. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
+
+### Pairing and repairing Teams
+
+With the Teams extra installed, first assignment offers `Pair a Teams channel` when you launch without account, tool or argument options and the Guardian has no Teams binding. Preview the Teams dependencies with `legion setup --teams`. The installation guide covers the personal Teams app, socket-mode bot and Claude organization policy. [Teams installation guide](../plugins/legion/skills/legion-teams/references/install.md)
+
+Close the Guardian's session and run `legion --pair <id> --kind teams` from the repository to pair, repair or rotate a secret. Use `legion channel remove --id <id>` to remove a channel, including the saved state from an interrupted pairing. [Pair, repair and check the channel](../plugins/legion/skills/legion-teams/references/connect.md) · [Reply in Teams](../plugins/legion/skills/legion-teams/references/send.md)
 
 ### Telegram command menu
 
@@ -895,6 +902,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-member` | The working agent's brief, evidence and report |
 | `legion-knowledge` | Consult and grow the cross-project wiki |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
+| `legion-teams` | Set up or repair Teams and reply from a Claude or Codex Guardian |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-claude`, `legion-codex`, `legion-copilot` | Run each CLI, check its limits, add or rename accounts |
 

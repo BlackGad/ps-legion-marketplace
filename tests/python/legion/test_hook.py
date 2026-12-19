@@ -10,8 +10,14 @@ import pytest
 from cli_runner import run
 from launch_fakes import register_launch
 
+from legion.core._context import overseer_pack
 from legion.core._home import REQUIRED_FILES
-from legion.core._launch_record import launch_path, publish_launch, read_thread
+from legion.core._launch_record import (
+    launch_path,
+    publish_launch,
+    read_guardian_launch,
+    read_thread,
+)
 from legion.hook import _hook
 from legion.core import _knowledge_index, _plugin
 from legion.hook._hook import (
@@ -139,11 +145,11 @@ def test_hook_uses_the_admitted_guardian_after_the_assignment_changes(repo: Path
     assert "Console only: no channel connected." in lines
 
 
-def channel_receipt(home: Path, repo: Path, guardian: str, channel: str) -> str:
+def channel_receipt(home: Path, repo: Path, guardian: str, channel: str, kind: str = "") -> str:
     launch_id = register_launch(home, repo=repo, guardian=guardian)
     path = home / ".legion/run" / f"{launch_id}.launch"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
+    path.write_text(json.dumps(receipt | {"channel": channel, "channelKind": kind}), encoding="utf-8")
     return launch_id
 
 
@@ -277,6 +283,18 @@ assert not banned.intersection(sys.modules), banned.intersection(sys.modules)
 """
     result = subprocess.run([sys.executable, "-c", script, str(repo), str(home), launch_id], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("kind", ["telegram", "teams"])
+def test_hook_names_the_kind_of_the_receipt_channel(repo: Path, tmp_path: Path, kind: str) -> None:
+    home = tmp_path / "home"
+    launch_id = channel_receipt(home, repo, "keeper", "chat", kind)
+    text = mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id})
+    assert f"Connected channel: chat ({kind.title()})." in text.splitlines()
+    launch = read_guardian_launch(home, launch_id)
+    assert launch is not None
+    lines = overseer_pack(home, launch).text.splitlines()
+    assert f"`legion-{kind}`" in next(line for line in lines if line.startswith("Load now,"))
 
 
 @pytest.mark.integration

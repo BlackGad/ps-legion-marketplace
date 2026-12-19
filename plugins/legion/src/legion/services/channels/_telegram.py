@@ -162,9 +162,9 @@ def _token_from_file(env_file: Path) -> str | None:
 def read_token(channel: str, home: Optional[Path] = None) -> str:
     root = legion_home(home)
     state, folder = _bot_state_folder(channel, root)
-    path = folder / state.token_file
-    if not owner_path_safe(path, root):
-        raise TelegramError(link_refusal(path))
+    if state.token_file is None:
+        raise TelegramError("Telegram requires a token file in its channel descriptor")
+    path = _channel.token_path(folder, state.token_file, root, TelegramError)
     try:
         token = _token_from_file(path)
     except (OSError, UnicodeError):
@@ -412,7 +412,7 @@ class OutgoingFile(BaseModel):
 
 
 def _token_file_names() -> set[str]:
-    return {state.token_file.casefold() for descriptor in _channel.descriptors() for state in descriptor.states.values()}
+    return {state.token_file.casefold() for descriptor in _channel.descriptors() for state in descriptor.states.values() if state.token_file is not None}
 
 
 # Every file is opened once, before anything is sent. The open handle is what gets checked and what gets uploaded:

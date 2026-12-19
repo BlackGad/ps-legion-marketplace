@@ -67,12 +67,13 @@ flowchart LR
 ```
 
 - **Claude Code** receives through its own channel plugin. The plugin pushes
-  approved messages into the live turn and downloads attachments and voice
-  on request. Legion only watches that the plugin's receiver stays alive.
+  approved messages into the live turn. The Telegram plugin also downloads
+  attachments and voice on request. Legion only watches that the plugin's receiver stays alive.
 - **Codex** receives through the Legion listener, which the launcher starts
   and supervises for the launch. The listener writes each approved message
-  to `<home>/.legion/messages/<guardian>/<channel>/`. Each
-  record uses the Telegram update ID as its filename. The listener saves
+  to `<home>/.legion/messages/<guardian>/<channel>/`. Teams records
+  use the activity ID to detect duplicates. Telegram records use the
+  update ID as the filename. For Telegram, the listener saves
   attachments before publishing the record. It names them with the record
   stem, an index and a checked suffix. The offset advances after saving
   the batch. A wake pointer prompts the Codex Guardian to read with `channel`.
@@ -102,9 +103,11 @@ sequenceDiagram
 ```
 
 All sending goes through `channel_write`, Claude included.
-Claude's plugin also offers its own reply tools; the Claude channel
+Claude's Telegram plugin also offers its own reply tools; the Claude channel
 reference tells the session to leave them unused. The launcher's warnings
 about a stopped receiver use the same sender.
+
+See the [Teams sending guide](../../plugins/legion/skills/legion-teams/references/send.md) for replies and reactions.
 
 ## Rules and what they protect
 
@@ -166,11 +169,11 @@ an `id`. Both inbox tools require a live Guardian launch.
 
 | Case | What happens |
 | --- | --- |
-| The provider cannot be reached | The listener waits and retries with growing pauses. Messages wait at the provider. `channel_write` fails with a plain message, and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
+| The provider cannot be reached | Telegram polling retries with growing pauses. Teams DMs sent while disconnected may be lost. `channel_write` fails with a plain message, and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
 | The listener crashes | The launcher restarts it up to five times in ten minutes, then warns once on the console and tries once to warn the bound chat. If that send fails, the console shows the reason. A Claude receiver that stops gets the same warning without an automatic restart. Close and reopen the session. |
 | The listener refuses the channel, the bot token is rejected, or another program polls the bot | The listener stops without restarting. If the same launch is still registered and no stop was requested, the launcher says why on the console and tries once to warn the bound chat. If that send fails, the console still has the warning. A normal listener exit stays silent. |
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
-| A queue write or file save fails, the queue is busy or the access file cannot be read | The listener keeps its offset and retries with growing pauses. A redelivered update is saved once. |
+| A queue write or file save fails, the queue is busy or the access file cannot be read | Telegram keeps its offset and retries with growing pauses. Teams logs a failed save and accepts redelivery. A redelivered update is saved once. |
 | Settings cannot be read or are invalid | At startup the listener can refuse. During polling it waits and retries with growing pauses. It keeps its offset and saves nothing from the current poll until it can prove ownership. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. The 20 MB limit applies to the bytes received even if Telegram reports a smaller size. The session asks the owner for a smaller file or another route. |
@@ -187,8 +190,11 @@ A session that closes after saving a batch and before Telegram confirms its offs
   token, and for Claude only its plugin. No answer, message, log or error
   holds it. Every session starts with the token variable removed, and the
   queue and files live outside the folder that holds the token. Members,
-  console-only sessions and probes get an empty state folder.
-- **Allowed chats.** Incoming messages count only from a private chat that
+  console-only sessions and probes get an empty state folder for file-backed
+  credentials. Teams keeps the bot secret in the OS vault and leaves its
+  state variable unset.
+- **Allowed chats.** Teams checks the paired tenant, Entra sender and personal chat.
+  Telegram messages count only from a private chat that
   is the binding's target, with a sender still approved in the bot's allowlist
   and direct messages enabled.
   Telegram accepts string and integer IDs in the allowlist. Pairing needs
@@ -214,7 +220,7 @@ launcher starts the listener through a hidden `legion channel listen`.
 ## Channel skill files
 
 Each channel kind is a skill. `channel.json` names the kind and can
-provide a shared state folder, credential filename and environment rules.
+provide a shared state folder, credential source and environment rules.
 Each `references/tools/<cli>.md` starts with a JSON block fenced by
 `~~~json` and `~~~`, followed by instructions for connecting, receiving
 and replying. The filename supplies the tool ID. The generator checks the
@@ -222,14 +228,15 @@ references against packaged tools.
 
 - `attach` lists literal arguments, possibly empty. A `promptSeparator`
   goes before the overseer prompt. A tool can specify its own `state` and
-  readiness checks for a `command` and a `pluginFolder`. Only the Claude
-  reference requires Bun.
+  readiness checks for a `command` and a `pluginFolder`. Only Telegram on
+  Claude requires Bun.
 - One reference can provide `pairing` with a menu label and setup steps.
-  The launcher and turn-end hook use that same tool. Telegram requires the
-  owner's approval in Claude and rechecks the single approved chat before
-  saving.
+  For file-backed pairing, the launcher and turn-end hook use that same
+  tool. Telegram requires the owner's approval in Claude and rechecks the
+  single approved chat before saving. Teams uses its Claude reference for
+  the menu and pairs in the console.
 - `receiverPidFile` identifies a receiver in the binding folder. Legion
-  checks all such files before launch. Only Telegram may set `listener` to
+  checks all such files before launch. Telegram and Teams set `listener` to
   true to start the Legion receiver. Claude uses the plugin's push
   delivery.
 - The CLI skill's `tool.json` supplies optional `inboxQueueArgs` for the
@@ -239,11 +246,12 @@ references against packaged tools.
 
 ## Adding a kind or a CLI
 
-- **A channel kind:** add the skill with `channel.json` and one reference
-  per supported CLI, and a provider in Legion with five parts: listen
-  (poll and write queue records with saved files), send, react (reporting
-  the kind's own rejection), the command menu, and its size limits. Test it with the
-  fixture channel. The tools and the queue stay the same.
+- **A channel kind:** add `channel.json`, one reference per supported CLI
+  and `provider.py` to the packaged skill. Legion checks the kind against
+  the descriptor before loading the provider. The provider listens, sends,
+  reacts, supplies a command menu when supported and enforces its own size
+  limits. Telegram stays built in. Test it with the fixture channel. The
+  tools and the queue stay the same.
 - **A CLI:** add one `references/tools/<cli>.md` to each channel skill it
   supports. It says whether the CLI receives by its own push (with
   `attach`) or reads the queue, and the CLI skill's `tool.json` says how a

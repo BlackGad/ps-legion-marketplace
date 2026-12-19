@@ -165,8 +165,8 @@ def _launch_command(verb: str) -> click.Command:
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
-    @click.option("--channel", "channels", multiple=True)
-    @click.option("--no-channel", is_flag=True)
+    @click.option("--channel", "channels", multiple=True, help="Use this Guardian's channel.")
+    @click.option("--no-channel", is_flag=True, help="Launch in the console only.")
     @click.option("--repo", type=click.Path(path_type=Path))
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
     @click.pass_context
@@ -187,8 +187,8 @@ def _launch_command(verb: str) -> click.Command:
         )
 
     if not verb:
-        click.option("--pair", help="Pair a new channel from an interactive Claude session.")(launch)
-        click.option("--kind", help="Channel kind for --pair (default: telegram).")(launch)
+        click.option("--pair", help="Pair a channel in a terminal with its Guardian stopped.")(launch)
+        click.option("--kind", help="Choose a channel kind from its descriptor, including telegram (default, opens Claude) and teams (pairs or repairs in the console).")(launch)
     return launch
 
 
@@ -294,6 +294,7 @@ def _run_lifecycle(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
 ) -> None:
     from legion.core._run import bound_commands
     from legion.services.installation import _tool_install
@@ -312,7 +313,7 @@ def _run_lifecycle(
                 context.exit(_lifecycle.uninstall(home, purge=intent == "purge", dry_run=dry_run, yes=yes))
             run_folder = _home.run_folder(home)
             setup_without_run_folder = intent == "setup" and not run_folder.is_dir()
-            if intent == "setup":
+            if intent == "setup" and not teams:
                 _lifecycle.first_run(home)
             changes = _lifecycle.plan(
                 home,
@@ -322,6 +323,7 @@ def _run_lifecycle(
                 ref=ref,
                 dry_run=dry_run,
                 knowledge=knowledge,
+                teams=teams,
             )
             tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
@@ -329,7 +331,9 @@ def _run_lifecycle(
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line)
-            if setup_without_run_folder and not dry_run and code == 0 and run_folder.is_dir():
+            finish_teams_setup = teams and _lifecycle.COMMAND_TARGET in results.ready_targets and (yes or any(step.needs_yes for step in changes.steps))
+            finish_plain_setup = not teams and setup_without_run_folder and not dry_run and run_folder.is_dir()
+            if code == 0 and (finish_teams_setup or finish_plain_setup):
                 _lifecycle.first_run(home, setup_completed=True)
     except errors as error:
         message = " ".join(str(error).split())
@@ -704,6 +708,27 @@ _channel_kind_option = click.option("--kind", required=True, help="the channel k
 _channel_accounts_option = click.option("--account", "accounts", required=True, multiple=True, help="an account id; repeat for each account")
 
 
+@channel.command("probe", hidden=True, help="Internal vault readiness probe")
+@_channel_kind_option
+@click.option("--channel", required=True)
+@click.pass_context
+def channel_probe(context: click.Context, kind: str, channel: str) -> None:
+    from legion.services.channels._provider import load_provider
+
+    _select_home(context, context.obj)
+    context.exit(load_provider(kind).check(_home.legion_home(context.obj), channel))
+
+
+@channel.command("serve", hidden=True, help="Internal channel server")
+@_channel_kind_option
+@click.pass_context
+def channel_serve(context: click.Context, kind: str) -> None:
+    from legion.services.channels._provider import load_provider
+
+    _select_home(context, context.obj)
+    context.exit(load_provider(kind).serve(context.meta["session_home"]))
+
+
 @channel.command("add", help="Bind a channel to a Guardian")
 @click.option("--id", "channel_id", required=True)
 @_channel_kind_option
@@ -722,10 +747,10 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
 def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
-    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
+    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id, warn=click.echo)])
 
 
-@channel.command("check", help="Show what a channel needs for each account, without starting any CLI")
+@channel.command("check", help="Show what a channel needs for each account without starting a coding client")
 @_channel_kind_option
 @_channel_accounts_option
 @click.option("--json", "as_json", is_flag=True, help="Print the report lines as JSON.")
@@ -774,9 +799,10 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
 @main.command("setup", help="Finish Legion setup")
 @click.option("--yes", is_flag=True, help="Confirm the Legion setup plan.")
 @click.option("--knowledge/--no-knowledge", default=None, help="Include the llm-wiki choice in the setup plan.")
+@click.option("--teams", is_flag=True, help="Include the optional Teams dependencies in the setup plan.")
 @click.pass_context
-def setup(context: click.Context, yes: bool, knowledge: Optional[bool]) -> None:
-    _run_lifecycle(context, "setup", yes, knowledge=knowledge)
+def setup(context: click.Context, yes: bool, knowledge: Optional[bool], teams: bool) -> None:
+    _run_lifecycle(context, "setup", yes, knowledge=knowledge, teams=teams)
 
 
 @main.group(help="Manage SSH connections for accounts")

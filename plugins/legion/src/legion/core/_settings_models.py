@@ -352,14 +352,6 @@ class ProjectSettings(SettingsModel):
         return data
 
 
-class ChannelState(SettingsModel):
-    variable: str
-    folder: str
-    remove: list[str]
-    token_file: str
-    setup: str
-
-
 def _receiver_filename(name: str) -> str:
     if name == "." or ".." in name:
         raise ValueError("receiver PID files must be plain file names")
@@ -367,6 +359,21 @@ def _receiver_filename(name: str) -> str:
 
 
 ReceiverFilename = Annotated[str, Field(pattern=r"^[^/\\:\x00-\x1f]+$"), AfterValidator(_receiver_filename)]
+
+
+class ChannelState(SettingsModel):
+    variable: str
+    folder: str
+    remove: list[str]
+    token_file: ReceiverFilename | None = None
+    credential: Literal["os-vault"] | None = None
+    setup: str
+
+    @model_validator(mode="after")
+    def _credential_source(self) -> Self:
+        if (self.token_file is None) == (self.credential is None):
+            raise ValueError("channel state requires exactly one of tokenFile and credential")
+        return self
 
 
 class ChannelPairing(SettingsModel):
@@ -394,6 +401,10 @@ class ChannelDescriptor(SettingsModel):
     @property
     def tools(self) -> dict[str, ChannelTool]:
         return self._tools
+
+    @property
+    def uses_vault(self) -> bool:
+        return self.state is not None and self.state.credential == "os-vault"
 
     @property
     def pairing_tool(self) -> str | None:

@@ -228,10 +228,11 @@ def test_provider_sweep_tolerates_another_launch_removing_the_file(bench: Bench,
                 match.unlink()
             yield match
 
-    monkeypatch.setattr(Path, "glob", glob)
     account = next(agent for agent in _settings_io.load(bench.home).agents if agent.tool == "copilot")
     token = AzAccessToken.model_validate({"accessToken": "fixture", "expires_on": 4102444800})
-    assert account_command(account, bench.home, token_check=lambda: token).provider_file is not None
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "glob", glob)
+        assert account_command(account, bench.home, token_check=lambda: token).provider_file is not None
     assert not expired.exists()
 
 
