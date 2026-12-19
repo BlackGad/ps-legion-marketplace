@@ -1,6 +1,6 @@
 # The member boundary
 
-Claude launch restrictions, Guardian launch ID checks and one refusal in the
+Client launch options, Guardian launch ID checks and one refusal in the
 `legion` command group enforce the member boundary.
 
 ## The rule
@@ -68,8 +68,9 @@ A member is recognised by its role marker or its task marker in the
 environment, so either one alone is enough to apply the boundary.
 
 - **Launch without the Legion server.** Claude members start with no MCP
-  server. **Not built.** Codex and Copilot members start without the
-  Legion server.
+  server. Codex members start with the Legion server disabled and Copilot
+  members with it excluded, on fresh and resumed launches in every
+  placement. Overseer launches keep the server.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home, reading an input file or running a tool.
 - **One refusal for every command.** The root `legion` group refuses a
