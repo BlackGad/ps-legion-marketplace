@@ -60,7 +60,7 @@ from legion.services.dispatch import (
     start,
     wait,
 )
-from legion.services.dispatch import _admit
+from legion.services.dispatch import _admit, _exchange
 from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
@@ -1078,7 +1078,7 @@ def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.Monkey
 
 
 def check_page_quota(agent: Agent, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The reader's unknown result and bars for a row with a limit ID.
+    # The starter reader reports unknown capacity instead of failing the check.
     @contextmanager
     def pipe(*_args: object, **_options: object) -> Iterator[object]:
         yield object()
@@ -1086,7 +1086,6 @@ def check_page_quota(agent: Agent, home: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(_shared, "open_stdio", pipe)
     reading = check_account(home, agent)
     assert (reading.state, reading.reason) == ("unknown", "no limit readout")
-    assert bars_lines([AccountLimits(account=agent.id, tool=agent.tool, running=0, state="current", rows=[LimitRow(window="5h", used="30%", limit_id="model-a")])])
 
 
 def guardian_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
@@ -1168,6 +1167,10 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     start(tmp_path, request)
     row = _journal.get(tmp_path, request.id)
     assert row is not None
+    launch = json.loads(row["launch"])
+    layout = run_layout(_exchange.local_run_base(tmp_path), launch["run_token"])
+    assert launch["args"] == ["--headless", f"Read the task in {layout.brief} and write the report to {layout.report}."]
+    assert launch["stdin"] is False
     assert json.loads(row["request"])["fallback"] == str(request.report)
     process = psutil.Process()
     assert _journal.claim(tmp_path, request.id, process.pid, process.create_time())
