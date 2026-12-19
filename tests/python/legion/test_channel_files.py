@@ -59,7 +59,7 @@ def test_voice_and_document_are_saved_and_listed(tmp_path: Path, monkeypatch: py
     assert (voice_file["kind"], document_file["kind"], document_file["name"]) == ("voice", "document", "../sender.PDF")
     for index, file in enumerate((voice_file, document_file), 1):
         saved = Path(file["path"])
-        assert saved.parent == tmp_path / ".legion/messages/main/files"
+        assert saved.parent == tmp_path / ".legion/messages/fixture/main/files"
         assert saved.name == f"{index:020d}-0{'.oga' if index == 1 else '.pdf'}"
         assert saved.read_bytes() == b"attachment"
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
@@ -106,7 +106,7 @@ def test_too_large_file_is_listed_as_skipped(tmp_path: Path, monkeypatch: pytest
 def test_stream_cannot_write_past_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     limit = 2 * 65536
     monkeypatch.setattr(_telegram, "MAX_DOWNLOAD_BYTES", limit)
-    folder = tmp_path / ".legion/messages/main/files"
+    folder = tmp_path / ".legion/messages/fixture/main/files"
     sizes: list[int] = []
 
     class TooBig(httpx.AsyncByteStream):
@@ -160,7 +160,7 @@ def test_download_failure_keeps_the_text_and_hides_the_token(
 @pytest.mark.usefixtures("bot_folder")
 def test_interrupted_download_is_fetched_again_and_files_pruned_with_their_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     attempts = 0
-    folder = tmp_path / ".legion/messages/main"
+    folder = tmp_path / ".legion/messages/fixture/main"
     item = document_update(file_name="sender.extensiontoolong")
 
     class Interrupted(httpx.AsyncByteStream):

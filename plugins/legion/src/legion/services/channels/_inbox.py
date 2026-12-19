@@ -204,7 +204,7 @@ def send(recipient: str, sender: str, text: str, home: Path, *, warn: Callable[[
     return identifier
 
 
-def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None], *, saved: str = "inbox message saved") -> None:
+def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None]) -> None:
     target = next(((key, launch_id) for recipient, key, launch_id in awake_launches(home) if recipient == guardian), None)
     if target is None:
         return
@@ -221,7 +221,7 @@ def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None], 
             return
     except (AccountError, OSError, ValueError):
         pass
-    warn(f"{saved}; {tool_label(launch.tool)} nudge failed.")
+    warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
 
 
 def _queue_pointer(account: str, session: str, pointer: str, home: Path, template: list[str]) -> bool:

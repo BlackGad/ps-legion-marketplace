@@ -829,7 +829,7 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     bridge = _bridge.run("main", alias, launch.launch_id, home=home, post=poll_once)
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
-    assert len(list((_home.message_folder(home, "main") / "new").glob("*.json"))) == 2
+    assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
     assert not _inbox.has_pending("fixture", home)
     _inbox.send("fixture", "repo-a", "hello", home)
     [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()
@@ -1423,6 +1423,49 @@ def test_claude_receiver_stops_without_warning_on_normal_close(home: Path, repo:
             if receiver.poll() is None:
                 receiver.kill()
             receiver.wait(timeout=5)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("send_fails", [False, True])
+def test_codex_listener_that_keeps_crashing_warns_once_on_the_bound_chat(
+    repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], send_fails: bool
+) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    script = recording_account.parent / "bin/record.py"
+    with script.open("a", encoding="utf-8") as stream:
+        stream.write("import time\ntime.sleep(2)\n")
+    monkeypatch.setattr(_receivers, "RESTART_DELAY", 0)
+    starts = []
+    sends = []
+    timeouts = []
+
+    def crashed(*_args: object) -> SimpleNamespace:
+        starts.append(1)
+        return SimpleNamespace(pid=os.getpid() + 1_000_000, poll=lambda: 1, kill=lambda: None, wait=lambda **_: 1)
+
+    def post(_token, method, fields, files, **options):
+        if method in ("getMyCommands", "setMyCommands"):
+            return [] if method == "getMyCommands" else True
+        sends.append((method, fields, files))
+        timeouts.append(options.get("timeout"))
+        if send_fails:
+            raise _telegram.TelegramError("fixture send failed")
+        return {"message_id": 7}
+
+    monkeypatch.setattr(_overseer, "start_bridge", crashed)
+    monkeypatch.setattr(_telegram, "call_bot", post)
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "--account", "codex-a"]) == 0
+    assert len(starts) == 6
+    assert sends == [("sendMessage", {"chat_id": "123", "text": "Telegram stopped listening for this session; close and reopen it to hear you again."}, [])]
+    lines = capsys.readouterr().err.splitlines()
+    assert lines.count("telegram: the bridge stopped 6 times in 10 minutes; close and reopen this session") == 1
+    assert len(timeouts) == 1
+    assert timeouts[0] is not None
+    assert 0 < timeouts[0] <= _overseer.WARNING_SECONDS
+    assert lines.count("Telegram: fixture send failed") == (1 if send_fails else 0)
 
 
 @pytest.mark.integration
