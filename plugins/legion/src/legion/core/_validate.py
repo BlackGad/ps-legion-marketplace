@@ -47,10 +47,14 @@ class Problem(TypedDict):
     fix: str
 
 
-DESCRIPTOR_PROBLEM: Problem = {
-    "problem": "Legion could not load its tool or channel descriptors",
-    "fix": "Replace this Legion installation with a clean copy from a trusted release and restart the session",
-}
+def finding(message: str, fix: str) -> Problem:
+    return {"problem": message, "fix": fix}
+
+
+DESCRIPTOR_PROBLEM = finding(
+    "Legion could not load its tool or channel descriptors",
+    "Replace this Legion installation with a clean copy from a trusted release and restart the session",
+)
 
 
 class _DuplicateKeyError(ValueError):
@@ -89,6 +93,10 @@ def _row_label(data: object, location: tuple[str | int, ...]) -> str:
     return f" ({kind} {identifier})" if isinstance(identifier, str) and re.fullmatch(NAME_PATTERN, identifier) else ""
 
 
+def _invalid_json(file: str, location: str = "") -> Problem:
+    return finding(f"{file}: invalid JSON{location}", f"Correct the JSON syntax in {file} and follow the bundled schema")
+
+
 def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     location = error["loc"]
     kind = error["type"]
@@ -122,23 +130,12 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     elif kind == "missing":
         fix = f"Add this required field as defined in {schema}"
     elif kind == "json_invalid":
-        return (
-            _nesting_problem(file)
-            if "recursion limit exceeded" in str(error.get("ctx", {}).get("error", ""))
-            else {
-                "problem": f"{file}: invalid JSON",
-                "fix": f"Rewrite the file as valid JSON following {schema}",
-            }
-        )
+        return _invalid_json(file)
     elif not location:
         fix = f"Make this object conform to {schema}"
     where = "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in location).removeprefix(".")
     where += _row_label(data, location)
-    return {"problem": f"{file} {where}: {message}" if where else f"{file}: {message}", "fix": fix}
-
-
-def _nesting_problem(file: str) -> Problem:
-    return {"problem": f"{file}: JSON is nested too deeply", "fix": "Remove excess levels of objects or arrays and use the bundled schema's structure"}
+    return finding(f"{file} {where}: {message}" if where else f"{file}: {message}", fix)
 
 
 def read_channel(path: Path) -> ChannelDescriptor:
@@ -202,46 +199,48 @@ def placement_refusal(tool: ToolDescriptor, placement: Placement, system: Worker
     return None
 
 
-def _account_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
+def _first_use[Key](seen: dict[Key, int], key: Key, index: int) -> int | None:
+    first = seen.setdefault(key, index)
+    return first if first != index else None
+
+
+def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None) -> list[Problem]:
     problems: list[Problem] = []
-    descriptors = {tool.id: tool for tool in tools or []}
     workers: dict[str, int] = {}
     for index, worker in enumerate(settings.workers or []):
-        first = workers.setdefault(worker.id, index)
-        if first != index:
+        if (first := _first_use(workers, worker.id, index)) is not None:
             problems.append(
-                {
-                    "problem": f"Worker {worker.id} (workers[{index}]) duplicates worker {worker.id} (workers[{first}])",
-                    "fix": "Remove the duplicate worker row or give it a unique ID",
-                }
+                finding(
+                    f"Worker {worker.id} (workers[{index}]) duplicates worker {worker.id} (workers[{first}])",
+                    "Remove the duplicate worker row or give it a unique ID",
+                )
             )
     accounts: dict[str, int] = {}
     for index, agent in enumerate(settings.agents):
-        first = accounts.setdefault(agent.id, index)
         label = f"Account {agent.id} (agents[{index}])"
-        if first != index:
-            problems.append(
-                {
-                    "problem": f"{label} duplicates account {agent.id} (agents[{first}])",
-                    "fix": "Remove the duplicate account row or give it a unique ID",
-                }
-            )
-        tool = descriptors.get(agent.tool)
+        if (first := _first_use(accounts, agent.id, index)) is not None:
+            problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
+        tool = tools.get(agent.tool) if tools is not None else None
         if tools is not None and tool is None:
-            problems.append({"problem": f"{label} uses an unknown tool", "fix": "Set tool to a supported tool ID for this account"})
+            problems.append(finding(f"{label} uses an unknown tool", "Set tool to a supported tool ID for this account's placement and provider"))
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError:
-            problems.append({"problem": f"{label} uses an unknown worker", "fix": "Set worker to a registered SSH worker that supports this tool"})
-        else:
-            if tool is not None and (reason := placement_refusal(tool, worker.kind, worker.system, show_system=False)):
-                target = f"worker {worker.alias} (workers[{workers[worker.alias]}])" if worker.alias is not None else "its configured placement"
-                problems.append(
-                    {
-                        "problem": f"{label} cannot use {target}. {reason}",
-                        "fix": "Set worker to local and give the account a local configDir, or select a worker supported by this tool",
-                    }
+            problems.append(
+                finding(
+                    f"{label} uses an unknown worker",
+                    "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
                 )
+            )
+            continue
+        if tool is not None and (reason := placement_refusal(tool, worker.kind, worker.system, show_system=False)):
+            target = f"worker {worker.alias} (workers[{workers[worker.alias]}])" if worker.alias is not None else "its configured placement"
+            problems.append(
+                finding(
+                    f"{label} cannot use {target}. {reason}",
+                    "Set worker to local and give the account a local configDir, or select a worker supported by this tool",
+                )
+            )
     return problems
 
 
@@ -252,29 +251,22 @@ def _channel_problems(settings: PersonalisationSettings, channel_kinds: list[Cha
     kinds = {kind.id for kind in channel_kinds or []}
     for index, channel in enumerate(settings.channels):
         label = f"Channel {channel.id} (channels[{index}])"
-        first = ids.setdefault(channel.id, index)
-        if first != index:
-            problems.append(
-                {
-                    "problem": f"{label} duplicates channel {channel.id} (channels[{first}])",
-                    "fix": "Remove the duplicate channel row or give it a unique ID",
-                }
-            )
+        if (first := _first_use(ids, channel.id, index)) is not None:
+            problems.append(finding(f"{label} duplicates channel {channel.id} (channels[{first}])", "Remove the duplicate channel row or give it a unique ID"))
         if channel_kinds is not None and channel.kind not in kinds:
             problems.append(
-                {
-                    "problem": f"{label} uses an unknown channel kind",
-                    "fix": "Set kind to a supported channel kind and use a verified target for that kind, or remove this channel row",
-                }
+                finding(
+                    f"{label} uses an unknown channel kind",
+                    "Set kind to a supported channel kind and use a verified target for that kind, or remove this channel row",
+                )
             )
-        first = owners.setdefault((channel.guardian, channel.kind), index)
-        other = settings.channels[first]
-        if other.id != channel.id:
+        first = _first_use(owners, (channel.guardian, channel.kind), index)
+        if first is not None and (other := settings.channels[first]).id != channel.id:
             problems.append(
-                {
-                    "problem": f"{label} conflicts with channel {other.id} (channels[{first}]). Guardian {channel.guardian} already owns a channel of this kind",
-                    "fix": "Choose a Guardian with a usable profile who has no channel of this kind, or remove this channel row",
-                }
+                finding(
+                    f"{label} conflicts with channel {other.id} (channels[{first}]). Guardian {channel.guardian} already owns a channel of this kind",
+                    "Choose a Guardian with a usable profile who has no channel of this kind, or remove this channel row",
+                )
             )
     return problems
 
@@ -285,70 +277,50 @@ def _deployment_problems(prefix: str, provider: Provider, foundry: Foundry | Non
     aliases: dict[str, int] = {}
     for index, deployment in enumerate(provider.deployments):
         row = f"{prefix}.deployments[{index}]"
-        first = names.setdefault(deployment.name, index)
-        if first != index:
-            problems.append(
-                {
-                    "problem": f"{row}.name: duplicate deployment name also used at deployments[{first}]",
-                    "fix": "Remove the duplicate deployment or give it a unique name",
-                }
-            )
+        if (first := _first_use(names, deployment.name, index)) is not None:
+            problems.append(finding(f"{row}.name: duplicate deployment name also used at deployments[{first}]", "Remove the duplicate deployment or give it a unique name"))
         if (alias := deployment.alias) is None:
             continue
-        first = aliases.setdefault(alias, index)
-        if first != index:
+        if (first := _first_use(aliases, alias, index)) is not None:
             problems.append(
-                {
-                    "problem": f"{row}.alias: duplicate deployment alias also used at deployments[{first}]",
-                    "fix": "Remove alias from this deployment or give it an unused alias supported by the tool",
-                }
+                finding(
+                    f"{row}.alias: duplicate deployment alias also used at deployments[{first}]",
+                    "Remove alias from this deployment or give it an unused alias supported by the tool",
+                )
             )
         if foundry is not None and alias not in foundry.aliases:
-            problems.append(
-                {
-                    "problem": f"{row}.alias: the tool does not support this alias",
-                    "fix": "Remove alias from this deployment or select an alias supported by the tool",
-                }
-            )
+            problems.append(finding(f"{row}.alias: the tool does not support this alias", "Remove alias from this deployment or select an alias supported by the tool"))
     if provider.default not in names:
-        problems.append(
-            {
-                "problem": f"{prefix}.default: does not match a deployment",
-                "fix": "Set default to the name of an existing deployment in this account",
-            }
-        )
+        problems.append(finding(f"{prefix}.default: does not match a deployment", "Set default to the name of an existing deployment in this account"))
     return problems
 
 
-def _provider_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
+def _provider_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None) -> list[Problem]:
     problems: list[Problem] = []
-    descriptors = {tool.id: tool for tool in tools or []}
     for index, agent in enumerate(settings.agents):
         provider = agent.provider
         if provider is None:
             continue
         label = f"Account {agent.id} (agents[{index}])"
         if agent.command is not None:
-            problems.append({"problem": f"{label} defines a custom command for a provider account", "fix": "Remove command from this account"})
+            problems.append(finding(f"{label} defines a custom command for a provider account", "Remove command from this account"))
         prefix = f"{label} provider"
         if provider.kind != "foundry":
             problems.append(
-                {
-                    "problem": f"{prefix}.kind: unsupported provider",
-                    "fix": "Set kind to foundry for a Foundry endpoint, or remove provider to use a subscription account",
-                }
+                finding(
+                    f"{prefix}.kind: unsupported provider",
+                    "Set kind to foundry for a Foundry endpoint, or remove provider to use a subscription account",
+                )
             )
             continue
-        tool = descriptors.get(agent.tool)
-        if tools is not None and (tool is None or tool.foundry is None):
-            description = "the account uses an unknown tool" if tool is None else "the tool does not support Foundry"
+        tool = tools.get(agent.tool) if tools is not None else None
+        if tool is not None and tool.foundry is None:
             problems.append(
-                {
-                    "problem": f"{prefix}: {description}",
-                    "fix": "Select a tool that supports Foundry for this account, or remove the account row",
-                }
+                finding(
+                    f"{prefix}: the tool does not support Foundry",
+                    "Select a tool that supports Foundry for this account, or remove provider to use a subscription account",
+                )
             )
-            continue
         problems.extend(_deployment_problems(prefix, provider, tool.foundry if tool is not None else None))
     return problems
 
@@ -364,7 +336,8 @@ def validation_descriptors() -> tuple[list[ToolDescriptor] | None, list[ChannelD
 
 
 def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, channels: list[ChannelDescriptor] | None) -> list[Problem]:
-    return _account_problems(settings, tools) + _channel_problems(settings, channels) + _provider_problems(settings, tools)
+    descriptors = {tool.id: tool for tool in tools} if tools is not None else None
+    return _account_problems(settings, descriptors) + _channel_problems(settings, channels) + _provider_problems(settings, descriptors)
 
 
 def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
@@ -380,13 +353,11 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
     try:
         data = json.loads(text, object_pairs_hook=_unique_keys)
     except json.JSONDecodeError as error:
-        return None, [{"problem": f"{file}: invalid JSON at line {error.lineno}, column {error.colno}", "fix": f"Correct the JSON syntax in {file}"}]
+        return None, [_invalid_json(file, f" at line {error.lineno}, column {error.colno}")]
     except _DuplicateKeyError:
-        return None, [{"problem": f"{file}: duplicate key in a JSON object", "fix": "Keep just one entry for each key within its object"}]
-    except RecursionError:
-        return None, [_nesting_problem(file)]
-    except ValueError:
-        return None, [{"problem": f"{file}: a JSON number is too large", "fix": f"Use a number in the range allowed by the bundled schema for {file}"}]
+        return None, [finding(f"{file}: duplicate key in a JSON object", "Keep just one entry for each key within its object")]
+    except (RecursionError, ValueError):
+        return None, [_invalid_json(file)]
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
@@ -395,7 +366,7 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
         problems: list[Problem] = []
         if old_rows:
             locations = ", ".join(f"channels[{index}]" + _row_label(data, ("channels", index)) for index in sorted(old_rows))
-            problems.append({"problem": f"personalisation.json: channel rows still use accounts at {locations}", "fix": OLD_CHANNEL_FIX})
+            problems.append(finding(f"personalisation.json: channel rows still use accounts at {locations}", OLD_CHANNEL_FIX))
         for issue in error.errors(include_input=False):
             location = issue["loc"]
             old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
@@ -430,9 +401,9 @@ def project_problems(path: Path) -> list[Problem]:
     try:
         text = read_text(path)
     except OSError:
-        return [{"problem": "project.json cannot be read", "fix": "Put a readable JSON file at .legion/configuration/project.json. Move any directory at that path aside first"}]
+        return [finding("project.json cannot be read", "Put a readable JSON file at .legion/configuration/project.json. Move any directory at that path aside first")]
     except UnicodeError:
-        return [{"problem": "project.json has an unreadable text encoding", "fix": "Open .legion/configuration/project.json with its original encoding and save it as UTF-8"}]
+        return [finding("project.json has an unreadable text encoding", "Open .legion/configuration/project.json with its original encoding and save it as UTF-8")]
     return check_text(ProjectSettings, text)[1]
 
 

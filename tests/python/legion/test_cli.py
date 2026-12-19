@@ -633,7 +633,7 @@ def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: P
     assert json.loads(invalid.stdout)["data"]["problems"] == [
         {
             "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
-            "fix": "Set worker to a registered SSH worker that supports this tool",
+            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
         }
     ]
     assert invalid.stderr == ""

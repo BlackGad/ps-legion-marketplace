@@ -51,6 +51,7 @@ from legion.core._validate import (
     OLD_CHANNEL_FIX,
     Problem,
     check_text,
+    finding,
     read_text,
     project_problems,
     settings_reference_problems,
@@ -218,9 +219,9 @@ def _project_problems(repo: Path) -> list[Problem]:
     except FileNotFoundError:
         return []
     except OSError:
-        return [{"problem": "project.json cannot be accessed", "fix": "Give your login access to .legion/configuration/project.json and its parent folders"}]
+        return [finding("project.json cannot be accessed", "Give your login access to .legion/configuration/project.json and its parent folders")]
     if not owner_path_safe(file, repo):
-        return [{"problem": "project.json is reached through a link", "fix": "Replace the linked file or folder with a real copy at the same path"}]
+        return [finding("project.json is reached through a link", "Replace the linked file or folder with a real copy at the same path")]
     return project_problems(file)
 
 
@@ -235,10 +236,10 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
         state = "missing"
     except OSError:
         state = "unreadable"
-        problems.append({"problem": "personalisation.json cannot be read", "fix": "Put a readable settings file at this path. Move any directory at that path aside first"})
+        problems.append(finding("personalisation.json cannot be read", "Put a readable settings file at this path. Move any directory at that path aside first"))
     except UnicodeError:
         state = "invalid"
-        problems.append({"problem": "personalisation.json has an unreadable text encoding", "fix": "Open the file with its original encoding and save it as UTF-8"})
+        problems.append(finding("personalisation.json has an unreadable text encoding", "Open the file with its original encoding and save it as UTF-8"))
     else:
         settings, problems = check_text(PersonalisationSettings, text, references=False)
         if problems:
@@ -259,18 +260,13 @@ def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
     try:
         guardians, issues = scan_guardians(home)
     except (OSError, ValueError) as error:
-        problems.append({"problem": " ".join(str(error).split()), "fix": "Use a readable .legion/guardians folder without links"})
+        problems.append(finding(" ".join(str(error).split()), "Use a readable .legion/guardians folder without links"))
         return []
+    fix = (
+        "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
+    )
     for issue in issues:
-        if issue.endswith("/profile.md is missing"):
-            profile = issue.removesuffix(" is missing")
-            fix = f"Create .legion/guardians/{profile} with this Guardian's instructions"
-        elif issue.endswith("/profile.md is a directory"):
-            profile = issue.removesuffix(" is a directory")
-            fix = f"Move the directory at .legion/guardians/{profile} aside and create a profile.md file with this Guardian's instructions"
-        else:
-            fix = "Use a readable, unlinked Guardian folder with a lowercase ID and a regular profile.md file"
-        problems.append({"problem": " ".join(issue.split()), "fix": fix})
+        problems.append(finding(" ".join(issue.split()), fix))
     return guardians
 
 
@@ -289,10 +285,10 @@ def _channel_status(
                 known = guardian_profile(home, channel.guardian).parent.is_dir()
             owner = f"Guardian {channel.guardian} has no usable profile" if known else "no usable Guardian profile"
             problems.append(
-                {
-                    "problem": f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}",
-                    "fix": "Set guardian to the ID of a Guardian with a usable profile.md",
-                }
+                finding(
+                    f"personalisation.json channels[{index}].guardian (channel {channel.id}): {owner}",
+                    "Set guardian to the ID of a Guardian with a usable profile.md, or restore this Guardian's profile",
+                )
             )
         if show_rows and known:
             kind = channel.kind if kinds is not None else "unknown"

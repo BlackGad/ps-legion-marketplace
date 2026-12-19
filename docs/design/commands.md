@@ -353,7 +353,7 @@ after the owner's yes. **Not built:** today these hints print
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| A problem names what is wrong, then one fix. | `guardian-b/profile.md is missing. Fix: Create .legion/guardians/guardian-b/profile.md with this Guardian's instructions.` |
+| A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: account codex-z does not exist.` |
 
@@ -372,7 +372,7 @@ guardians
 knowledge: on
 repo private   newest tag: none   handoff: yes
 problems
-  guardian-b/profile.md is missing. Fix: Create .legion/guardians/guardian-b/profile.md with this Guardian's instructions.
+  project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.
 1 problem found.
 ```
 
