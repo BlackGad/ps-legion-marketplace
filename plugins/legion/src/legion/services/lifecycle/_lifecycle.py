@@ -78,10 +78,10 @@ from legion.services.workers import (
     _setup,
 )
 
-Intent = Literal["setup", "install", "update"]
+Intent = Literal["install", "update"]
 Copy = tuple[str, Path]
 NOTES_TEMPLATE = PLUGIN_ROOT / "skills/legion-personalisation/references/notes-template.md"
-NEEDS_SETUP = "Some steps need approval. Run legion setup."
+NEEDS_INSTALL = "Some steps need approval. Run legion install."
 COMMAND_SECONDS = 180.0
 COMMAND_TARGET = "legion command"
 MEMBERS_KEEP_PLUGIN = "Running members keep their current plugin until they exit. Let them finish before updating."
@@ -105,7 +105,7 @@ ERRORS = (
     FootprintError,
     OSError,
 )
-SETUP_ERRORS = (*ERRORS, PackagedToolsError, SecurityError)
+INSTALL_ERRORS = (*ERRORS, PackagedToolsError, SecurityError)
 
 
 @contextmanager
@@ -150,7 +150,6 @@ def plan(
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
     changes = Plan(intent, dry_run=dry_run)
-    file = settings_path(home)
     origin = _plugins.Source.resolve(source, ref, source_explicit)
     catalog = load_catalog(origin.checkout or origin.location, origin.ref)
     settings = _load_settings(home)
@@ -160,21 +159,6 @@ def plan(
     else:
         changes.source_label = label
     roots: list[Copy] = []
-    if intent == "setup":
-        agents = [agent for agent in settings.agents if _targets.is_host_account(settings, agent)]
-        pending_plugin = _setup_steps(changes, home, catalog.tools, agents, origin, roots)
-        if knowledge is not None:
-            line = f"Turn knowledge {'on' if knowledge else 'off'}"
-            changes.steps.append(Step(line, "knowledge", file.parent, partial(_set_knowledge, home, catalog, knowledge)))
-        enabled = knowledge if knowledge is not None else settings.knowledge_enabled
-        _knowledge_steps(changes, home, catalog.tools, settings, agents, catalog.wiki, enabled, only_changes=finishing)
-        uv = _uv_tool.find_uv()
-        existing = _uv_tool.installed_version(uv) if uv else None
-        expected = _newest(roots)[0] if roots else _uv_tool.plugin_version(PLUGIN_ROOT)
-        if pending_plugin or existing != expected or (uv and _uv_tool.path_missing(uv)):
-            changes.steps.append(_command_step(home, roots, changes, fallback=not agents))
-        return changes
-
     if not updating:
         _home_steps(changes, home)
     _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing)
@@ -287,70 +271,91 @@ def _installation_steps(
         has_targets |= bool(folders)
         for folder, command in folders:
             agent = agents.get(_targets.folder_key(folder))
-            profile = account_profile(home, folder, _accounts.get_tool(entry.id)) if agent else None
-            edits, notices = profile.changes("preview") if profile else ([], [])
             target = _update_target(home, entry, folder, settings) if updating else None
-            line = ""
-            if not updating:
-                version = _targets.installed_version(folder, entry)
-                line = f"Install legion for {entry.id} in {folder} ({version or 'not installed'})"
-            if command is None and offer_cli and (agent is None or agent.command is None):
-                action = partial(_install_target, home, entry, folder, profile, source, roots)
-                changes.steps.append(Step(" and ".join([line, *edits]), entry.id, folder, action))
-                plugins_may_change = True
-                continue
-            try:
-                if problem and command == entry.command:
-                    raise LifecycleError(problem)
-                if command is None:
-                    message = f"{entry.id} command is missing"
-                    if updating:
-                        message += ". Check this account's command and retry"
-                    raise LifecycleError(message)
-                tool = entry.model_copy(update={"command": command})
-                prepared = _plugins.installation_steps(tool, folder, source, updating=updating, target=target)
-            except _run.CommandTimeoutError:
-                raise
-            except ERRORS as error:
-                if target:
-                    _failed_check(changes, target, error)
-                else:
-                    changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
-                continue
-            before = prepared.existing_copy
-            needs_yes = bool(prepared.commands)
-            plugins_may_change = plugins_may_change or needs_yes
-            if before:
-                copies.append(before)
-            if not updating:
-                if not needs_yes and before:
-                    roots.append(before)
-                    changes.current_targets.add(entry.id)
-                    changes.notices.append(f"skip: legion {before[0]} in {folder} (already done)")
-                    if not edits:
-                        changes.notices.extend(f"skip: {notice} (already done)" for notice in notices)
-                        continue
-                    line = ""
-                action = partial(_install_target, home, tool, folder, profile, source, roots, prepared=prepared)
-                changes.steps.append(Step(" and ".join(filter(None, [line, *edits])), entry.id, folder, action))
-                continue
-            progress = None
-            if target:
-                line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
-                progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_yes else None
-            action = partial(_install_plugin, tool, folder, source, roots, updating=True, prepared=prepared, target=target)
-            changes.steps.append(Step(line, target.label if target else entry.id, folder, action, needs_yes=needs_yes, progress=progress))
+            pending_cli = command is None and offer_cli and (agent is None or agent.command is None)
+            changed = _plan_plugin(changes, home, entry, folder, command, source, roots, copies, agent=agent, target=target, problem=problem, pending_cli=pending_cli)
+            plugins_may_change |= changed
     enabled = settings.knowledge_enabled if knowledge is None else knowledge
     if not updating and knowledge is not None:
-        if knowledge == settings.knowledge_enabled:
-            changes.notices.append(f"skip: knowledge {'enabled' if knowledge else 'declined'} (already done)")
-        else:
-            line = f"Turn knowledge {'on' if knowledge else 'off'}"
-            changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, knowledge)))
-    _knowledge_steps(changes, home, catalog.tools, settings, knowledge_agents, catalog.wiki, enabled, only_changes=not updating)
+        _plan_knowledge_choice(changes, home, settings, catalog, knowledge)
+    _knowledge_steps(changes, home, catalog.tools, settings, knowledge_agents, catalog.wiki, enabled)
     _plan_command(changes, home, source, roots, copies, fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change, finishing=finishing)
     # Keep failed version checks visible even when the command is already current.
     changes.notices.extend(skipped)
+
+
+def _plan_plugin(
+    changes: Plan,
+    home: Path,
+    entry: CatalogTool,
+    folder: Path,
+    command: str | None,
+    source: _plugins.Source,
+    roots: list[Copy],
+    copies: list[Copy],
+    *,
+    agent: Agent | None,
+    target: _plugins.UpdateTarget | None,
+    problem: str | None,
+    pending_cli: bool,
+) -> bool:
+    profile = account_profile(home, folder, _accounts.get_tool(entry.id)) if agent else None
+    edits, notices = profile.changes("preview") if profile else ([], [])
+    line = ""
+    if target is None:
+        version = _targets.installed_version(folder, entry)
+        line = f"Install legion for {entry.id} in {folder} ({version or 'not installed'})"
+    if pending_cli:
+        action = partial(_install_target, home, entry, folder, profile, source, roots)
+        changes.steps.append(Step(" and ".join([line, *edits]), entry.id, folder, action))
+        return True
+    try:
+        if problem and command == entry.command:
+            raise LifecycleError(problem)
+        if command is None:
+            retry = ". Check this account's command and retry" if target else ""
+            raise LifecycleError(f"{entry.id} command is missing{retry}")
+        tool = entry.model_copy(update={"command": command})
+        prepared = _plugins.installation_steps(tool, folder, source, updating=target is not None, target=target)
+    except _run.CommandTimeoutError:
+        raise
+    except ERRORS as error:
+        if target:
+            _failed_check(changes, target, error)
+        else:
+            changes.steps.append(Step(line, entry.id, folder, partial(_removal_error, error)))
+        return False
+
+    before = prepared.existing_copy
+    needs_plugin = bool(prepared.commands)
+    if before:
+        copies.append(before)
+    if target:
+        line = f"{'Update' if before else 'Install'} the {target.tool} plugin for {target.name}."
+        progress = f"{'Updating' if before else 'Installing'} the {target.tool} plugin for {target.name}..." if needs_plugin else None
+        action = partial(_install_plugin, tool, folder, source, roots, updating=True, prepared=prepared, target=target)
+        changes.steps.append(Step(line, target.label, folder, action, needs_yes=needs_plugin, progress=progress))
+        return needs_plugin
+
+    if before and not needs_plugin:
+        roots.append(before)
+        changes.current_targets.add(entry.id)
+        changes.notices.append(f"skip: legion {before[0]} in {folder} (already done)")
+        if not edits:
+            changes.notices.extend(f"skip: {notice} (already done)" for notice in notices)
+            return False
+        line = ""
+    action = partial(_install_target, home, tool, folder, profile, source, roots, prepared=prepared)
+    changes.steps.append(Step(" and ".join(filter(None, [line, *edits])), entry.id, folder, action))
+    return needs_plugin
+
+
+def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationSettings, catalog: ToolsCatalog, choice: bool) -> None:
+    if choice == settings.knowledge_enabled:
+        changes.notices.append(f"skip: knowledge {'enabled' if choice else 'declined'} (already done)")
+        return
+    line = f"Turn knowledge {'on' if choice else 'off'}"
+    changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, choice)))
 
 
 def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool) -> None:
@@ -372,35 +377,43 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
         changes.notices.extend(_uv_tool.dispatch_stop_warnings(home))
-    stamp_needed = not (updating or finishing) and not _version_recorded(home, _uv_tool.plugin_version(expected_root))
-    if plugins_may_change or (command_needed and (not updating or fallback or copies)) or stamp_needed:
-        step = _command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt, needed=command_needed or plugins_may_change or stamp_needed, updating=updating)
-        if updating:
+    if updating:
+        if plugins_may_change or (command_needed and (fallback or copies)):
+            step = _command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt, updating=True)
             if plugins_may_change and checkout_root is None:
                 step.line = "Install or refresh the Legion command from the resulting plugin version if needed."
             else:
                 step.line = f"Replace the Legion command with version {_uv_tool.plugin_version(expected_root)}."
             if uv is None:
                 step.line += f" {_uv_tool.UV_MISSING}"
-        elif not finishing:
-            if not command_needed and not plugins_may_change:
-                step.line = "Record the installed Legion version"
-            else:
-                step.line += " and record the installed version"
-            if changes.dry_run and uv:
-                preview = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
-                step.line += "\n  " + "\n  ".join(preview.lines)
-        changes.steps.append(step)
-    elif not updating:
-        changes.current_targets.add(COMMAND_TARGET)
-        changes.notices.append("skip: legion command and version (already done)")
-    if not any(step.needs_yes for step in changes.steps):
-        if not updating and not changes.steps:
-            changes.summary = "Nothing to do. Legion is already installed for the available targets."
-        if updating:
+            changes.steps.append(step)
+        if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
-    elif updating and _stop_event.running_members(home):
-        changes.notices.append(MEMBERS_KEEP_PLUGIN)
+        elif _stop_event.running_members(home):
+            changes.notices.append(MEMBERS_KEEP_PLUGIN)
+        return
+
+    refresh = command_needed or plugins_may_change
+    version = _uv_tool.plugin_version(expected_root)
+    stamp_needed = not finishing and not _version_recorded(home, version)
+    if refresh or stamp_needed:
+        step = _command_step(home, roots, changes, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
+        if not finishing:
+            _describe_install_command(step, home, expected_root, receipt, refresh=refresh, preview=changes.dry_run and uv is not None)
+        changes.steps.append(step)
+    else:
+        changes.current_targets.add(COMMAND_TARGET)
+        changes.notices.append(f"skip: legion command {version} (already done)")
+        changes.notices.append("skip: version record (already done)")
+    if not changes.steps:
+        changes.summary = "Nothing to do. Legion is already installed for the available targets."
+
+
+def _describe_install_command(step: Step, home: Path, root: Path, receipt: str | None, *, refresh: bool, preview: bool) -> None:
+    step.line = step.line + " and record the installed version" if refresh else "Record the installed Legion version"
+    if preview:
+        outcome = _uv_tool.install(root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+        step.line += "\n  " + "\n  ".join(outcome.lines)
 
 
 def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
@@ -539,7 +552,7 @@ def _newest(roots: list[Copy]) -> Copy:
     return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
 
 
-def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, needed: bool = True, updating: bool = False) -> Step:
+def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, updating: bool = False) -> Step:
     line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
     if not updating:
         line += " and put uv's tool folder on your PATH if needed"
@@ -568,11 +581,11 @@ def _command_step(home: Path, roots: list[Copy], changes: Plan, *, fallback: boo
             result = f"installed ({version})"
         return StepResult(result, outcome.lines[-1], ready=outcome.state not in ("scheduled", "not on PATH"))
 
-    return Step(line, COMMAND_TARGET, home, run, needs_yes=needed)
+    return Step(line, COMMAND_TARGET, home, run)
 
 
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
-    errors = (*SETUP_ERRORS, WorkerError, DispatchError, ValueError)
+    errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
     options = f" --source {_generated.owner_shell_literal(source)}" if source is not None else ""
 
     def operand(value: str) -> str:
@@ -775,8 +788,8 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
 
             action = f"Create account folder {folder}" + (f" and record {account} {location}" if existing is None else "") + "."
             prepare = Step(action, account, folder, partial(record_account, prepare_local))
-        changes.steps.extend(_profile_steps(home, agent, entry, origin, [], offer_install=True, needs_plugin=_profile_plugin_copy(home, agent, entry, origin) is None, prepare=prepare))
-        _knowledge_steps(changes, home, catalog.tools, settings, [agent], catalog.wiki, settings.knowledge_enabled, only_changes=True, include_hub=False)
+        changes.steps.extend(_profile_steps(home, agent, entry, origin, [], needs_plugin=_profile_plugin_copy(home, agent, entry, origin) is None, prepare=prepare))
+        _knowledge_steps(changes, home, catalog.tools, settings, [agent], catalog.wiki, settings.knowledge_enabled, include_hub=False)
 
     if not changes.steps:
         changes.notices.append(f"skip: account {account} (already done)")
@@ -822,7 +835,7 @@ def _install_cli(home: Path, entry: CatalogTool, say: Say) -> str:
         raise LifecycleError(f"{entry.id} install failed")
     _add_saved_folders()
     if _targets.account_command(home, entry, None) is None:
-        raise LifecycleError(f"open a new terminal, then run legion install for {entry.id}")
+        raise LifecycleError(f"{entry.id} is still missing from PATH. Open a new terminal, then run legion install again")
     return "available"
 
 
@@ -859,41 +872,9 @@ def _install_target(
         _, notices = profile.changes("apply")
         for notice in notices:
             say(f"skip: {notice} (already done)")
+    if prepared is not None and not prepared.commands:
+        return "ready"
     return _install_plugin(entry, folder, source, roots, say, prepared=prepared)
-
-
-def _setup_steps(
-    changes: Plan,
-    home: Path,
-    entries: list[CatalogTool],
-    agents: list[Agent],
-    source: _plugins.Source,
-    roots: list[Copy],
-) -> bool:
-    file = settings_path(home)
-    if not file.is_file():
-        changes.steps.append(Step(f"Create settings in {file}", "settings", file.parent, partial(_initialize_settings, home)))
-    _notes_step(changes, home)
-
-    by_tool = {entry.id: entry for entry in entries}
-    missing_tools: set[str] = set()
-    pending_plugin = False
-    seen: set[tuple[str, str]] = set()
-    for agent in agents:
-        entry = by_tool[agent.tool]
-        key = agent.tool, _targets.folder_key(_targets.account_folder(home, agent))
-        if key in seen:
-            continue
-        seen.add(key)
-        copy = _profile_plugin_copy(home, agent, entry, source)
-        if copy is not None:
-            roots.append(copy)
-        steps = _profile_steps(home, agent, entry, source, roots, offer_install=entry.id not in missing_tools, needs_plugin=copy is None, notices=changes.notices)
-        if steps and steps[0].target == entry.id:
-            missing_tools.add(entry.id)
-        pending_plugin |= copy is None
-        changes.steps.extend(steps)
-    return pending_plugin
 
 
 def _profile_plugin_copy(home: Path, agent: Agent, entry: CatalogTool, source: _plugins.Source) -> Copy | None:
@@ -913,15 +894,13 @@ def _profile_steps(
     source: _plugins.Source,
     roots: list[Copy],
     *,
-    offer_install: bool,
     needs_plugin: bool,
-    notices: list[str] | None = None,
     prepare: Step | None = None,
 ) -> list[Step]:
     folder = _targets.account_folder(home, agent)
     command = _targets.account_command(home, entry, agent.command)
     steps: list[Step] = []
-    if command is None and agent.command is None and offer_install:
+    if command is None and agent.command is None:
         steps.append(_cli_step(home, entry))
     if prepare is not None:
         steps.append(prepare)
@@ -934,8 +913,6 @@ def _profile_steps(
     if actions:
         action = partial(_setup_account, home, agent, entry, profile, source, roots, needs_plugin)
         steps.append(Step(" and ".join(actions), agent.id, folder, action))
-    elif notices is not None:
-        notices.extend(f"skip: {key} in {folder} (already done)" for key in tool.account_settings or {})
     return steps
 
 
@@ -1021,7 +998,6 @@ def _knowledge_steps(
     pin: PluginPin | None,
     enabled: bool | None,
     *,
-    only_changes: bool = False,
     include_hub: bool = True,
 ) -> None:
     if not enabled or pin is None:
@@ -1032,16 +1008,11 @@ def _knowledge_steps(
         folder = home / ".legion/knowledge"
         if updating:
             click.echo("Checking the knowledge hub...")
-            prepare_hub = _knowledge_hub.needs_initialization(home)
-        elif changes.name == "install":
-            prepare_hub = _knowledge_hub.needs_initialization(home)
-            if not prepare_hub:
-                changes.notices.append("skip: knowledge hub (already done)")
-        else:
-            prepare_hub = not changes.dry_run and (not only_changes or _knowledge_hub.hub_status(home) != "ready")
-        if prepare_hub:
+        if _knowledge_hub.needs_initialization(home):
             action = partial(_initialize_hub, home, updating)
             changes.steps.append(Step(f"Prepare the knowledge hub in {folder}", "knowledge hub", folder, action, needs_yes=updating, progress="Preparing the knowledge hub...", loads_skills=False))
+        elif not updating:
+            changes.notices.append("skip: knowledge hub (already done)")
 
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
@@ -1064,7 +1035,7 @@ def _knowledge_steps(
                 prepared = _plan_wiki_update(changes, home, agent, entry, folder, pin, update_target)
                 if prepared is None or not prepared.commands:
                     continue
-            elif only_changes:
+            else:
                 command = _targets.account_command(home, entry, agent.command)
                 if command is not None and not _wiki_needs_install(changes, entry.model_copy(update={"command": command}), folder, pin):
                     if changes.name == "install":
@@ -1116,8 +1087,8 @@ def _wiki_needs_install(changes: Plan, entry: CatalogTool, folder: Path, pin: Pl
         prepared = _plugins.installation_steps(entry, folder, _plugins.Source(pin.source, pin.tag), pin=pin)
     except _plugins.PluginError:
         # A broken Legion copy can also break the wiki listing.
-        if changes.name in ("install", "setup") and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):
-            return changes.name == "install"
+        if changes.name == "install" and any(step.needs_yes and same_path(step.folder, folder) for step in changes.steps):
+            return True
         raise
     return bool(prepared.commands)
 
@@ -1133,7 +1104,7 @@ def _write_version(home: Path, version: str) -> None:
     _generated.write_generated(home / ".legion/version", version + "\n", executable=False)
 
 
-def first_run(home: Path, *, setup_completed: bool = False) -> None:
+def first_run(home: Path) -> None:
     stamp = home / ".legion/version"
     if not run_folder(home).is_dir() and not stamp.exists():
         return
@@ -1142,20 +1113,20 @@ def first_run(home: Path, *, setup_completed: bool = False) -> None:
         if _version_recorded(home, version):
             return
         with saved_path():
-            if not setup_completed and settings_path(home).is_file():
-                changes = plan(home, "setup", finishing=True)
+            if settings_path(home).is_file():
+                changes = plan(home, "install", finishing=True)
                 pending = [step for step in changes.steps if step.needs_yes]
                 changes.steps = [step for step in changes.steps if not step.needs_yes]
                 changes.notices.clear()
                 changes.name = "finish"
                 changes.source_label = None
-                result = apply(changes, yes=True, errors=SETUP_ERRORS) if changes.steps else None
+                result = apply(changes, yes=True, errors=INSTALL_ERRORS) if changes.steps else None
                 if pending:
                     if not changes.steps:
                         click.echo("Finish plan:")
                         for step in pending:
                             click.echo(f"  {step.line}")
-                    click.echo(NEEDS_SETUP)
+                    click.echo(NEEDS_INSTALL)
                 if result and result.failures:
                     for failure in result.failures:
                         click.echo(f"First-run check: {failure.target}: {failure.reason}", err=True)
@@ -1163,7 +1134,5 @@ def first_run(home: Path, *, setup_completed: bool = False) -> None:
             _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
-    except SETUP_ERRORS as error:
-        if setup_completed:
-            raise
+    except INSTALL_ERRORS as error:
         click.echo(f"First-run check: {' '.join(str(error).split())}", err=True)

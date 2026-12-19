@@ -38,6 +38,8 @@ def status_lines(report: StatusReport) -> list[str]:
     settings = report.settings
     if settings.state == "ok":
         lines = ["accounts", *(line for agent in report.accounts for line in _account_lines(agent))]
+        if not report.accounts:
+            lines.append("  No accounts yet. Run legion account add <tool> to add an account.")
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
     elif settings.state == "outdated":
@@ -46,7 +48,7 @@ def status_lines(report: StatusReport) -> list[str]:
         lines = [settings.diagnostic]
     else:
         problem = "cannot be read" if settings.state == "unreadable" else "are not valid"
-        lines = [f"legion settings {problem}: {settings.path}; run legion setup"]
+        lines = [f"legion settings {problem}: {settings.path}; run legion install"]
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(f"channels {channel.id} ({channel.kind}) -> {channel.guardian}  supports: {', '.join(channel.tools) or 'none'}" for channel in report.channels)

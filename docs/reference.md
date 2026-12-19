@@ -32,8 +32,8 @@ Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.cod
 
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
 - **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Nothing to do. Legion is already up to date.`
-- **Missing command** — install and update report the registered target as failed. Uninstall skips its folder.
-- **Install and uninstall results** — targets that need no changes show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show commands and end with `Nothing changed (dry run).`
+- **Missing command** — install offers to install a missing CLI used by a registered local account. A broken custom command needs repair. Update reports missing commands, and uninstall skips their folders.
+- **Install and uninstall results** — targets that need no changes show `already done`, an empty plan prints `Nothing to do`, and a failed target shows `failed: <reason>` while others continue. Dry runs show the plan and end with `Nothing changed (dry run).`
 
 Each CLI skill supplies the listing and installed manifest formats. Legion checks the marketplace source and the installed copies before reusing them. The default release source refuses an unverified marketplace. With a selected checkout, explicit repository or main ref, Legion can replace an unverified registration after approval. A malformed listing, a linked root or ambiguous copies can stop the affected target.
 
@@ -117,7 +117,7 @@ For optional prerequisite hints, use `legion tool install --tool <helper-id>`. A
 
 ### Manual CLI installation
 
-Run these in the selected account: `legion run --account <id> -- <arguments after the tool name>` ([details](#run-an-accounts-tool-directly)). Setup normally installs legion before login. The linked tool guides cover account selection and hook approval.
+Run these in the selected account: `legion run --account <id> -- <arguments after the tool name>` ([details](#run-an-accounts-tool-directly)). Account add normally installs Legion before sign-in. The linked tool guides cover account selection and hook approval.
 
 #### Claude Code
 
@@ -177,28 +177,28 @@ legion account add claude
 From any directory, use `legion account add <tool> [<id>] [--remote <alias>] [--container <name>]`. Omit both placement flags for local, use `--container default` or `--container <name>` for a container, or use `--remote <alias>` for SSH. See [member placement](#member-placement).
 
 1. Review the selected ID. Adding the same tool again without an explicit ID creates another account. For SSH, Legion verifies the ID at both ends and checks the stock tool on the worker's non-interactive PATH. Supply an existing ID to adopt a matching account.
-2. Approve the plan when prompted. To apply separately, use the printed command with its ID and approval code. Adding an account can run during an overseer session. The plan names any remote installer it needs.
+2. Approve the plan when prompted. To apply separately, use the printed command with its ID and approval code. Adding an account can run during an overseer session. The plan names any remote installer and local prerequisite repairs it needs, including a Node.js executable on PATH that cannot run.
 3. After setup succeeds, run the printed sign-in command yourself. On failure, use the printed retry command. An occupied container account folder is preserved. Its retry uses the same home and environment and omits the ID.
 
 For a local account, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. Run the printed `log in: <command>` outside Legion once. It starts the tool with the account folder variable set.
 
-If CLI installation fails or needs a new terminal, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion setup`. For command, PATH or whole-home repairs, run setup or update explicitly. Start the overseer with `legion --account <id>` or `legion pick`.
+If CLI installation fails or needs a new terminal, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion install`. Install also covers the command, PATH and whole-home repairs. Start the overseer with `legion --account <id>` or `legion pick`.
 
-### Read and apply the setup plan
+### Read and apply the install plan
 
-Install, update, uninstall, setup and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
+Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
-- **After a version change.** Launching the overseer, requesting text status, running setup or adding an account checks for pending work. A Finish plan appears only when needed. It applies steps needing no new approval (such as restoring notes) and directs you to `legion setup` for the rest.
-- **What setup checks.** Recorded accounts need a registered marketplace and enabled Legion plugin. The plan shows prerequisite repairs on the `cli` line, including a Node.js executable on PATH that cannot run. A completed plan prints `Nothing to do.` With `legion --home <home> setup`, generated commands carry that home.
-- **Version record.** A successful check records `~/.legion/version`, including during setup when refreshing the command creates the runtime directory. On failure Legion reports the error to stderr, continues the command and retries on the next eligible invocation.
+- **After a version change.** Launching the overseer or requesting text status checks for pending work. A Finish plan appears only when needed. It applies steps needing no new approval (such as restoring notes) and directs you to `legion install` for the rest.
+- **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
+- **Version record.** Install records the installed command version in `~/.legion/version`. When Windows schedules replacement, the next launch or text status checks the version. A failed first-run check prints the error, continues the requested command and retries on the next eligible invocation.
 
 #### Command installation and PATH
 
-Setup installs the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. The same plan includes `uv tool update-shell` to edit the shell profile or Windows user PATH. Dry runs list it. Without approval, setup makes no edits.
+Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. The same plan includes `uv tool update-shell` to edit the shell profile or Windows user PATH. Dry runs list it. Closing input or declining approval leaves the installation unchanged.
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
-If the command is installed but its folder is missing from PATH, status reports it and setup or install offers just the PATH repair. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
+If the command is installed but its folder is missing from PATH, status reports it and install offers the PATH repair. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
@@ -208,9 +208,9 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 - The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook asks for a whole context read when the launch's read record is missing or invalid, the context changed or the interval elapsed. When the context changed, it asks the overseer to tell the owner in one line if the change affects work in progress.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
-For local Claude accounts, setup adds the permission rule `Bash(LEGION_ROLE=member *)` to `settings.json` so the overseer can start Legion members without a prompt. Setup also fills missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Setup preserves existing permission entries and attribution values. On repeat, it reports `skip: attribution in <folder> (already done)` and leaves the file untouched when no edits are due.
+For local Claude accounts, install and account add supply the permission rule `Bash(LEGION_ROLE=member *)` to `settings.json` so the overseer can start Legion members without a prompt. They also fill missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Both preserve existing permission entries and attribution values. On repeat, it reports `skip: attribution in <folder> (already done)` and leaves the file untouched when no edits are due.
 
-Legion records only what it adds. A pre-existing permission rule stays yours. If setup reports a symbolic link or hard link in place of the settings file, replace the link with a regular file and repeat setup.
+Legion records only what it adds. A pre-existing permission rule stays yours. If Legion reports a symbolic link or hard link in place of the settings file, replace the link with a regular file and repeat the command.
 
 An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists outlanders separately from accounts. The optional llm-wiki plugin goes into Legion accounts only.
 
@@ -262,12 +262,10 @@ Run `legion help` for the full list.
 
 | Command | What it does |
 | --- | --- |
-| `legion install [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Install legion in the available CLI targets and set up the legion command with uv |
+| `legion install [--source <source>] [--ref release\|main] [--knowledge/--no-knowledge] [--dry-run] [--yes]` | Set up or repair Legion. Use a knowledge flag to choose whether accounts use llm-wiki. See [Knowledge baseline](#knowledge-baseline). |
 | `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. The stop warning for an active dispatch gives a collect command to run from the Guardian session for its repository. |
 | `legion update --check [--force] [--json]` | Check for a newer release. `--force` refreshes the cached result. JSON puts `installed`, `available` and `newer` in `data` and sends progress to stderr. `--json` requires `--check`. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
-| `legion setup [--yes]` | Finish Legion setup |
-| `legion setup --knowledge/--no-knowledge` | Choose whether accounts use llm-wiki. See [Knowledge baseline](#knowledge-baseline). |
 
 #### Manage accounts and placement
 
@@ -859,10 +857,10 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 
 ### Enable knowledge and protect the hub
 
-Choose knowledge during `legion setup` or run `legion setup --knowledge`. The choice is part of the setup plan. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in removes that plugin and marketplace from accounts and keeps the hub and pointer. Declining before any opt-in preserves manual installs.
+Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in removes that plugin and marketplace from accounts and keeps the hub and pointer. Declining before any opt-in preserves manual installs.
 
-- **Version control.** For a new hub or an existing non-repository, setup runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub git repository (already done)`.
-- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, setup reports it and continues. Status identifies hubs outside Git.
+- **Version control.** For a new hub or an existing non-repository, install runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub (already done)`.
+- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. Status identifies hubs outside Git.
 - **Repair during update.** Update can finish the first commit and restore a missing llm-wiki pointer. It preserves a pointer to another hub. A failed Git step reports the operation, exit code and retry hint.
 
 ### Import the shipped checkpoint

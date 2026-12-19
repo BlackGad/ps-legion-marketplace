@@ -31,7 +31,7 @@ from legion.core._settings_models import (
 from legion.core._skill_limits import load_limits, tool_label
 from legion.core._text import decode_text
 
-FRAME = "$: {}; run legion setup to update your settings"
+FRAME = "$: {}; run legion install to update your settings"
 OLD_CHANNEL_ROWS = "Replace accounts in each channel row with its guardian in personalisation.json, then run legion validate."
 
 

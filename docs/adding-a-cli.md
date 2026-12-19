@@ -303,7 +303,7 @@ Run from the repository root, in order.
    export UV_PROJECT_ENVIRONMENT="$PWD/.legion/temp/python/env"
    ```
 
-2. Generate the catalog, hooks and editor schemas, then confirm the generated files are current. Adding a CLI changes `tools.json` and adds its generated hook. Review schema changes whenever you edit a descriptor model.
+2. Generate the catalog, hooks and editor schemas, then confirm the generated files are current. The catalog carries the hook approval hint for lifecycle commands. Keep hook event fields in the skill descriptor. Adding a CLI changes `tools.json` and adds its generated hook. Review schema changes whenever you edit a descriptor model.
 
    ```sh
    uv run --project plugins/legion python tools/generate.py

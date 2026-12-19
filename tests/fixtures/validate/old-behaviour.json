@@ -37,7 +37,7 @@
       "path": "tests/fixtures/personalisation/invalid-version.json",
       "exit": 1,
       "output": [
-        "$: The JSON is not valid with the schema: Required properties [\"schemaVersion\"] are not present at ''; run legion setup to update your settings"
+        "$: The JSON is not valid with the schema: Required properties [\"schemaVersion\"] are not present at ''; run legion install to update your settings"
       ]
     },
     {
@@ -55,7 +55,7 @@
       "path": "tests/fixtures/personalisation/invalid-id.json",
       "exit": 1,
       "output": [
-        "$: The JSON is not valid with the schema: The string value is not a match for the indicated regular expression at '/agents/0/id'; run legion setup to update your settings"
+        "$: The JSON is not valid with the schema: The string value is not a match for the indicated regular expression at '/agents/0/id'; run legion install to update your settings"
       ]
     },
     {
@@ -97,10 +97,10 @@
       "path": "tests/fixtures/validate/invalid-schema-multi.json",
       "exit": 1,
       "output": [
-        "$: The JSON is not valid with the schema: Expected \"1\" at '/schemaVersion'; run legion setup to update your settings",
-        "$: The JSON is not valid with the schema: All values fail against the false schema at '/extra'; run legion setup to update your settings",
-        "$: The JSON is not valid with the schema: Required properties [\"configDir\"] are not present at '/agents/0'; run legion setup to update your settings",
-        "$: The JSON is not valid with the schema: The string value is not a match for the indicated regular expression at '/agents/0/id'; run legion setup to update your settings"
+        "$: The JSON is not valid with the schema: Expected \"1\" at '/schemaVersion'; run legion install to update your settings",
+        "$: The JSON is not valid with the schema: All values fail against the false schema at '/extra'; run legion install to update your settings",
+        "$: The JSON is not valid with the schema: Required properties [\"configDir\"] are not present at '/agents/0'; run legion install to update your settings",
+        "$: The JSON is not valid with the schema: The string value is not a match for the indicated regular expression at '/agents/0/id'; run legion install to update your settings"
       ]
     },
     {
@@ -120,8 +120,8 @@
       "path": "tests/fixtures/validate/invalid-project.json",
       "exit": 1,
       "output": [
-        "$: The JSON is not valid with the schema: Expected \"1\" at '/schemaVersion'; run legion setup to update your settings",
-        "$: The JSON is not valid with the schema: All values fail against the false schema at '/extra'; run legion setup to update your settings"
+        "$: The JSON is not valid with the schema: Expected \"1\" at '/schemaVersion'; run legion install to update your settings",
+        "$: The JSON is not valid with the schema: All values fail against the false schema at '/extra'; run legion install to update your settings"
       ]
     },
     {
@@ -130,7 +130,7 @@
       "path": "tests/fixtures/validate/malformed.json",
       "exit": 1,
       "output": [
-        "$: Conversion from JSON failed with error: Unexpected end when deserializing object. Path 'schemaVersion', line 2, position 0.; run legion setup to update your settings"
+        "$: Conversion from JSON failed with error: Unexpected end when deserializing object. Path 'schemaVersion', line 2, position 0.; run legion install to update your settings"
       ]
     },
     {
@@ -139,7 +139,7 @@
       "path": "tests/fixtures/validate/no-such-file.json",
       "exit": 1,
       "output": [
-        "$: Exception calling \"ReadAllText\" with \"1\" argument(s): \"Value cannot be null. (Parameter 'path')\"; run legion setup to update your settings"
+        "$: Exception calling \"ReadAllText\" with \"1\" argument(s): \"Value cannot be null. (Parameter 'path')\"; run legion install to update your settings"
       ]
     },
     {
@@ -148,7 +148,7 @@
       "path": "tests/fixtures/validate/duplicate-key.json",
       "exit": 1,
       "output": [
-        "$: Cannot parse the JSON.; run legion setup to update your settings"
+        "$: Cannot parse the JSON.; run legion install to update your settings"
       ]
     },
     {
