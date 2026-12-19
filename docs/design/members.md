@@ -71,7 +71,7 @@ environment, so either one alone is enough to apply the boundary.
   server. **Not built.** Codex and Copilot members start without the
   Legion server.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
-  before selecting a home or reading arguments.
+  before selecting a home, reading an input file or running a tool.
 - **One refusal for every command.** The root `legion` group refuses a
   member with "Legion members cannot run legion commands" (the one JSON
   error object with `--json`) before Legion selects a home or reads a
@@ -80,7 +80,7 @@ environment, so either one alone is enough to apply the boundary.
 - **Exceptions.** The turn-end hook, the runner Legion starts for the
   member, `mcp`, which keeps its own refusal, and `check push`, which the
   member skill tells a member to run. The worker entries are refused too,
-  because a worker runs them before any member starts.
+  because the host starts them over a login that carries no marker.
 - **What the markers are for.** They keep a member that follows its
   instructions from acting as the overseer by mistake. The placement and
   the account's own permissions limit what a process can reach.
