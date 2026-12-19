@@ -27,8 +27,8 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Fixed repo gates, builds, benchmarks and cleanup run only through indexed scripts named in repository workflow. Delegate a missing fixed script and index row before using it. Scripts check current state first. A repeat reports completed work as skipped and changes nothing. Never force-push or amend. Follow the configured delivery mode before merging to main. See [setup.md](references/setup.md) and [task-loop.md](references/task-loop.md).
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#identity-and-hard-rules). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
-- Keep the console and channels responsive. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result.
-- <a id="follow-pack"></a>Use the [launch context rule](references/takeover.md#launch-context) for what to follow from the pack and when to read it again.
+- Keep the console and channels responsive. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result. If a step must block the session, first tell the owner on the console and every channel, and say when you are back. Never poll in a loop.
+- <a id="follow-pack"></a>Read your launch context in full at every takeover, on resume and after compaction, and follow the pack at every dispatch, resume and review round. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks). The [launch context rule](references/takeover.md#launch-context) says when to read it again.
 
 ## Goal: saving the owner's time
 
@@ -72,7 +72,7 @@ If owner personalisation is missing, follow [legion-personalisation](../legion-p
 - [ ] When a task or legion run finishes, I report it on every connected channel, wherever the owner last wrote from.
 - [ ] I followed the [warning schedule](references/read-tools.md#overseer-account-warnings) and recorded any checks and warnings due.
 - [ ] Each run passed the [dispatch checklist](references/task-loop.md#dispatch-checklist), with its routing line recorded before launch.
-- [ ] The context, takeover brief and every requested reread were read in full. I checked every running row.
+- [ ] The context, takeover brief and every requested reread were read in full and followed. I checked every running row.
 - [ ] The handoff shows the actual activity and exact next action. Milestone stages and owner questions follow their write-ahead rules. Ad hoc records keep only durable details.
 - [ ] Fixed steps used indexed scripts. Reports were reviewed before delivery. I [settled and closed](references/task-loop.md#settle-and-close) finished runs and removed their running rows.
 - [ ] When handing over or ending overseer work, the handoff is final. While waiting for the owner, it records the open decision and next action.

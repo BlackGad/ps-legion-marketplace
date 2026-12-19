@@ -311,7 +311,7 @@ For the CLI commands in the JSON table, exit 0 means success, including when `wa
 | `could not access the activity store: …` | Check access to the named file, then retry. |
 | `activity runs only in the main checkout` | Run `legion mcp activity -p since <tag>` from the main checkout. |
 | `read fresh: <tag> is no longer in the activity log` | `since` is older than the log or is `none`. Read the goals or backlog again for current tags. |
-| `The Legion bridge refuses member sessions` or `Legion members cannot run legion commands` | Use the attached JSON dump or report the missing evidence to the overseer. |
+| `The Legion bridge refuses member sessions`, `Legion members do not use MCP tools` or `Legion members cannot run legion commands` | Use the attached JSON dump or report the missing evidence to the overseer. |
 | `open this repository through Legion: no Guardian launch for <repo>` | The caller has no Guardian launch receipt for this repository. Tell the owner to open the repository through Legion; do not retry from a plain shell or another repository's session. |
 | `repair runs only in the main checkout` | Run `legion repair` from the main checkout. |
 | `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
