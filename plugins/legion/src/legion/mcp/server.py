@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -70,6 +71,7 @@ from legion.services.strategy._write import BacklogAction, GoalAction
 CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
+_call_warnings: ContextVar[list[str]] = ContextVar("call_warnings")
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,26 @@ async def _finish_in_thread[T](operation: Callable[[], T]) -> T:
         await anyio.lowlevel.checkpoint_if_cancelled()
 
 
+def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[str], None] | None:
+    meta = ctx.request_context.meta
+    if meta is None or meta.progressToken is None:
+        return None
+    # Takeover probes use their own thread pool.
+    token = anyio.lowlevel.current_token()
+    updates = 0
+
+    async def notify(message: str) -> None:
+        nonlocal updates
+        updates += 1
+        with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
+            await ctx.report_progress(updates, message=f"Checking limits for {message}..." if limit_check else message)
+
+    def send(message: str) -> None:
+        anyio.from_thread.run(notify, message, token=token)
+
+    return send
+
+
 def _add_remember_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
@@ -173,43 +195,28 @@ def _add_remember_tool(server: FastMCP, home: Path | None) -> None:
         return MemoryReceipt.model_validate(report)
 
 
-def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
+def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Start a detached member and return its receipt. Repeat an interrupted call with the same ID and inputs.",
+        description=(
+            "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
+            "Use progress with id for the latest output, including skipped bytes. "
+            "Use close with id to record closure and show account limits. Start and close require a Guardian launch."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
-    async def dispatch(request: Request, ctx: Context) -> Receipt:
+    async def dispatch(ctx: Context, action: Literal["start", "progress", "close"], request: Request | None = None, id: DispatchId | None = None) -> Receipt | str:
         dispatch_home = legion_home(_resolve_home(home))
-        updates = 0
+        if action == "progress":
+            assert id is not None  # Required by action validation.
+            return await anyio.to_thread.run_sync(dispatch_progress, dispatch_home, id)
 
-        async def notify(progress: int, message: str) -> None:
-            # A cancelled or stalled connection must not stop admission.
-            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-                await ctx.report_progress(progress, message=message)
+        progress = _progress_sender(ctx, limit_check=action == "close")
+        if action == "start":
+            assert request is not None
+            return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
 
-        def copy_progress(message: str) -> None:
-            nonlocal updates
-            updates += 1
-            anyio.from_thread.run(notify, updates, message)
-
-        meta = ctx.request_context.meta
-        progress = copy_progress if meta is not None and meta.progressToken is not None else None
-        # Keep admission running if the caller cancels after the worker starts.
-        return await _finish_in_thread(lambda: start(dispatch_home, request, copy_progress=progress))
-
-    @server.tool(
-        description="Close a finished dispatch and show its account limits. Requires a Guardian launch for the run's repository. The journal keeps the closed run.",
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
-    )
-    async def dispatch_close(id: DispatchId) -> str:
-        return await _finish_in_thread(lambda: close_dispatch(legion_home(_resolve_home(home)), id))
-
-    @server.tool(
-        description="Read the latest output from a remote member, with a count of skipped bytes.",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
-    )
-    async def progress(id: DispatchId) -> str:
-        return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(_resolve_home(home)), id))
+        assert id is not None
+        return await _finish_in_thread(lambda: close_dispatch(dispatch_home, id, progress=progress, warn=_call_warnings.get().append))
 
 
 async def _read_strategy(
@@ -254,21 +261,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
             launch_id = receipt.launch_id
         scope = json.dumps([view, os.path.normcase(str(resolve_directory(folder))), launch_id])
 
-        token = anyio.lowlevel.current_token()
-        updates = 0
-
-        async def notify(account: str) -> None:
-            nonlocal updates
-            updates += 1
-            with anyio.move_on_after(1, shield=True), contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-                await ctx.report_progress(updates, message=f"Checking limits for {account}...")
-
-        def copy_progress(account: str) -> None:
-            # Limit probes run in the service's thread pool, outside AnyIO's worker pool.
-            anyio.from_thread.run(notify, account, token=token)
-
-        meta = ctx.request_context.meta
-        progress = copy_progress if meta is not None and meta.progressToken is not None else None
+        progress = _progress_sender(ctx, limit_check=True)
 
         async def produce() -> dict[str, JsonValue]:
             if view == "overview":
@@ -284,19 +277,55 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         return model.model_validate(data)
 
 
-def build(home: Optional[Path] = None) -> FastMCP:
-    server = FastMCP("legion", log_level="ERROR")
-    # FastMCP permits coercion (including JSON strings into arrays) by default.
+_DISPATCH_ARGUMENTS: dict[str, tuple[set[str], set[str]]] = {  # Required and optional keys by action.
+    "start": ({"request"}, set()),
+    "progress": ({"id"}, set()),
+    "close": ({"id"}, set()),
+}
+
+
+def _tool_call_error(request: CallToolRequest) -> str | None:
+    if is_member(os.environ):
+        return "Legion members do not use MCP tools"
+    if request.params.name != "dispatch":
+        return None
+    arguments = request.params.arguments or {}
+    action = arguments.get("action")
+    if isinstance(action, str) and action in _DISPATCH_ARGUMENTS:
+        # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.
+        required, optional = _DISPATCH_ARGUMENTS[action]
+        if missing := sorted(key for key in required if arguments.get(key) is None):
+            return f"Input validation error: dispatch {action} requires {', '.join(missing)}"
+        if unexpected := sorted(arguments.keys() - required - optional - {"action"}):
+            return f"Input validation error: dispatch {action} does not accept {', '.join(unexpected)}"
+    return None
+
+
+def _check_tool_calls(server: FastMCP) -> None:
+    # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=True)(server.call_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
 
     async def checked_call(request: CallToolRequest) -> ServerResult:
-        if is_member(os.environ):
-            return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text="Legion members do not use MCP tools")]))
-        return await validated_call(request)
+        if error := _tool_call_error(request):
+            return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
+        warnings: list[str] = []
+        token = _call_warnings.set(warnings)
+        try:
+            result = await validated_call(request)
+        finally:
+            _call_warnings.reset(token)
+        if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
+            result.root.meta = {**(result.root.meta or {}), "warnings": warnings}
+        return result
 
     protocol.request_handlers[CallToolRequest] = checked_call
+
+
+def build(home: Optional[Path] = None) -> FastMCP:
+    server = FastMCP("legion", log_level="ERROR")
+    _check_tool_calls(server)
 
     _add_status_tool(server, home)
     _add_remember_tool(server, home)
@@ -311,7 +340,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             arguments += ["--id", account]
         return TypeAdapter(list[AccountLimits]).validate_python(await _run_cli(arguments, home, budget=CALL_BUDGET + 2 * PROBE_SECONDS * len(accounts)))
 
-    _add_dispatch_tools(server, home)
+    _add_dispatch_tool(server, home)
 
     @server.tool(
         description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
@@ -462,7 +491,8 @@ async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject]
     registered = server._tool_manager.get_tool(tool)
     if result.structuredContent is not None and registered is not None and registered.fn_metadata.wrap_output:
         data = result.structuredContent["result"]
-    return Answer(ok=True, data=data)
+    warnings = (result.meta or {}).get("warnings", [])
+    return Answer(ok=True, data=data, warnings=warnings)
 
 
 # The stop event interrupts the server. A blocked read of stdin cannot be cancelled, so the process ends after a short grace.

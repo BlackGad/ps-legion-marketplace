@@ -319,7 +319,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion context refresh [--repo <path>]` | Rebuild this launch's context pack and print where to read it. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after the pack. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
-| `legion dispatch-close <id>` | Close a finished dispatch and show its account limits (MCP `dispatch_close`). |
+| `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
 | `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag) and work. JSON puts the status report in `data`. |
 
 #### Set up or dismiss a repository
@@ -359,7 +359,7 @@ Local Copilot members require Copilot CLI 1.0.125 or later. Legion checks the se
 | Command | What it does |
 | --- | --- |
 | `legion wait <id> [--timeout <seconds>]` | Wait for a journaled dispatch outcome or poll with `--timeout 0`. |
-| `legion progress <id>` | Read the latest output available from a dispatched member. |
+| `legion mcp dispatch -p action progress -p id <id>` | Read the latest output available from a dispatched member. |
 | `legion collect <id> [--abandon]` | Settle a dispatch result or retry its cleanup. Giving up a result requires the owner's approval. |
 | `legion forget-container <id> --engine-gone` | Clear one dispatch's pending cleanup after confirming permanent loss of its Docker engine and containers. |
 
@@ -369,7 +369,7 @@ Dispatch admission, collect and close wait up to 5 seconds for another session's
 
 ##### Submit or recover a request
 
-1. From a Guardian session for the repository, call MCP `dispatch` with one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief.
+1. From a Guardian session for the repository, call MCP `dispatch` with `action: start` and one `request` naming the account, repository, worktree, instruction and report paths, a dispatch ID, and an `intent`. Write one or two plain sentences on why the run is needed and what it changes, using 1–200 characters on one line. Legion keeps the intent for status and gives the member the brief.
 2. Read the receipt for the runner PID (when available), evidence paths and repository runs that need a wait or collection. A failed attention check reports its error. A refused dispatch returns the reason. A fresh or resumed dispatch requires a tool that declares `member`, checked before the run is prepared. Repeating an existing ID still recovers its receipt.
 3. The runner continues after MCP stdin closes. After cancellation or disconnection, repeat the same ID and inputs to recover the receipt. If the earlier record has no worker, settle any outstanding result with `legion collect <id>` and use a fresh dispatch ID for a repeat or resume.
 
@@ -389,9 +389,9 @@ A blocked run fails with `limit reached on <account>, resets <time>` in `wait`. 
 
 ##### Wait, settle and close
 
-1. Use `legion progress <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check the inbox between waits.
+1. Use `legion mcp dispatch -p action progress -p id <id>` for the latest 64 KiB of available member output and skipped-byte count. Use `legion wait <id>` for the journaled outcome. Claude Code overseers wait in the background and repeat after `overdue`. Codex and Copilot use bounded `--timeout 60` cycles and check the inbox between waits.
 2. After restart, reconcile dispatch IDs from the takeover brief and handoff. The runner normally collects automatically, even after the starting Guardian exits. Any Guardian of the run's repository can run `legion collect <id>` to settle it.
-3. Once collected, call `dispatch_close` with the ID or run `legion dispatch-close <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
+3. Once collected, call `dispatch` with `action: close` and the ID or run `legion mcp dispatch -p action close -p id <id>` from a Guardian session for the run's repository. Closing removes the private attachment snapshot, preserves the journal and evidence, and prints one line of account limits after the result. [Dispatch tool inputs and results](../AI.md#mcp-tools)
 
 If close asks you to remove leftover files, find the run's attachment folder under `<home>/.legion/run/`. Its name is the `attachment_directory` in that dispatch's launch record in `<home>/.legion/dispatch.sqlite3`. Remove the leftover entries in that folder, then close the dispatch again.
 
@@ -616,7 +616,7 @@ Local results come from files on the host. For Contained, Legion confirms the co
 - **Other branches.** After a successful import, every other local branch the member committed on is stored as `refs/legion/kept/<dispatch-id>/<branch>`, never checked out. Collection prints one `kept: <ref> <commit>` line for each as it stores the ref: in the run log when the runner collects, on the terminal for a manual `legion collect`.
 - **Settlement.** Worktree and output reservations last until settlement or owner-approved abandonment. Normal collection retains a valid tool session ID when available. For local Copilot, it retains the ID only after successful settlement, with no quota hit or stop and with any build import complete. Late collection leaves the session unavailable for resume. On Windows, collection can remove read-only files, directories and hardlinks in the private run folder. Existing names outside the run keep their attributes. Local run I/O errors include the affected path. Retry pending cleanup with `collect`.
 
-Use `progress`, `wait`, `collect` and `dispatch-close` across all placements. The MCP name for close is `dispatch_close`. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.
+Use `wait`, `collect` and the `dispatch` tool's `progress` and `close` actions across all placements. The exit codes for `wait` are 0 done, 1 failed, 2 unknown ID or usage error, 3 stopped, 4 lost and 5 pending or overdue.
 
 ### Member placement
 
@@ -773,7 +773,7 @@ The worker starts from the admitted commit and tree on a fresh shallow `legion-r
 
 - **Start.** The host runner stages inputs and attempts start once. The worker supervisor advances a heartbeat counter about once a minute. After 15 consecutive minutes without advancement, the host marks the run `lost`. Reconciliation also detects a missing host runner independently.
 - **Wait.** Estimates are optional and only affect the `overdue` label in `wait`. `legion wait` reads the host journal without contacting the worker.
-- **Progress.** `legion progress <id>` or MCP `progress` reads the latest available 64 KiB and reports skipped bytes while the worker still holds the run folder.
+- **Progress.** The `progress` action reads the latest available 64 KiB and reports skipped bytes while the worker still holds the run folder.
 
 #### Confirm shutdown before sealing
 
@@ -810,7 +810,7 @@ The runner normally collects automatically. For an unsettled run, run `legion co
 
 Obtain the owner's approval for `legion collect <id> --abandon`. If stop reports a sealed result, Legion directs you to collect it. Otherwise it records the decision, releases worktree and outputs and attempts discard if stop answered.
 
-Abandonment is final even if the worker later seals a result. If cleanup is unconfirmed, you may need to remove the named run's files on the worker. Close the dispatch with `legion dispatch-close <id>` or MCP `dispatch_close`.
+Abandonment is final even if the worker later seals a result. If cleanup is unconfirmed, you may need to remove the named run's files on the worker. Close the dispatch with the `close` action.
 
 ## Files and folders
 

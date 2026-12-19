@@ -452,20 +452,23 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
 @pytest.mark.parametrize("release", [True, False], ids=["released", "busy"])
 def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, release: bool) -> None:
     finish_for_resume(dispatch, cleanup=False)
+    command = ["--home", str(dispatch.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]
     if release:
         with ThreadPoolExecutor() as executor:
             with _guard.guard(dispatch.repo):
-                closed = executor.submit(close_dispatch, dispatch.home, "run-1")
+                closed = executor.submit(CliRunner().invoke, main, command)
                 with pytest.raises(TimeoutError):  # wait-ok: close must wait while the guard is held
                     closed.result(timeout=0.5)
                 assert not closed.done()
-            assert closed.result(timeout=30).startswith("closed: dispatch run-1")
+            result = closed.result(timeout=30)
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.stdout)["data"].startswith("closed: dispatch run-1")
     else:
         with _guard.guard(dispatch.repo):
             started = monotonic()
-            result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch-close", "run-1"])
+            result = CliRunner().invoke(main, command)
             assert result.exit_code == 1
-            assert "repository is busy in another session; try again" in result.output
+            assert json.loads(result.stdout)["error"] == {"code": "failed", "message": "repository is busy in another session; try again"}
             assert monotonic() - started >= 5
 
 
@@ -476,9 +479,11 @@ def test_close_reports_repository_guard_io_failure(dispatch: DispatchBench, monk
         raise PermissionError(errno.EACCES, "fixture cannot open the repository guard", lock.lock_file)
 
     monkeypatch.setattr(FileLock, "acquire", denied)
-    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "dispatch-close", "run-1"])
+    result = CliRunner().invoke(main, ["--home", str(dispatch.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"])
     assert result.exit_code == 1
-    assert "fixture cannot open the repository guard" in result.output
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "failed"
+    assert "fixture cannot open the repository guard" in error["message"]
 
 
 def test_a_stop_racing_a_successful_seal_wins(placement: Placement) -> None:

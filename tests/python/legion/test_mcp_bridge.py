@@ -15,7 +15,7 @@ from cli_runner import run
 from dispatch_fakes import reserve
 from launcher_fakes import only_on_path
 from launch_fakes import register_launch
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
 from strategy_fixtures import (
@@ -51,7 +51,7 @@ def owner_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def echo(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    # Add tools that report back what they received and one that reports progress; the list records each time echo is entered.
+    # Record each call and return the received arguments.
     entered: list[str] = []
 
     def with_echo(home: Path | None) -> FastMCP:
@@ -61,11 +61,6 @@ def echo(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         async def echo(count: int, flag: bool, mode: Literal["fast", "slow"], payload: dict[str, object], names: list[str], ratio: float = 1.0) -> dict[str, object]:
             entered.append("echo")
             return {"count": count, "flag": flag, "mode": mode, "payload": payload, "names": names, "ratio": ratio}
-
-        @mcp.tool()
-        async def working(ctx: Context) -> str:
-            await ctx.report_progress(1, message="copying")
-            return "done"
 
         return mcp
 
@@ -240,14 +235,6 @@ def test_unknown_tool_and_arguments_without_a_tool_are_usage_errors(capsys: pyte
     assert (code, result["error"]["code"]) == (2, "usage")
 
 
-@pytest.mark.usefixtures("echo")
-def test_progress_goes_to_standard_error(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    assert run(["--home", str(tmp_path), "mcp", "working"]) == 0
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["data"] == "done"
-    assert captured.err == "copying\n"
-
-
 def test_help_lists_every_tool(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     async def listed() -> list[Any]:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
@@ -287,12 +274,12 @@ def test_limits_equals_mcp_and_is_a_fresh_array(tmp_path: Path, monkeypatch: pyt
 
 
 @pytest.mark.parametrize(
-    ("tool", "service", "text"),
-    [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("dispatch_close", "close_dispatch", "closed: dispatch run-1")],
+    ("action", "service", "text"),
+    [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
-def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, service: str, text: str) -> None:
-    monkeypatch.setattr(server, service, lambda _home, _id: text)
-    code, result = mcp_call(capsys, tool, "-p", "id", "run-1", home=tmp_path)
+def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], action: str, service: str, text: str) -> None:
+    monkeypatch.setattr(server, service, lambda _home, _id, **_kwargs: text)
+    code, result = mcp_call(capsys, "dispatch", "-p", "action", action, "-p", "id", "run-1", home=tmp_path)
     assert code == 0
     assert result == {"ok": True, "data": text, "warnings": [], "error": None}
 
