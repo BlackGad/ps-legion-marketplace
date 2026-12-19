@@ -437,7 +437,7 @@ def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path])
     settings_path(home).with_name("notes.md").write_text("Changed owner notes.\n", encoding="utf-8")
     assert bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
     assert state.read_bytes() == read_state
-    reason = "Your context changed since your last read. Read it again with the context tool. If it changes work in progress, tell the owner in one line."
+    reason = f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert "Changed owner notes." in bridge()["data"]

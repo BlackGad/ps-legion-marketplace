@@ -233,6 +233,18 @@ def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[P
     assert set(re.findall(r"\b[\w-]+\.md\b", over.size_warning)) == {"notes.md", "profile.md", "workflow.md"}
 
 
+def test_line_endings_leave_the_pack_unchanged(sources: tuple[Path, Path, Path, Path, Path]) -> None:
+    home, repo, notes, workflow, profile = sources
+    texts = []
+    for ending in (b"\r\n", b"\n"):
+        notes.write_bytes(b"## Overrides\npriority\n## Preferences\npreference\n".replace(b"\n", ending))
+        workflow.write_bytes(b"Team rules\n".replace(b"\n", ending))
+        profile.write_bytes(b"Profile tone\n".replace(b"\n", ending))
+        texts.append(build_pack(read_pack_sources(home, repo, mode="Shared", guardian="example"), tool="codex").text)
+    assert "priority" in texts[0]
+    assert texts[0] == texts[1]
+
+
 def test_pack_checks_guardian_id_before_path_use(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, _, _, _ = sources
     with pytest.raises(ValueError, match="Guardian id"):

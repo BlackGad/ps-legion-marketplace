@@ -229,7 +229,7 @@ Saving a choice leaves the read record alone. Edits during paging make the next
 stop request a reread after the reader finishes its saved answer.
 
 The turn-end hook requests a reread when the record is missing or invalid,
-the context tag changes or the `reread_hours` interval elapses.
+the context changes or the `reread_hours` interval elapses.
 Zero disables only the timer. When the context changes, the stop reason asks the
 overseer to read it again and tell the owner in one line if it affects work in progress.
 

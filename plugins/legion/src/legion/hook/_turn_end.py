@@ -95,7 +95,7 @@ def _context_reason(home: Path, launch: GuardianLaunch) -> str:
     if prior is None:
         return READ_CONTEXT
     if prior.tag != text_tag(overseer_pack(home, launch).text):
-        return "Your context changed since your last read. Read it again with the context tool. If it changes work in progress, tell the owner in one line."
+        return f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
