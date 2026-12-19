@@ -301,16 +301,13 @@ def access(path: Path, home: Path) -> Access:
     return Access.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
 
 
-def _approved_chat_ids(channel: str, home: Path, *, pairing: bool = False) -> list[int]:
+def _approved_chat_ids(channel: str, home: Path) -> list[int]:
     path = bot_folder(channel, home) / "access.json"
     try:
-        approved = access(path, home)
-        if pairing and approved.dm_policy == "disabled":
-            raise TelegramError(f"Direct messages are disabled for Telegram channel {channel}. Enable them before pairing.")
-        return list(dict.fromkeys(map(int, approved.allow_from)))
-    except (OSError, ValueError) as error:
-        if not pairing and isinstance(error, FileNotFoundError):
-            return []
+        return list(dict.fromkeys(map(int, access(path, home).allow_from)))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
         raise TelegramError(f"cannot read allowed chat IDs from {path}") from None
 
 
@@ -347,7 +344,7 @@ def finish_pairing(channel: str, home: Path, guardian: str) -> str:
         if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
             return f"skip: channel {binding.id} (already done)"
     try:
-        chat_ids = _approved_chat_ids(channel, home, pairing=True)
+        chat_ids = _approved_chat_ids(channel, home)
     except TelegramError as error:
         return str(error)
     if not chat_ids:
@@ -358,7 +355,7 @@ def finish_pairing(channel: str, home: Path, guardian: str) -> str:
     def check_access() -> bool:
         # The plugin can change access while the settings file is being staged.
         try:
-            still_approved = _approved_chat_ids(channel, home, pairing=True) == chat_ids
+            still_approved = _approved_chat_ids(channel, home) == chat_ids
         except TelegramError:
             still_approved = False
         if not still_approved:

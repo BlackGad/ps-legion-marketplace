@@ -159,9 +159,8 @@ def test_telegram_pairing_comes_before_attention(pairing: tuple[Path, Path, Path
 @pytest.mark.parametrize(
     ("access", "answer"),
     [
-        (None, "unreadable"),
+        (None, {}),
         ("{", "unreadable"),
-        ('{"dmPolicy":"disabled","allowFrom":["42"]}', {"systemMessage": "Direct messages are disabled for Telegram channel bot. Enable them before pairing."}),
         ('{"allowFrom":[],"pending":{"code":{"chatId":"42"}}}', {}),
         (
             '{"allowFrom":["42","77"]}',

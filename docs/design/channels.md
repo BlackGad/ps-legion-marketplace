@@ -189,9 +189,8 @@ A session that closes after saving a batch and before Telegram confirms its offs
   is the binding's target, with a sender still approved in the bot's allowlist
   and direct messages enabled.
   Telegram accepts string and integer IDs in the allowlist. Pairing needs
-  exactly one approved chat and enabled direct messages. It shows the reason
-  if the access file cannot be read or direct messages are disabled. Replies
-  go only to the binding's target.
+  exactly one approved chat and shows the reason if the access file cannot
+  be read. Replies go only to the binding's target.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
   server, the shell bridge and the `legion` command group refuse it, as the
   [member boundary](members.md) describes.
