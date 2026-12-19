@@ -355,7 +355,7 @@ after the owner's yes. **Not built:** today these hints print
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| A problem names what is wrong, then one fix. | `Guardian guardian-b has no profile.md. Fix: run legion install.` |
+| A problem names what is wrong, then one fix. | `guardian-b/profile.md is missing. Fix: Create .legion/guardians/guardian-b/profile.md with this Guardian's instructions.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: account codex-z does not exist.` |
 
@@ -374,7 +374,7 @@ guardians
 knowledge: on
 repo private   newest tag: none   handoff: yes
 problems
-  Guardian guardian-b has no profile.md. Fix: run legion install.
+  guardian-b/profile.md is missing. Fix: Create .legion/guardians/guardian-b/profile.md with this Guardian's instructions.
 1 problem found.
 ```
 
@@ -430,8 +430,9 @@ this plan and `install` covers only the plugins and the command.
 `status` checks the settings file and what it refers to, each Guardian's
 folder and profile, the Guardians that channels name, and this repository's
 project file. Each problem is one plain line
-with its fix, and the last line says how many were found. A problem never
-quotes a value from the settings file, so a mistyped token cannot leak.
+with its fix, and the last line says how many were found. A problem names
+accounts, workers, channels and Guardians by ID and quotes no other value
+from the settings file.
 
 A script runs `legion status --json` and reads `data.problems`: a list of
 `{"problem": ..., "fix": ...}` objects, empty when everything is valid.

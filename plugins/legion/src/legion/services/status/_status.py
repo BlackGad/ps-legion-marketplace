@@ -31,7 +31,7 @@ def _account_lines(agent: AccountStatus) -> list[str]:
     if agent.placement == "container":
         login = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
         return [f"  {agent.id}  {agent.tool}  container  {login}"]
-    return [f"  {agent.id}  {agent.tool}  local  {agent.config_dir}  legion {agent.legion_version or 'missing'}"]
+    return [f"  {agent.id}  {agent.tool}  local  {agent.config_dir or 'unknown'}  legion {agent.legion_version or 'missing'}"]
 
 
 def status_lines(report: StatusReport) -> list[str]:
@@ -41,6 +41,8 @@ def status_lines(report: StatusReport) -> list[str]:
         lines.extend(["accounts", *(line for agent in report.accounts for line in _account_lines(agent))])
     elif settings.state == "missing":
         lines = [missing_settings_message(settings.path)]
+    else:
+        lines.append(f"settings: {settings.path}")
     if report.outlanders:
         lines.extend(["outlanders", *(f"  {row.tool}  {row.config_dir}  legion {row.legion_version or 'missing'}" for row in report.outlanders)])
     lines.extend(f"channels {channel.id} ({channel.kind}) -> {channel.guardian}  supports: {', '.join(channel.tools) or 'none'}" for channel in report.channels)

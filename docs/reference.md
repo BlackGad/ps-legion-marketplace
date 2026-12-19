@@ -218,7 +218,7 @@ An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when
 
 Run `legion status`. It reads local plugin versions from disk without launching CLIs. Set the home with `legion --home <folder> status`. Otherwise Legion uses `LEGION_HOME` when set or your login home.
 
-Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Each problem has a line with its fix, and the last line gives the count.
+Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem has a line with its fix and identifies affected records by their IDs. The last line gives the count.
 
 For scripts, `legion status --json` exits 0 when it can build the report. Check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
 

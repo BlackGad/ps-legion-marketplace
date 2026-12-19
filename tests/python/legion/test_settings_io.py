@@ -89,7 +89,7 @@ def test_load_resolves_worker_selectors(tmp_path: Path, account: dict[str, Any],
 def test_unknown_worker_refuses_resolution_and_load(tmp_path: Path) -> None:
     account = {"id": "codex-a", "tool": "codex", "worker": "ssh:missing"}
     write_settings(tmp_path, {"schemaVersion": 1, "agents": [account], "channels": []})
-    with pytest.raises(SettingsError, match=r"agents\[0\]\.worker: unknown worker"):
+    with pytest.raises(SettingsError, match=r"Account codex-a \(agents\[0\]\) uses an unknown worker"):
         _settings_io.load(tmp_path)
     with pytest.raises(ValueError, match="unknown worker 'missing'"):
         _settings_models.resolve_worker(model(), "ssh:missing")
@@ -208,7 +208,7 @@ def test_save_follows_a_settings_symlink(tmp_path: Path, monkeypatch: pytest.Mon
     ("settings", "message"),
     [
         (lambda: model(channels=[{"id": "my-telegram", "kind": "unknown", "target": "1", "guardian": "keeper"}]), "unknown channel kind"),
-        (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "agents[1].provider.default: does not match a deployment"),
+        (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "(agents[1]) provider.default: does not match a deployment"),
     ],
     ids=["unknown account", "Foundry provider"],
 )

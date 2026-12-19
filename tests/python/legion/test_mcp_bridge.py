@@ -387,7 +387,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
     assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
-    assert cli["problems"] == [{"problem": "project.json schemaVersion: Field required", "fix": "Correct this field in project.json"}]
+    assert cli["problems"] == [{"problem": "project.json schemaVersion: Field required", "fix": "Add this required field as defined in the bundled project.schema.json"}]
     if view == "overview":
         assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli

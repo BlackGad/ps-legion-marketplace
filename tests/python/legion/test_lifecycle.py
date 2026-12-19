@@ -2346,7 +2346,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
     assert status.stderr == ""
     report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]
     assert report["settings"]["state"] == "outdated"
-    [problem] = [item for item in report["problems"] if item["problem"] == "personalisation.json: channel rows still use accounts"]
+    [problem] = [item for item in report["problems"] if item["problem"].startswith("personalisation.json: channel rows still use accounts")]
     assert status.stdout.splitlines().count(f"  {problem['problem']}. Fix: {problem['fix']}.") == 1
     assert_owner_data_unchanged(old_channel_rows)
     assert not (configured_repo / ".legion/guardian").exists()

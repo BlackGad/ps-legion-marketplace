@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -302,7 +303,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
     before = path.read_bytes()
     assert run(args) == 0
     output = capsys.readouterr()
-    line = "  personalisation.json: channel rows still use accounts. Fix: Replace accounts in each channel row with its guardian in personalisation.json."
+    line = "  personalisation.json: channel rows still use accounts at channels[0] (channel main). Fix: Replace accounts in each channel row with its guardian in personalisation.json."
     assert output.out.splitlines().count(line) == 1
     assert output.err == ""
     assert "repo Shared" in output.out
@@ -456,29 +457,61 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     assert report["problems"] == []
 
 
-def test_status_does_not_echo_a_token_in_an_unknown_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    "field",
+    ["extra", "row-extra", "tool", "worker", "configDir", "guest", "reserved-worker", "provider.kind", "provider.endpoint", "provider.default", "provider.alias", "target"],
+)
+def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], field: str) -> None:
     token = "sk-" + "a" * 48
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    write(
-        tmp_path / ".legion/configuration/personalisation.json",
-        json.dumps({"schemaVersion": 1, "agents": [{"id": "account-a", "tool": token, "configDir": "~/.account-a"}], "channels": []}),
-    )
-    stamp = write(tmp_path / ".legion/version", "0.0.0\n")
+    agent: dict[str, object] = {"id": "account-a", "tool": "claude", "configDir": "~/.account-a"}
+    channel: dict[str, object] = {"id": "channel-a", "kind": "telegram", "target": "1", "guardian": "keeper"}
+    data: dict[str, object] = {"schemaVersion": 1, "agents": [agent], "channels": [channel]}
+    expected = "account account-a"
+    if field == "extra":
+        data[token] = token
+        expected = "unexpected setting"
+    elif field == "row-extra":
+        agent[token] = token
+    elif field == "target":
+        channel["target"] = [token]
+        expected = "channel channel-a"
+    elif field == "reserved-worker":
+        data["workers"] = [{"id": "local", "identity": token}]
+        del agent["configDir"]
+        agent["worker"] = "local"
+    elif field.startswith("provider."):
+        deployment = {"name": "fixture"}
+        provider: dict[str, object] = {"kind": "foundry", "endpoint": "https://example.test", "default": "fixture", "deployments": [deployment]}
+        key = field.removeprefix("provider.")
+        if key == "alias":
+            deployment[key] = token
+        else:
+            provider[key] = token
+        agent["provider"] = provider
+    else:
+        if field == "worker":
+            del agent["configDir"]
+        agent[field] = [token] if field == "configDir" else token
+    write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
+    stamp = write(tmp_path / ".legion/version", "0.0.0\n") if field == "tool" else None
     args = ["--home", str(tmp_path), "status"]
     assert run([*args, "--json"]) == 0
     output = capsys.readouterr()
     assert token not in output.out + output.err
     report = json.loads(output.out)["data"]
     assert report["settings"]["state"] == "invalid"
-    assert report["problems"] == [{"problem": "personalisation.json agents[0].tool: unknown tool", "fix": "Choose a supported tool"}]
+    assert expected.casefold() in report["problems"][0]["problem"].casefold()
 
     assert run(args) == 0
     output = capsys.readouterr()
     assert token not in output.out + output.err
-    assert output.out.splitlines()[-2:] == ["  personalisation.json agents[0].tool: unknown tool. Fix: Choose a supported tool.", "1 problem found."]
     assert output.err == ""
-    assert stamp.read_text(encoding="utf-8") == "0.0.0\n"
+    assert f"settings: {path}" in output.out
+    if stamp is not None:
+        assert stamp.read_text(encoding="utf-8") == "0.0.0\n"
 
 
 def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,18 +519,21 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
     folder = tmp_path / "custom-account"
     channel = next(kind for kind in _validate.load_descriptors(ChannelDescriptor, "channel.json") if kind.id == "telegram")
     state = channel.states["claude"]
-    token_file = write(folder / state.folder / state.token_file, "fixture")
+    write(folder / state.folder / state.token_file, "fixture")
+    stock_token = write(tmp_path / ".claude" / state.folder / state.token_file, "fixture")
     account = {"id": "account-a", "tool": "claude", "configDir": str(folder)}
-    write(
+    path = write(
         tmp_path / ".legion/configuration/personalisation.json",
         json.dumps({"schemaVersion": 1, "agents": [account, account], "channels": []}),
     )
     report = status(tmp_path, tmp_path)
     assert len(report.problems) == 1
     [warning] = report.warnings
-    assert "agents[0] holds a bot token outside Legion's channel folders" in warning
-    assert str(token_file) not in warning
-    assert warning not in json.dumps(report.problems)
+    assert warning.startswith(str(stock_token))
+    path.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
+    report = status(tmp_path, tmp_path)
+    assert any(warning.startswith(str(folder)) for warning in report.warnings)
+    assert report.problems == []
 
 
 @pytest.mark.parametrize(
@@ -508,7 +544,7 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
         ("project/valid.json", []),
         ("personalisation/invalid-tool.json", ["unknown tool"]),
         ("personalisation/invalid-version.json", ["schemaVersion: Field required"]),
-        ("personalisation/invalid-duplicate.json", ["agents[1].id: duplicate account ID"]),
+        ("personalisation/invalid-duplicate.json", ["duplicates account"]),
         ("personalisation/invalid-id.json", ["agents[0].id: String should match pattern"]),
         ("personalisation/invalid-foundry-default.json", ["provider.default: does not match a deployment"]),
         (
@@ -522,12 +558,12 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
                 "tool does not support this alias",
             ],
         ),
-        ("settings/invalid-channels.json", ["duplicate channel ID", "unknown channel kind"]),
+        ("settings/invalid-channels.json", ["duplicates channel", "unknown channel kind"]),
         ("settings/invalid-schema-multi.json", ["schemaVersion:", "agents[0].id:", "agents[0].configDir: Field required", "unexpected setting"]),
         ("settings/invalid-provider-kind.json", ["unknown tool", "unsupported provider", "account uses an unknown tool"]),
         ("settings/invalid-project.json", ["schemaVersion:", "unexpected setting"]),
         ("settings/malformed.json", ["invalid JSON"]),
-        ("settings/duplicate-key.json", ["unique keys"]),
+        ("settings/duplicate-key.json", ["duplicate key"]),
         ("settings/utf16-le.json", []),
         ("settings/utf16-be.json", []),
     ],
@@ -553,6 +589,69 @@ def test_status_accepts_utf8_bom_and_crlf(tmp_path: Path, monkeypatch: pytest.Mo
     assert status(tmp_path, tmp_path).problems == []
 
 
+@pytest.mark.parametrize(
+    ("document", "problem", "fix"),
+    [
+        (b'{"schemaVersion":1,"agents":[],"channels":[]}\xff', "unreadable text encoding", "UTF-8"),
+        (b'{"schemaVersion":1,"agents":[],"channels":[],"reread_hours":1,"reread_hours":2}', "duplicate key", "one entry for each key"),
+        (b"[" * 1200 + b"]" * 1200, "nested too deeply", "Remove excess levels"),
+        (b'{"schemaVersion":1,"agents":[],"channels":[],"extra":' + b"[" * 250 + b"]" * 250 + b"}", "nested too deeply", "Remove excess levels"),
+        (b'{"schemaVersion":99,"agents":[],"channels":[]}', "newer settings format", "Update Legion"),
+    ],
+)
+def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: bytes, problem: str, fix: str) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    file = tmp_path / ".legion/configuration/personalisation.json"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(document)
+    [finding] = status(tmp_path, tmp_path).problems
+    assert problem in finding["problem"]
+    assert fix in finding["fix"]
+
+
+@pytest.mark.parametrize("failure", ["directory", "inaccessible", "encoding"])
+def test_status_reports_an_unreadable_project_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    project = tmp_path / _repository.PROJECT_FILE
+    project.parent.mkdir(parents=True)
+    original_stat = Path.lstat
+
+    def denied(path: Path) -> os.stat_result:
+        if path == project:
+            raise PermissionError("fixture")
+        return original_stat(path)
+
+    with monkeypatch.context() as access:
+        if failure == "directory":
+            project.mkdir()
+        elif failure == "inaccessible":
+            project.touch()
+            access.setattr(Path, "lstat", denied)
+        else:
+            project.write_bytes(b"\xff")
+        [problem] = status(tmp_path, tmp_path).problems
+        assert "project.json" in problem["problem"]
+        assert {"directory": "readable JSON file", "inaccessible": "access", "encoding": "UTF-8"}[failure] in problem["fix"]
+    if failure == "directory":
+        project.rmdir()
+    project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    assert status(tmp_path, tmp_path).problems == []
+
+
+@pytest.mark.integration
+def test_status_reports_a_linked_project_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    target = write(tmp_path / "target/project.json", '{"schemaVersion":1}').parent
+    project = tmp_path / _repository.PROJECT_FILE
+    project.parent.parent.mkdir()
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(target), str(project.parent))
+    else:
+        project.parent.symlink_to(target, target_is_directory=True)
+    [problem] = status(tmp_path, tmp_path).problems
+    assert problem["problem"] == "project.json is reached through a link"
+
+
 @pytest.mark.parametrize("field", ["kind", "endpoint", "deployments", "extra", "deployment-extra", "alias", "command"])
 def test_status_checks_invalid_foundry_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
@@ -576,7 +675,8 @@ def test_status_checks_invalid_foundry_records(tmp_path: Path, monkeypatch: pyte
             agent["command"] = "fixture"
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     [problem] = status(tmp_path, tmp_path).problems
-    assert "personalisation.json agents[5]." in problem["problem"]
+    assert "agents[5]" in problem["problem"]
+    assert agent["id"] in problem["problem"]
 
 
 @pytest.mark.parametrize("system", ["linux", "windows", "macos"])
@@ -586,8 +686,8 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     data = {"schemaVersion": 1, "agents": [{"id": "copilot-a", "tool": "copilot", "worker": "fixture-worker"}], "channels": [], "workers": [worker, worker]}
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
-        "personalisation.json workers[1].id: duplicate worker ID",
-        f"personalisation.json agents[0].worker: Copilot CLI does not support SSH workers running {system}; its skill lists: none.",
+        "personalisation.json: Worker fixture-worker (workers[1]) duplicates worker fixture-worker (workers[0])",
+        "personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: none.",
     ]
 
 
@@ -597,7 +697,8 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": "first"}, row | {"id": "second"}]}
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     profile = write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")
-    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == ["personalisation.json channels[1].guardian: already owns a channel of this kind at channels[0]"]
+    [conflict] = status(tmp_path, tmp_path).problems
+    assert "Channel second (channels[1]) conflicts with channel first (channels[0])" in conflict["problem"]
     data["channels"].pop()
     path.write_text(json.dumps(data), encoding="utf-8")
     assert status(tmp_path, tmp_path).problems == []
@@ -605,9 +706,17 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
     report = status(tmp_path, tmp_path)
     assert [item["problem"] for item in report.problems] == [
         "keeper/profile.md is missing",
-        "personalisation.json channels[0].guardian: no usable Guardian profile",
+        "personalisation.json channels[0].guardian (channel first): Guardian keeper has no usable profile",
     ]
+    assert report.problems[0]["fix"] == "Create .legion/guardians/keeper/profile.md with this Guardian's instructions"
+    write(profile, "# Keeper\n")
+    assert status(tmp_path, tmp_path).problems == []
     assert [channel.guardian for channel in report.channels] == ["keeper"]
+    profile.unlink()
+    profile.mkdir()
+    assert "Move the directory" in status(tmp_path, tmp_path).problems[0]["fix"]
+    profile.rmdir()
+    write(profile, "# Keeper\n")
     token = "sk-" + "a" * 48
     data["channels"][0]["guardian"] = token
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -632,7 +741,7 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
     report = json.loads(capsys.readouterr().out)["data"]
     expected = [
         "personalisation.json: channel rows still use accounts",
-        "personalisation.json channels[1].guardian:",
+        "personalisation.json channels[1].guardian",
         "personalisation.json: unexpected setting",
         "incomplete/profile.md is missing",
         "project.json schemaVersion:",
@@ -722,8 +831,10 @@ def test_status_explains_removed_guest_without_echoing_account_values(tmp_path: 
 
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
-    assert "Remove guest from local account records in personalisation.json." in output.out
-    assert "legion account add <tool> <id> --container default" in output.out
+    if guest:
+        assert "set worker to container, use a dedicated configDir" in output.out
+    else:
+        assert "Remove guest from this local account row" in output.out
     assert "sentinel" not in output.out + output.err
     assert "legion setup" not in output.out
 
@@ -958,22 +1069,35 @@ def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration
 def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
     home = tmp_path / "home"
     settings(home)
+    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    root = tmp_path / "malformed plugin"
+    source = REPO / "plugins/legion/skills"
+    file = "legion-claude/tool.json" if broken == "tool" else "legion-telegram/channel.json"
     if broken == "settings":
         write(home / ".legion/configuration/personalisation.json", "{")
     else:
-        root = tmp_path / "malformed plugin"
-        source = REPO / "plugins/legion/skills"
         for path in source.glob("legion-*/*.json"):
             write(root / "skills" / path.parent.name / path.name, path.read_text(encoding="utf-8"))
             write(root / "skills" / path.parent.name / "SKILL.md", "# Test skill\n")
         write(root / "tools.json", (source.parent / "tools.json").read_text(encoding="utf-8"))
-        file = "legion-claude/tool.json" if broken == "tool" else "legion-telegram/channel.json"
         write(root / "skills" / file, "{")
         monkeypatch.setattr(_validate, "PLUGIN_ROOT", root)
-    lines = _status.status_lines(status(tmp_path, home))
+    report = status(tmp_path, home)
+    [problem] = report.problems
+    if broken == "settings":
+        assert report.settings.state == "invalid"
+        assert "invalid JSON" in problem["problem"]
+    else:
+        assert report.settings.state == "ok"
+        assert {account.id for account in report.accounts} == {"claude-a", "codex-a"}
+        assert [channel.id for channel in report.channels] == ["my-telegram"]
+        assert "clean copy from a trusted release" in problem["fix"]
+    lines = _status.status_lines(report)
     assert lines[lines.index("repo none") + 1] == "assigned Guardian: none"
-    assert any("invalid JSON" in line if broken == "settings" else "could not load its tool or channel descriptors" in line for line in lines)
     assert any(line.startswith("knowledge:") for line in lines)
+    if broken in ("tool", "channel"):
+        write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))
+        assert status(tmp_path, home).problems == []
 
 
 def test_status_schema_omits_legacy_launcher_fields() -> None:

@@ -630,7 +630,12 @@ def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: P
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert invalid.returncode == 0
-    assert json.loads(invalid.stdout)["data"]["problems"] == [{"problem": "personalisation.json agents[0].worker: unknown worker", "fix": "Choose a registered worker"}]
+    assert json.loads(invalid.stdout)["data"]["problems"] == [
+        {
+            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
+            "fix": "Set worker to a registered SSH worker that supports this tool",
+        }
+    ]
     assert invalid.stderr == ""
 
 

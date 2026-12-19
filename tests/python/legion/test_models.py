@@ -327,22 +327,29 @@ def test_container_name_requires_a_valid_container_suffix(selector: str) -> None
 
 @pytest.mark.parametrize("alias", ["container", "local"])
 def test_old_reserved_alias_binding_requires_qualification(alias: str) -> None:
-    data = personalisation([REMOTE_ACCOUNT | {"worker": alias}], [{"id": alias, "identity": IDENTITY}])
+    workers: list[dict[str, JsonValue]] = [{"id": alias, "identity": IDENTITY}]
+    data = personalisation([REMOTE_ACCOUNT | {"worker": alias}], workers)
     [issue] = validate_text("personalisation", json.dumps(data))
-    assert "Prefix the account's worker alias with ssh:" in issue
+    assert "agents[0].worker (account claude-remote)" in issue
+    assert "Prefix this account's worker alias with ssh:" in issue
+    assert validate_text("personalisation", json.dumps(personalisation([REMOTE_ACCOUNT | {"worker": f"ssh:{alias}"}], workers))) == []
 
 
 def test_qualified_alias_requires_ssh_enrollment() -> None:
     data = personalisation([REMOTE_ACCOUNT | {"worker": "ssh:container"}])
-    assert validate_text("personalisation", json.dumps(data)) == ["personalisation.json agents[0].worker: unknown worker. Fix: Choose a registered worker."]
+    [issue] = validate_text("personalisation", json.dumps(data))
+    assert "Account claude-remote (agents[0]) uses an unknown worker." in issue
+    assert "ssh:container" not in issue
 
 
 @pytest.mark.parametrize("value", [True, False, None])
 def test_guest_is_rejected_by_presence_with_a_fix(value: bool | None) -> None:
     data = personalisation([LOCAL_ACCOUNT | {"guest": value}])
     [issue] = validate_text("personalisation", json.dumps(data))
-    assert "agents[0]: guest is no longer supported" in issue
-    assert "Remove guest from local account records" in issue
+    assert "agents[0] (account claude-a): guest is no longer supported" in issue
+    assert ("set worker to container" if value is not False else "Remove guest from this local account row") in issue
+    repaired = LOCAL_ACCOUNT | ({"worker": "container"} if value is not False else {})
+    assert validate_text("personalisation", json.dumps(personalisation([repaired]))) == []
     assert schema_problems(data) > 0
 
 
