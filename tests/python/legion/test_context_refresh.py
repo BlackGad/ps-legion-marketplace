@@ -100,5 +100,6 @@ def test_refresh_refuses_a_caller_without_a_guardian_launch_here(tmp_path: Path,
     assert run(["context", "refresh", "--repo", str(tmp_path)]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "no Guardian launch for" in captured.err
+    expected = "Legion members cannot read from the shell" if caller in {"member", "task-only"} else "no Guardian launch for"
+    assert expected in captured.err
     assert not context_folder(tmp_path, launched).exists()

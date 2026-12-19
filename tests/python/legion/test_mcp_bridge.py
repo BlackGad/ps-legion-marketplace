@@ -9,6 +9,7 @@ import pytest
 from cli_runner import run
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
+from mcp_protocol_fake import TOOLS
 from strategy_fixtures import ITEM_ONE, history, seed
 from test_limits import (
     ACCOUNTS,
@@ -20,7 +21,7 @@ from test_limits import (
 from test_strategy_writes import make_repo
 
 from legion.mcp import server
-from legion.mcp.server import MEMBER_TOOLS, build
+from legion.mcp.server import build
 
 
 @pytest.fixture(autouse=True)
@@ -228,7 +229,7 @@ def test_progress_goes_to_standard_error(capsys: pytest.CaptureFixture[str], tmp
     assert captured.err == "copying\n"
 
 
-def test_help_lists_every_tool_and_the_member_list_is_a_subset(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_help_lists_every_tool(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     async def listed() -> list[Any]:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             return (await session.list_tools()).tools
@@ -236,7 +237,6 @@ def test_help_lists_every_tool_and_the_member_list_is_a_subset(capsys: pytest.Ca
     tools = anyio.run(listed)
     assert run(["--home", str(tmp_path), "mcp", "--help"]) == 0
     overview = capsys.readouterr().out
-    assert set(MEMBER_TOOLS) <= {tool.name for tool in tools}
     for tool in tools:
         assert f"\n  {tool.name}  " in overview
         assert run(["--home", str(tmp_path), "mcp", tool.name, "--help"]) == 0
@@ -326,15 +326,21 @@ def test_a_write_with_a_launch_changes_state(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
-def test_members_read_goals_and_backlog_and_nothing_else(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], marker: tuple[str, str]) -> None:
+def test_member_marker_refuses_every_bridge_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], marker: tuple[str, str]) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(*marker)
-    for tool in MEMBER_TOOLS:
-        code, result = mcp_call(capsys, tool, "-p", "action", "list", home=tmp_path)
-        assert (code, result["ok"]) == (0, True)
-    for words in (["status"], ["limits", "-p", "accounts[0]", "x"], ["goals_write", "--input", "-"], ["nothing"]):
-        code, result = mcp_call(capsys, *words, home=tmp_path)
-        assert code == 1
-        assert result["error"] == {"code": "refused", "message": "Legion members can only read goals and backlog"}
-    assert run(["--home", str(tmp_path), "mcp", "status", "--help"]) == 0
-    assert capsys.readouterr().out.startswith("status\n")
+    expected = {"ok": False, "data": None, "warnings": [], "error": {"code": "refused", "message": "The Legion bridge refuses member sessions"}}
+    assert mcp_call(capsys, "goals", "-p", "action", "list", home=tmp_path) == (1, expected)
+    for tool in sorted(TOOLS | {"unknown"}):
+        assert mcp_call(capsys, tool, "--input", "-", home=tmp_path) == (1, expected)
+    assert not list(tmp_path.iterdir())
+
+    invalid_home = tmp_path / ".legion"
+    (invalid_home / "configuration").mkdir(parents=True)
+    assert mcp_call(capsys, "backlog", "--input", "missing.json", "-p", "action", "list", home=invalid_home) == (1, expected)
+
+    def unexpected(*_args: object) -> Any:
+        pytest.fail("a member call reached tool setup or argument loading")
+
+    monkeypatch.setattr(server, "build", unexpected)
+    assert anyio.run(server.call, invalid_home, "goals", unexpected).model_dump() == expected

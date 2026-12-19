@@ -181,7 +181,9 @@ receipt for the target repository. A separate terminal without that launch
 cannot write, even from the same directory. Setting `--home` before `mcp`
 selects a home and grants no permission.
 
-The bridge allows members to list and show goals and backlog.
+Either member marker blocks bridge calls before home selection, argument
+loading or tool validation. Bridge calls return exit 1 and `refused`.
+Stdio startup and bridge help fail with a plain error.
 The [member boundary](members.md) describes the access rules and their enforcement.
 
 ## Tools by noun

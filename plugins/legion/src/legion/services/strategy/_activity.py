@@ -349,7 +349,7 @@ class UntrackedError(StrategyError):
     pass
 
 
-MEMBER_REFUSAL = {"write": "write strategy items", "repair": "repair", "activity": "read the activity log"}
+MEMBER_REFUSAL = {"write": "write strategy items", "repair": "repair", "read": "read strategy items", "activity": "read the activity log"}
 LINKED_REFUSAL = {
     "write": "roadmap writes run only in the main checkout",
     "repair": "repair runs only in the main checkout",
@@ -359,7 +359,7 @@ LINKED_REFUSAL = {
 
 def _open(
     repo: Path,
-    home: Path,
+    home: Path | None,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
 ) -> StrategySession:
@@ -369,7 +369,7 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error("this repository is not orchestrated")
-    author = _repository.require_guardian(repo, home).guardian if operation in ("write", "repair") else ""
+    author = _repository.require_guardian(repo, legion_home(home)).guardian if operation in ("write", "repair") else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = author
     if operation != "repair" and not current.interrupted:
@@ -400,19 +400,19 @@ def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
 @contextmanager
 def session(
     repo: Path,
-    home: Path,
+    home: Path | None,
     *,
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
 ) -> Iterator[StrategySession]:
+    if is_member(os.environ):
+        raise StrategyError(f"Legion members cannot {MEMBER_REFUSAL[operation]}")
+
     # `resolved`: the caller already holds the checkout's code root.
     quiet = operation == "read"
 
     def refuse(message: str) -> StrategyError:
         return UntrackedError(message) if quiet else StrategyError(message)
-
-    if is_member(os.environ):
-        raise refuse(f"Legion members cannot {MEMBER_REFUSAL.get(operation, '')}")
 
     try:
         repo = repo if resolved else code_root(resolve_directory(repo))
@@ -478,9 +478,9 @@ def repair(repo: Path, home: Path) -> str:
 # exactly what the caller got.
 @contextmanager
 def _read_session(repo: Path, *, resolved: bool = False) -> Iterator[StrategySession | None]:
-    # None: members, linked worktrees and unorchestrated folders read as before, with no guard and no tags.
+    # Linked worktrees and unorchestrated folders read without a guard or tags.
     try:
-        with session(repo, legion_home(None), operation="read", resolved=resolved) as current:
+        with session(repo, None, operation="read", resolved=resolved) as current:
             yield current
     except UntrackedError:
         yield None
@@ -572,5 +572,5 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
 
 
 def activity(repo: Path, since: str) -> ActivityLog:
-    with session(repo, legion_home(None), operation="activity") as current:
+    with session(repo, None, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

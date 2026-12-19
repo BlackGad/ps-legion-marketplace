@@ -1390,7 +1390,8 @@ def test_spawn_identity_write_failure_keeps_the_started_and_repeat_receipts(disp
 def test_admission_refuses_in_order_without_creating_a_journal(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as changed:
         changed.setenv("LEGION_ROLE", "member")
-        dispatch.refuse("member", "member")
+        with pytest.raises(DispatchError, match="a member cannot dispatch another member"):
+            dispatch.admit("member")
     marker = stop_path(dispatch.home)
     invalid_repo = dispatch.repo / "missing"
     log = dispatch.temp / "existing.md.log"

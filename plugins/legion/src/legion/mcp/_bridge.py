@@ -7,6 +7,7 @@ from typing import Any
 Segment = str | int
 # Hand-built, reason: a JSON Schema and an argument object have no fixed shape.
 JsonObject = dict[str, Any]
+MEMBER_BRIDGE_REFUSAL = "The Legion bridge refuses member sessions"
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
 _BARE = re.compile(_NAME)

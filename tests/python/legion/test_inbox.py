@@ -224,7 +224,8 @@ def test_read_without_receipt_needs_repo(inbox_home: Path, repo: Path, monkeypat
         monkeypatch.setenv("LEGION_ROLE", "member")
     monkeypatch.chdir(repo)
     assert run(["inbox", "read"]) == 1
-    assert "inbox read needs a Guardian session." in capsys.readouterr().err
+    expected = "Legion members cannot read from the shell" if situation == "member" else "inbox read needs a Guardian session."
+    assert expected in capsys.readouterr().err
     assert all(len(list(new.glob("*.json"))) == 1 for new in inboxes)
     assert all(stale.exists() for stale in stale_files)
 

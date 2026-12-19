@@ -1,9 +1,7 @@
 # The member boundary
 
-**Status: partly built.** Claude launch restrictions, server checks and
-Guardian launch ID checks are in place. Members can list and show goals
-and backlog. The bridge allows those two tools, and the shell answers
-`legion goals`, `legion backlog` and `legion status` reads.
+Claude launch restrictions, Guardian launch ID checks and the MCP,
+bridge and shell read refusals enforce the member boundary.
 
 ## The rule
 
@@ -37,8 +35,11 @@ that every new tool would otherwise need.
 
 When a member needs host facts such as the roadmap, the backlog or records
 to check, the overseer writes JSON dumps directly from the shell and
-attaches the files. Each file is a tagged snapshot. Attachments reach
-members in every placement without using the overseer's context.
+attaches the files. Goal and backlog dumps carry the tags of individual
+strategy files where available. Whole dumps, including status and
+activity, carry no page tag. The filename may carry the read time.
+Attachments reach members in every placement without using the overseer's
+context.
 
 The member's report goes back to the overseer, which saves any owner choice
 the member quotes and makes any roadmap change. The context pack is the
@@ -56,7 +57,7 @@ flowchart LR
     Overseer --> Server["Legion MCP server"]
     Overseer --> Bridge["Shell bridge"]
     Bridge --> Server
-    Member -. no server at launch .-x Server
+    Member -. tool calls refused .-x Server
     Member -. refused .-x Bridge
 ```
 
@@ -69,13 +70,12 @@ environment, so either one alone is enough to apply the boundary.
 - **Launch without the Legion server.** Claude members start with no MCP
   server. **Not built.** Codex and Copilot members start without the
   Legion server.
-- **Bridge.** **Not built.** `legion mcp` refuses every member call. It
-  keeps no list of permitted tools for members.
-- **Shell reads.** **Not built.** `legion goals`, `legion backlog` and
-  `legion status` refuse member reads.
-- **Server checks.** The server refuses member requests for strategy
-  writes, account status, limits, the activity log, the takeover brief
-  and saved notes: a second check behind the launch.
+- **Bridge.** `legion mcp` refuses member startup, help and tool calls
+  before selecting a home or reading arguments.
+- **Shell reads.** Commands such as `legion goals list`, `legion backlog
+  list` and `legion status` refuse members before accessing Legion state.
+- **Server checks.** The server checks every tool call before validating
+  arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a
   Guardian launch ID, so a member can never pass as an overseer.
 

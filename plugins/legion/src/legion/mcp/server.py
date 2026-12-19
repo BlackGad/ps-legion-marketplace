@@ -19,7 +19,13 @@ from anyio.abc import (
 )
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import TextContent, ToolAnnotations
+from mcp.types import (
+    CallToolRequest,
+    CallToolResult,
+    ServerResult,
+    TextContent,
+    ToolAnnotations,
+)
 from pydantic import (
     Field,
     JsonValue,
@@ -33,7 +39,7 @@ from legion.core import _process, _stop_event
 from legion.core._home import legion_home
 from legion.core._run import hidden_creation_flags, is_member
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
-from legion.mcp._bridge import JsonObject
+from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.services.dispatch import (
     Receipt,
     Request,
@@ -61,15 +67,6 @@ STOP_GRACE_SECONDS = 2.0
 class _StartedProcess:
     process: Process
     identity: psutil.Process | None
-
-
-# Members may read goals and the backlog, here and through the shell bridge.
-MEMBER_TOOLS = ("goals", "backlog")
-
-
-def _refuse_member(message: str = "Legion members do not use MCP tools") -> None:
-    if is_member(os.environ):
-        raise ValueError(message)
 
 
 # Tools backed by the CLI run it as a child process, so cancelling a call means ending that process tree.
@@ -160,7 +157,6 @@ def _add_takeover_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def takeover_brief(repo: str | None = None) -> TakeoverBrief:
-        _refuse_member("Legion members cannot read a takeover brief.")
         folder = Path(repo) if repo is not None else Path.cwd()
         return await _finish_in_thread(lambda: read_takeover_brief(folder, _resolve_home(home)))
 
@@ -212,18 +208,25 @@ def _add_dispatch_tools(server: FastMCP, home: Path | None) -> None:
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
     )
     async def progress(id: DispatchId) -> str:
-        _refuse_member("a member cannot read dispatch progress")
         return await anyio.to_thread.run_sync(lambda: dispatch_progress(legion_home(_resolve_home(home)), id))
 
 
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
     # FastMCP permits coercion (including JSON strings into arrays) by default.
-    server._mcp_server.call_tool(validate_input=True)(server.call_tool)
+    protocol = server._mcp_server
+    protocol.call_tool(validate_input=True)(server.call_tool)
+    validated_call = protocol.request_handlers[CallToolRequest]
+
+    async def checked_call(request: CallToolRequest) -> ServerResult:
+        if is_member(os.environ):
+            return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text="Legion members do not use MCP tools")]))
+        return await validated_call(request)
+
+    protocol.request_handlers[CallToolRequest] = checked_call
 
     @server.tool(description="Read Legion status for a repository, with local version and process checks.", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def status(repo: Optional[str] = None) -> StatusReport:
-        _refuse_member()
         report = await _run_cli(["status", "--json"], home, Path(repo) if repo is not None else None)
         return StatusReport.model_validate(report)
 
@@ -234,7 +237,6 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True),
     )
     async def limits(accounts: list[str]) -> list[AccountLimits]:
-        _refuse_member()
         arguments = ["limits", "--json"]
         for account in accounts:
             arguments += ["--id", account]
@@ -268,7 +270,6 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def activity(since: str, repo: Optional[str] = None) -> ActivityLog:
-        _refuse_member("Legion members cannot read the activity log")
         return ActivityLog.model_validate(await _run_cli(["activity", since, "--json"], home, Path(repo) if repo is not None else None))
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
@@ -337,8 +338,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
 # The shell bridge: one call through an in-memory session with the same server, so validation, request context and time limits are MCP's.
 # `arguments` builds the argument object from the tool's input schema; a ValueError from it is a usage problem.
 async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject], JsonObject], report: Optional[Callable[[str], None]] = None) -> Answer:
-    if is_member(os.environ) and tool not in MEMBER_TOOLS:
-        return failure("refused", "Legion members can only read goals and backlog")
+    if is_member(os.environ):
+        return failure("refused", MEMBER_BRIDGE_REFUSAL)
     server = build(home)
 
     async def on_progress(progress: float, total: float | None, message: str | None) -> None:
