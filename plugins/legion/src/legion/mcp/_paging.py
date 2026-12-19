@@ -105,9 +105,7 @@ def _split(rendered: str, budget: int) -> list[str]:
 def _path(home: Path, tool: str, scope: Scope, budget: int, tag: str) -> Path:
     if not re.fullmatch(_DIGEST, tag):
         raise ValueError(_RESTART)
-    # Context uses the launch ID itself as its snapshot key component.
-    scope_key = scope[0] if tool == "context" else json.dumps(scope)
-    operation = text_tag(f"{tool}\0{scope_key}\0{budget}")
+    operation = text_tag(f"{tool}\0{json.dumps(scope)}\0{budget}")
     path = home / ".legion/temp/pages" / f"{operation}-{tag}"
     if not owner_path_safe(path, home):
         raise ValueError("unsafe page snapshot path")
