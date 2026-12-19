@@ -979,6 +979,11 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
     assert str(folders[0]) in status.stderr
     assert reason in status.stderr
     assert "Some steps need approval. Run legion install." not in status.output
+    assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8").strip() == lifecycle.version
+    repeated = lifecycle.invoke("status")
+    assert reason not in repeated.output
+    assert "Checking the Copilot CLI version on PATH" not in repeated.output
+    assert reason in lifecycle.invoke("install", "--dry-run", code=1).stdout
 
     output = lifecycle.install(code=1).output
 
@@ -2277,11 +2282,15 @@ def test_install_offers_a_cli_when_either_account_in_a_shared_folder_can_use_it(
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
 
 
-@pytest.mark.parametrize("failure", ["plugin", "not on PATH", "scheduled"])
+@pytest.mark.parametrize(("failure", "previous"), [("plugin", b"0.0.1\n"), ("not on PATH", None), ("scheduled", b"0.0.1\n")])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_records_version_only_when_all_steps_succeed_and_command_is_ready(
-    lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: Literal["plugin", "not on PATH", "scheduled"]
+    lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: Literal["plugin", "not on PATH", "scheduled"], previous: bytes | None
 ) -> None:
+    stamp = lifecycle.home / ".legion/version"
+    if previous is not None:
+        stamp.parent.mkdir()
+        stamp.write_bytes(previous)
     lifecycle.enable("claude")
     if failure == "plugin":
         lifecycle.enable("codex")
@@ -2290,22 +2299,9 @@ def test_install_records_version_only_when_all_steps_succeed_and_command_is_read
         monkeypatch.setattr(_uv_tool, "install", Mock(return_value=_uv_tool.Result(failure, ("Command is pending.",))))
 
     lifecycle.install(code=int(failure == "plugin"))
-    assert not (lifecycle.home / ".legion/version").exists()
+    assert (stamp.read_bytes() if stamp.exists() else None) == previous
     if failure == "plugin":
         assert lifecycle.uv.is_file()
-
-
-@pytest.mark.usefixtures("recorded_tool_commands")
-def test_deferred_install_leaves_an_existing_version_due_for_recheck(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
-    lifecycle.install()
-    stamp = lifecycle.home / ".legion/version"
-    lifecycle.publish_update()
-    monkeypatch.setattr(_uv_tool, "install", Mock(return_value=_uv_tool.Result("scheduled", ("Command is pending.",))))
-
-    lifecycle.install(answer="n\n")
-    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
-    lifecycle.install()
-    assert not stamp.exists()
 
 
 @pytest.mark.integration
@@ -3084,19 +3080,25 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         ordered(result.output.splitlines()[-1], "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.")
         assert NO_CLI not in result.output
         assert "legion tool install" not in result.output
+        repeat = lifecycle.install()
+        assert "not on PATH" in repeat.output
+        assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
     else:
         assert result.output.endswith(f"legion command {lifecycle.version} installed\n" + NEXT_CLI)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_repeat_install_omits_guardian_hint_if_legion_disappeared(lifecycle: Lifecycle) -> None:
+def test_repeat_install_repairs_a_missing_launcher_on_path(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    (lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()
-    output = lifecycle.install(code=1).output
-    ordered(output, "Install plan:", "Legion is not on PATH", "Install failed.")
-    assert QUESTION not in output
-    assert NO_CLI not in output
-    assert "legion tool install" not in output
+    launcher = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
+    launcher.unlink()
+    args = ("install", "--source", str(lifecycle.source))
+    ordered(lifecycle.invoke(*args, "--dry-run").output, "Install plan:", "tool install", "--reinstall")
+    assert not launcher.exists()
+    ordered(lifecycle.invoke(*args, answer="n\n").output, QUESTION, "Nothing changed.")
+    assert not launcher.exists()
+    ordered(lifecycle.install().output, QUESTION, f"legion command {lifecycle.version} installed")
+    assert launcher.is_file()
 
 
 @pytest.mark.integration

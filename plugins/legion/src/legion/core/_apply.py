@@ -58,7 +58,6 @@ class Plan:
 class Results:
     failures: list[Failure]
     ready_targets: set[str] = field(default_factory=set)
-    applied: bool = False
 
     @property
     def exit_code(self) -> int:
@@ -113,7 +112,7 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
 
 
 def apply_steps(changes: Plan, *, say: Say = click.echo, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
-    results = Results(list(changes.failures), changes.current_targets.copy(), applied=bool(changes.steps) and not changes.dry_run)
+    results = Results(list(changes.failures), changes.current_targets.copy())
     rows = [("Target", "Folder", "Result")]
     rows.extend((failure.target, str(failure.folder or ""), f"failed: {failure.reason}") for failure in changes.failures)
     summary = changes.summary
@@ -166,7 +165,6 @@ def _apply_update(changes: Plan, yes: bool, say: Say, errors: tuple[type[Excepti
     if not yes and not _approved():
         say("Update declined. Nothing changed.")
         return results
-    results.applied = True
     updated = False
     relaunch = False
     scheduled = None

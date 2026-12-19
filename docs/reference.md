@@ -188,9 +188,9 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
-- **After a version change.** Launching the overseer or requesting text status checks for pending work. A Finish plan appears only when needed. It applies steps needing no new approval (such as restoring notes) and directs you to `legion install` for the rest.
+- **After a version change.** Launch or text status finishes safe work and reports blockers once. Pending approval or a failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
-- **Version record.** Install records the installed command version in `~/.legion/version` after all steps succeed and the command is ready. The next launch or text status checks again when work remains, a Windows replacement is scheduled, or the command is unavailable on PATH. A failed first-run check prints the error and continues the requested command.
+- **Version record.** Install updates `~/.legion/version` after all steps succeed and the command is ready.
 
 #### Command installation and PATH
 
@@ -198,7 +198,7 @@ Install gets the command from the plugin copy using `uv tool install` and the pl
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
-If the command is installed but its folder is missing from PATH, status reports it and install offers the PATH repair. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
+If the folder is missing from PATH, status reports it and install offers the repair. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 

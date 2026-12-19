@@ -1146,12 +1146,10 @@ def _write_version(home: Path, version: str) -> None:
     _generated.write_generated(_version_path(home), version + "\n", executable=False)
 
 
-def finish_install(home: Path, *, ready: bool) -> None:
-    uv = _uv_tool.find_uv() if ready else None
+def finish_install(home: Path) -> None:
+    uv = _uv_tool.find_uv()
     version = _uv_tool.installed_version(uv) if uv else None
-    if version is None:
-        _version_path(home).unlink(missing_ok=True)
-    elif not _version_recorded(home, version):
+    if version is not None and not _version_recorded(home, version):
         _write_version(home, version)
 
 
@@ -1183,7 +1181,7 @@ def first_run(home: Path) -> None:
             failures = result.failures if result else []
             for failure in failures:
                 click.echo(f"First-run check: {failure.location}: {failure.reason}", err=True)
-            if not (pending or blocked or failures) and COMMAND_TARGET in changes.current_targets:
+            if not (pending or failures):
                 _write_version(home, version)
     except _settings_io.OldChannelRowsError:
         return
