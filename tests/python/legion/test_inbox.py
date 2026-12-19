@@ -148,7 +148,6 @@ def test_message_file_round_trips_through_the_model(inbox_home: Path) -> None:
     file = folder / "new" / f"{identifier}.json"
     data = json.loads(file.read_bytes())
     assert set(data) == {"from", "text", "at"}
-    file.write_text(json.dumps({**data, "id": ["ignored"]}), encoding="utf-8")
     messages, more = _inbox.take(folder, InboxMessage, 0)
     [message] = messages
     assert not more

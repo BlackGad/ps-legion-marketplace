@@ -8,10 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Optional
 
-import psutil
-from filelock import FileLock, Timeout
+from filelock import Timeout
 from legion.core import _settings_io, _stop_event
-from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     legion_home,
     link_refusal,
@@ -22,10 +20,14 @@ from legion.core._home import (
 )
 from legion.core._launch_record import GuardianLaunch
 from legion.core._settings_models import Channel
-from legion.services.channels import _channel, _inbox, _telegram
+from legion.services.channels import (
+    _channel,
+    _inbox,
+    _receivers,
+    _telegram,
+)
 from legion.services.channels._queue import ChannelFile, ChannelMessage
 from legion.services.channels._telegram import (
-    Access,
     Attachment,
     Message,
     Post,
@@ -37,73 +39,11 @@ from legion.services.channels._telegram import (
 )
 
 MAX_BACKOFF = 60
-STOPPED = 0
-CONFLICT = 3
-UNAUTHORIZED = 4
-REFUSED = 5
-
-
-def process_alive(pid: int) -> bool:
-    try:
-        if pid <= 0 or not psutil.pid_exists(pid):
-            return False
-        process = psutil.Process(pid)
-        return process.status() != psutil.STATUS_ZOMBIE and process.is_running()
-    except (psutil.NoSuchProcess, OverflowError):
-        return False
-    except psutil.AccessDenied:
-        # A PID we cannot inspect may still hold the bridge.
-        return True
-
-
-def _live_pid(path: Path) -> bool:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeError):
-        raise TelegramError(f"cannot read {path}") from None
-    try:
-        return process_alive(int(text))
-    except ValueError:
-        return False
-
-
-def release_pid_file(path: Path, pid: int, home: Path) -> None:
-    lock = path.with_suffix(".lock")
-    if not owner_path_safe(lock, home) or not owner_path_safe(path, home) or not path.is_file():
-        return
-    with suppress(OSError, UnicodeError), FileLock(lock):
-        if owner_path_safe(path, home) and path.read_text(encoding="utf-8").strip() == str(pid):
-            path.unlink()
 
 
 def _require_real_file(path: Path, home: Path) -> None:
     if not owner_path_safe(path, home):
         raise TelegramError(link_refusal(path))
-
-
-def _claim_pid_file(pid_file: Path, paths: list[Path], home: Path, require_owner: Callable[[], object]) -> bool:
-    lock = pid_file.with_suffix(".lock")
-    _require_real_file(lock, home)
-    with FileLock(lock):
-        require_owner()
-        for path in paths:
-            _require_real_file(path, home)
-        if any(_live_pid(path) for path in paths):
-            return False
-        atomic_write_bytes(pid_file, str(os.getpid()).encode("ascii"), keep_mode=False)
-        return True
-
-
-def _allow_from(path: Path) -> list[str]:
-    try:
-        access = Access.model_validate_json(path.read_text(encoding="utf-8"))
-    except ValueError:
-        return []
-    if access.dm_policy == "disabled":
-        return []
-    return access.allow_from
 
 
 def _files(message: Message, token: str, target: Path, home: Path) -> list[ChannelFile]:
@@ -130,7 +70,7 @@ def _files(message: Message, token: str, target: Path, home: Path) -> list[Chann
     return files
 
 
-def _owner_messages(updates: list[Update], allowed: list[str], target: str, token: str, queue: Path, home: Path) -> Iterator[tuple[str, ChannelMessage]]:
+def _owner_messages(updates: list[Update], allowed: set[str], target: str, token: str, queue: Path, home: Path) -> Iterator[tuple[str, ChannelMessage]]:
     for item in updates:
         message = item.message
         if message is None or message.sender is None or message.chat.type != "private" or str(message.chat.id) != target or str(message.sender.id) not in allowed:
@@ -157,7 +97,7 @@ def _owner_messages(updates: list[Update], allowed: list[str], target: str, toke
 def _poll(
     root: Path,
     channel: str,
-    access: Path,
+    access_file: Path,
     token: str,
     call: Post,
     sleep: Callable[[float], None],
@@ -167,37 +107,43 @@ def _poll(
     backoff = 1
     stored = False
     while True:
-        require_owner()
-        fields = {"timeout": "30", "allowed_updates": '["message"]'}
-        if offset is not None:
-            fields["offset"] = str(offset)
-        try:
-            updates = parse_updates(call(token, "getUpdates", fields, []))
-        except TelegramError as error:
+        # If settings are temporarily unavailable, keep the offset and retry after the backoff.
+        with suppress(_settings_io.SettingsError):
             require_owner()
-            if error.code == 409:
-                print(f"telegram: another program is polling this bot ({error})", file=sys.stderr)
-                return CONFLICT
-            if error.code == 401:
-                print(f"telegram: {error}", file=sys.stderr)
-                return UNAUTHORIZED
-        else:
-            launch, row = require_owner()
-            _require_real_file(access, root)
-            queue = message_folder(root, launch.guardian, channel)
+            fields = {"timeout": "30", "allowed_updates": '["message"]'}
+            if offset is not None:
+                fields["offset"] = str(offset)
             try:
-                for name, message in _owner_messages(updates, _allow_from(access), row.target, token, queue, root):
-                    stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
-            except (OSError, Timeout):
-                pass
+                updates = parse_updates(call(token, "getUpdates", fields, []))
+            except TelegramError as error:
+                require_owner()
+                if error.code == 409:
+                    print(f"telegram: another program is polling this bot ({error})", file=sys.stderr)
+                    return _receivers.CONFLICT
+                if error.code == 401:
+                    print(f"telegram: {error}", file=sys.stderr)
+                    return _receivers.UNAUTHORIZED
             else:
-                if updates:
-                    offset = max(item.update_id for item in updates) + 1
-                if stored:
-                    _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
-                    stored = False
-                backoff = 1
-                continue
+                launch, row = require_owner()
+                queue = message_folder(root, launch.guardian, channel)
+                try:
+                    try:
+                        approved = _telegram.access(access_file, root)
+                        allowed = {str(chat) for chat in approved.allow_from} if approved.dm_policy != "disabled" else set()
+                    except ValueError:
+                        allowed = set()
+                    for name, message in _owner_messages(updates, allowed, row.target, token, queue, root):
+                        stored |= _inbox.store(queue, name, message.model_dump_json().encode("utf-8"))
+                except (OSError, Timeout):
+                    pass
+                else:
+                    if updates:
+                        offset = max(item.update_id for item in updates) + 1
+                    if stored:
+                        _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                        stored = False
+                    backoff = 1
+                    continue
         sleep(backoff)
         backoff = min(backoff * 2, MAX_BACKOFF)
 
@@ -221,7 +167,7 @@ def run(
         except _channel.ChannelError:
             raise TelegramError(refusal) from None
         ref = descriptor.tools.get(launch.tool)
-        if _stop_event.guardian_registration(root, launch_id) != registration or not ref or not ref.bridge or row.kind != "telegram" or row.id != channel or not same_path(launch.repo, repo):
+        if _stop_event.guardian_registration(root, launch_id) != registration or not ref or not ref.listener or row.kind != "telegram" or row.id != channel or not same_path(launch.repo, repo):
             raise TelegramError(refusal)
         return launch, row
 
@@ -236,23 +182,26 @@ def run(
         filenames = descriptor.receiver_pid_files
         pid_file = folder / filenames[launch.tool]
         paths = [folder / name for name in filenames.values()]
-        access = folder / "access.json"
-        _require_real_file(access, root)
+        access_file = folder / "access.json"
+        _require_real_file(access_file, root)
         require_owner()
         token = read_token(channel, root)
-        claimed = _claim_pid_file(pid_file, paths, root, require_owner)
+        claimed = _receivers.claim_pid_file(pid_file, paths, root, require_owner)
         if not claimed:
             print("telegram: another receiver is polling this channel", file=sys.stderr)
-            return CONFLICT
+            return _receivers.CONFLICT
 
-        return _poll(root, channel, access, token, call, sleep, require_owner)
+        return _poll(root, channel, access_file, token, call, sleep, require_owner)
     except KeyboardInterrupt:
-        return STOPPED
-    except (TelegramError, _settings_io.SettingsError, _channel.ChannelError, OSError, ValueError) as error:
+        return _receivers.STOPPED
+    except _settings_io.SettingsError:
+        print("telegram: cannot read valid Legion settings", file=sys.stderr)
+        return _receivers.REFUSED
+    except (TelegramError, _channel.ChannelError, OSError, ValueError) as error:
         if claimed and isinstance(error, (OSError, ValueError)):
             raise
         print(f"telegram: {' '.join(str(error).split())}", file=sys.stderr)
-        return REFUSED
+        return _receivers.REFUSED
     finally:
         if claimed and pid_file is not None:
-            release_pid_file(pid_file, os.getpid(), root)
+            _receivers.release_pid_file(pid_file, os.getpid(), root)

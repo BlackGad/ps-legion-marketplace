@@ -55,15 +55,10 @@ _MENU_COMMANDS = [
 Post = Callable[[str, str, dict[str, str], list[tuple[str, BinaryIO]]], JsonValue]
 
 
-# The Telegram plugin's access.json. The bridge reads only the policy and allowlist; the plugin's other
-# settings (groups, pending pairings, reactions) stay as they are.
+# The policy and allowlist in the Telegram plugin's access.json.
 class Access(BaseModel):
     model_config = ConfigDict(extra="allow")
     dm_policy: Literal["pairing", "allowlist", "disabled"] = Field("pairing", alias="dmPolicy")
-    allow_from: list[str] = Field(default_factory=list, alias="allowFrom")
-
-
-class _Allowlist(BaseModel):
     allow_from: list[str | int] = Field(default_factory=list, alias="allowFrom")
 
 
@@ -300,13 +295,16 @@ def download_file(token: str, attachment: Attachment, target: Path, home: Path) 
     raise TelegramError(reason)
 
 
-def _approved_chat_ids(channel: str, home: Path) -> list[int]:
-    path = bot_folder(channel, home) / "access.json"
+def access(path: Path, home: Path) -> Access:
     if not owner_path_safe(path, home):
         raise TelegramError(link_refusal(path))
+    return Access.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
+
+
+def _approved_chat_ids(channel: str, home: Path) -> list[int]:
+    path = bot_folder(channel, home) / "access.json"
     try:
-        access = _Allowlist.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
-        return list(dict.fromkeys(map(int, access.allow_from)))
+        return list(dict.fromkeys(map(int, access(path, home).allow_from)))
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -345,7 +343,10 @@ def finish_pairing(channel: str, home: Path, guardian: str) -> str:
     for binding in _settings_io.load(home).channels:
         if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
             return f"skip: channel {binding.id} (already done)"
-    chat_ids = _approved_chat_ids(channel, home)
+    try:
+        chat_ids = _approved_chat_ids(channel, home)
+    except TelegramError as error:
+        return str(error)
     if not chat_ids:
         return ""
     if len(chat_ids) > 1:

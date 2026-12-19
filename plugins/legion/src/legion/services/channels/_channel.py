@@ -14,6 +14,7 @@ from legion.core._home import (
     guardian_profile,
     guardians_lock,
     home_path,
+    link_refusal,
     owner_path_safe,
     settings_path,
 )
@@ -129,24 +130,33 @@ def owned_channel(home: Path, tool: str, *, launch_id: str | None = None) -> tup
     raise ChannelError(f"this launch does not own channel {launch.channel}")
 
 
-def receiver_identity(pid: int) -> tuple[int, float] | None:
+def receiver_identity(pid: int) -> tuple[int, float | None] | None:
     if pid <= 0:
         return None
     try:
         process = psutil.Process(pid)
         if _stop_event.still_running(process):
             return pid, process.create_time()
-    except (psutil.NoSuchProcess, psutil.AccessDenied, OverflowError):
+    except psutil.AccessDenied:
+        # The process can hold the receiver even if its creation time is unavailable.
+        return pid, None
+    except (psutil.NoSuchProcess, OverflowError):
         pass
     return None
 
 
-def read_receiver(pid_file: Path, home: Path) -> tuple[int, float] | None:
+def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[int, float | None] | None:
     if not owner_path_safe(pid_file, home):
+        if strict:
+            raise ChannelError(link_refusal(pid_file))
         return None
     try:
         pid = int(pid_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, UnicodeError) as error:
+        if strict and not isinstance(error, FileNotFoundError):
+            raise ChannelError(f"cannot read {pid_file}") from None
+        return None
+    except ValueError:
         return None
     return receiver_identity(pid)
 

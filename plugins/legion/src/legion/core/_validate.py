@@ -66,10 +66,10 @@ def read_channel(path: Path) -> ChannelDescriptor:
         ref = ChannelTool.model_validate_json(read_channel_tool(file))
         if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
             raise ValueError("pairing requires one tool with channel state")
-        if ref.bridge and channel.id != "telegram":
-            raise ValueError("bridge is only supported for Telegram")
-        if ref.bridge and not ref.receiver_pid_file:
-            raise ValueError("a bridge requires a receiver PID file")
+        if ref.listener and channel.id != "telegram":
+            raise ValueError("listener is only supported for Telegram")
+        if ref.listener and not ref.receiver_pid_file:
+            raise ValueError("a listener requires a receiver PID file")
         channel.tools[file.stem] = ref
     return channel
 

@@ -117,7 +117,7 @@ about a stopped receiver use the same sender.
 | Message text is a field, never a header line. | Text cannot fake a sender or a second message. |
 | Reading marks a message read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | Read messages and their files are deleted after seven days. | The queue does not grow without end. |
-| One receiver per bot. Launch admission refuses a bot whose receiver is alive. | Two pollers would split the owner's messages between them. |
+| One receiver per bot. Launch admission refuses a bot whose receiver is alive. A receiver whose process details cannot be read counts as alive. | Two pollers would split the owner's messages between them. |
 
 ## What a message looks like
 
@@ -157,18 +157,19 @@ about a stopped receiver use the same sender.
 - `format` is `text` or `markdown`. `markdown` is the kind's own markup
   (MarkdownV2 for Telegram); Legion converts nothing.
 
-An inbox message has `id`, `from`, `at` and `text`. The file name supplies
-the ID. Both inbox tools require a live Guardian launch.
+An inbox message has `id`, `from`, `at` and `text`. Both queues use the file
+name for records without an `id`. Both inbox tools require a live Guardian launch.
 
 ## When something goes wrong
 
 | Case | What happens |
 | --- | --- |
 | The provider cannot be reached | The listener waits and retries with growing pauses. Messages wait at the provider. `channel_write` fails with a plain message, and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
-| The listener stops | The launcher restarts it up to five times in ten minutes, then warns once on the console and tries once to send the warning to the channel; if that fails, the console shows the reason. A Claude plugin that stops gets the same warning; it has no automatic restart. Close and reopen the session. |
-| The bot token is rejected, or another program polls the bot | The listener stops and says why on the console. The owner fixes the token or closes the other poller. |
+| The listener crashes | The launcher restarts it up to five times in ten minutes, then warns once on the console and tries once to warn the bound chat. If that send fails, the console shows the reason. A Claude receiver that stops gets the same warning without an automatic restart. Close and reopen the session. |
+| The listener refuses the channel, the bot token is rejected, or another program polls the bot | The listener stops without restarting. If the same launch is still registered and no stop was requested, the launcher says why on the console and tries once to warn the bound chat. If that send fails, the console still has the warning. A normal listener exit stays silent. |
 | A message stays unread | It stays in the queue. The takeover brief reports pending channel and inbox messages. |
 | A queue write or file save fails, the queue is busy or the access file cannot be read | The listener keeps its offset and retries with growing pauses. A redelivered update is saved once. |
+| Settings cannot be read or are invalid | At startup the listener can refuse. During polling it waits and retries with growing pauses. It keeps its offset and saves nothing from the current poll until it can prove ownership. |
 | A wake pointer fails | The message is already saved; the session finds it at its next read. |
 | An incoming file is too large | The message still arrives, with the file marked `skipped`. The 20 MB limit applies to the bytes received even if Telegram reports a smaller size. The session asks the owner for a smaller file or another route. |
 | Downloading a file fails or takes too long | Each file has one 60-second budget for the lookup and the transfer. The remaining budget sets the network timeout when each request starts. The listener checks the clock between blocks, so a network wait already underway can end after the deadline by up to its timeout. The message still arrives with the reason the file was skipped. |
@@ -188,8 +189,9 @@ A session that closes after saving a batch and before Telegram confirms its offs
 - **Allowed chats.** Incoming messages count only from a private chat that
   is the binding's target, with a sender still approved in the bot's allowlist
   and direct messages enabled.
-  Pairing approves exactly one chat. Replies go only to the binding's
-  target.
+  Telegram accepts string and integer IDs in the allowlist. Pairing needs
+  exactly one approved chat and shows the reason if the access file cannot
+  be read. Replies go only to the binding's target.
 - **Member boundary.** A member reaches no channel and no inbox. The MCP
   server, the shell bridge and the `legion` command group refuse it, as the
   [member boundary](members.md) describes.
@@ -225,7 +227,7 @@ references against packaged tools.
   owner's approval in Claude and rechecks the single approved chat before
   saving.
 - `receiverPidFile` identifies a receiver in the binding folder. Legion
-  checks all such files before launch. Only Telegram may set `bridge` to
+  checks all such files before launch. Only Telegram may set `listener` to
   true to start the Legion receiver. Claude uses the plugin's push
   delivery.
 - The CLI skill's `tool.json` supplies optional `inboxQueueArgs` for the

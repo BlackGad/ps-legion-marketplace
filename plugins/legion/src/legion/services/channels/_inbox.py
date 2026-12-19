@@ -100,7 +100,6 @@ def take[M: BaseModel](
     model: type[M],
     max_tokens: int | None,
     *,
-    id_from_filename: bool = True,
     warn: Callable[[str], None] = logging.warning,
 ) -> tuple[list[M], bool]:
     if not folder.is_dir():
@@ -126,8 +125,7 @@ def take[M: BaseModel](
                 if not item.is_file():
                     continue
                 data = _MESSAGE_DATA.validate_json(item.read_bytes())
-                if id_from_filename:
-                    data["id"] = item.stem
+                data.setdefault("id", item.stem)
                 message = model.model_validate(data)
             except ValueError:
                 with suppress(OSError):
