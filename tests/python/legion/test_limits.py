@@ -20,6 +20,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
+from launch_fakes import ACCOUNT_RUNNER
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._home import (
@@ -1097,7 +1098,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 marker = repo / "member-ready"
                 ready.append(marker)
                 member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
-                member_command = [sys.executable, "-m", "legion.cli", "--home", str(home), "run", "--account", "copilot-a", "--", "-c", member]
+                member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a", "-c", member]
                 tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
                 launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", tool], guardian=guardian, selection="explicit")
                 payload = base64.urlsafe_b64encode(launch.model_dump_json().encode()).decode()
@@ -1149,7 +1150,7 @@ def test_account_rename_keeps_no_reading_to_move(bench: Bench, capsys: pytest.Ca
 def member_run(bench: Bench, tool: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     bench.monkeypatch.setenv("LEGION_ROLE", "member")
     return subprocess.run(
-        [sys.executable, "-m", "legion.cli", "--home", str(bench.home), "run", "--account", f"{tool}-a", "--", *arguments],
+        [sys.executable, "-c", ACCOUNT_RUNNER, str(bench.home), f"{tool}-a", *arguments],
         cwd=bench.home,
         input="work\n",
         capture_output=True,

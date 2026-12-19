@@ -1,13 +1,13 @@
 # The member boundary
 
-Claude launch restrictions, Guardian launch ID checks and the MCP,
-bridge, shell read and shell message refusals enforce the member boundary.
+Claude launch restrictions, Guardian launch ID checks and one refusal in the
+`legion` command group enforce the member boundary.
 
 ## The rule
 
 A member reaches no Legion tool. It makes no MCP call to the Legion
-server, no `legion mcp` call and no Legion read from its shell, such as
-`legion goals list` or `legion status`, not even to read goals or backlog.
+server and runs no `legion` command from its shell, not even to read goals
+or backlog or to send a message.
 
 The same rule applies to every member and every tool. A local member, a
 member on an SSH worker and a member in a container are treated the same
@@ -72,11 +72,14 @@ environment, so either one alone is enough to apply the boundary.
   Legion server.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home or reading arguments.
-- **Shell reads.** Commands such as `legion goals list`, `legion backlog
-  list` and `legion status` refuse members before accessing Legion state.
-- **Shell messages.** The whole `legion inbox` and `legion telegram` groups
-  refuse members before selecting a home, so a member sends nothing and
-  reads no channel token.
+- **One refusal for every command.** The root `legion` group refuses a
+  member with "Legion members cannot run legion commands" (the one JSON
+  error object with `--json`) before a home, a token or any option is
+  read. The bare launcher is refused too. Only `legion --help` stays open.
+- **Exceptions.** The internal entries Legion starts inside or for a run
+  (`_turn-end`, `_dispatch-run`, `_remote`, `_worker-apply`), `mcp`, which
+  keeps its own refusal, and `check push`, which the member skill tells a
+  member to run.
 - **Server checks.** The server checks every tool call before validating
   arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a

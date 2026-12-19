@@ -14,6 +14,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from foundry_fakes import Bench
+from launch_fakes import ACCOUNT_RUNNER
 from launcher_fakes import (
     WINDOWS,
     agent,
@@ -276,7 +277,9 @@ def test_every_launch_path_strips_all_descriptor_state_names_case_insensitively(
     monkeypatch.setenv("telegram_bot_token", "123:decoy")
     if member:
         monkeypatch.setenv("LEGION_ROLE", "member")
-    assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--", str(fake), "--version"]) == 0
+        assert _launch.run_account("codex-a", [str(fake), "--version"], _home.legion_home(tmp_path)) == 0
+    else:
+        assert run(["--home", str(tmp_path), "run", "--account", "codex-a", "--", str(fake), "--version"]) == 0
     assert json.loads(capfd.readouterr().out) == [str(tmp_path / ".legion/channels/telegram/.none"), False, ["--version"]]
 
 
@@ -448,7 +451,7 @@ def test_cli_run_refuses_a_remote_account(tmp_path: Path, capsys: pytest.Capture
 def test_empty_account_run_registers_fresh_launches_and_clears_members(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     monkeypatch.setenv("LEGION_LAUNCH_ID", "inherited")
-    command = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--"]
+    command = [sys.executable, "-c", ACCOUNT_RUNNER, str(tmp_path), "claude-a"]
     script = f"""
 import json, os, subprocess, sys
 from pathlib import Path
@@ -553,7 +556,7 @@ def python_account(home: Path) -> None:
 
 
 def start_wrapper(home: Path, code: str, *, stdin: int | None = None) -> subprocess.Popen[str]:
-    arguments = [sys.executable, "-c", RUNNER, "--home", str(home), "run", "--account", "codex-a", "--", "-c", code]
+    arguments = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "codex-a", "-c", code]
     return subprocess.Popen(arguments, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
