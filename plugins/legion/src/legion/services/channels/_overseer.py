@@ -23,7 +23,6 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from legion.core import (
     _home,
-    _process,
     _run,
     _settings_io,
     _stop_event,
@@ -33,13 +32,10 @@ from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import clean_context_folders, overseer_pack
 from legion.core._launch_record import (
-    HANDOFF_REFUSED,
     LAUNCH_ID,
-    LAUNCH_ID_PATTERN,
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
-    is_member,
     launch_path,
     publish_handoff,
     publish_launch,
@@ -59,7 +55,7 @@ from legion.core._settings_models import (
 from legion.core._skill_limits import load_skill, tool_label
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._launch import run_account
+from legion.services.accounts._launch import UPDATE_STOP, run_account
 from legion.services.channels import (
     _channel,
     _receivers,
@@ -470,58 +466,50 @@ def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
 
 def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path, str], None]) -> int:
     path = launch_path(home, launch.launch_id)
-    published = False
-    result = 0
-    reason = "Legion is stopping."
+    message, result = UPDATE_STOP, 0
+    record_error = "The launch record is gone or unreadable."
+
+    def remove_receipt() -> None:
+        with FileLock(lock):
+            if _home.owner_path_safe(path, home):
+                path.unlink(missing_ok=True)
+
     try:
         lock = _home.guardians_lock(home)
-        try:
+        with ExitStack() as cleanup:
             with FileLock(lock):
-                launcher = _stop_event.handoff_launcher(home, launch)
-                if (
-                    is_member(os.environ)
-                    or not LAUNCH_ID_PATTERN.fullmatch(launch.launch_id)
-                    or not _home.owner_path_safe(path, home)
-                    or path.exists()
-                    or launcher is None
-                    or launcher.pid != os.getpid()
-                    or _stop_event.stop_raised(home)
-                ):
-                    raise OverseerError(HANDOFF_REFUSED)
+                if _stop_event.stop_raised(home):
+                    click.echo(UPDATE_STOP, err=True)
+                    return 0
+                if not _home.owner_path_safe(path, home) or path.exists() or _stop_event.handoff_launcher(home, launch) != os.getpid():
+                    raise OverseerError("The launch record could not be created.")
                 code = secrets.token_hex(16)
                 now = datetime.now(UTC)
-                published = True
-                pending: dict[str, int | str] = {"launcherPid": launcher.pid, "launcherStartedAt": launcher.started_at.isoformat(), "openedAt": now.isoformat()}
-                pending.update(expiresAt=(now + timedelta(minutes=5)).isoformat(), claimDigest=sha256(code.encode("ascii")).hexdigest())
+                pending: dict[str, int | str] = {"openedAt": now.isoformat(), "expiresAt": (now + timedelta(minutes=5)).isoformat(), "claimDigest": sha256(code.encode("ascii")).hexdigest()}
+                cleanup.callback(remove_receipt)
                 publish_handoff(home, launch, pending)
             click.echo("Waiting for the session to claim the launch.")
-            open_session(_home.resolve_directory(launch.repo), code)
+            try:
+                open_session(_home.resolve_directory(launch.repo), code)
+            except Exception as error:
+                reason = re.sub(f"{code}|{launch.launch_id}", "[redacted]", " ".join(str(error).split()), flags=re.IGNORECASE)
+                raise OverseerError(f"The app could not be opened ({reason})." if reason else "The app could not be opened.") from None
             while not _stop_event.stop_raised(home):
                 with FileLock(lock):
                     receipt = read_guardian_launch(home, launch.launch_id, include_handoff=True)
                 if receipt is None or (state := receipt.handoff) is None:
-                    raise OverseerError(HANDOFF_REFUSED)
-                if "enginePid" in state:
-                    if not _process.live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"]))):
-                        reason = "The app session ended."
-                        break
-                elif datetime.now(UTC) >= datetime.fromisoformat(str(state["expiresAt"])):
-                    reason = "The session did not claim it within five minutes. Run Legion again."
-                    result = 1
+                    raise OverseerError(record_error)
+                if "enginePid" in state and _stop_event.handoff_engine(state) is None:
+                    message = "The session ended."
                     break
+                if "expiresAt" in state and datetime.now(UTC) >= datetime.fromisoformat(str(state["expiresAt"])):
+                    raise OverseerError("Nobody claimed the launch within five minutes.")
                 time.sleep(_stop_event.CHECK_SECONDS)
-        finally:
-            if published:
-                with FileLock(lock):
-                    if _home.owner_path_safe(path, home):
-                        path.unlink(missing_ok=True)
     except KeyboardInterrupt:
-        result = 130
-        reason = "Interrupted in the terminal."
-    except Exception:
-        click.echo(HANDOFF_REFUSED, err=True)
-        return 1
-    click.echo(f"Legion launch ended. {reason}")
+        message, result = "The owner stopped the launch.", 130
+    except (OverseerError, OSError, ValueError) as error:
+        message, result = str(error) if isinstance(error, OverseerError) else record_error, 1
+    click.echo(message, err=result == 1 or message == UPDATE_STOP)
     return result
 
 

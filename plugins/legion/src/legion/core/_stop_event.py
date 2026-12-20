@@ -183,22 +183,16 @@ def guardian_registration(home: Path, launch_id: str, *, account: str | None = N
     return None
 
 
-def handoff_launcher(home: Path, launch: GuardianLaunch) -> _process.ProcessInfo | None:
+def handoff_launcher(home: Path, launch: GuardianLaunch) -> int | None:
     registration = guardian_registration(home, launch.launch_id, account=launch.account)
-    if registration and registration[1:] == (launch.tool, launch.guardian, repo_key(launch.repo)):
-        return _process.process_info(registration[0].pid)
-    return None
+    return registration[0].pid if registration and registration[1:] == (launch.tool, launch.guardian, repo_key(launch.repo)) else None
 
 
-def _handoffs(home: Path) -> Iterator[GuardianLaunch]:
+def handoff_receipts(home: Path) -> Iterator[GuardianLaunch]:
     if not owner_path_safe(run_folder(home), home) or stop_raised(home) or is_member(os.environ):
         return
     for path in run_folder(home).glob("*.launch"):
-        launch = read_guardian_launch(home, path.stem, include_handoff=True)
-        if launch is None or (state := launch.handoff) is None:
-            continue
-        launcher = handoff_launcher(home, launch)
-        if launcher and _process.matches_process(launcher, int(state["launcherPid"]), datetime.fromisoformat(str(state["launcherStartedAt"]))):
+        if (launch := read_guardian_launch(home, path.stem, include_handoff=True)) and launch.handoff is not None:
             yield launch
 
 
@@ -207,33 +201,34 @@ def _bound_to(launch: GuardianLaunch, engine: _process.ProcessInfo) -> bool:
     return state is not None and "enginePid" in state and _process.matches_process(engine, int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))
 
 
+def handoff_engine(state: dict[str, int | str]) -> _process.ProcessInfo | None:
+    return _process.live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))
+
+
 def lookup_handoff(home: Path, repo: Path, engine: _process.ProcessInfo) -> GuardianLaunch | None:
     live = _process.live_process(engine.pid, engine.started_at)
     if live is None:
         return None
     repo = resolve_directory(repo)
-    return next((launch for launch in _handoffs(home) if _bound_to(launch, live) and same_path(launch.repo, repo)), None)
+    return next((launch for launch in handoff_receipts(home) if same_path(launch.repo, repo) and _bound_to(launch, live) and handoff_launcher(home, launch)), None)
 
 
 def claim_handoff(home: Path, repo: Path, engine: _process.ProcessInfo, code: str) -> GuardianLaunch | None:
-    if not LAUNCH_ID_PATTERN.fullmatch(code) or is_member(os.environ):
+    if not LAUNCH_ID_PATTERN.fullmatch(code):
         return None
     digest = sha256(code.encode("ascii")).hexdigest()
-    with contextlib.suppress(OSError, ValueError), FileLock(guardians_lock(home), timeout=CHECK_SECONDS):
-        live = _process.live_process(engine.pid, engine.started_at)
-        if live is None:
+    with contextlib.suppress(ValueError), FileLock(guardians_lock(home), timeout=10), contextlib.suppress(OSError):
+        if (live := _process.live_process(engine.pid, engine.started_at)) is None:
             return None
         repo = resolve_directory(repo)
-        launches = list(_handoffs(home))
+        launches = [launch for launch in handoff_receipts(home) if handoff_launcher(home, launch)]
         if any(_bound_to(launch, live) for launch in launches):
             return None
         for launch in launches:
-            state = launch.handoff
-            if state is None or "claimDigest" not in state or not same_path(launch.repo, repo):
+            if (state := launch.handoff) is None or "claimDigest" not in state or not same_path(launch.repo, repo):
                 continue
-            if compare_digest(str(state["claimDigest"]), digest) and datetime.now(UTC) < datetime.fromisoformat(str(state["expiresAt"])) and not stop_raised(home):
-                bound = {key: state[key] for key in ("launcherPid", "launcherStartedAt")}
-                bound.update(enginePid=live.pid, engineStartedAt=live.started_at.isoformat())
+            if compare_digest(str(state["claimDigest"]), digest) and datetime.now(UTC) < datetime.fromisoformat(str(state["expiresAt"])):
+                bound: dict[str, int | str] = {"enginePid": live.pid, "engineStartedAt": live.started_at.isoformat()}
                 publish_handoff(home, launch, bound)
                 return replace(launch, handoff=bound)
     return None

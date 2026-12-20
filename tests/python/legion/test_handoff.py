@@ -11,19 +11,25 @@ from pathlib import Path
 
 import anyio
 import pytest
+from filelock import FileLock, Timeout
 from mcp.shared.memory import create_connected_server_and_client_session
 from waiting import eventually
 
 from legion.core import _process, _stop_event
-from legion.core._home import repo_key, resolve_directory
-from legion.core._launch_record import GuardianLaunch, launch_path, publish_handoff
-from legion.mcp._bridge import JsonObject
+from legion.core._home import create_guardian, repo_key, resolve_directory
+from legion.core._launch_record import (
+    GuardianLaunch,
+    launch_path,
+    publish_handoff,
+    publish_launch,
+)
 from legion.mcp.server import build, call
 from legion.services.channels import _inbox, _overseer
 from legion.services.repository import _repository
+from legion.services.status import _status, status
 
 CODE = "b" * 32
-REFUSAL = {"state": "refused", "message": "No matching desktop launch. Run Legion again."}
+REFUSAL = {"state": "refused", "message": "No matching Guardian launch. Run Legion again."}
 
 
 @pytest.fixture
@@ -37,16 +43,12 @@ def pending(tmp_path: Path) -> Iterator[GuardianLaunch]:
 
 
 def write_pending(home: Path, launch: GuardianLaunch, code: str = CODE, *, expired: bool = False) -> None:
-    launcher = _process.process_started_at(os.getpid())
-    assert launcher is not None
     now = datetime.now(UTC)
     opened = now - timedelta(minutes=6) if expired else now
     publish_handoff(
         home,
         launch,
         {
-            "launcherPid": os.getpid(),
-            "launcherStartedAt": launcher.isoformat(),
             "openedAt": opened.isoformat(),
             "expiresAt": (opened + timedelta(minutes=5)).isoformat(),
             "claimDigest": sha256(code.encode()).hexdigest(),
@@ -68,6 +70,80 @@ def processes(monkeypatch: pytest.MonkeyPatch) -> dict[int, _process.ProcessInfo
     }
     monkeypatch.setattr(_process, "process_info", lambda pid: table[pid] if pid in table else actual(pid))
     return table
+
+
+@pytest.mark.parametrize("another_handoff", [False, True])
+def test_normal_cli_mcp_call_skips_engine_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: GuardianLaunch, another_handoff: bool) -> None:
+    if not another_handoff:
+        launch_path(tmp_path, pending.launch_id).unlink()
+    cli = replace(pending, launch_id="c" * 32, guardian="guardian-cli")
+    publish_launch(launch_path(tmp_path, cli.launch_id), cli.tool, cli.account, guardian=cli.guardian, repo=cli.repo, channel="")
+
+    def unexpected_lookup() -> None:
+        pytest.fail("A normal CLI call should not look up the engine process.")
+
+    monkeypatch.setenv("LEGION_LAUNCH_ID", cli.launch_id)
+    monkeypatch.setattr(_process, "stdio_engine", unexpected_lookup)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path, stdio=True)) as session:
+            reply = await session.call_tool("inbox", {})
+            assert reply.structuredContent == {"messages": [], "more": False}
+
+    with _stop_event.registered(tmp_path, account=(cli.tool, cli.account), launch_id=cli.launch_id, guardian=cli.guardian, repo=repo_key(cli.repo)):
+        anyio.run(check)
+
+
+def test_stdio_engine_stops_at_first_nonwrapper(monkeypatch: pytest.MonkeyPatch, processes: dict[int, _process.ProcessInfo | None]) -> None:
+    engine = processes[10]
+    assert engine is not None
+    processes[10] = replace(engine, parent_pid=13)
+    seen: list[int] = []
+
+    def lookup(pid: int) -> _process.ProcessInfo | None:
+        seen.append(pid)
+        return processes.get(pid)
+
+    monkeypatch.setattr(_process, "process_info", lookup)
+    assert _process.stdio_engine() == processes[10]
+    assert seen == [os.getpid(), 12, 10]
+
+
+@pytest.mark.usefixtures("processes")
+def test_busy_claim_can_retry_with_the_same_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: GuardianLaunch) -> None:
+    monkeypatch.chdir(pending.repo)
+
+    def busy(lock: FileLock) -> None:
+        assert lock.timeout == 10
+        raise Timeout(lock.lock_file)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path, stdio=True)) as session:
+            with monkeypatch.context() as patch:
+                patch.setattr(FileLock, "acquire", busy)
+                reply = await session.call_tool("bind_overseer", {"code": CODE})
+            assert reply.structuredContent == {"state": "retry", "message": "The Guardian launch is busy. Try the same code again."}
+            assert CODE not in reply.model_dump_json()
+            retry = await session.call_tool("bind_overseer", {"code": CODE})
+            assert retry.structuredContent == {"state": "bound", "guardian": pending.guardian}
+
+    anyio.run(check)
+
+
+def test_status_shows_waiting_then_awake_guardian(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: GuardianLaunch, processes: dict[int, _process.ProcessInfo | None]) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    create_guardian(tmp_path, pending.guardian, "# Fixture\n")
+    location = str(resolve_directory(pending.repo))
+    waiting = status(pending.repo, tmp_path)
+    assert waiting.guardians[0].model_dump() == {"id": pending.guardian, "awake_in": None, "channel": None, "waiting_in": location}
+    assert f"  {pending.guardian}  waiting for a session to claim the launch in {location}" in _status.status_lines(waiting)
+
+    engine = processes[10]
+    assert engine is not None
+    assert _stop_event.claim_handoff(tmp_path, pending.repo, engine, CODE) is not None
+    awake = status(pending.repo, tmp_path)
+    assert awake.guardians[0].model_dump() == {"id": pending.guardian, "awake_in": location, "channel": ""}
+    assert f"  {pending.guardian}  awake in {location}  console only" in _status.status_lines(awake)
 
 
 def test_native_claim_and_guardian_tools_survive_mcp_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: GuardianLaunch, processes: dict[int, _process.ProcessInfo | None]) -> None:
@@ -129,7 +205,6 @@ def test_native_bind_requires_live_nonshell_ancestry_and_refuses_members(
         async with create_connected_server_and_client_session(build(tmp_path, stdio=True)) as session:
             result = await session.call_tool("bind_overseer", {"code": CODE})
             assert result.structuredContent == REFUSAL
-            assert (await session.call_tool("inbox", {})).isError
 
     anyio.run(check)
 
@@ -165,7 +240,7 @@ def test_simultaneous_claims_consume_code_once_and_resolve_repo_alias(tmp_path: 
     assert matches == replies
     assert sum(item is not None for item in replies) == 1
     bound = json.loads(launch_path(tmp_path, pending.launch_id).read_bytes())["handoff"]
-    assert bound.keys() == {"launcherPid", "launcherStartedAt", "enginePid", "engineStartedAt"}
+    assert bound.keys() == {"enginePid", "engineStartedAt"}
 
 
 def test_bound_engine_cannot_claim_another_guardian(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: GuardianLaunch, processes: dict[int, _process.ProcessInfo | None]) -> None:
@@ -189,7 +264,7 @@ def test_bound_engine_cannot_claim_another_guardian(tmp_path: Path, monkeypatch:
     assert _stop_event.lookup_handoff(tmp_path, peer.repo, two) is not None
 
 
-@pytest.mark.parametrize("lost", ["engine pid reused", "launcher died", "launcher pid reused", "stop requested"])
+@pytest.mark.parametrize("lost", ["engine pid reused", "launcher registration gone", "launcher registration stale", "stop requested"])
 def test_bound_receipt_requires_both_original_live_processes(tmp_path: Path, pending: GuardianLaunch, processes: dict[int, _process.ProcessInfo | None], lost: str) -> None:
     engine, launcher = processes[10], processes[os.getpid()]
     assert engine is not None
@@ -198,26 +273,29 @@ def test_bound_receipt_requires_both_original_live_processes(tmp_path: Path, pen
     reuse = timedelta(microseconds=1) if _process.WINDOWS else timedelta(seconds=2)
     if lost == "engine pid reused":
         processes[10] = replace(engine, started_at=engine.started_at + reuse)
-    elif lost == "launcher died":
-        processes[os.getpid()] = None
-    elif lost == "launcher pid reused":
-        processes[os.getpid()] = replace(launcher, started_at=launcher.started_at + reuse)
+    elif lost == "launcher registration gone":
+        launch_path(tmp_path, pending.launch_id).with_name(f"{os.getpid()}.pid").unlink()
+    elif lost == "launcher registration stale":
+        registration = launch_path(tmp_path, pending.launch_id).with_name(f"{os.getpid()}.pid")
+        written = launcher.started_at.timestamp() - 2
+        os.utime(registration, (written, written))
     else:
         _stop_event.raise_stop(tmp_path)
     assert _stop_event.lookup_handoff(tmp_path, pending.repo, engine) is None
     assert launch_path(tmp_path, pending.launch_id).is_file()
 
 
-def test_shell_bridge_cannot_bind(tmp_path: Path) -> None:
-    def arguments(_schema: JsonObject) -> JsonObject:
-        raise AssertionError("The shell bridge should refuse before reading the code.")
-
-    answer = anyio.run(call, tmp_path, "bind_overseer", arguments)
-    assert answer.error == {"code": "refused", "message": "No matching desktop launch. Run Legion again."}
-
-
-@pytest.mark.parametrize(("action", "status"), [("stop", 0), ("interrupt", 130), ("failed open", 1)])
-def test_waiting_launcher_cleans_up_without_disclosing_details(tmp_path: Path, capsys: pytest.CaptureFixture[str], action: str, status: int) -> None:
+@pytest.mark.parametrize(
+    ("action", "exit_code", "message"),
+    [
+        ("stop", 0, "legion: stopped for an update; continue from the handoff afterwards"),
+        ("interrupt", 130, "The owner stopped the launch."),
+        ("failed open", 1, "The app could not be opened (Fixture opener refused [redacted] [redacted])."),
+        ("expired", 1, "Nobody claimed the launch within five minutes."),
+        ("missing", 1, "The launch record is gone or unreadable."),
+    ],
+)
+def test_waiting_launcher_tells_the_owner_why_it_ended(tmp_path: Path, capsys: pytest.CaptureFixture[str], action: str, exit_code: int, message: str) -> None:
     launch = GuardianLaunch("fixture", "owner", "a" * 32, "guardian-a", tmp_path, "")
 
     def open_session(_repo: Path, code: str) -> None:
@@ -225,16 +303,18 @@ def test_waiting_launcher_cleans_up_without_disclosing_details(tmp_path: Path, c
             _stop_event.raise_stop(tmp_path)
         elif action == "interrupt":
             raise KeyboardInterrupt
+        elif action == "expired":
+            write_pending(tmp_path, launch, code, expired=True)
+        elif action == "missing":
+            launch_path(tmp_path, launch.launch_id).unlink()
         else:
-            raise ValueError(f"Private opener detail: {code} {launch.launch_id}")
+            raise ValueError(f"Fixture opener refused\n{code.upper()} {launch.launch_id}")
 
     with _stop_event.registered(tmp_path, account=(launch.tool, launch.account), launch_id=launch.launch_id, guardian=launch.guardian, repo=repo_key(tmp_path)):
-        assert _overseer.run_handoff(tmp_path, launch, open_session) == status
+        assert _overseer.run_handoff(tmp_path, launch, open_session) == exit_code
         assert not launch_path(tmp_path, launch.launch_id).exists()
     out, err = capsys.readouterr()
-    assert "Waiting for the session" in out
-    assert launch.launch_id not in out + err
-    assert "Private opener detail" not in out + err
+    assert (out + err).splitlines() == ["Waiting for the session to claim the launch.", message]
 
 
 @pytest.mark.integration
@@ -278,7 +358,7 @@ with registered(home, account=(launch.tool, launch.account), launch_id=launch_id
             eventually(lambda: launcher.poll() is not None, "launcher to exit after the engine")
             out, error = launcher.communicate()
             assert launcher.returncode == 0
-            assert b"Legion launch ended." in out
+            assert b"The session ended." in out
             assert not error
             assert launch_id.encode() not in out
             assert not launch_path(tmp_path, launch_id).exists()

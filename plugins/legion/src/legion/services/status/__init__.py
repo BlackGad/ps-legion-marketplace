@@ -1,12 +1,12 @@
 import shutil
 from contextlib import suppress
-from datetime import datetime
 from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
@@ -36,9 +36,8 @@ from legion.core._home import (
     scan_guardians,
     settings_path,
 )
-from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
-from legion.core._process import live_process
-from legion.core._stop_event import awake_launches, lookup_handoff
+from legion.core._launch_record import read_registered_guardian_launch
+from legion.core._stop_event import awake_launches, handoff_engine
 from legion.core._settings_models import (
     Agent,
     ChannelDescriptor,
@@ -113,6 +112,7 @@ class GuardianStatus(BaseModel):
     id: str
     awake_in: Optional[str] = None
     channel: Optional[str] = None
+    waiting_in: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class KnowledgeStatus(BaseModel):
@@ -366,13 +366,13 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     guardian_status = []
     for guardian in guardians:
         key, launch_id = awake.get(guardian, ("", ""))
-        receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
-        if receipt is None and launch_id and (candidate := read_guardian_launch(home, launch_id, include_handoff=True)):
-            state = candidate.handoff
-            if state and "enginePid" in state and (engine := live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))):
-                bound = lookup_handoff(home, candidate.repo, engine)
-                if bound and bound.launch_id == launch_id and bound.guardian == guardian:
-                    receipt = bound
+        receipt = read_registered_guardian_launch(home, launch_id, guardian, key, include_handoff=True) if launch_id else None
+        if receipt and (handoff := receipt.handoff) is not None:
+            if "expiresAt" in handoff:
+                guardian_status.append(GuardianStatus(id=guardian, waiting_in=str(receipt.repo)))
+                continue
+            if handoff_engine(handoff) is None:
+                receipt = None
         guardian_status.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
     dispatch_repo = repo
     if shutil.which("git") is not None:

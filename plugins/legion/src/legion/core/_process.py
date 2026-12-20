@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -59,7 +59,7 @@ def live_process(pid: int, started_at: datetime) -> ProcessInfo | None:
 
 
 def stdio_engine() -> ProcessInfo | None:
-    for process in ancestors(os.getpid()):
+    for process in _live_parents(os.getpid(), process_info):
         name = _program(process.name)
         if name not in _STDIO_WRAPPERS and not PYTHON_NAME.fullmatch(name):
             return None if name in _SHELLS else process
@@ -68,8 +68,10 @@ def stdio_engine() -> ProcessInfo | None:
 
 # Return live parents, nearest first.
 def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
-    lookup = lookup or process_info
-    chain: list[ProcessInfo] = []
+    return list(_live_parents(pid, lookup or process_info))
+
+
+def _live_parents(pid: int, lookup: Lookup) -> Iterator[ProcessInfo]:
     child = lookup(pid)
     seen = {pid}
     while child and child.parent_pid not in seen:
@@ -78,10 +80,9 @@ def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
         # A parent younger than its child has a reused pid.
         if not parent or (parent.started_at > child.started_at and (WINDOWS or not same_start_time(parent.started_at, child.started_at))):
             break
-        chain.append(parent)
+        yield parent
         seen.add(parent.pid)
         child = parent
-    return chain
 
 
 # The nearest ancestor that is not a shell or launcher; a chain of only shells is refused, since a shell may be short-lived.

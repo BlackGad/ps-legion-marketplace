@@ -80,6 +80,8 @@ def status_lines(report: StatusReport) -> list[str]:
         rows = []
         for guardian in report.guardians:
             state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+            if guardian.waiting_in:
+                state = f"waiting for a session to claim the launch in {guardian.waiting_in}"
             if guardian.channel is not None:
                 state += f"  channel {guardian.channel}" if guardian.channel else "  console only"
             rows.append((guardian.id, state))
