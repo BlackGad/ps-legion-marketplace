@@ -16,7 +16,7 @@ case ${0##*/} in
     id)
         case "$*" in
             -u) if [ "${FAKE_WORKER:-0}" = 1 ]; then printf '502\\n'; else printf '0\\n'; fi ;;
-            '-u legion') test -f "$FAKE_ROOT/user" && printf '502\\n' ;;
+            '-u legion') test -f "$FAKE_ROOT/uid" && test -f "$FAKE_ROOT/user" && printf '502\\n' ;;
             '-Gn legion') printf '%s\\n' "${FAKE_GROUPS:-staff}" ;;
             *) exit 2 ;;
         esac ;;
@@ -24,30 +24,44 @@ case ${0##*/} in
         case "$*" in
             '. -list /Users UniqueID')
                 printf 'root 0\\nadmin 501\\n'
-                if [ -f "$FAKE_ROOT/user" ]; then printf 'legion 502\\n'; fi ;;
+                if [ -f "$FAKE_ROOT/uid" ] && [ -f "$FAKE_ROOT/user" ]; then printf 'legion 502\\n'; fi ;;
             '. -list /Groups')
                 printf 'admin\\n'
                 if [ -f "$FAKE_ROOT/allowlist" ]; then printf 'com.apple.access_ssh\\n'; fi ;;
-            '. -read /Groups/admin') printf 'GroupMembership: root admin\\n' ;;
+            '. -read /Groups/admin') printf 'GroupMembership: root admin %s\\n' "${FAKE_ADMIN_MEMBER:-}" ;;
+            '. -read /Users/legion RecordName')
+                test -f "$FAKE_ROOT/user" && printf 'RecordName: legion\\n' ;;
             '. -read /Users/legion GeneratedUID')
-                test -f "$FAKE_ROOT/user" && printf 'GeneratedUID: %s\\n' "$(cat "$FAKE_ROOT/user")" ;;
+                test -s "$FAKE_ROOT/user" && printf 'GeneratedUID: %s\\n' "$(cat "$FAKE_ROOT/user")" ;;
             '. -read /Users/legion NFSHomeDirectory UserShell')
-                test -f "$FAKE_ROOT/user" && printf 'NFSHomeDirectory: %s/Users/legion\\nUserShell: /bin/zsh\\n' "$FAKE_ROOT" ;;
+                test -f "$FAKE_ROOT/shell" &&
+                    printf 'NFSHomeDirectory: %s/Users/legion\\nUserShell: %s\\n' "$FAKE_ROOT" "$(cat "$FAKE_ROOT/shell")" ;;
+            '. -read /Users/legion')
+                test -f "$FAKE_ROOT/password" || exit 2
+                printf 'Password: %s\\n' "$(cat "$FAKE_ROOT/password")"
+                if [ "${FAKE_AUTHORITY:-0}" = 1 ]; then printf 'AuthenticationAuthority: ;ShadowHash;\\n'; fi ;;
+            '. -create /Users/legion UserShell /usr/bin/false')
+                test ! -e "$FAKE_ROOT/user" && test -s "$FAKE_ROOT/workers/legion" || exit 2
+                printf 'create user\\n' >> "$FAKE_ROOT/actions"
+                touch "$FAKE_ROOT/user"
+                printf '/usr/bin/false\\n' > "$FAKE_ROOT/shell" ;;
+            '. -create /Users/legion GeneratedUID '*)
+                test "$5" = "$(cat "$FAKE_ROOT/workers/legion")" || exit 2
+                printf '%s\\n' "$5" > "$FAKE_ROOT/user" ;;
+            '. -create /Users/legion Password *')
+                printf '%s\\n' "$5" > "$FAKE_ROOT/password" ;;
+            '. -create /Users/legion RealName Legion worker'|'. -create /Users/legion PrimaryGroupID 20') ;;
+            '. -create /Users/legion UniqueID 502') touch "$FAKE_ROOT/uid" ;;
+            ". -create /Users/legion NFSHomeDirectory $FAKE_ROOT/Users/legion") ;;
+            '. -create /Users/legion IsHidden 1') touch "$FAKE_ROOT/hidden" ;;
+            '. -create /Users/legion UserShell /bin/zsh') printf '/bin/zsh\\n' > "$FAKE_ROOT/shell" ;;
             '. -read /Groups/com.apple.access_ssh')
-                printf 'GroupMembership: old-user'
+                printf 'GroupMembership:'
+                if [ -f "$FAKE_ROOT/old-member" ]; then printf ' old-user'; fi
                 if [ -f "$FAKE_ROOT/member" ]; then printf ' legion'; fi
                 printf '\\n' ;;
             *) exit 2 ;;
         esac ;;
-    dsimport)
-        test "$2 $3" = '/Local/Default I' || exit 2
-        test ! -e "$FAKE_ROOT/user" || exit 2
-        IFS= read -r header < "$1"
-        case "$header" in *'dsAttrTypeStandard:GeneratedUID dsAttrTypeStandard:Password') ;; *) exit 2 ;; esac
-        details=$(tail -n 1 "$1")
-        test "$details" = "legion:Legion worker:502:20:$FAKE_ROOT/Users/legion:/bin/zsh:$FAKE_UUID:*" || exit 2
-        printf 'dsimport\\n' >> "$FAKE_ROOT/actions"
-        printf '%s\\n' "$FAKE_UUID" > "$FAKE_ROOT/user" ;;
     uuidgen) printf '%s\\n' "$FAKE_UUID" ;;
     createhomedir)
         test "$*" = '-c -u legion' && test -f "$FAKE_ROOT/user" || exit 2
@@ -69,7 +83,7 @@ case ${0##*/} in
         test "$1" = '-f' || exit 2
         case "$2" in
             '%u:%Lp') test -d "$3" && printf '0:700\\n' ;;
-            '%u') test "$FAKE_WORKER" = 1 && printf '502\\n' ;;
+            '%u') test "$FAKE_WORKER" = 1 && printf '%s\\n' "${FAKE_HOME_OWNER:-502}" ;;
             '%l') test "$FAKE_WORKER" = 1 && printf '1\\n' ;;
             '%Lp')
                 test "$FAKE_WORKER" = 1 || exit 2
@@ -81,19 +95,24 @@ case ${0##*/} in
     systemsetup)
         case "$*" in
             -getremotelogin)
+                if [ "${FAKE_BAD_STATUS:-0}" = 1 ]; then printf 'raw privacy error\\n'; exit 0; fi
                 if [ -f "$FAKE_ROOT/ssh-on" ]; then printf 'Remote Login: On\\n'; else printf 'Remote Login: Off\\n'; fi ;;
             '-setremotelogin on')
+                test -f "$FAKE_ROOT/allowlist" && test -f "$FAKE_ROOT/member" || exit 2
                 printf 'systemsetup on\\n' >> "$FAKE_ROOT/actions"
                 # systemsetup may print a privacy denial even when its exit status is zero.
                 if [ "${FAKE_PRIVACY:-0}" = 1 ]; then printf 'raw privacy error\\n' >&2; else touch "$FAKE_ROOT/ssh-on"; fi ;;
             *) exit 2 ;;
         esac ;;
     dseditgroup)
-        test -f "$FAKE_ROOT/allowlist" || exit 2
         case "$*" in
+            '-o create -n /Local/Default -r Remote Login com.apple.access_ssh')
+                test ! -e "$FAKE_ROOT/allowlist" || exit 2
+                printf 'create list\\n' >> "$FAKE_ROOT/actions"; touch "$FAKE_ROOT/allowlist" ;;
             '-o checkmember -n /Local/Default -m legion com.apple.access_ssh')
                 if [ -f "$FAKE_ROOT/member" ]; then printf 'yes legion is a member\\n'; else printf 'no legion is NOT a member\\n'; fi ;;
             '-o edit -n /Local/Default -a legion -t user com.apple.access_ssh')
+                test -f "$FAKE_ROOT/allowlist" || exit 2
                 printf 'grant ssh\\n' >> "$FAKE_ROOT/actions"; touch "$FAKE_ROOT/member" ;;
             '-o edit -n /Local/Default -d legion -t user com.apple.access_ssh')
                 printf 'revoke ssh\\n' >> "$FAKE_ROOT/actions"; rm "$FAKE_ROOT/member" ;;
@@ -102,7 +121,8 @@ case ${0##*/} in
     sysadminctl)
         test "$*" = '-deleteUser legion' || exit 2
         printf 'sysadminctl -deleteUser legion\\n' >> "$FAKE_ROOT/actions"
-        rm -rf "$FAKE_ROOT/Users/legion" "$FAKE_ROOT/user" ;;
+        rm "$FAKE_ROOT/user"
+        if [ "${FAKE_KEEP_HOME:-0}" = 0 ]; then rm -rf "$FAKE_ROOT/Users/legion"; fi ;;
     ps)
         printf 'UID RUID STAT\\n'
         if [ "${FAKE_BUSY:-0}" = 1 ]; then printf '502 0 S\\n'; fi ;;
@@ -137,7 +157,6 @@ class Mac:
             "uname",
             "id",
             "dscl",
-            "dsimport",
             "uuidgen",
             "createhomedir",
             "sudo",
@@ -155,7 +174,7 @@ class Mac:
             "mktemp",
         ):
             (commands / tool).symlink_to(fake.name)
-        for tool in ("sh", "awk", "cat", "chmod", "grep", "mv", "od", "rm", "tail", "touch", "tr"):
+        for tool in ("sh", "awk", "cat", "chmod", "grep", "mv", "od", "rm", "touch", "tr"):
             installed = shutil.which(tool)
             assert installed, tool
             (commands / tool).symlink_to(installed)
@@ -184,9 +203,13 @@ def mac(fence: Fence) -> Mac:
 
 
 @pytest.mark.parametrize("restricted", [True, False])
-def test_install_and_repeat(mac: Mac, restricted: bool) -> None:
+@pytest.mark.parametrize("ssh_on", [True, False])
+def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     if restricted:
         (mac.root / "allowlist").touch()
+        (mac.root / "old-member").touch()
+    if ssh_on:
+        (mac.root / "ssh-on").touch()
     result = mac.run(answers=f"1\n\n{KEY}\ny\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("[y/N]") == 1
@@ -198,11 +221,22 @@ def test_install_and_repeat(mac: Mac, restricted: bool) -> None:
     assert mac.keys.read_text(encoding="utf-8") == f"{KEY}\n"
     assert (mac.root / "key-modes").read_text(encoding="utf-8").splitlines() == ["mkdir 0077", "mktemp 0077"]
     assert mac.receipt.read_text(encoding="utf-8").strip() == WORKER_UUID
-    expected = ["systemsetup on", "dsimport", "createhomedir"]
-    if restricted:
+    assert (mac.root / "hidden").exists()
+    expected = ["create user", "createhomedir"]
+    if not ssh_on and not restricted:
+        assert "Turn on Remote Login for legion only." in result.stdout
+        expected.append("create list")
+    if restricted or not ssh_on:
         expected.append("grant ssh")
+    if not ssh_on:
+        if restricted:
+            assert "the listed users will get access again" in result.stdout
+        expected.append("systemsetup on")
+    else:
+        assert "Turn on Remote Login" not in result.stdout
     assert mac.actions.read_text(encoding="utf-8").splitlines() == [*expected, "ssh-keygen -A"]
-    assert (mac.root / "allowlist").exists() == restricted
+    assert (mac.root / "allowlist").exists() == (restricted or not ssh_on)
+    assert (mac.root / "old-member").exists() == restricted
 
     repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\n")
     assert repeat.returncode == 0, repeat.stdout + repeat.stderr
@@ -245,20 +279,79 @@ def test_refuses_foreign_user_even_with_a_stale_receipt(mac: Mac, action: str) -
 
 
 @pytest.mark.parametrize(
-    ("settings", "message", "actions"),
-    [
-        ({"FAKE_NO_GIT": "1"}, "xcode-select --install", []),
-        ({"FAKE_PRIVACY": "1"}, "System Settings", ["systemsetup on"]),
-    ],
+    ("settings", "message"),
+    [({"FAKE_NO_GIT": "1"}, "xcode-select --install"), ({"FAKE_BAD_STATUS": "1"}, "Full Disk Access")],
 )
-def test_reports_system_setup_steps(mac: Mac, settings: dict[str, str], message: str, actions: list[str]) -> None:
+def test_reports_system_setup_steps(mac: Mac, settings: dict[str, str], message: str) -> None:
     result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", **settings)
     assert result.returncode != 0
     assert message in result.stderr
     assert "raw privacy error" not in result.stderr
-    assert (mac.actions.read_text(encoding="utf-8").splitlines() if mac.actions.exists() else []) == actions
+    assert not mac.actions.exists()
     assert not mac.home.exists()
     assert not mac.receipt.exists()
+
+
+def test_retries_enabling_remote_login(mac: Mac) -> None:
+    failed = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_PRIVACY="1")
+    assert failed.returncode != 0
+    assert "Full Disk Access" in failed.stderr
+    assert (mac.root / "allowlist").exists()
+    assert (mac.root / "member").exists()
+    assert not (mac.root / "ssh-on").exists()
+    before = mac.actions.read_text(encoding="utf-8")
+    repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
+    assert repeat.returncode == 0, repeat.stdout + repeat.stderr
+    assert mac.actions.read_text(encoding="utf-8") == before + "systemsetup on\nssh-keygen -A\n"
+
+
+def test_refuses_authentication_authority_before_granting_access(mac: Mac) -> None:
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_AUTHORITY="1")
+    assert result.returncode != 0
+    assert "has an authentication authority" in result.stderr
+    assert "remove the worker record" in result.stderr
+    assert mac.actions.read_text(encoding="utf-8") == "create user\n"
+    assert (mac.root / "shell").read_text(encoding="utf-8").strip() == "/usr/bin/false"
+    assert not mac.keys.exists()
+
+    repeat = mac.run("--install", "--user", "legion")
+    assert repeat.returncode != 0
+    assert "worker record for legion is incomplete" in repeat.stderr
+    assert mac.actions.read_text(encoding="utf-8") == "create user\n"
+
+
+def test_reuses_identity_from_interrupted_install(mac: Mac) -> None:
+    interrupted_uuid = "12345678-1234-1234-1234-000000000000"
+    mac.receipt.parent.mkdir(mode=0o700)
+    mac.receipt.write_text(f"{interrupted_uuid}\n", encoding="utf-8")
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (mac.root / "user").read_text(encoding="utf-8").strip() == interrupted_uuid
+    assert mac.receipt.read_text(encoding="utf-8").strip() == interrupted_uuid
+
+
+def test_refuses_worker_name_already_listed_as_admin(mac: Mac) -> None:
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_ADMIN_MEMBER="legion")
+    assert result.returncode != 0
+    assert "legion is listed in admin" in result.stderr
+    assert not mac.actions.exists()
+
+
+def test_refuses_effective_admin_membership_before_enabling_login_shell(mac: Mac) -> None:
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_GROUPS="staff admin")
+    assert result.returncode != 0
+    assert "has administrator privileges" in result.stderr
+    assert (mac.root / "shell").read_text(encoding="utf-8").strip() == "/usr/bin/false"
+    assert not mac.keys.exists()
+    assert not (mac.root / "member").exists()
+
+
+def test_keeps_worker_side_error(mac: Mac) -> None:
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_HOME_OWNER="501")
+    assert result.returncode != 0
+    assert "Have the REMOTE administrator set the owner of" in result.stderr
+    assert not mac.keys.exists()
+    assert not (mac.root / "ssh-on").exists()
 
 
 def test_uninstall_removes_only_the_worker(mac: Mac) -> None:
@@ -268,7 +361,7 @@ def test_uninstall_removes_only_the_worker(mac: Mac) -> None:
     mac.actions.unlink()
     busy = mac.run("--uninstall", "--user", "legion", FAKE_BUSY="1")
     assert busy.returncode != 0
-    assert "stop its sessions" in busy.stderr
+    assert "sudo pkill -u legion" in busy.stderr
     declined = mac.run("--uninstall", "--user", "legion", answers="n\n")
     assert declined.returncode == 0, declined.stdout + declined.stderr
     assert declined.stdout.splitlines()[-1] == "REMOTE uninstall cancelled."
@@ -285,3 +378,26 @@ def test_uninstall_removes_only_the_worker(mac: Mac) -> None:
     repeat = mac.run("--uninstall", "--user", "legion")
     assert repeat.returncode == 0, repeat.stdout + repeat.stderr
     assert "skip: local user and home for legion (already done)" in repeat.stdout
+
+
+def test_resumes_uninstall_after_partial_home_removal(mac: Mac) -> None:
+    installed = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    failed = mac.run("--uninstall", "--user", "legion", answers="y\n", FAKE_KEEP_HOME="1")
+    assert failed.returncode != 0
+    assert mac.receipt.exists()
+    assert not (mac.root / "user").exists()
+
+    repeat = mac.run("--uninstall", "--user", "legion")
+    assert repeat.returncode != 0
+    assert "remove the remaining home" in repeat.stderr
+    assert "run uninstall again" in repeat.stderr
+    assert "Full Disk Access" in repeat.stderr
+    assert mac.home.exists()
+    assert mac.receipt.exists()
+
+    mac.home.rename(mac.home.with_name("leftover-home"))
+    finished = mac.run("--uninstall", "--user", "legion")
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert finished.stdout.splitlines()[-1] == "REMOTE uninstall complete."
+    assert not mac.receipt.exists()

@@ -159,7 +159,7 @@ manage_authorized_keys() {
         "$@" "$key_commands" "$name" sh "$worker_home" "$key_action" "$key_type" "$key_blob" "$key" Linux 3<&- ||
             fail "Check the SSH files for $name, then run setup again."
     else
-        "$@" "$key_commands" sh "$worker_home" "$key_action" "$key_type" "$key_blob" "$key" Darwin 3<&- 2>/dev/null || {
+        "$@" "$key_commands" sh "$worker_home" "$key_action" "$key_type" "$key_blob" "$key" Darwin 3<&- || {
             [ "$key_action:$?" != plan:3 ] || return 3
             fail "Check the SSH files for $name. If macOS blocks terminal access, use System Settings > Privacy & Security > Full Disk Access, then run setup again."
         }
@@ -404,11 +404,13 @@ mac_lookup_worker() {
     fi
     mac_users=$(dscl . -list /Users UniqueID 2>/dev/null) || fail "Check the local user database. $mac_privacy"
     mac_local_uid=$(printf '%s\n' "$mac_users" | awk -v name="$name" 'tolower($1) == name {print $2}')
-    if [ -n "$mac_local_uid" ] || id -u "$name" >/dev/null 2>&1; then
+    if [ -n "$mac_local_uid" ] || id -u "$name" >/dev/null 2>&1 ||
+        dscl . -read "/Users/$name" RecordName >/dev/null 2>&1; then
         account=$(dscl . -read "/Users/$name" GeneratedUID 2>/dev/null)
         [ -n "$mac_uuid" ] && [ "$account" = "GeneratedUID: $mac_uuid" ] ||
             fail "The user $name was not created by this setup. Choose a different worker user name."
-        worker_uid=$(id -u "$name" 2>/dev/null) || fail "Check the local user $name."
+        worker_uid=$(id -u "$name" 2>/dev/null) ||
+            fail "The worker record for $name is incomplete. Ask a Mac administrator to inspect it before trying again."
         [ "$worker_uid" = "$mac_local_uid" ] && [ "$worker_uid" -ge 501 ] || fail 'Choose a standard local worker user.'
         groups=$(id -Gn "$name" 2>/dev/null) || fail "Check the group memberships for $name."
         case " $groups " in
@@ -419,12 +421,12 @@ mac_lookup_worker() {
         [ "$(printf '%s\n' "$details" | awk '/^NFSHomeDirectory: / {sub(/^NFSHomeDirectory: /, ""); print}')" = "$worker_home" ] ||
             fail "Set the home for $name to $worker_home, then run setup again."
         if [ "$action" = install ]; then
-            printf '%s\n' "$details" | grep -Fxq 'UserShell: /bin/zsh' ||
-                fail "Set the login shell for $name to /bin/zsh, then run setup again."
+            printf '%s\n' "$details" | grep -Fxq "UserShell: ${1:-/bin/zsh}" ||
+                fail "Check the login shell and setup record for $name with a Mac administrator before running setup again."
         fi
     fi
     [ ! -L "$worker_home" ] || fail "Use an ordinary folder in place of the link at $worker_home."
-    if [ -z "$account" ] && [ -e "$worker_home" ]; then
+    if [ "$action" = install ] && [ -z "$account" ] && [ -e "$worker_home" ]; then
         fail "There is no worker account for $worker_home. Move the existing folder or choose a different user name."
     fi
 }
@@ -443,37 +445,55 @@ mac_plan_groups() {
     done
 }
 
+mac_check_password() {
+    # Read the record successfully before treating a missing key as absent.
+    attributes=$(dscl . -read "/Users/$name" 2>/dev/null) ||
+        fail "Check the password settings for $name. $mac_privacy"
+    if printf '%s\n' "$attributes" | grep -Eq '^(dsAttrTypeStandard:)?AuthenticationAuthority:'; then
+        fail "The user $name has an authentication authority. Ask a Mac administrator to remove the worker record, then run setup again."
+    fi
+    printf '%s\n' "$attributes" | grep -Fxq 'Password: *' ||
+        fail "The user $name does not have an unusable password. Ask a Mac administrator to remove the worker record, then run setup again."
+}
+
 mac_create_worker() {
     if [ ! -d "$mac_receipts" ]; then
         mkdir -m 700 "$mac_receipts" 2>/dev/null || fail "Create the setup folder $mac_receipts. $mac_privacy"
     fi
     if [ -z "$mac_uuid" ]; then
         mac_uuid=$(uuidgen 2>/dev/null) || fail "Generate a directory identity for $name, then run setup again."
-        # Record the identity before import so an interrupted run can resume safely.
+        # Keep the identity if creation stops before the user record exists.
         (umask 077; set -C; printf '%s\n' "$mac_uuid" >"$mac_receipt") 2>/dev/null ||
             fail "Check the setup record for $name in $mac_receipts. $mac_privacy"
     fi
     say "Creating the local user $name."
+    user_record=/Users/$name
     (
-        umask 077
-        import=$(mktemp "$mac_receipts/.import.XXXXXX") || exit 1
-        trap 'rm -f "$import"' 0
-        # Import one complete record, ignoring any existing account. * is an unusable password field.
-        cat >"$import" <<EOF
-0x0A 0x5C 0x3A 0x2C dsRecTypeStandard:Users 8 dsAttrTypeStandard:RecordName dsAttrTypeStandard:RealName dsAttrTypeStandard:UniqueID dsAttrTypeStandard:PrimaryGroupID dsAttrTypeStandard:NFSHomeDirectory dsAttrTypeStandard:UserShell dsAttrTypeStandard:GeneratedUID dsAttrTypeStandard:Password
-$name:$worker_mark:$worker_uid:20:$worker_home:/bin/zsh:$mac_uuid:*
-EOF
-        dsimport "$import" /Local/Default I
+        dscl . -create "$user_record" UserShell /usr/bin/false &&
+            dscl . -create "$user_record" GeneratedUID "$mac_uuid" &&
+            dscl . -create "$user_record" Password '*'
     ) >/dev/null 2>&1 || fail "Create the standard local user $name, then run setup again. $mac_privacy"
-    mac_lookup_worker
+    mac_check_password
+    (
+        dscl . -create "$user_record" RealName "$worker_mark" &&
+            dscl . -create "$user_record" PrimaryGroupID 20 &&
+            dscl . -create "$user_record" NFSHomeDirectory "$worker_home" &&
+            dscl . -create "$user_record" IsHidden 1 &&
+            dscl . -create "$user_record" UniqueID "$worker_uid"
+    ) >/dev/null 2>&1 ||
+        fail "The worker record for $name is incomplete. Ask a Mac administrator to inspect it before trying again. $mac_privacy"
+    mac_lookup_worker /usr/bin/false
     [ -n "$account" ] || fail "Check the local user $name in System Settings > Users & Groups, then run setup again."
+    # Check the actual group memberships before giving the worker a login shell.
+    dscl . -create "$user_record" UserShell /bin/zsh >/dev/null 2>&1 ||
+        fail "Check the login shell for $name in System Settings > Users & Groups. $mac_privacy"
 }
 
 mac_remote_login() {
     case $(systemsetup -getremotelogin 2>/dev/null) in
         'Remote Login: On') mac_ssh_on=yes ;;
         'Remote Login: Off') mac_ssh_on=no ;;
-        *) fail 'Check Remote Login in System Settings > General > Sharing, then run setup again.' ;;
+        *) fail "Check Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy" ;;
     esac
 }
 
@@ -485,6 +505,8 @@ mac_install_worker() {
     read_public_key
     mac_remote_login
     mac_plan_groups
+    if [ -n "$account" ]; then mac_check_password; fi
+    mac_create_ssh_list=no
     mac_add_ssh=no
     if [ "$mac_restricted" = yes ]; then
         mac_add_ssh=yes
@@ -496,6 +518,9 @@ mac_install_worker() {
                 *) fail 'Check who can use Remote Login in System Settings > General > Sharing, then run setup again.' ;;
             esac
         fi
+    elif [ "$mac_ssh_on" = no ]; then
+        mac_create_ssh_list=yes
+        mac_add_ssh=yes
     fi
     mac_save_key=yes
     if [ -e "$worker_home" ] && manage_authorized_keys plan; then mac_save_key=no; fi
@@ -513,18 +538,14 @@ mac_install_worker() {
         if [ -z "$account" ]; then say "  Create the local user $name with no usable password."; fi
         if [ ! -e "$worker_home" ]; then say "  Create the home at $worker_home."; fi
         if [ "$mac_save_key" = yes ]; then say "  Set up authorized_keys for $name."; fi
-        if [ "$mac_ssh_on" = no ]; then say '  Turn on Remote Login.'; fi
-        if [ "$mac_add_ssh" = yes ]; then say "  Add $name to the existing Remote Login list."; fi
+        if [ "$mac_create_ssh_list" = yes ]; then
+            say "  Turn on Remote Login for $name only."
+        else
+            if [ "$mac_add_ssh" = yes ]; then say "  Add $name to the existing Remote Login list."; fi
+            if [ "$mac_ssh_on" = no ]; then say '  Turn on Remote Login so the listed users will get access again.'; fi
+        fi
         if [ -z "$fingerprint" ]; then say '  Generate missing SSH host keys.'; fi
         confirm 'Apply this setup on REMOTE?'
-    fi
-    if [ "$mac_ssh_on" = no ]; then
-        say 'Turning on Remote Login on REMOTE.'
-        systemsetup -setremotelogin on >/dev/null 2>&1
-        [ "$(systemsetup -getremotelogin 2>/dev/null)" = 'Remote Login: On' ] ||
-            fail "Turn on Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
-    else
-        skip 'Remote Login'
     fi
     if [ -z "$account" ]; then mac_create_worker; else skip "local user $name"; fi
     if [ ! -e "$worker_home" ]; then
@@ -535,12 +556,25 @@ mac_install_worker() {
         skip "home for $name"
     fi
     manage_authorized_keys save
+    if [ "$mac_create_ssh_list" = yes ]; then
+        say 'Creating the Remote Login list.'
+        dseditgroup -o create -n /Local/Default -r 'Remote Login' "$mac_ssh_group" >/dev/null 2>&1 ||
+            fail "Check the Remote Login list, then run setup again. $mac_privacy"
+    fi
     if [ "$mac_add_ssh" = yes ]; then
         say "Adding $name to the Remote Login list."
         dseditgroup -o edit -n /Local/Default -a "$name" -t user "$mac_ssh_group" >/dev/null 2>&1 ||
             fail "Add $name to Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
     else
         skip 'worker access to Remote Login'
+    fi
+    if [ "$mac_ssh_on" = no ]; then
+        say 'Turning on Remote Login on REMOTE.'
+        systemsetup -setremotelogin on >/dev/null 2>&1
+        [ "$(systemsetup -getremotelogin 2>/dev/null)" = 'Remote Login: On' ] ||
+            fail "Check Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
+    else
+        skip 'Remote Login'
     fi
     if [ -z "$fingerprint" ]; then
         say 'Generating missing SSH host keys on REMOTE.'
@@ -557,7 +591,7 @@ mac_uninstall_worker() {
         processes=$(ps -ax -o uid=UID -o ruid=RUID -o state=STAT 2>/dev/null) ||
             fail "Check the running processes for $name, then run uninstall again."
         if printf '%s\n' "$processes" | awk -v uid="$worker_uid" 'NR > 1 && $3 !~ /^Z/ && ($1 == uid || $2 == uid) {found=1} END {exit !found}'; then
-            fail "Sign out $name and stop its sessions on REMOTE before running uninstall again."
+            fail "Sign out $name. Run sudo pkill -u $name on REMOTE to stop its remaining sessions, then run uninstall again."
         fi
         mac_plan_groups
         mac_remove_ssh=no
@@ -583,12 +617,20 @@ mac_uninstall_worker() {
         fi
         say "Removing the local user $name and its home."
         sysadminctl -deleteUser "$name" >/dev/null 2>&1
-        if id -u "$name" >/dev/null 2>&1 || [ -e "$worker_home" ] || [ -L "$worker_home" ]; then
-            fail "Check removal of $name and its home in System Settings > Users & Groups. $mac_privacy"
+        if id -u "$name" >/dev/null 2>&1 || dscl . -read "/Users/$name" RecordName >/dev/null 2>&1; then
+            fail "Check removal of $name in System Settings > Users & Groups, then run uninstall again. $mac_privacy"
         fi
-        rm -f "$mac_receipt" 2>/dev/null || fail "Check the setup record for $name in $mac_receipts. $mac_privacy"
-    else
+    elif [ ! -e "$worker_home" ]; then
         skip "local user and home for $name"
+    fi
+    if [ -e "$worker_home" ] || [ -L "$worker_home" ]; then
+        if [ -n "$mac_uuid" ]; then
+            fail "Check and remove the remaining home at $worker_home, then run uninstall again. $mac_privacy"
+        fi
+        fail "Check the folder at $worker_home before uninstall. There is no Legion setup record for it."
+    fi
+    if [ -n "$mac_uuid" ]; then
+        rm -f "$mac_receipt" 2>/dev/null || fail "Check the setup record for $name in $mac_receipts. $mac_privacy"
     fi
     say 'Remote Login and installed tools stay available on REMOTE.'
     say 'REMOTE uninstall complete.'
