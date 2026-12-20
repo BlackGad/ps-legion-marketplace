@@ -286,18 +286,10 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
 
 
 @pytest.mark.parametrize("flags", [(), ("--all",)])
-@pytest.mark.parametrize(("reference", "kind"), [(DOCS, "milestone"), (f"{REVIEW}/1", "task"), ("2.1", "task")])
-def test_goals_show_explains_child_ids(repo: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...], reference: str, kind: str) -> None:
+def test_goals_show_explains_milestone_ids(repo: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]) -> None:
     seed(repo)
-    code, _, err = command(capsys, "goals", "show", reference, *flags)
-    assert (code, err.strip()) == (1, f'Error: goals show displays goals. {kind.capitalize()} {reference} belongs to "Build docs" ({GOAL}).')
-
-
-def test_goals_show_names_each_goal_when_a_task_number_repeats(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    state = seed(repo)
-    write_tasks(state / "goals" / SIDE / "milestones" / OTHER, SIDE, OTHER, [("1", "Write notes", "planned", None)])
-    code, _, err = command(capsys, "goals", "show", "1")
-    assert (code, err.strip()) == (1, f'Error: goals show displays goals. Task number 1 is used in "Build docs" ({GOAL}), "Side work" ({SIDE}).')
+    code, _, err = command(capsys, "goals", "show", DOCS, *flags)
+    assert (code, err.strip()) == (1, f"Error: {DOCS} is a milestone ID. Use a goal ID or title.")
 
 
 def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

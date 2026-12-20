@@ -32,9 +32,9 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 Removal checks that setup created the account. If the account is gone but its home remains, inspect and remove the leftover folder, then rerun uninstall to clear the setup record. If macOS still blocks removal, give the terminal **Full Disk Access**. Remote Login and Command Line Tools stay available.
 
-## Manual setup
+Uninstall leaves a user created by hand. Take that user off the **Remote Login** list if it has one, then delete it in **System Settings → Users & Groups**. [Apple's account removal guide](https://support.apple.com/en-tm/guide/mac-help/mchlp1557/mac)
 
-Create a **Standard** user in **System Settings → Users & Groups** and install Git as above. Turn on **Remote Login** in **System Settings → General → Sharing**. If access is limited to selected users, add the worker to that list. Sign in as the worker and add the HOST public key as its own line in `~/.ssh/authorized_keys`. Set mode `700` on `~/.ssh` and mode `600` on `authorized_keys`. On REMOTE, get the ED25519 fingerprint with `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If the host key is missing, run `sudo ssh-keygen -A` first. Verify the connection from HOST as in step 4. To remove a manually created worker, adjust its Remote Login access and delete the worker from **Users & Groups**. [Apple's account removal guide](https://support.apple.com/en-tm/guide/mac-help/mchlp1557/mac)
+## Keep the Mac reachable
 
 If the Mac sleeps, check whether HOST can still reach it. Use **Wake for network access** if available, or keep the Mac awake while it serves as a worker. [Apple's sleep and wake settings](https://support.apple.com/en-ie/guide/mac-help/mchle41a6ccd/mac)
 

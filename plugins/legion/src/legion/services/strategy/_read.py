@@ -25,7 +25,6 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     Task,
-    TASK_NUMBER_PATTERN,
     TIMESTAMP_ID_PATTERN,
 )
 
@@ -188,6 +187,13 @@ class _Reader:
         folder = self.root / "goals"
         return self._arrange(self._folders(folder, "goal.json", Goal), folder / "order.json", str)
 
+    def has_milestone(self, goal: Goal, reference: str) -> bool:
+        path = self.root / "goals" / goal.id / "milestones" / reference / "milestone.json"
+        if not self._is_file(path):
+            return False
+        milestone = self._load(path, Milestone)
+        return milestone is not None and milestone.id == reference and milestone.goal_id == goal.id
+
     def with_children(self, goal: Goal) -> Goal:
         folder = self.root / "goals" / goal.id / "milestones"
         found = {key: item for key, item in self._folders(folder, "milestone.json", Milestone).items() if self._owned(item.goal_id == goal.id, folder / key / "milestone.json", "goalId")}
@@ -257,12 +263,16 @@ class _Reader:
         return rows
 
 
+def _loaded(milestone: Milestone) -> list[Task]:
+    return milestone.tasks or []
+
+
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
     reader = _Reader(repo, state)
     heads, order = reader.goals()
     goals = [reader.with_children(goal) for goal in heads]
     milestones = [milestone for goal in goals for milestone in goal.milestones or []]
-    counts = {"goal": len(goals), "milestone": len(milestones), "task": sum(len(milestone.tasks or []) for milestone in milestones)}
+    counts = {"goal": len(goals), "milestone": len(milestones), "task": sum(len(_loaded(milestone)) for milestone in milestones)}
     closed = reader.closed("goals") if all_items else []
     return GoalList(tags={}, interrupted=None, goals=goals, goal_order=order, counts=counts, closed=closed, problems=reader.problems)
 
@@ -286,36 +296,13 @@ def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
     return queues
 
 
-def _explain_child_reference(reader: _Reader, goals: list[Goal], reference: str) -> None:
-    milestone_id, separator, task_number = reference.partition("/")
-    if not separator and re.fullmatch(TASK_NUMBER_PATTERN, reference):
-        milestone_id, task_number = "", reference
-    elif not re.fullmatch(TIMESTAMP_ID_PATTERN, milestone_id) or (separator and not re.fullmatch(TASK_NUMBER_PATTERN, task_number)):
-        return
-    problem_count = len(reader.problems)
-    parents = []
-    for goal in goals:
-        for milestone in reader.with_children(goal).milestones or []:
-            if milestone_id and milestone.id != milestone_id:
-                continue
-            if not task_number or any(task.id == task_number for task in milestone.tasks or []):
-                parents.append(f'"{goal.title}" ({goal.id})')
-                break
-    if len(parents) > 1 and task_number and not milestone_id:
-        raise StrategyError(f"goals show displays goals. Task number {reference} is used in {', '.join(parents)}.")
-    if parents:
-        kind = "Task" if task_number else "Milestone"
-        raise StrategyError(f"goals show displays goals. {kind} {reference} belongs to {', '.join(parents)}.")
-    # A lookup by title or in history should only report problems from its own read.
-    del reader.problems[problem_count:]
-
-
 def goals_show(repo: Path, reference: str, all_items: bool = False, state: StateFiles | None = None) -> GoalShow:
     reader = _Reader(repo, state)
     heads, _ = reader.goals()
     wanted = [goal for goal in heads if goal.id == reference]
     if not wanted:
-        _explain_child_reference(reader, heads, reference)
+        if re.fullmatch(TIMESTAMP_ID_PATTERN, reference) and any(reader.has_milestone(goal, reference) for goal in heads):
+            raise StrategyError(f"{reference} is a milestone ID. Use a goal ID or title.")
         wanted = [goal for goal in heads if reference.lower() in goal.title.lower()]
     if len(wanted) > 1:
         raise StrategyError("title matches several goals; use an id")
@@ -326,7 +313,7 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     now = current(milestones)
     queues = _queues(milestones, goal.milestone_order or [])
     shown = [milestone.model_copy(update={"queue": queues[milestone.id], **({} if milestone is now else {"tasks": None, "task_order": None})}) for milestone in milestones]
-    counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
+    counts = {"milestone": len(shown), "task": sum(len(_loaded(milestone)) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
 
 
