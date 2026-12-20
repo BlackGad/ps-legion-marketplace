@@ -20,6 +20,7 @@ from legion.core import _home, _plugin
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._self_replacement import tool_environment_retired
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
     JsonObject,
@@ -60,6 +61,30 @@ _OWNER_COMMAND_GROUPS = (
 
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
 class _LegionGroup(click.Group):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        token = tool_environment_retired.set(False)
+        try:
+            return super().__call__(*args, **kwargs)
+        except BaseException as error:
+            if not tool_environment_retired.get():
+                raise
+            if isinstance(error, SystemExit):
+                code = error.code
+                if not isinstance(code, int):
+                    if code is not None:
+                        click.echo(code, err=True)
+                    code = int(code is not None)
+            else:
+                sys.__excepthook__(type(error), error, error.__traceback__)
+                code = 1
+            # Click has finished reporting and unwound the command's cleanup.
+            # Interpreter shutdown could still import files from the retired environment.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(code)
+        finally:
+            tool_environment_retired.reset(token)
+
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         for heading, names in _OWNER_COMMAND_GROUPS:
             rows = [(name, self.commands[name].get_short_help_str(limit=68)) for name in names]
