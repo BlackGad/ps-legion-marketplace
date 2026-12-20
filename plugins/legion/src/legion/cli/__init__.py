@@ -5,7 +5,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import (
     Any,
@@ -16,11 +16,10 @@ from typing import (
 
 import click
 
-from legion.core import _home, _plugin
+from legion.core import _home, _plugin, _self_replacement
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
-from legion.core._self_replacement import tool_environment_retired
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
     JsonObject,
@@ -62,11 +61,12 @@ _OWNER_COMMAND_GROUPS = (
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
 class _LegionGroup(click.Group):
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        token = tool_environment_retired.set(False)
+        was_retired = _self_replacement.tool_environment_retired
+        _self_replacement.tool_environment_retired = False
         try:
             return super().__call__(*args, **kwargs)
         except BaseException as error:
-            if not tool_environment_retired.get():
+            if not _self_replacement.tool_environment_retired:
                 raise
             if isinstance(error, SystemExit):
                 code = error.code
@@ -79,11 +79,13 @@ class _LegionGroup(click.Group):
                 code = 1
             # Click has finished reporting and unwound the command's cleanup.
             # Interpreter shutdown could still import files from the retired environment.
-            sys.stdout.flush()
-            sys.stderr.flush()
+            for stream in (sys.stdout, sys.stderr):
+                # A flush failure must leave the chosen exit code intact.
+                with suppress(BaseException):
+                    stream.flush()
             os._exit(code)
         finally:
-            tool_environment_retired.reset(token)
+            _self_replacement.tool_environment_retired = was_retired
 
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         for heading, names in _OWNER_COMMAND_GROUPS:

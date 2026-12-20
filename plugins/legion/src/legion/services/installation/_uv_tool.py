@@ -12,7 +12,12 @@ from typing import Literal, Optional
 
 import psutil
 
-from legion.core import _process, _settings_io, _stop_event
+from legion.core import (
+    _process,
+    _self_replacement,
+    _settings_io,
+    _stop_event,
+)
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -26,7 +31,6 @@ from legion.core._run import (
     launch_environment,
     run_command,
 )
-from legion.core._self_replacement import tool_environment_retired
 from legion.core._settings_models import PluginManifest
 from legion.services.dispatch import (
     DispatchError,
@@ -383,7 +387,7 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
         progress(f"Installing Legion {version}..." if updating else f"Installing legion {version} with uv...")
         source_file.unlink(missing_ok=True)
         if self_replacement:
-            tool_environment_retired.set(True)
+            _self_replacement.tool_environment_retired = True
         exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
@@ -425,7 +429,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
                 if progress:
                     progress("Removing the legion command with uv...")
                 if running_from_tool(command[0]):
-                    tool_environment_retired.set(True)
+                    _self_replacement.tool_environment_retired = True
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:
                     raise UvToolError(f"uv tool uninstall exited {result.exit_code}")
