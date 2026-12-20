@@ -267,8 +267,8 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         no_probe = Mock(side_effect=AssertionError("Account guidance started a subprocess"))
         scan.setattr(_tool_version, "run_command", no_probe)
         scan.setattr(_tool_install, "run_command", no_probe)
-        assert start.stderr == "Error: No accounts yet.\n" + guidance
-        assert lifecycle.invoke(code=1).stderr == "Error: No accounts yet.\n" + guidance
+        assert start.stderr == "No accounts yet.\n" + guidance
+        assert lifecycle.invoke(code=1).stderr == "No accounts yet.\n" + guidance
         assert lifecycle.invoke("account", "add", code=2).stderr == guidance
         assert lifecycle.invoke("account", "add", "codex-personal", code=1).stderr == ("Error: 'codex-personal' is not a tool.\n" + guidance + "Try: legion account add codex codex-personal\n")
         assert lifecycle.invoke("account", "add", "unknown", code=1).stderr == "Error: 'unknown' is not a tool.\n" + guidance
@@ -308,6 +308,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     out = invoke("status").output
     assert out.endswith("\n\n" + guidance)
     assert "also on this computer, outside Legion\n" in out
+    assert "Legion not installed" in out
     assert "knowledge:" not in out
     assert "repo none" not in out
 
@@ -325,18 +326,27 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     ordered(added.output, "codex plugin marketplace add", "Results:", "installed legion")
     assert "available\n" not in added.output
     assert added.output.endswith("\n\n" + signed_out)
-    out = invoke("status").output
-    assert "sign-in needed" in out
-    assert out.endswith("\n\n" + signed_out)
-    data = json.loads(invoke("status", "--json").output)["data"]
-    assert data["accounts"][0]["login_file_present"] is None
-
-    (lifecycle.home / ".legion/agents/codex-personal/auth.json").touch()
+    guardian_step = (
+        "  Open a terminal in your project folder and run:\n\n  legion\n\n  Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.\n"
+    )
     out = invoke("status").output
     assert "sign-in needed" not in out
-    assert out.endswith(
-        "\n\nNext: set up your Guardian\n  Open a terminal in your project folder and run:\n\n  legion\n\n  Legion helps you create a Guardian, the lasting identity that leads the work for you.\n"
-    )
+    assert out.endswith("\n\nNext: set up your Guardian\n  If you haven't signed in yet, run:\n\n  legion account signin codex-personal\n\n" + guardian_step)
+    data = json.loads(invoke("status", "--json").output)["data"]
+    assert data["accounts"][0]["login_file_present"] is None
+    assert "local_login_file_present" not in data["accounts"][0]
+
+    lifecycle.enable("claude")
+    invoke("account", "add", "claude", "claude-personal", "--source", str(lifecycle.source), "--yes")
+    out = invoke("status").output
+    assert "sign-in needed" not in out
+    assert out.endswith("\n\nNext: set up your Guardian\n  If you haven't signed in yet, run:\n\n  legion account signin codex-personal\n  Or sign in to another of your accounts.\n\n" + guardian_step)
+
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    (lifecycle.home / ".legion/agents/codex-personal/auth.json").touch()
+    out = invoke("status").output
+    assert any(line.startswith("  claude-personal  claude  local  legion ") and ", sign-in needed" in line for line in out.splitlines())
+    assert out.endswith("\n\nNext: set up your Guardian\n" + guardian_step)
 
     create_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
@@ -1576,10 +1586,11 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     logs = [folder / "fake-cli.log" for folder in (account, claude, codex)]
     before = [calls(log) for log in logs]
     result = lifecycle.invoke("status")
+    login_hint = ", sign-in needed" if sys.platform in ("win32", "linux") else ""
     ordered(
         result.output,
         "accounts\n",
-        f"claude1  claude  local  legion {lifecycle.version}, sign-in needed  {account}",
+        f"claude1  claude  local  legion {lifecycle.version}{login_hint}  {account}",
         "also on this computer, outside Legion\n",
         f"claude  {claude}  Legion {lifecycle.version}",
         f"codex   {codex}   Legion {lifecycle.version}",

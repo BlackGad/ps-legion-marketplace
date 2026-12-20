@@ -302,8 +302,9 @@ opens the tool bare with the account's profile; in a container or on a
 worker it runs `signinArgs`. Legion leaves the login to the tool. It does
 not copy, store or print a login, and never answers the tool's questions
 about where to keep one. A quota check may use the account's own login to
-ask its provider for usage. On this machine only the quota check shows a
-signed-out account; a launch is not blocked by it. For a container
+ask its provider for usage. Local status shows a sign-in hint when the
+ready file is absent on a system in `localLoginFileOnlyOn`. A launch can
+still proceed. For a container
 account Legion requires the `loginFiles.ready` file when declared.
 Container and worker sign-in records the identity from the skill's live
 check (`check_login_stdio`), and the runner compares it before each run,
@@ -676,6 +677,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
 | `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.probeDefaults` | Probe needs a scratch identity | O, M | A second identity variable set to a scratch folder named `directory` during probes, and fixed values for probes. |
 | `identityEnvironment.grantPrefixes`, `identityEnvironment.guestDefaults`, `identityEnvironment.localPresenceOnly`, `identityEnvironment.requiresTerminal` | Container or worker | M | Names owners may not grant to containers; guest values; a file-presence sign-in check with `loginFiles.ready`; sign-in needs a terminal. |
+| `localLoginFileOnlyOn` | Local status | M | Host systems where `loginFiles.ready` is the only sign-in store. |
 | `accountSettings`, `allowRules` | `PROFILE` uses them | O, M | Profile settings or permission rules. |
 | `foundry.deploymentPrefix`, `foundry.aliases`, `foundry.preferredToken` | Foundry | O, M | Deployment prefix, aliases, preferred token. |
 | `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Naming | O | Template with `{name}`, and whether it applies on reopen. |

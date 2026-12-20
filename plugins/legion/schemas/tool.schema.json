@@ -719,6 +719,19 @@
       },
       "type": "object"
     },
+    "localLoginFileOnlyOn": {
+      "description": "Host systems where loginFiles.ready is the only sign-in store.",
+      "items": {
+        "enum": [
+          "windows",
+          "linux",
+          "macos"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
     "foundry": {
       "anyOf": [
         {

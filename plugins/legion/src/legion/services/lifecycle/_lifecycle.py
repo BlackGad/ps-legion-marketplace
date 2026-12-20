@@ -232,40 +232,34 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     return recipe.docs
 
 
-@dataclass(frozen=True)
-class ToolAvailability:
-    description: str
-    ready: bool = False
-    found: bool = False
-
-
 PREREQUISITE_NAMES = {"node": "Node.js", "winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
 
 
-def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> ToolAvailability:
+# Prefer an existing CLI, then one Legion can install, then a tool the owner can install.
+def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
     if rejected:
-        return ToolAvailability("Install a supported version first.")
+        return "Install a supported version first.", 3
     if _tool_install.command_available(tool.command):
-        return ToolAvailability("Found on this computer", ready=True, found=True)
+        return "Found on this computer", 0
     recipe = tool.install
     if platform == "windows":
         windows = recipe.windows
         if windows is None:
-            return ToolAvailability("No install recipe for this system.")
+            return "No install recipe for this system.", 2
         if not (windows.npm_when_available and _tool_install.command_available(windows.npm_when_available.check)) and not _tool_install.command_available("winget"):
-            return ToolAvailability(f"Install {PREREQUISITE_NAMES['winget']} first")
+            return f"Install {PREREQUISITE_NAMES['winget']} first", 2
     else:
         unix = recipe.macos if platform == "macos" else recipe.linux
         if not unix.commands:
-            return ToolAvailability(f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system.")
+            return (f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system."), 2
         missing = [need for need in unix.needs if not _tool_install.command_available(_tool_install.find_recipe(need).check[0])]
         manager = unix.commands[0][0]
         if manager in _tool_install.PACKAGE_MANAGER_PAGES and not _tool_install.command_available(manager) and manager not in missing:
             missing.append(manager)
         if missing:
             names = ", ".join(PREREQUISITE_NAMES.get(need, need) for need in missing)
-            return ToolAvailability(f"Install {names} first")
-    return ToolAvailability("Legion can install it", ready=True)
+            return f"Install {names} first", 2
+    return "Legion can install it", 1
 
 
 def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion") -> list[str]:
@@ -277,21 +271,18 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
     rows = []
     platform = _tool_install.current_platform()
     rejected_tools = rejected_tools or set()
-    ready: list[str] = []
-    found: list[str] = []
+    example = None
+    best_rank = 3
     for tool in tools:
-        availability = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
-        rows.append((tool.id, tool.title, availability.description))
-        if availability.ready:
-            ready.append(tool.id)
-        if availability.found:
-            found.append(tool.id)
+        description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
+        rows.append((tool.id, tool.title, description))
+        if rank < best_rank:
+            example, best_rank = tool.id, rank
     if rows:
         lines.extend("  " + line for line in list_lines("Tools you can use", rows))
     lines.extend(["", f"  {legion} account add <tool> <name>"])
-    if candidates := found or ready or [tool.id for tool in tools if tool.id not in rejected_tools]:
-        tool_id = candidates[0]
-        lines.append(f"  Example: {legion} account add {tool_id} {tool_id}-personal")
+    if example is not None:
+        lines.append(f"  Example: {legion} account add {example} {example}-personal")
     lines.extend(["", "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens."])
     return lines
 

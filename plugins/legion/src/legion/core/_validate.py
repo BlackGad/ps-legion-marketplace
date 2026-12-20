@@ -10,7 +10,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
-from legion.core import _skill_limits
+from legion.core._skill_limits import load_limits
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._plugin import (
     NAME_PATTERN,
@@ -169,13 +169,18 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     return tool
 
 
+def tool_title(tool_id: str) -> str:
+    descriptor = load_tool_descriptor(tool_id)
+    return descriptor.title if descriptor is not None else tool_id
+
+
 def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
     names: set[str] = set()
     prefixes: list[str] = []
     for tool in load_descriptors(ToolDescriptor, "tool.json"):
         names.add(tool.config_env)
         if account_probe:
-            prefixes.extend(getattr(_skill_limits.load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
+            prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
         if policy := tool.identity_environment:
             names.update(policy.reserved, policy.clear_on_launch)
             if grants:

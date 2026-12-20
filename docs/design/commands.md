@@ -335,7 +335,7 @@ after the owner's yes.
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
-| An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
+| An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
 | A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
@@ -418,8 +418,9 @@ A script runs `legion status --json` and reads `data.problems`: a list of
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
 the report. The MCP overview returns the same report. Text status in a
-fresh home ends with the first-account list and example. Once an account
-exists, it points to sign-in if needed or to creating a Guardian.
+fresh home ends with the first-account list and example. With accounts
+and no Guardian, status points to creating a Guardian. It includes a
+conditional sign-in command when no account is known to be signed in.
 
 ### Push and author check in skills
 

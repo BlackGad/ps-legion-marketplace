@@ -24,7 +24,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
     placement,
 )
-from legion.core._skill_limits import load_skill, tool_label
+from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import registered_command
 from legion.services.dispatch._security import SecurityError
@@ -72,7 +72,7 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
     descriptor = load_tool_descriptor(tool.id)
     if descriptor is None or descriptor.version_banner is None:
         return None
-    name = tool_label(tool.id, full=True)
+    name = descriptor.title
     if progress:
         progress(f"Checking the {name} version on PATH...")
     unreadable = f"could not verify the {name} version on PATH"

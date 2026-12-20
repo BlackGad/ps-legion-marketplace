@@ -168,13 +168,13 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-An account lets Legion use one AI subscription that you sign in to yourself. When no account is registered, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
 ```
 
-Approve the setup, then run the command under `Next: sign in to your account`. After signing in, open a terminal in your project folder and run `legion`. Legion helps you create a Guardian, the lasting identity that leads the work for you. Run `legion status` to pick up at the next setup step. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
+Approve the setup, then run the command under `Next: sign in to your account`. After signing in, open a terminal in your project folder and run `legion`. Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you. Run `legion status` to pick up at the next setup step. If status cannot confirm any account is signed in, it includes a sign-in command you can use if needed. The first-run guidance ends once a Guardian exists. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
 
 ### Choose the account and sign in
 
@@ -228,7 +228,7 @@ Status checks home settings and their references, Guardian folders and profiles,
 
 For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
-- **Accounts and other tools.** Accounts come from settings that pass the settings checks. A remote row includes the worker, for example `claude-remote  claude  worker build-box`. An account shows `sign-in needed` when Legion can tell from the absence of the file its tool uses to store sign-in. Legion checks for the file without reading it.
+- **Accounts and other tools.** Accounts come from settings that pass the settings checks. A remote row includes the worker, for example `claude-remote  claude  worker build-box`. Legion checks for login files without reading them. For a local account, `sign-in needed` appears only when the file is absent and the tool stores sign-in exclusively in that file on this system. Discovery reports a CLI found on this computer without probing its version. Tools outside Legion show `Legion not installed` when their default folders have no Legion plugin.
 - **Guardians and channels.** Status lists valid Guardians, channel bindings to known Guardian folders, where each awake Guardian is registered, and this repository's assignment (`none` if missing). CLI `data` and the MCP result include `outlanders`, `guardians` and `repository.guardian`. The status report flags settings with account-bound channel rows as `outdated`.
 - **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON has an empty `data.dispatches` array. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `data.recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
 

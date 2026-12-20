@@ -138,7 +138,7 @@ Worker apply uses the bootstrap's packaged Legion with uv's tool folder pinned t
 
 Install previews known failures and continues independent work after approval. It records the version after every step succeeds and the command is installed. Current-shell PATH availability controls launch guidance. Install and status share the PATH notice for an installed command, and a repeat install can print it without a step. Bare launch and text status finish safe work and report blockers once per version. A failed finishing step leaves the check due.
 
-Install, launch, account-add usage and text status share first-account guidance generated from the bundled tool descriptors and local command availability. Stock CLI version probes stay in explicit install and update. A successful account add ends with the same sign-in block that text status uses when it knows sign-in is needed. First-run status then points to opening a project folder with Legion to create a Guardian. Local sign-in hints use file presence only for a subscription whose descriptor supports that check. The status JSON retains its inventory and existing fields.
+Install, launch, account-add usage and text status share first-account guidance generated from the bundled tool descriptors and local command availability. Stock CLI version probes stay in explicit install and update. A successful account add prints its sign-in command. Until a Guardian exists, text status tells the owner to open a project folder and run `legion`, with a conditional sign-in command if no account is known to be signed in. A local subscription's regular login file is evidence of sign-in. Its absence is conclusive only on systems listed in the tool descriptor's `localLoginFileOnlyOn`. Status checks file metadata. Local sign-in evidence stays out of JSON.
 
 The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
@@ -362,7 +362,7 @@ Copilot sign-in for container accounts and SSH workers requires the owner's term
 
 - Admission and sign-in still apply the lexical link check to `config.json`, the folder overlap checks and the single account mount.
 - Proof of login comes only from the login check before staging.
-- Offline status reports `login_file_present: null` for a Copilot container account and displays `login checked at run`.
+- Offline status reports `login_file_present: null` and displays `login checked at run` for a container account with no declared ready file or an unreadable login path.
 
 Claude and Codex keep their file checks.
 

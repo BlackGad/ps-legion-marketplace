@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from legion.core._output import NO_ACCOUNTS, list_lines, sign_in_lines
+from legion.core._output import NO_ACCOUNTS, list_lines
 from legion.core._validate import DESCRIPTOR_PROBLEM, problem_line
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_guidance
@@ -64,22 +64,23 @@ def problem_note(report: StatusReport) -> str | None:
 
 
 def _next_step(report: StatusReport, legion: str) -> list[str]:
-    if report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
+    if report.guardians or report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
         return []
     if not report.accounts:
         return account_guidance(load_tools(), legion=legion)
-    if report.guardians:
-        return []
-    for agent in report.accounts:
-        if agent.local_login_file_present is False or agent.login_file_present is False:
-            return sign_in_lines(legion, agent.id)
+    lines = ["Next: set up your Guardian"]
+    if not any(agent.local_login_file_present or agent.login_file_present for agent in report.accounts):
+        lines.extend(["  If you haven't signed in yet, run:", "", f"  {legion} account signin {report.accounts[0].id}"])
+        if len(report.accounts) > 1:
+            lines.append("  Or sign in to another of your accounts.")
+        lines.append("")
     return [
-        "Next: set up your Guardian",
+        *lines,
         "  Open a terminal in your project folder and run:",
         "",
         f"  {legion}",
         "",
-        "  Legion helps you create a Guardian, the lasting identity that leads the work for you.",
+        "  Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.",
     ]
 
 
@@ -104,7 +105,12 @@ def status_lines(report: StatusReport, *, legion: str = "legion") -> list[str]:
     else:
         lines = [f"settings: {report.settings.path}"]
     if report.outlanders:
-        lines.extend(list_lines("also on this computer, outside Legion", [(row.tool, row.config_dir, f"Legion {row.legion_version}" if row.legion_version else "") for row in report.outlanders]))
+        lines.extend(
+            list_lines(
+                "also on this computer, outside Legion",
+                [(row.tool, row.config_dir, f"Legion {row.legion_version}" if row.legion_version else "Legion not installed") for row in report.outlanders],
+            )
+        )
     if report.channels:
         lines.extend(channel_list(report)[1])
     if report.guardians:

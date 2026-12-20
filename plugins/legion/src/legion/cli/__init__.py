@@ -170,7 +170,7 @@ def _report_overseer(
     home = _home.legion_home(context.obj)
     try:
         if context.command is main and not load_or_empty(home, references=False).agents:
-            click.echo("Error: No accounts yet.\n" + "\n".join(account_guidance(load_tools())), err=True)
+            click.echo("No accounts yet.\n" + "\n".join(account_guidance(load_tools())), err=True)
             context.exit(1)
         # Validate pairing options before first-run setup can write anything.
         if pair is None and kind is None:
