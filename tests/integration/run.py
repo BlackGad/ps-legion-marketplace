@@ -940,7 +940,7 @@ asyncio.run(main())
             require(account in [agent["id"] for agent in agents], f"{account} missing")
             home = str(self.home).replace("'", "''" if WINDOWS else "'\"'\"'")
             start = f"legion --home '{home}' account signin {account}"
-            require(output.rstrip().endswith(f"\n  {start}"), f"Missing final sign-in command for {account}")
+            require(f"\n\n  {start}\n" in f"{output}\n", f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
         commands = help_text.partition("Start work:\n")[2]
