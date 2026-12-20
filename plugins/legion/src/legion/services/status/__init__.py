@@ -347,8 +347,9 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if handover_failure:
         warnings.append(handover_failure)
     uv = _uv_tool.find_uv()
-    if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
-        warnings.append("The uv tool folder is missing from your PATH. Run legion install to add it.")
+    version = _uv_tool.installed_version(uv) if uv is not None else None
+    if uv is not None and version is not None and (notice := _uv_tool.path_notice(uv, version)):
+        warnings.append(notice)
     repository = repository_status(repo)
     guardians = _guardian_profiles(home, problems)
     channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)

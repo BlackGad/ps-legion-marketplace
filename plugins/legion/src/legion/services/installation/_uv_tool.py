@@ -275,14 +275,18 @@ def path_repair_needed(uv: str) -> bool:
     return not reachable() and path_missing(uv)
 
 
-def _path_result(uv: str, *, update_shell: bool) -> str | None:
-    if update_shell and path_missing(uv):
-        env = launch_environment() | {"PATH": _saved_path()} if _has_bootstrap_path() else None
-        run_command(uv, ["tool", "update-shell"], env=env)
+def path_notice(uv: str, version: str) -> str | None:
     if reachable():
         return None
     folder = bin_directory(uv)
-    return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
+    return f"legion command {version} is installed but not on PATH in this terminal. Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
+
+
+def _path_result(uv: str, version: str, *, update_shell: bool) -> str | None:
+    if update_shell and path_missing(uv):
+        env = launch_environment() | {"PATH": _saved_path()} if _has_bootstrap_path() else None
+        run_command(uv, ["tool", "update-shell"], env=env)
+    return path_notice(uv, version)
 
 
 def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False) -> bool:
@@ -332,9 +336,9 @@ def install(
         if update_shell and path_repair_needed(uv):
             if dry_run:
                 return Result("previewed", (display_command([uv, "tool", "update-shell"]),))
-            instruction = _path_result(uv, update_shell=True)
+            instruction = _path_result(uv, version, update_shell=True)
             if instruction:
-                return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+                return Result("not on PATH", (instruction,))
             return Result("on PATH", (f"legion command {version} is on PATH.",))
         return Result("already done", (f"skip: legion command {version} (already done)",))
     spec = f"{plugin_root}[mcp]"
@@ -345,9 +349,9 @@ def install(
     if scheduled:
         return Result("scheduled", (scheduled,))
     outcome = f"legion command {version} installed"
-    instruction = _path_result(uv, update_shell=update_shell)
+    instruction = _path_result(uv, version, update_shell=update_shell)
     if instruction:
-        return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+        return Result("not on PATH", (instruction,))
     return Result("installed", (outcome,))
 
 

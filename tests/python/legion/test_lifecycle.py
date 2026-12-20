@@ -2367,15 +2367,13 @@ def test_install_offers_a_missing_cli_when_any_account_in_the_folder_can_use_it(
         lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
 
 
-@pytest.mark.parametrize(("failure", "previous"), [("plugin", b"0.0.1\n"), ("not on PATH", None), ("scheduled", b"0.0.1\n")])
+@pytest.mark.parametrize("failure", ["plugin", "scheduled"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_install_records_version_only_when_all_steps_succeed_and_command_is_ready(
-    lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: Literal["plugin", "not on PATH", "scheduled"], previous: bytes | None
-) -> None:
+def test_install_keeps_version_record_after_failure_or_scheduled_replacement(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: Literal["plugin", "scheduled"]) -> None:
     stamp = lifecycle.home / ".legion/version"
-    if previous is not None:
-        stamp.parent.mkdir()
-        stamp.write_bytes(previous)
+    previous = b"0.0.1\n"
+    stamp.parent.mkdir()
+    stamp.write_bytes(previous)
     lifecycle.enable("claude")
     if failure == "plugin":
         lifecycle.enable("codex")
@@ -2384,7 +2382,7 @@ def test_install_records_version_only_when_all_steps_succeed_and_command_is_read
         monkeypatch.setattr(_uv_tool, "install", Mock(return_value=_uv_tool.Result(failure, ("Command is pending.",))))
 
     lifecycle.install(code=int(failure == "plugin"))
-    assert (stamp.read_bytes() if stamp.exists() else None) == previous
+    assert stamp.read_bytes() == previous
     if failure == "plugin":
         assert lifecycle.uv.is_file()
 
@@ -2991,6 +2989,62 @@ def test_install_reports_saved_knowledge_off(lifecycle: Lifecycle) -> None:
     assert json.loads(lifecycle.invoke("status", "--json").output)["data"]["knowledge"]["state"] == "off"
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
+@pytest.mark.parametrize("failure", [None, "plugin list", "plugin remove"])
+def test_disabling_knowledge_plans_and_reports_each_account_removal(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
+    lifecycle.enable("claude", "codex")
+    wiki = "wiki@llm-wiki"
+    for tool in ("claude", "codex"):
+        lifecycle.add(tool)
+        install_state = lifecycle.account(tool) / "fake-cli.json"
+        state = read_json(install_state)
+        state["marketplaces"]["llm-wiki"] = str(lifecycle.source)
+        state["plugins"].append(wiki)
+        install_state.write_text(json.dumps(state), encoding="utf-8")
+        plugin_root(tool, lifecycle.account(tool), wiki).mkdir(parents=True)
+    settings = read_json(lifecycle.settings)
+    settings["knowledgeEnabled"] = True
+    lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+    _knowledge_hub.initialize(lifecycle.home, [])
+    notes = lifecycle.settings.with_name("notes.md")
+    pointer = lifecycle.home / ".config/llm-wiki/config.json"
+    hub = lifecycle.home / ".legion/knowledge"
+    retained_paths = [notes, pointer, *(path for path in hub.rglob("*") if path.is_file())]
+    retained = {path: path.read_bytes() for path in retained_paths}
+    args = ("install", "--source", str(lifecycle.source), "--no-knowledge")
+
+    preview = lifecycle.invoke(*args, "--dry-run").output
+    for tool in ("claude", "codex"):
+        ordered(preview, f"Remove llm-wiki for {tool}1 in {lifecycle.account(tool)}", "Nothing changed (dry run).")
+        assert wiki in read_json(lifecycle.account(tool) / "fake-cli.json")["plugins"]
+
+    if failure:
+        with monkeypatch.context() as failing:
+            failing.setenv("FAKE_CLI_FAIL", failure)
+            failing.setenv("FAKE_CLI_FAIL_FOLDER", str(lifecycle.account("codex")))
+            failed = lifecycle.invoke(*args, answer="y\n", code=1).output
+        ordered(failed, "Results:", "codex1 knowledge", "failed:", "Fix or remove this account, then run legion install --no-knowledge again.")
+        assert read_json(lifecycle.settings)["knowledgeEnabled"] is True
+        assert wiki not in read_json(lifecycle.account("claude") / "fake-cli.json")["plugins"]
+        assert wiki in read_json(lifecycle.account("codex") / "fake-cli.json")["plugins"]
+
+    output = lifecycle.invoke(*args, answer="y\n").output
+    for tool in ("claude", "codex"):
+        folder = lifecycle.account(tool)
+        if failure and tool == "claude":
+            ordered(output, f"skip: llm-wiki for claude1 in {folder} (already done)", QUESTION)
+        else:
+            ordered(output, f"Remove llm-wiki for {tool}1 in {folder}", QUESTION, "Results:")
+            (row,) = [line.split() for line in output.split("Results:", 1)[1].splitlines() if line.strip().startswith(f"{tool}1 knowledge ")]
+            assert row[-1] == "removed"
+        state = read_json(folder / "fake-cli.json")
+        assert wiki not in state["plugins"]
+        assert "llm-wiki" not in state["marketplaces"]
+    assert {path: path.read_bytes() for path in retained} == retained
+    assert read_json(lifecycle.settings)["knowledgeEnabled"] is False
+    assert output.splitlines()[-1] == INSTALL_DONE
+
+
 @pytest.mark.integration
 def test_uninstall_stops_a_registered_session_before_removing_plugins(lifecycle: Lifecycle) -> None:
     lifecycle.enable("codex")
@@ -3152,7 +3206,14 @@ def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
 def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.home))
     result = lifecycle.install()
-    ordered(result.output, QUESTION, "not on PATH in this terminal.", "Open a new terminal.")
+    ordered(result.output, QUESTION, "not on PATH in this terminal.", "Open a new terminal.", INSTALL_DONE)
+    assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
+    args = ("install", "--source", str(lifecycle.source))
+    for path in (lifecycle.home, lifecycle.bin_dir):
+        monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(path))
+        repeat = lifecycle.invoke(*args, answer="").output
+        assert repeat.splitlines()[-1] == INSTALL_CURRENT
+        assert QUESTION not in repeat
     assert calls(lifecycle.uv.with_suffix(".log")).count(["tool", "update-shell"]) == 1
     assert lifecycle.uv.with_suffix(".path").read_text(encoding="utf-8") == str(lifecycle.home)
 
@@ -3171,8 +3232,9 @@ def test_windows_ignores_bootstrap_path(lifecycle: Lifecycle, monkeypatch: pytes
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh runs on macOS and Linux")
 @pytest.mark.parametrize("empty_path", [False, True])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_repeat_install_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, empty_path: bool) -> None:
+def test_install_records_version_and_repairs_only_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, empty_path: bool) -> None:
     lifecycle.install()
+    (lifecycle.home / ".legion/version").unlink()
     log = lifecycle.uv.with_suffix(".log")
     log.unlink()
     original_path = "" if empty_path else str(lifecycle.home)
@@ -3180,7 +3242,8 @@ def test_repeat_install_repairs_only_the_original_shell_path(lifecycle: Lifecycl
     preview = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run")
     ordered(preview.output, "tool update-shell", "Nothing changed (dry run).")
     declined = lifecycle.install(answer="n\n")
-    ordered(declined.output, "Install plan:", "put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    ordered(declined.output, "Install plan:", "Put uv's tool folder on your PATH", QUESTION, "Nothing changed.")
+    assert "running Legion sessions end" not in declined.output
     assert ["tool", "update-shell"] not in calls(log)
 
     approved = lifecycle.install()
@@ -3205,14 +3268,30 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=sys.prefix))
         monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(folder)] if folder.exists() else [])
     result = lifecycle.install()
+    assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
     assert "update-shell exited" not in result.output
     if location == "missing":
-        ordered(result.output, "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.", INSTALL_DONE)
+        instruction = f"Open a new terminal. If legion is still unavailable, add {folder} to your PATH."
+        ordered(result.output, "not on PATH in this terminal.", instruction, INSTALL_DONE)
         assert NO_CLI not in result.output
         assert "legion account add" not in result.output
-        repeat = lifecycle.install()
-        assert "not on PATH" in repeat.output
-        assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
+        args = ("install", "--source", str(lifecycle.source))
+        for on_path in (False, False, True):
+            if on_path:
+                only_on_path(monkeypatch, lifecycle.bin_dir, folder)
+            repeat = lifecycle.invoke(*args, answer="").output
+            assert repeat.splitlines()[-1] == INSTALL_CURRENT
+            assert QUESTION not in repeat
+            assert "Install plan:" not in repeat
+            assert "running Legion sessions end" not in repeat
+            assert (instruction in repeat) == (not on_path)
+        only_on_path(monkeypatch, lifecycle.bin_dir)
+        status = lifecycle.invoke("status", "--json").stderr
+        assert instruction in status
+        assert "Run legion install to add it" not in status
+        commands = calls(lifecycle.uv.with_suffix(".log"))
+        assert [args[:2] for args in commands].count(["tool", "install"]) == 1
+        assert commands.count(["tool", "update-shell"]) == 1
     else:
         ordered(result.output, f"installed ({lifecycle.version})", NEXT_CLI, INSTALL_DONE)
 
