@@ -37,6 +37,7 @@ _INSTALL_FAILURES = {
     "bad zip": "the download is not a valid ZIP.",
     "no executable": "the download is missing the expected executable.",
     "linked folder": "the installation folder contains a link.",
+    "in use": "the installed program is in use on the worker. Stop it, then run this again.",
     "occupied folder": "the installation folder already has files. Move or remove it, then run this again.",
     "no version": "the installed command did not report a version.",
 }

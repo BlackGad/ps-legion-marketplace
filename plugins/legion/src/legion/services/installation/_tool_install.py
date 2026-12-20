@@ -293,7 +293,10 @@ class ToolInstaller:
     def _place(self, tool: str, staging: Path, root: Path, *, replace: bool = False) -> None:
         if replace:
             previous = staging.with_name(staging.name + ".previous")
-            root.rename(previous)
+            try:
+                root.rename(previous)
+            except OSError as error:
+                raise ToolInstallError("the installed program is in use on the worker. Stop it, then run this again.", worker_reason="in use") from error
             try:
                 staging.rename(root)
             except OSError:

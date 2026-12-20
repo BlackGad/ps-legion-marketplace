@@ -779,6 +779,37 @@ def test_an_interrupted_extraction_publishes_nothing_and_a_retry_succeeds(bench:
     assert len(bench.path_writes) == 1
 
 
+@pytest.mark.parametrize("move_old", [True, False])
+def test_worker_zip_refresh_keeps_the_previous_tree_if_a_rename_fails(bench: Bench, monkeypatch: pytest.MonkeyPatch, move_old: bool) -> None:
+    root = bench.tools / "az"
+    (root / "bin").mkdir(parents=True)
+    (root / "bin/az.cmd").write_text("old executable", encoding="ascii")
+    (root / "old-library").write_text("old dependency", encoding="ascii")
+    bench.serve(bench.serve_zip({"bin/az.cmd": "new executable", "new-library": "new dependency"}), "zip")
+    rename = Path.rename
+
+    def fail_rename(source: Path, target: Path) -> Path:
+        staging = source.name.startswith("az.staging-") and not source.name.endswith(".previous")
+        if (move_old and source == root) or (not move_old and staging and target == root):
+            raise OSError("fixture rename failure")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", fail_rename)
+    if move_old:
+        with pytest.raises(ToolInstallError) as caught:
+            bench.installer(yes=True, unattended=True).install("az", "zip", reinstall=True)
+        assert caught.value.worker_reason == "in use"
+        assert str(caught.value) == "the installed program is in use on the worker. Stop it, then run this again."
+    else:
+        with pytest.raises(OSError, match="fixture rename failure"):
+            bench.installer(yes=True, unattended=True).install("az", "zip", reinstall=True)
+    assert (root / "bin/az.cmd").read_text(encoding="ascii") == "old executable"
+    assert (root / "old-library").read_text(encoding="ascii") == "old dependency"
+    assert not (root / "new-library").exists()
+    assert list(bench.tools.iterdir()) == [root]
+    assert bench.path_writes == []
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the saved PATH exists only on Windows")
 def test_the_saved_user_folders_honor_the_test_path_file(bench: Bench) -> None:
     bench.user_path_file.write_text(r"C:\only-in-the-test-file", encoding="utf-8")

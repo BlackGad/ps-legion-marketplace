@@ -308,10 +308,11 @@ During normal and late settlement, Legion passes bounded sealed stderr from a no
 
 #### Copilot members
 
-Copilot members run locally, in containers and on Windows SSH workers. They reopen their exact session on resume. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. The local and container observations use Copilot CLI 1.0.125 in these settings.
+Copilot members run locally, in containers and on Windows SSH workers. They reopen their exact session on resume. Paths are relative to `plugins/legion/src/legion/` unless they start with `skills/`, `containment/` or `bootstrap/`, which sit in `plugins/legion/`. The Copilot CLI observations cover these settings.
 
-- a Windows host with a signed-in GitHub CLI;
-- Debian Linux containers running as UID 1000 with the official `copilot-linux-x64` tarball, with only the account folder mounted and a fresh container for every run.
+- A Windows host with a signed-in GitHub CLI, using Copilot CLI 1.0.125.
+- Debian Linux containers running as UID 1000 with Copilot CLI 1.0.125 from the official `copilot-linux-x64` tarball. Each run uses a fresh container with only the account folder mounted.
+- A Windows 11 SSH worker running under a standard user with Copilot CLI 1.0.129 from the official ZIP. The login stayed in its account folder over fresh SSH connections, and an empty account folder stayed signed out after a neighbouring account signed in. Credential Manager held no Copilot credentials. Two sessions each reopened exactly over new SSH connections.
 
 **Supported CLI.** A Copilot member needs Copilot CLI 1.0.125 or later. Each skill's `tool.json` supplies its version banner. The Copilot skill also declares the minimum version and local version check arguments. Admission checks the version before reservation.
 
@@ -334,7 +335,7 @@ Observed on the Windows host, with no token variables set: the login is kept per
 
 Copilot sign-in for container accounts and Windows SSH workers requires the owner's terminal. The owner answers the CLI's storage prompt. Legion supplies no token or answer. A signed-out result from the fresh container or SSH connection fails sign-in.
 
-**Windows SSH workers.** The host and the worker each check the Copilot skill's `install.sshSystems` declaration. Both need a Legion build that lists `windows`. Linux and macOS SSH workers are refused. On Windows, the login stays in the dedicated account folder, an empty account folder stays signed out, and a fresh SSH connection can reopen the exact session.
+**Windows SSH workers.** The host and the worker each check `install.sshSystems` in their own packaged Copilot descriptor. The descriptor lists Windows. Linux and macOS SSH workers are refused until the same checks pass on each system. On fresh SSH connections, the login must stay in its account folder, an empty account folder must stay signed out after a neighbouring account signs in, and each session must reopen exactly.
 
 **Login check.** Container and SSH probes require a verified sign-in by default. The selected skill reports identity over the guest probe or the SSH `probe` verb. Dispatch refuses before quota or staging if verification fails. An explicit limits check returns an unknown reading and the sign-in reason. A quota failure after verification still returns unknown capacity and allows dispatch.
 
@@ -406,7 +407,7 @@ Copilot sign-in, probes and member launches point `GH_CONFIG_DIR` at `/opt/legio
 
 The deploy preview names the Copilot installer and its prerequisites. On Linux and macOS the bootstrap checks for Node.js 22 or later and npm on PATH, with a writable global npm install folder and its `bin` folder on PATH. If the check fails, deploy prints the setup hint and stops before worker enrollment or downloads. Deploy runs the installer after the owner approves the plan.
 
-Windows deploy verifies the official Copilot ZIP's SHA-256 digest and stages it before placing it under `~/.legion/tools/copilot`. Refresh replaces the portable folder after staging succeeds. Deploy runs the installed executable to check its version and allow first-start extraction. SSH verbs put the portable folder first on PATH.
+Windows deploy verifies the official Copilot ZIP's SHA-256 digest and stages it before placing it under `~/.legion/tools/copilot`. Refresh replaces the portable folder after staging succeeds. Deploy runs the installed executable to check its version and unpack Copilot under the worker user's `LOCALAPPDATA` for later runs. The admission version check uses empty scratch folders and took about three seconds on the Windows 11 worker. SSH verbs put the portable folder first on PATH.
 
 A host and a worker on different protocols refuse each other (`services/workers/_remote.py:282-284`). Deploy refuses while the worker's accounts have unsettled runs (`services/workers/_deploy.py:189`). So the upgrade order is:
 
