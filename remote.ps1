@@ -2,13 +2,15 @@ param(
     [switch]$Install,
     [switch]$Uninstall,
     [string]$UserName,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [string]$PublicKey
 )
 
 # The REMOTE administrator runs this in Windows PowerShell 5.1 or PowerShell 7.
 $remoteWorkerDescription = 'Legion worker'
 $remoteOpenSshCapability = 'OpenSSH.Server~~~~0.0.1.0'
 $remoteOpenSshPackage = 'Microsoft.OpenSSH.Preview'
+$remoteBadKey = 'Use one public key line starting with ssh-ed25519 or ssh-rsa.'
 
 function Test-RemoteAdministrator {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -224,19 +226,23 @@ function Set-RemoteKeyPermissions {
 }
 
 function Add-RemoteAuthorizedKey {
-    param([string]$ProfilePath, [string]$UserSid)
-    Write-Host 'HOST is the computer that will connect to this worker.'
-    Write-Host 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
-    Write-Host 'On HOST, copy the public key using the command for your system.'
-    Write-Host '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
-    Write-Host '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
-    Write-Host '  Linux                 cat ~/.ssh/id_ed25519.pub'
-    Write-Host 'If the prompt is still waiting after you paste, press Enter.'
-    do {
-        $key = (Read-Host 'Paste one HOST public key line').Trim()
-        if (Test-RemoteKey $key) { break }
-        Write-Host 'Use one public key line starting with ssh-ed25519 or ssh-rsa.'
-    } while ($true)
+    param([string]$ProfilePath, [string]$UserSid, [string]$PublicKey)
+    if ($PublicKey) {
+        $key = $PublicKey
+    } else {
+        Write-Host 'HOST is the computer that will connect to this worker.'
+        Write-Host 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
+        Write-Host 'On HOST, copy the public key using the command for your system.'
+        Write-Host '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
+        Write-Host '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
+        Write-Host '  Linux                 cat ~/.ssh/id_ed25519.pub'
+        Write-Host 'If the prompt is still waiting after you paste, press Enter.'
+        do {
+            $key = (Read-Host 'Paste one HOST public key line').Trim()
+            if (Test-RemoteKey $key) { break }
+            Write-Host $remoteBadKey
+        } while ($true)
+    }
 
     $ssh = Join-Path $ProfilePath '.ssh'
     $path = Join-Path $ssh 'authorized_keys'
@@ -274,7 +280,7 @@ function Add-RemoteAuthorizedKey {
 }
 
 function Show-RemoteHostSteps {
-    param([string]$Name)
+    param([string]$Name, [switch]$ReturnToHostSetup)
     Write-Host 'REMOTE IPv4 addresses on connected physical adapters'
     $adapters = @(Get-NetAdapter -Physical | Where-Object Status -eq Up)
     $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceIndex -in $adapters.ifIndex })
@@ -290,16 +296,20 @@ function Show-RemoteHostSteps {
     & $keygen -lf $hostKey | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the REMOTE SSH host key fingerprint.' }
 
-    Write-Host 'On HOST, put this in ~/.ssh/config. Use an IPv4 address shown above.'
-    Write-Host 'Host build-box'
-    Write-Host '    HostName <address>'
-    Write-Host ('    User "{0}"' -f $Name)
-    Write-Host '    IdentityFile ~/.ssh/id_ed25519'
-    Write-Host 'Set IdentityFile to the matching private key on HOST if you used a different key.'
-    Write-Host 'On HOST, connect and compare the fingerprint above before accepting it.'
-    Write-Host '  ssh build-box'
-    Write-Host 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
-    Write-Host '  legion account add <tool> --remote build-box'
+    if ($ReturnToHostSetup) {
+        Write-Host 'Return to legion remote setup on HOST and enter one of the addresses shown above.'
+    } else {
+        Write-Host 'On HOST, put this in ~/.ssh/config. Use an IPv4 address shown above.'
+        Write-Host 'Host build-box'
+        Write-Host '    HostName <address>'
+        Write-Host ('    User "{0}"' -f $Name)
+        Write-Host '    IdentityFile ~/.ssh/id_ed25519'
+        Write-Host 'Set IdentityFile to the matching private key on HOST if you used a different key.'
+        Write-Host 'On HOST, connect and compare the fingerprint above before accepting it.'
+        Write-Host '  ssh build-box'
+        Write-Host 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
+        Write-Host '  legion account add <tool> --remote build-box'
+    }
     Write-Host 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
 
@@ -344,7 +354,7 @@ function Remove-RemoteWorker {
 }
 
 function Invoke-RemoteSetup {
-    param([switch]$Install, [switch]$Uninstall, [string]$Name)
+    param([switch]$Install, [switch]$Uninstall, [string]$Name, [string]$PublicKey)
     $ErrorActionPreference = 'Stop'
     if (-not (Test-RemoteAdministrator)) {
         throw 'On REMOTE, open Start, type PowerShell, right-click PowerShell and choose Run as administrator.'
@@ -374,6 +384,12 @@ function Invoke-RemoteSetup {
     }
     if ($Uninstall) { return Remove-RemoteWorker $Name }
 
+    $hasPublicKey = $PSBoundParameters.ContainsKey('PublicKey')
+    if ($hasPublicKey) {
+        $PublicKey = $PublicKey.Trim()
+        if (-not (Test-RemoteKey $PublicKey)) { throw $remoteBadKey }
+    }
+
     $installOpenSsh = -not (Get-Service -Name sshd -ErrorAction SilentlyContinue)
     if ($installOpenSsh) {
         Write-Host "Setup will try the Windows OpenSSH Server optional feature ($remoteOpenSshCapability)."
@@ -389,14 +405,16 @@ function Invoke-RemoteSetup {
         Write-Host 'skip: OpenSSH Server (already done)'
     }
     Enable-RemoteSsh
-    Add-RemoteAuthorizedKey $worker.Path ([string]$worker.User.SID)
-    Show-RemoteHostSteps $Name
+    Add-RemoteAuthorizedKey $worker.Path ([string]$worker.User.SID) $PublicKey
+    Show-RemoteHostSteps $Name -ReturnToHostSetup:$hasPublicKey
     return 'REMOTE setup complete.'
 }
 
 if (-not $NoRun) {
     try {
-        $result = Invoke-RemoteSetup -Install:$Install -Uninstall:$Uninstall -Name $UserName
+        $keyOption = @{}
+        if ($PSBoundParameters.ContainsKey('PublicKey')) { $keyOption.PublicKey = $PublicKey }
+        $result = Invoke-RemoteSetup -Install:$Install -Uninstall:$Uninstall -Name $UserName @keyOption
         Write-Host $result
         $global:LASTEXITCODE = 0
     } catch {

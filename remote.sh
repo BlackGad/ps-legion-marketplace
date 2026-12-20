@@ -58,24 +58,29 @@ check_admin_groups() {
 }
 
 read_public_key() {
-    say 'HOST is the computer that will connect to this worker.'
-    say 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
-    say 'On HOST, copy the public key using the command for your system.'
-    say '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
-    say '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
-    say '  Linux                 cat ~/.ssh/id_ed25519.pub'
-    say 'If the prompt is still waiting after you paste, press Enter.'
-    ask 'Paste one HOST public key line'
+    if [ "${public_key+x}" ]; then
+        answer=$public_key
+    else
+        say 'HOST is the computer that will connect to this worker.'
+        say 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
+        say 'On HOST, copy the public key using the command for your system.'
+        say '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
+        say '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
+        say '  Linux                 cat ~/.ssh/id_ed25519.pub'
+        say 'If the prompt is still waiting after you paste, press Enter.'
+        ask 'Paste one HOST public key line'
+    fi
+    bad_key='Use one public key line starting with ssh-ed25519 or ssh-rsa.'
+    case $answer in *"$(printf '\r')"*|*'
+'*) fail "$bad_key" ;; esac
     IFS=' 	' read -r key_type key_blob key_comment <<EOF
 $answer
 EOF
-    bad_key='Use one public key line starting with ssh-ed25519 or ssh-rsa.'
     case $key_type in
         ssh-ed25519) type_length='\013' ;;
         ssh-rsa) type_length='\007' ;;
         *) fail "$bad_key" ;;
     esac
-    case $answer in *"$(printf '\r')"*) fail "$bad_key" ;; esac
     [ "$((${#key_blob} % 4))" -eq 0 ] && printf '%s\n' "$key_blob" | grep -Eq '^[A-Za-z0-9+/]+={0,2}$' || fail "$bad_key"
     # An OpenSSH key starts with the length and name of its type, followed by key data.
     header=$(printf '\000\000\000%b%s' "$type_length" "$key_type" | od -An -tx1 | tr -d ' \n')
@@ -283,16 +288,20 @@ show_host_steps() {
     fi
     say 'REMOTE SSH host key fingerprint'
     say "$fingerprint"
-    say 'On HOST, put this in ~/.ssh/config. Use an IPv4 address shown above.'
-    say 'Host build-box'
-    say '    HostName <address>'
-    say "    User $name"
-    say '    IdentityFile ~/.ssh/id_ed25519'
-    say 'Set IdentityFile to the matching private key on HOST if you used a different key.'
-    say 'On HOST, connect and compare the fingerprint above before accepting it.'
-    say '  ssh build-box'
-    say 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
-    say '  legion account add <tool> --remote build-box'
+    if [ "${public_key+x}" ]; then
+        say 'Return to legion remote setup on HOST and enter one of the addresses shown above.'
+    else
+        say 'On HOST, put this in ~/.ssh/config. Use an IPv4 address shown above.'
+        say 'Host build-box'
+        say '    HostName <address>'
+        say "    User $name"
+        say '    IdentityFile ~/.ssh/id_ed25519'
+        say 'Set IdentityFile to the matching private key on HOST if you used a different key.'
+        say 'On HOST, connect and compare the fingerprint above before accepting it.'
+        say '  ssh build-box'
+        say 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
+        say '  legion account add <tool> --remote build-box'
+    fi
     say 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
 
@@ -702,6 +711,7 @@ main() {
     action=
     action_label=setup
     name=
+    unset public_key
     while [ "$#" -gt 0 ]; do
         case $1 in
             --install|--uninstall)
@@ -711,6 +721,10 @@ main() {
             --user)
                 [ "$#" -gt 1 ] && [ -n "$2" ] || fail 'Supply a worker user name after --user.'
                 name=$2
+                shift ;;
+            --key)
+                [ "$#" -gt 1 ] || fail 'Supply a HOST public key line after --key.'
+                public_key=$2
                 shift ;;
             *) fail 'Use --install or --uninstall and optionally --user <name>.' ;;
         esac

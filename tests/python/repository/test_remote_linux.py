@@ -153,6 +153,7 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "SHA256:fakefingerprint" in result.stdout
     assert "legion account add <tool> --remote build-box" in result.stdout
     assert "with claude, codex or copilot in place of <tool>" in result.stdout
+    assert "Paste one HOST public key line" in result.stdout
     assert "HOST is the computer that will connect to this worker." in result.stdout
     assert "ssh-keygen -t ed25519" in result.stdout
     assert r"Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard" in result.stdout
@@ -174,6 +175,27 @@ def test_install_and_repeat(remote: Remote) -> None:
         assert f"skip: {step} (already done)" in second.stdout
     assert remote.log.read_text(encoding="utf-8") == actions
     assert remote.keys.read_text(encoding="utf-8") == KEY + "\n"
+
+
+def test_install_with_key_option(remote: Remote) -> None:
+    result = remote.run("--install", "--user", "legion", "--key", KEY, answers="y\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Paste one HOST public key line" not in result.stdout
+    assert "Allow inbound SSH through ufw on REMOTE? [y/N]" in result.stdout
+    assert "192.0.2.10" in result.stdout
+    assert "Return to legion remote setup on HOST and enter one of the addresses shown above." in result.stdout
+    assert "Host build-box" not in result.stdout
+    assert remote.keys.read_text(encoding="utf-8") == f"{KEY}\n"
+
+
+@pytest.mark.parametrize("key", ["ssh-ed25519 !!!", "", f"{KEY}\n{KEY}"])
+def test_install_refuses_bad_key_option(remote: Remote, key: str) -> None:
+    result = remote.run("--install", "--user", "legion", "--key", key)
+    assert result.returncode != 0
+    assert result.stderr.strip() == "REMOTE setup failed. Use one public key line starting with ssh-ed25519 or ssh-rsa."
+    assert "Paste one HOST public key line" not in result.stdout
+    assert not remote.log.exists()
+    assert not remote.home.exists()
 
 
 @pytest.mark.parametrize(

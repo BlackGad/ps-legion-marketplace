@@ -258,6 +258,7 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
         "Worker user name (press Enter for legion)",
     ]
     assert result.stdout.count("[y/N]") == 1
+    assert "Paste one HOST public key line" in result.stdout
     assert "192.0.2.10" in result.stdout
     assert "127.0.0.1" not in result.stdout
     assert "SHA256:fakefingerprint remote (ED25519)" in result.stdout
@@ -298,6 +299,29 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     assert updated.returncode == 0, updated.stdout + updated.stderr
     assert updated.stdout.count("[y/N]") == 1
     assert mac.keys.read_text(encoding="utf-8") == f"# Keep this line\n{KEY}\n"
+
+
+def test_install_with_key_option(mac: Mac) -> None:
+    result = mac.run("--install", "--user", "legion", "--key", KEY, answers="y\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Paste one HOST public key line" not in result.stdout
+    assert "Apply this setup on REMOTE? [y/N]" in result.stdout
+    assert "192.0.2.10" in result.stdout
+    assert "Return to legion remote setup on HOST and enter one of the addresses shown above." in result.stdout
+    assert "Host build-box" not in result.stdout
+    assert mac.keys.read_text(encoding="utf-8") == f"{KEY}\n"
+
+
+@pytest.mark.parametrize("via_option", [False, True])
+def test_install_refuses_bad_key(mac: Mac, via_option: bool) -> None:
+    key = "ssh-ed25519 !!!"
+    options = ("--key", key) if via_option else ()
+    result = mac.run("--install", "--user", "legion", *options, answers="" if via_option else f"{key}\n")
+    assert result.returncode != 0
+    assert result.stderr.strip() == "REMOTE setup failed. Use one public key line starting with ssh-ed25519 or ssh-rsa."
+    assert ("Paste one HOST public key line" in result.stdout) is not via_option
+    assert not mac.actions.exists()
+    assert not mac.home.exists()
 
 
 @pytest.mark.parametrize(
