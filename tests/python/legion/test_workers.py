@@ -1344,7 +1344,13 @@ def test_add_remote_refuses_a_local_id_conflict_without_ssh(home: Path, transpor
     [
         ("public-key", "cannot connect over ssh; check Host build-box in your SSH config and that ssh build-box connects without a prompt."),
         ("alias", "cannot connect over ssh; check Host build-box in your SSH config and that ssh build-box connects without a prompt."),
-        ("connection-timeout", "SSH connection timed out while checking the worker operating system. Check network reachability, the firewall and the worker's SSH service."),
+        (
+            "connection-timeout",
+            (
+                "SSH connection timed out while checking the worker operating system. Check network reachability, the firewall and the worker's SSH service. "
+                "Run legion remote setup build-box to connect this machine to the worker."
+            ),
+        ),
         ("step-timeout", "The worker did not answer in time while checking Legion on the worker. Run the same command again."),
         ("os-error", "SSH failed while checking Legion on the worker."),
         ("host-key", "the host key is not trusted; check it yourself with ssh build-box, then run this again."),

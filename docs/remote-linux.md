@@ -2,7 +2,9 @@
 
 **HOST** runs Legion and the overseer. **REMOTE** is the Linux worker. The REMOTE administrator prepares a standard Linux user and starts SSH. On HOST, you set up and check the SSH connection, then approve Legion's plan to prepare the account on REMOTE.
 
-## Prepare REMOTE and connect from HOST
+On HOST, run `legion remote setup build-box` in your own terminal. Run the line it prints as an administrator on REMOTE. Bring the address and fingerprint back to HOST and follow the prompts to check the connection. Then follow the [host checklist](reference.md#host-checklist).
+
+## Prepare REMOTE and connect from HOST by hand
 
 1. On REMOTE, open a terminal as an administrator and run the setup command. If you are already root, use `sh` in place of `sudo sh`.
 

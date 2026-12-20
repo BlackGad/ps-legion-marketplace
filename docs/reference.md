@@ -297,6 +297,7 @@ A plugin added this way belongs to that account only. `legion update` updates on
 
 | Command | What it does |
 | --- | --- |
+| `legion remote setup <alias>` | Connect this machine to a worker from your own terminal. |
 | `legion remote deploy <alias> [--tool claude\|codex\|copilot]... [--ref main] [--yes]` | Preview and prepare or update an SSH worker after approval. Repeat `--tool` once per tool. |
 | `legion remote remove <alias>` | Forget the enrollment after removing its accounts. |
 | `legion container lock <name> [--build-secret NAME]... [--runtime-secret NAME]...` | Approve a [named container base](#named-container-base) in an interactive owner terminal. |
@@ -711,13 +712,10 @@ Use a dedicated, trusted standard login for a tool that supports [this placement
 
 ### Set up a worker
 
-1. Prepare the worker once as its administrator. Create a dedicated standard login for Legion and enable SSH for it.
-   - **Windows.** Run the administrator setup script using [Prepare a Windows PC as a remote worker](remote-windows.md).
-   - **Linux.** Run the administrator setup script using [Prepare a Linux PC as a remote worker](remote-linux.md).
-   - **macOS.** Run the administrator setup script using [Prepare a Mac as a remote worker](remote-macos.md).
-2. Use an SSH key on this machine or create one with `ssh-keygen -t ed25519`. Paste the public key when the worker setup asks, or pass the entire public key line with `-PublicKey` on Windows or `--key` on Linux and macOS. These options apply only to setup. The script saves the key in `.ssh/authorized_keys` under the worker login's home. Keep the private key on this machine. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
-3. Follow the HOST instructions from the script. If you pasted the key, add a `Host build-box` entry to your OpenSSH config with the worker's `HostName` and the dedicated `User`. Set `IdentityFile` if you use a separate key. Connect yourself with `ssh build-box`. Compare the server's host key fingerprint with one you get directly from the worker or its administrator before accepting it. Make sure key authentication works without a password prompt for the worker login.
-4. Continue with the [host checklist](#host-checklist).
+1. On the machine running Legion, run `legion remote setup build-box` in your own terminal. Choose an alias that starts with a lowercase letter and uses lowercase letters, digits and hyphens. If another SSH config file already sets the alias's `HostName`, use that entry or choose another alias. Setup reuses your SSH key if it can sign in unattended or asks before creating one.
+2. Choose the worker's system and dedicated login name. Run the line Legion prints in an administrator terminal on the worker. Review the worker script's plan, then bring its address and SSH host key fingerprint back to the terminal running Legion. [Windows](remote-windows.md), [Linux](remote-linux.md) and [macOS](remote-macos.md) have system-specific instructions and manual setup steps.
+3. Approve the SSH config entry and accept OpenSSH's host key prompt only if the fingerprint matches. Setup tests the sign-in and prints the next command. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
+4. Continue with the [host checklist](#host-checklist) once setup reports that SSH works.
 
 Legion prepares the worker with the standard login's rights. It puts uv and the Legion command in `~/.local/bin` and uses uv to install Python if needed. On Windows it installs MinGit under `~/.legion/tools/git` if Git is missing. Legion uses the official installer for the selected tool and puts the account profile and its Legion plugin under `~/.legion/agents/<id>`. The tools also write their own files elsewhere in the login's home.
 
@@ -732,6 +730,8 @@ Codex uses device authorization and stores its login in the worker profile. Legi
 5. To retire the worker, settle its runs, remove its accounts while it is reachable and forget the enrollment. Remove its SSH alias from the host's config if you no longer need it. Then use the guide for your system to retire the worker login. See [Remove an account or replace enrollment](#remove-an-account-or-replace-enrollment).
 
 ### Update or retry
+
+If add or deploy cannot connect and points to a missing SSH alias, run `legion remote setup <alias>` in your terminal, then retry the original command.
 
 Settle open and uncollected runs first. For an abandoned run, delete its folder under `~/.legion/run/remote` on the worker once nothing runs there. Run `legion remote deploy build-box` and approve its plan once. It refreshes Legion and the account plugins and reruns the installers for the tools used by this machine's accounts on the worker. Before it previews, deploy compares this machine's accounts with the list from an enrolled worker on the same protocol and stops on any difference. The worker lists standard accounts, including incomplete ones, and leaves mismatched accounts off the list. For an account listed only on the worker, run `legion account add <tool> <id> --remote <alias>` to keep it. To drop it, add it first and then run `legion account remove <id>`. If an account is missing from the worker's list, check whether it still exists on the worker. If it does, restore it as a standard local account of the same tool in `~/.legion/agents/<id>`. If it is gone, run `legion account remove <id> --forget`. Then rerun deploy. The result shows version changes, a plugin refresh even when the version number is unchanged, and each installer that ran with the version it returned, or reports that the worker is current; when an installer ran, the result names what was refreshed instead. Legion on the main track is compared by version only. Use the same command to prepare a worker ahead of time. The default track is release. Pass `--ref main` for the main track. Add `--tool claude`, `--tool codex` or `--tool copilot` to include an installer explicitly, in any combination and order. Deploy pauses new dispatches on this machine while it applies.
 

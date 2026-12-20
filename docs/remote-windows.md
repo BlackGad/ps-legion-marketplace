@@ -2,7 +2,9 @@
 
 **HOST** runs Legion and the overseer. **REMOTE** is the Windows worker. The REMOTE administrator prepares a standard Windows user and starts SSH. On HOST, you set up and check the SSH connection, then approve Legion's plan to prepare the account on REMOTE.
 
-## Prepare REMOTE and connect from HOST
+On HOST, run `legion remote setup build-box` in your own terminal. Run the line it prints in PowerShell as an administrator on REMOTE. Bring the address and fingerprint back to HOST and follow the prompts to check the connection. Then follow the [host checklist](reference.md#host-checklist).
+
+## Prepare REMOTE and connect from HOST by hand
 
 1. On REMOTE, open Start, type PowerShell, right-click PowerShell and choose **Run as administrator**. Windows may ask you to approve the elevation or enter the REMOTE administrator's password. Run the setup command.
 
