@@ -16,6 +16,8 @@ MISSING = "Claude Desktop could not be found. Install it and make it the default
 
 
 def _windows_handler() -> str:
+    if sys.platform != "win32":
+        return ""
     name = ctypes.create_unicode_buffer(1024)
     size = ctypes.c_ulong(len(name))
     # ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME
