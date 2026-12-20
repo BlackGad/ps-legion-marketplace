@@ -53,8 +53,6 @@ _FIXED_OPTIONS = (
     "ServerAliveCountMax=4",
 )
 _CONTACT_OPTIONS = (
-    "BatchMode=no",
-    "StrictHostKeyChecking=ask",
     "VerifyHostKeyDNS=no",
     "CheckHostIP=no",
     "NoHostAuthenticationForLocalhost=no",
@@ -151,8 +149,11 @@ def setup_failure(worker: str, step: str, failure: Failure) -> str:
     return FAILURES[failure].format(w=worker)
 
 
-def _options(terminal: str, *, first: bool = False) -> list[str]:
-    options = (*_CONTACT_OPTIONS, *_FIXED_OPTIONS[2:]) if first else _FIXED_OPTIONS
+def _options(terminal: str, *, contact: Literal["ask", "yes"] | None = None) -> list[str]:
+    options = _FIXED_OPTIONS
+    if contact is not None:
+        batch = "no" if contact == "ask" else "yes"
+        options = (f"BatchMode={batch}", f"StrictHostKeyChecking={contact}", *_CONTACT_OPTIONS, *_FIXED_OPTIONS[2:])
     return [item for option in options for item in ("-o", option.format(terminal))]
 
 
@@ -301,20 +302,29 @@ def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str,
     return _call(worker, program, "_remote", *words, interactive=interactive)
 
 
-def _call(worker: str, *words: str, interactive: bool = False, first: bool = False) -> Call:
+def _call(worker: str, *words: str, interactive: bool = False, contact: Literal["ask", "yes"] | None = None) -> Call:
     env = environment()
     terminal = "force" if interactive else "no"
-    options = ["-t" if interactive else "-T", *_options(terminal, first=first)]
+    options = ["-t" if interactive else "-T", *_options(terminal, contact=contact)]
     return Call([_program(env), *options, "--", worker, *words], env)
 
 
 def first_contact(worker: str) -> str | None:
     _checked_worker(worker)
     check_config(worker)
-    call = _call(worker, "exit", first=True)
+    call = _call(worker, "exit", contact="ask")
     try:
-        # Inherit the terminal for OpenSSH's host-key question. Classify its diagnostics locally.
-        result = subprocess.run(call.command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=call.environment, timeout=120, check=False)
+        # Let OpenSSH show its question on the terminal and give the owner time to answer.
+        result = subprocess.run(call.command, stdout=subprocess.DEVNULL, env=call.environment, check=False)
+    except OSError:
+        return "ssh failed"
+    if result.returncode == 0:
+        return None
+    if result.returncode != _CONNECTION_FAILED:
+        return "ssh failed"
+    # Check the current failure without prompting or accepting any new host key.
+    try:
+        result = _run_process(_call(worker, "exit", contact="yes"), worker, timeout=_PROBE_SECONDS, deadline=None)
     except subprocess.TimeoutExpired:
         return "connection timeout"
     except OSError:

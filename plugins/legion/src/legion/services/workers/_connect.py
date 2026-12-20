@@ -214,7 +214,8 @@ def _contact(alias: str, host: Host, system: WorkerSystem | None, changes: Chang
     if failure in ("connection timeout", "cannot connect"):
         windows = " On Windows, check the Public network hint REMOTE setup printed." if system in (None, "windows") else ""
         raise WorkerError(f"REMOTE did not answer at {host.address}. Check the address, that REMOTE is awake, and its firewall.{windows}")
-    changes.made = True  # OpenSSH may have added the accepted key to known_hosts.
+    if failure is None or failure == "key rejected":
+        changes.made = True  # OpenSSH may have added the accepted key to known_hosts.
     if failure == "key rejected":
         line = _remote_line(system or _system(), host.user, host.identity)
         raise WorkerError(f"REMOTE rejected the key. Run this on REMOTE as administrator, then run setup again:\n{line}")
@@ -253,6 +254,9 @@ def _setup(alias: str, changes: Changes) -> None:
             for step in ("REMOTE setup", "host key check", "SSH sign-in test"):
                 _skip(step)
     else:
+        effective = _ssh.effective_config(alias)
+        if effective.get("hostname", [alias])[0].lower() != alias:
+            raise WorkerError(f"Host {alias} is set in another SSH config file; use it or choose another alias.")
         identity = _choose_key(path.parent, keygen, env, changes)
         system = _system()
         user = _ask("Worker user name (press Enter for legion)?") or "legion"

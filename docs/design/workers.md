@@ -88,8 +88,11 @@ there is nothing to do. HOST changes use the shared approval shape: one plan,
    missing it shows how to add it for HOST's system and stops; it installs
    nothing.
 2. **Key.** If `~/.ssh/config` already has a `Host <alias>` entry, setup
-   uses its `IdentityFile`. Otherwise it uses `~/.ssh/id_ed25519` when that
-   key opens without a passphrase. When there is no such key, the plan
+   uses its `IdentityFile`. Before planning a new alias, setup checks `ssh -G`.
+   If the effective `HostName` differs from the alias, setup asks the owner
+   to use that entry or choose another alias. Otherwise it uses
+   `~/.ssh/id_ed25519` when that key opens without a passphrase. When there
+   is no such key, the plan
    creates one with `ssh-keygen -t ed25519` and an empty passphrase, so
    Legion can sign in unattended, at `~/.ssh/id_ed25519`, or at
    `~/.ssh/legion_ed25519` if `id_ed25519` exists with a passphrase.
@@ -130,11 +133,13 @@ there is nothing to do. HOST changes use the shared approval shape: one plan,
 5. **Fingerprint.** Setup tells the owner that SSH will show REMOTE's host
    key fingerprint and to type `yes` only if it matches the one REMOTE setup
    printed. It then runs one key-only SSH connection to the alias with the
-   terminal attached and the remote command `exit`. Password and
-   keyboard-interactive sign-in are off for this connection, so the owner is
-   never asked for the worker's password. OpenSSH itself asks about the host
-   key and records it in `known_hosts`; the owner can also paste REMOTE's
-   fingerprint at that prompt and OpenSSH compares it.
+   terminal attached and the remote command `exit`. OpenSSH bounds the network
+   connection time and Legion leaves the prompt open while the owner compares
+   fingerprints. Password and keyboard-interactive sign-in are off. OpenSSH
+   asks about the host key and records it in `known_hosts`. The owner can also
+   paste REMOTE's fingerprint at that prompt and OpenSSH compares it.
+   If SSH exits with a connection error, setup checks the current failure with
+   a bounded, noninteractive SSH call that requires a trusted host key.
 6. **Sign-in test.** Setup runs Legion's existing system probe over the
    alias with Legion's fixed SSH options: no prompts and a trusted host key
    required. It passes when the worker answers and reports the system the
@@ -206,6 +211,7 @@ Each failure is one plain line that says what to do, followed by
 | No terminal | `Run legion remote setup build-box in your own terminal; it asks you questions.` |
 | Alias breaks the name rule | `Use lowercase letters, digits and hyphens for the alias, starting with a letter.` |
 | `ssh` or `ssh-keygen` missing on HOST | `Add the OpenSSH client on this machine, then run setup again.` and how to do it for HOST's system |
+| Another config file sets the alias's `HostName` | `Host build-box is set in another SSH config file; use it or choose another alias.` |
 | An earlier entry wins over the new one | `Another entry in your SSH config sets User for build-box first; move Host build-box above it.` |
 | The entry differs from the answers | `Host build-box in ~/.ssh/config uses another address; edit its HostName line or choose another alias.` |
 | Connection times out | `REMOTE did not answer at 192.0.2.10. Check the address, that REMOTE is awake, and its firewall.` and, for Windows, the Public network hint REMOTE setup printed |

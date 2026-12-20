@@ -216,15 +216,15 @@ def keygen(args: list[str]) -> int:
     return 0
 
 
-def setup_connection(home: Path, words: list[str], *, contact: bool) -> int:
+def setup_connection(home: Path, words: list[str], *, ask: bool) -> int:
     outcome_file = home / "outcome"
     outcome = outcome_file.read_text() if outcome_file.exists() else "linux"
     contacted = home / "fixture-contact"
-    if not contact and not contacted.exists():
-        print("Host key verification failed.", file=sys.stderr)
-        return 255
-    if contact:
-        assert words == ["exit"]
+    if words == ["exit"]:
+        if outcome == "failed":
+            return 1
+        if ask and outcome == "declined":
+            print("Are you sure you want to continue connecting (yes/no/[fingerprint])?", file=sys.stderr)
         errors = {
             "timeout": "ssh: connect to host build-box port 22: Connection timed out",
             "rejected": "legion@build-box: Permission denied (publickey).",
@@ -234,8 +234,12 @@ def setup_connection(home: Path, words: list[str], *, contact: bool) -> int:
         if outcome in errors:
             print(errors[outcome], file=sys.stderr)
             return 255
-        contacted.touch()
+        if ask:
+            contacted.touch()
         return 0
+    if not contacted.exists():
+        print("Host key verification failed.", file=sys.stderr)
+        return 255
     assert words == [r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""]
     print("legion-os Darwin" if outcome == "macos" else "legion-os Linux")
     print("git version 2.43.0")
@@ -258,14 +262,21 @@ def setup_call(state: Path, args: list[str]) -> int:
     if args[0] == "-G":
         if args[1:separator] != options:
             return reject(state, "fake ssh: -G without the fixed options")
-        print("\n".join(setup_config(Path.home(), alias)))
+        values = setup_config(Path.home(), alias)
+        external = state / "config" / f"{alias}.txt"
+        if external.exists():
+            values = external.read_text(encoding="utf-8").splitlines() + values
+        if not any(line.startswith("hostname ") for line in values):
+            values.append(f"hostname {alias}")
+        print("\n".join(values))
         return 0
-    contact = words == ["exit"]
-    if contact:
-        options[1:5] = [item for option in CONTACT_OPTIONS for item in ("-o", option)]
+    ask = "StrictHostKeyChecking=ask" in args[:separator]
+    if words == ["exit"]:
+        contact_options = CONTACT_OPTIONS if ask else [*FIXED[:2], *CONTACT_OPTIONS[2:]]
+        options[1:5] = [item for option in contact_options for item in ("-o", option)]
     if args[:separator] != options:
         return reject(state, "fake ssh: unexpected setup options")
-    return setup_connection(Path.home(), words, contact=contact)
+    return setup_connection(Path.home(), words, ask=ask)
 
 
 def main(state: Path, args: list[str]) -> int:

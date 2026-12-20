@@ -1,6 +1,8 @@
 import io
+import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
@@ -21,14 +23,19 @@ class Terminal(io.StringIO):
 
 
 @pytest.fixture
-def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def workers(tmp_path: Path) -> Workers:
+    fake = Workers(tmp_path)
+    fake.setup_host()
+    return fake
+
+
+@pytest.fixture
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: Workers) -> Path:
     home = tmp_path / "host"
     home.mkdir()
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(home))
-    fake = Workers(tmp_path)
-    fake.on_path(monkeypatch)
-    fake.setup_host()
+    workers.on_path(monkeypatch)
     return home
 
 
@@ -103,6 +110,38 @@ def test_earlier_host_default_wins(host: Path, monkeypatch: pytest.MonkeyPatch, 
     assert "sets User for build-box first" in capsys.readouterr().out
 
 
+def test_alias_configured_in_another_file(host: Path, workers: Workers, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    config = host / ".ssh/config"
+    config.parent.mkdir()
+    prior = b"Include config.d/*\n"
+    config.write_bytes(prior)
+    workers.configure(ALIAS, f"hostname {ADDRESS}")
+    assert run_setup(monkeypatch) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "Host build-box is set in another SSH config file; use it or choose another alias.",
+        "Nothing changed.",
+    ]
+    assert config.read_bytes() == prior
+    assert list(config.parent.iterdir()) == [config]
+    assert not workers.remote_calls()
+
+
+def test_first_contact_leaves_stderr_attached(host: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    (host / "outcome").write_text("declined")
+    assert run_setup(monkeypatch) == 1
+    captured = capfd.readouterr()
+    assert "Are you sure you want to continue connecting" in captured.err
+    assert "The host key was not accepted." in captured.out
+
+
+@pytest.mark.usefixtures("host")
+def test_first_contact_has_no_subprocess_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+        assert run_setup(monkeypatch) == 0
+    (contact,) = [call for call in run.call_args_list if "StrictHostKeyChecking=ask" in call.args[0]]
+    assert contact.kwargs.get("timeout") is None
+
+
 @pytest.mark.parametrize(
     ("outcome", "message"),
     [
@@ -151,6 +190,32 @@ def test_rejected_existing_alias_reprints_windows_command(host: Path, monkeypatc
     assert "main/remote.ps1))) -Install -UserName legion -PublicKey" in output
     assert f"'{PUBLIC_KEY}'" in output
     assert "Apply?" not in output
+    assert "Nothing changed." not in output
+
+
+def test_failed_contact_with_existing_alias_reports_no_changes(host: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    config = host / ".ssh/config"
+    config.parent.mkdir()
+    config.write_text(ENTRY)
+    (host / "outcome").write_text("failed")
+    assert run_setup(monkeypatch, "") == 1
+    output = capsys.readouterr().out
+    assert "SSH to build-box failed." in output
+    assert "Nothing changed." in output
+
+
+def test_missing_openssh_client(host: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("PATH", str(host))
+    hint = {
+        "win32": "Open Optional Features and add OpenSSH Client.",
+        "darwin": "Restore the OpenSSH client supplied with macOS.",
+    }.get(sys.platform, "Use your package manager to add the OpenSSH client package.")
+    assert run_setup(monkeypatch, "") == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"Add the OpenSSH client on this machine, then run setup again. {hint}",
+        "Nothing changed.",
+    ]
+    assert not (host / ".ssh").exists()
 
 
 def test_setup_cli_requires_a_terminal(host: Path) -> None:

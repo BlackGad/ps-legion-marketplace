@@ -712,7 +712,7 @@ Use a dedicated, trusted standard login for a tool that supports [this placement
 
 ### Set up a worker
 
-1. On the machine running Legion, run `legion remote setup build-box` in your own terminal. Choose an alias that starts with a lowercase letter and uses lowercase letters, digits and hyphens. Setup reuses your SSH key if it can sign in unattended or asks before creating one.
+1. On the machine running Legion, run `legion remote setup build-box` in your own terminal. Choose an alias that starts with a lowercase letter and uses lowercase letters, digits and hyphens. If another SSH config file already sets the alias's `HostName`, use that entry or choose another alias. Setup reuses your SSH key if it can sign in unattended or asks before creating one.
 2. Choose the worker's system and dedicated login name. Run the line Legion prints in an administrator terminal on the worker. Review the worker script's plan, then bring its address and SSH host key fingerprint back to the terminal running Legion. [Windows](remote-windows.md), [Linux](remote-linux.md) and [macOS](remote-macos.md) have system-specific instructions and manual setup steps.
 3. Approve the SSH config entry and accept OpenSSH's host key prompt only if the fingerprint matches. Setup tests the sign-in and prints the next command. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
 4. Continue with the [host checklist](#host-checklist) once setup reports that SSH works.
