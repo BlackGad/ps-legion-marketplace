@@ -176,7 +176,7 @@ def recording_account(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         agent.command = str(program)
     save_settings(home, settings)
     real_which = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name: None if name == "wt" else real_which(name))
+    monkeypatch.setattr(shutil, "which", lambda name, **options: None if name == "wt" else real_which(name, **options))
     return log
 
 
@@ -191,7 +191,7 @@ def capture_terminal(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         return real_run(words, **kwargs)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(shutil, "which", lambda name: "wt.exe" if name == "wt" else real_which(name))
+    monkeypatch.setattr(shutil, "which", lambda name, **options: "wt.exe" if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(subprocess, "run", terminal)
     return calls
 
@@ -1964,7 +1964,7 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
         return SimpleNamespace(returncode=5)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if terminal else None) if name == "wt" else real_which(name))
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name, **options: ("wt.exe" if terminal else None) if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(_overseer.subprocess, "run", child)
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
@@ -2073,7 +2073,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     monkeypatch.setattr(_launch, "run_account", account)
     with monkeypatch.context() as transport:
         transport.setattr(_overseer, "WINDOWS", mode == "new-tab" or sys.platform == "win32")
-        transport.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if mode == "new-tab" else None) if name == "wt" else real_which(name))
+        transport.setattr(_overseer.shutil, "which", lambda name, **options: ("wt.exe" if mode == "new-tab" else None) if name == "wt" else real_which(name, **options))
         transport.setattr(_overseer.subprocess, "run", child)
         assert _overseer.start_launch(repo, launch, in_place=mode == "in-place") == 0
     assert len(calls) == (2 if mode == "new-tab" else 1)
@@ -2099,7 +2099,7 @@ def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Pat
     monkeypatch.setattr(_overseer, "WINDOWS", True)
     real_which = shutil.which
     real_run = subprocess.run
-    monkeypatch.setattr(_overseer.shutil, "which", lambda name: "wt.exe" if name == "wt" else real_which(name))
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name, **options: "wt.exe" if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(
         _overseer.subprocess, "run", lambda command, **kwargs: (calls.append((command, kwargs)) or SimpleNamespace(returncode=5)) if command[0] == "wt.exe" else real_run(command, **kwargs)
     )
