@@ -4,12 +4,16 @@
 import base64
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -33,7 +37,9 @@ from legion.core._launch_record import (
     PAIRING_KIND,
     GuardianLaunch,
     launch_path,
+    publish_handoff,
     publish_launch,
+    read_guardian_launch,
     read_registered_guardian_launch,
     read_thread,
 )
@@ -49,7 +55,7 @@ from legion.core._settings_models import (
 from legion.core._skill_limits import load_skill, tool_label
 from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._launch import run_account
+from legion.services.accounts._launch import UPDATE_STOP, run_account
 from legion.services.channels import (
     _channel,
     _receivers,
@@ -449,6 +455,55 @@ def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
         return  # The size preview must not prevent a session from starting.
     if warning:
         click.echo(warning, err=True)
+
+
+def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path, str], None]) -> int:
+    path = launch_path(home, launch.launch_id)
+    message, result = UPDATE_STOP, 0
+    record_error = "The launch record is gone or unreadable."
+
+    def remove_receipt() -> None:
+        with FileLock(lock):
+            if _home.owner_path_safe(path, home):
+                path.unlink(missing_ok=True)
+
+    try:
+        lock = _home.guardians_lock(home)
+        with ExitStack() as cleanup:
+            with FileLock(lock):
+                if _stop_event.stop_raised(home):
+                    click.echo(UPDATE_STOP, err=True)
+                    return 0
+                if not _home.owner_path_safe(path, home) or path.exists() or _stop_event.handoff_launcher(home, launch) != os.getpid():
+                    raise OverseerError("The launch record could not be created.")
+                code = secrets.token_hex(16)
+                now = datetime.now(UTC)
+                pending: dict[str, int | str] = {"openedAt": now.isoformat(), "expiresAt": (now + timedelta(minutes=5)).isoformat(), "claimDigest": sha256(code.encode("ascii")).hexdigest()}
+                cleanup.callback(remove_receipt)
+                publish_handoff(home, launch, pending)
+            click.echo("Waiting for the session to claim the launch.")
+            try:
+                open_session(_home.resolve_directory(launch.repo), code)
+            except Exception as error:
+                reason = re.sub(f"{code}|{launch.launch_id}", "[redacted]", " ".join(str(error).split()), flags=re.IGNORECASE)
+                raise OverseerError(f"The app could not be opened ({reason})." if reason else "The app could not be opened.") from None
+            while not _stop_event.stop_raised(home):
+                with FileLock(lock):
+                    receipt = read_guardian_launch(home, launch.launch_id, include_handoff=True)
+                if receipt is None or (state := receipt.handoff) is None:
+                    raise OverseerError(record_error)
+                if "enginePid" in state and _stop_event.handoff_engine(state) is None:
+                    message = "The session ended."
+                    break
+                if "expiresAt" in state and datetime.now(UTC) >= datetime.fromisoformat(str(state["expiresAt"])):
+                    raise OverseerError("Nobody claimed the launch within five minutes.")
+                time.sleep(_stop_event.CHECK_SECONDS)
+    except KeyboardInterrupt:
+        message, result = "The owner stopped the launch.", 130
+    except (OverseerError, OSError, ValueError) as error:
+        message, result = str(error) if isinstance(error, OverseerError) else record_error, 1
+    click.echo(message, err=result == 1 or message == UPDATE_STOP)
+    return result
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:

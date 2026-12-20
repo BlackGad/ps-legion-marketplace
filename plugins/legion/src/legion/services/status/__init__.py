@@ -37,7 +37,7 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._launch_record import read_registered_guardian_launch
-from legion.core._stop_event import awake_launches
+from legion.core._stop_event import awake_launches, handoff_engine
 from legion.core._settings_models import (
     Agent,
     ChannelDescriptor,
@@ -114,6 +114,7 @@ class GuardianStatus(BaseModel):
     id: str
     awake_in: Optional[str] = None
     channel: Optional[str] = None
+    waiting_in: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class KnowledgeStatus(BaseModel):
@@ -374,7 +375,13 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     guardian_status = []
     for guardian in guardians:
         key, launch_id = awake.get(guardian, ("", ""))
-        receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
+        receipt = read_registered_guardian_launch(home, launch_id, guardian, key, include_handoff=True) if launch_id else None
+        if receipt and (handoff := receipt.handoff) is not None:
+            if "expiresAt" in handoff:
+                guardian_status.append(GuardianStatus(id=guardian, waiting_in=str(receipt.repo)))
+                continue
+            if handoff_engine(handoff) is None:
+                receipt = None
         guardian_status.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
     dispatch_repo = repo
     if shutil.which("git") is not None:

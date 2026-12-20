@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +23,8 @@ SKIPPED_NAMES = frozenset({"pwsh", "powershell", "cmd", "sh", "bash", "zsh", "uv
 WINDOWS = sys.platform == "win32"
 STOP_SECONDS = 3.0
 PYTHON_NAME = re.compile(r"python[0-9.]*")
+_STDIO_WRAPPERS = {"legion", "uv", "uvx"}
+_SHELLS = SKIPPED_NAMES - _STDIO_WRAPPERS | {"ash", "busybox", "csh", "dash", "fish", "ksh", "nu", "tcsh"}
 # Linux and macOS derive a start time from the clock, so two reads can differ by a few milliseconds.
 SAME_START_TOLERANCE = timedelta(milliseconds=500)
 
@@ -47,10 +49,29 @@ def process_started_at(pid: int) -> Optional[datetime]:
     return process.started_at if process else None
 
 
+def matches_process(process: ProcessInfo, pid: int, started_at: datetime) -> bool:
+    return process.pid == pid and (process.started_at == started_at if WINDOWS else same_start_time(process.started_at, started_at))
+
+
+def live_process(pid: int, started_at: datetime) -> ProcessInfo | None:
+    process = process_info(pid)
+    return process if process and matches_process(process, pid, started_at) else None
+
+
+def stdio_engine() -> ProcessInfo | None:
+    for process in _live_parents(os.getpid(), process_info):
+        name = _program(process.name)
+        if name not in _STDIO_WRAPPERS and not PYTHON_NAME.fullmatch(name):
+            return None if name in _SHELLS else process
+    return None
+
+
 # Return live parents, nearest first.
 def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
-    lookup = lookup or process_info
-    chain: list[ProcessInfo] = []
+    return list(_live_parents(pid, lookup or process_info))
+
+
+def _live_parents(pid: int, lookup: Lookup) -> Iterator[ProcessInfo]:
     child = lookup(pid)
     seen = {pid}
     while child and child.parent_pid not in seen:
@@ -59,10 +80,9 @@ def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
         # A parent younger than its child has a reused pid.
         if not parent or (parent.started_at > child.started_at and (WINDOWS or not same_start_time(parent.started_at, child.started_at))):
             break
-        chain.append(parent)
+        yield parent
         seen.add(parent.pid)
         child = parent
-    return chain
 
 
 # The nearest ancestor that is not a shell or launcher; a chain of only shells is refused, since a shell may be short-lived.

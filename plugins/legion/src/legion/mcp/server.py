@@ -19,6 +19,7 @@ from anyio.abc import (
     ByteReceiveStream,
     Process,
 )
+from filelock import Timeout
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import (
@@ -41,7 +42,7 @@ from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import is_member
+from legion.core._launch_record import HANDOFF_REFUSED, GuardianLaunch, is_member
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
@@ -70,7 +71,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository._repository import requesting_launch_id, require_guardian
+from legion.services.repository._repository import handoff_call, requesting_launch_id, require_guardian
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
@@ -84,6 +85,7 @@ CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
 _call_warnings: ContextVar[list[str]] = ContextVar("call_warnings")
+_BIND_REFUSAL = {"state": "refused", "message": HANDOFF_REFUSED}
 
 
 @dataclass(frozen=True)
@@ -209,7 +211,12 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
 
         async def complete(read_tag: str) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
+            try:
+                await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
+            except OSError:
+                if launch.handoff is None:
+                    raise
+                raise ValueError("Could not save launch context state.") from None
 
         return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
@@ -441,7 +448,18 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
-def _check_tool_calls(server: FastMCP) -> None:
+def _stdio_handoff(home: Path | None, code: str | None = None) -> tuple[GuardianLaunch, _process.ProcessInfo] | None:
+    owner_home = legion_home(_resolve_home(home))
+    inherited = requesting_launch_id() if code is None else ""
+    if any(not inherited or launch.launch_id == inherited for launch in _stop_event.handoff_receipts(owner_home)) and (engine := _process.stdio_engine()) is not None:
+        folder = Path.cwd()
+        launch = _stop_event.lookup_handoff(owner_home, folder, engine) if code is None else _stop_event.claim_handoff(owner_home, folder, engine, code)
+        if launch is not None:
+            return launch, engine
+    return None
+
+
+def _configure_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=False)(server.call_tool)
@@ -450,17 +468,24 @@ def _check_tool_calls(server: FastMCP) -> None:
     validated_call = protocol.request_handlers[CallToolRequest]
 
     async def checked_call(request: CallToolRequest) -> ServerResult:
-        if error := _tool_call_error(request):
+        binding = stdio and request.params.name == "bind_overseer"
+        if binding:
+            arguments = request.params.arguments or {}
+            if is_member(os.environ) or arguments.keys() != {"code"} or not isinstance(arguments["code"], str):
+                return ServerResult(CallToolResult(content=[TextContent(type="text", text=HANDOFF_REFUSED)], structuredContent=_BIND_REFUSAL))
+        elif error := _tool_call_error(request):
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
-            if request.params.name in _ROADMAP_WRITES:
-                # Forward the whole payload so the strategy service can check every field together.
-                params = request.params.model_copy(update={"arguments": {"arguments": request.params.arguments or {}}})
-                result = await roadmap_call(request.model_copy(update={"params": params}))
-            else:
-                result = await validated_call(request)
+            claim = await anyio.to_thread.run_sync(_stdio_handoff, home) if stdio and not binding else None
+            with handoff_call(*claim) if claim else contextlib.nullcontext():
+                if request.params.name in _ROADMAP_WRITES:
+                    # Forward the whole payload so the strategy service can check every field together.
+                    params = request.params.model_copy(update={"arguments": {"arguments": request.params.arguments or {}}})
+                    result = await roadmap_call(request.model_copy(update={"params": params}))
+                else:
+                    result = await validated_call(request)
         finally:
             _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
@@ -468,12 +493,24 @@ def _check_tool_calls(server: FastMCP) -> None:
         return result
 
     protocol.request_handlers[CallToolRequest] = checked_call
+    if stdio:
+
+        @server.tool(description="Claim a waiting Guardian launch using the one-time code.")
+        async def bind_overseer(code: str) -> dict[str, str]:
+            try:
+                claim = await _finish_in_thread(lambda: _stdio_handoff(home, code))
+            except Timeout:
+                return {"state": "retry", "message": "The Guardian launch is busy. Try the same code again."}
+            except OSError:
+                return _BIND_REFUSAL
+            return {"state": "bound", "guardian": claim[0].guardian} if claim else _BIND_REFUSAL
+
+        _close_tool_schemas(server, "bind_overseer")
 
 
-def build(home: Optional[Path] = None) -> FastMCP:
+def build(home: Optional[Path] = None, *, stdio: bool = False) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
-    _check_tool_calls(server)
-
+    _configure_tool_calls(server, home, stdio=stdio)
     _add_status_tool(server, home)
     _add_context_tools(server, home)
 
@@ -624,5 +661,5 @@ def _stop_serving() -> None:
 # While it serves, this process is registered for the stop event; an update makes it exit.
 def main(home: Optional[Path] = None) -> int:
     with _stop_event.registered(legion_home(_resolve_home(home)), _stop_serving), contextlib.suppress(KeyboardInterrupt):
-        build(home).run(transport="stdio")
+        build(home, stdio=True).run(transport="stdio")
     return 0

@@ -12,6 +12,7 @@ from typing import (
 )
 
 TOOLS = {"status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"}
+STDIO_TOOLS = TOOLS | {"bind_overseer"}
 
 
 # A protocol-speaking fake host. Readiness is initialize + tools/list, never a fixed sleep.
@@ -51,7 +52,7 @@ class Connection:
         self.send("notifications/initialized")
         self.send("tools/list", request=2)
         tools = self.receive(2)["result"]["tools"]
-        assert {tool["name"] for tool in tools} == TOOLS
+        assert {tool["name"] for tool in tools} == STDIO_TOOLS
 
     def eof(self) -> None:
         assert self.process.stdin is not None

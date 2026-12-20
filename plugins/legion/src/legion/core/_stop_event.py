@@ -1,6 +1,6 @@
 # Every long-lived legion process (each `legion mcp` server, each `legion run` wrapper) registers a file holding its process id
 # in <home>/.legion/run/. An update or a full uninstall writes the stop file there; each registered process sees it within
-# a second and exits, so uv can replace legion's files. Only the standard library and psutil are used.
+# a second and exits, so uv can replace legion's files.
 
 import contextlib
 import os
@@ -9,15 +9,33 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
+from hmac import compare_digest
 from pathlib import Path
 from typing import Literal
 
 import psutil
+from filelock import FileLock
 
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
+from legion.core._home import (
+    guardians_lock,
+    owner_path_safe,
+    repo_key,
+    resolve_directory,
+    run_folder,
+    same_path,
+)
+from legion.core._launch_record import (
+    LAUNCH_ID_PATTERN,
+    GuardianLaunch,
+    is_member,
+    publish_handoff,
+    read_guardian_launch,
+)
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -156,12 +174,63 @@ def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
         yield guardian, repo
 
 
-def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
+def guardian_registration(home: Path, launch_id: str, *, account: str | None = None) -> tuple[psutil.Process, str, str, str] | None:
     if not launch_id or launch_id == "member":
         return None
     for process, lines in _live_registrations(home):
-        if len(lines) == 6 and lines[3] == launch_id:
+        if len(lines) == 6 and lines[3] == launch_id and (account is None or lines[2] == account):
             return process, lines[1], lines[4], lines[5]
+    return None
+
+
+def handoff_launcher(home: Path, launch: GuardianLaunch) -> int | None:
+    registration = guardian_registration(home, launch.launch_id, account=launch.account)
+    return registration[0].pid if registration and registration[1:] == (launch.tool, launch.guardian, repo_key(launch.repo)) else None
+
+
+def handoff_receipts(home: Path) -> Iterator[GuardianLaunch]:
+    if not owner_path_safe(run_folder(home), home) or stop_raised(home) or is_member(os.environ):
+        return
+    for path in run_folder(home).glob("*.launch"):
+        if (launch := read_guardian_launch(home, path.stem, include_handoff=True)) and launch.handoff is not None:
+            yield launch
+
+
+def _bound_to(launch: GuardianLaunch, engine: _process.ProcessInfo) -> bool:
+    state = launch.handoff
+    return state is not None and "enginePid" in state and _process.matches_process(engine, int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))
+
+
+def handoff_engine(state: dict[str, int | str]) -> _process.ProcessInfo | None:
+    return _process.live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))
+
+
+def lookup_handoff(home: Path, repo: Path, engine: _process.ProcessInfo) -> GuardianLaunch | None:
+    live = _process.live_process(engine.pid, engine.started_at)
+    if live is None:
+        return None
+    repo = resolve_directory(repo)
+    return next((launch for launch in handoff_receipts(home) if same_path(launch.repo, repo) and _bound_to(launch, live) and handoff_launcher(home, launch)), None)
+
+
+def claim_handoff(home: Path, repo: Path, engine: _process.ProcessInfo, code: str) -> GuardianLaunch | None:
+    if not LAUNCH_ID_PATTERN.fullmatch(code):
+        return None
+    digest = sha256(code.encode("ascii")).hexdigest()
+    with contextlib.suppress(ValueError), FileLock(guardians_lock(home), timeout=10), contextlib.suppress(OSError):
+        if (live := _process.live_process(engine.pid, engine.started_at)) is None:
+            return None
+        repo = resolve_directory(repo)
+        launches = [launch for launch in handoff_receipts(home) if handoff_launcher(home, launch)]
+        if any(_bound_to(launch, live) for launch in launches):
+            return None
+        for launch in launches:
+            if (state := launch.handoff) is None or "claimDigest" not in state or not same_path(launch.repo, repo):
+                continue
+            if compare_digest(str(state["claimDigest"]), digest) and datetime.now(UTC) < datetime.fromisoformat(str(state["expiresAt"])):
+                bound: dict[str, int | str] = {"enginePid": live.pid, "engineStartedAt": live.started_at.isoformat()}
+                publish_handoff(home, launch, bound)
+                return replace(launch, handoff=bound)
     return None
 
 
