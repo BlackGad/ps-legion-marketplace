@@ -113,9 +113,18 @@ INSTALL_ERRORS = (*ERRORS, PackagedToolsError, SecurityError)
 
 
 @contextmanager
-def saved_path(*first: Path) -> Iterator[None]:
+def saved_path(*first: Path, worker_home: Path | None = None) -> Iterator[None]:
     before = os.environ.get("PATH")
     try:
+        if worker_home is not None and sys.platform == "win32":
+            for tool in _tool_install.load_tools():
+                windows = tool.install.windows
+                if windows is None or windows.download.zip.kind != "zip":
+                    continue
+                root = worker_home / ".legion" / "tools" / tool.id
+                program = _tool_install.portable_command(tool.install, root)
+                if program is not None and program.is_file() and owner_path_safe(program, worker_home):
+                    first = (program.parent, *first)
         if first:
             os.environ["PATH"] = os.pathsep.join([*(str(folder) for folder in first), *filter(None, (before or "").split(os.pathsep))])
         _add_saved_folders()

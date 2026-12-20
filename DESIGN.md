@@ -406,7 +406,7 @@ Copilot sign-in, probes and member launches point `GH_CONFIG_DIR` at `/opt/legio
 
 The deploy preview names the Copilot installer and its prerequisites. On Linux and macOS the bootstrap checks for Node.js 22 or later and npm on PATH, with a writable global npm install folder and its `bin` folder on PATH. If the check fails, deploy prints the setup hint and stops before worker enrollment or downloads. Deploy runs the installer after the owner approves the plan.
 
-Windows deploy verifies the Copilot MSI digest and passes `ALLUSERS=""` to select per-user scope. The x64 MSI for 1.0.125 omits `ALLUSERS` and `MSIINSTALLPERUSER`, targets `LocalAppDataFolder`, and sets the Word Count Summary bit for installation without elevation. [Copilot CLI 1.0.125](https://github.com/github/copilot-cli/releases/tag/v1.0.125) · [Windows Installer scope](https://learn.microsoft.com/en-us/windows/win32/msi/allusers) · [Word Count Summary](https://learn.microsoft.com/en-us/windows/win32/msi/word-count-summary)
+Windows deploy verifies the official Copilot ZIP's SHA-256 digest and stages it before placing it under `~/.legion/tools/copilot`. Refresh replaces the portable folder after staging succeeds. Deploy runs the installed executable to check its version and allow first-start extraction. SSH verbs put the portable folder first on PATH.
 
 A host and a worker on different protocols refuse each other (`services/workers/_remote.py:282-284`). Deploy refuses while the worker's accounts have unsettled runs (`services/workers/_deploy.py:189`). So the upgrade order is:
 

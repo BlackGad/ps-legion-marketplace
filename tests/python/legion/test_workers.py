@@ -541,7 +541,9 @@ def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Pa
         ),
         (Reply(0, b"legion-deploy done\n", None), 4, INCOMPLETE),
         (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 5, INCOMPLETE),
-        (Reply(2, b"legion-step codex failed\n", None), 5, "preparing Codex failed; run this again, and check HTTPS access from there if it repeats."),
+        (Reply(2, b"legion-step codex failed\n", None), 5, "preparing Codex failed. Run this again."),
+        (Reply(2, b"legion-step codex failed exit 1601\n", None), 5, "preparing Codex failed: installation command exited 1601."),
+        (Reply(2, b"legion-step codex failed download\n", None), 5, "preparing Codex failed: download failed. Check HTTPS access on the worker."),
     ],
 )
 def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, reply: Reply, protocol: int, message: str) -> None:
