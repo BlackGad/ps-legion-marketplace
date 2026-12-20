@@ -20,6 +20,7 @@ from launcher_fakes import only_on_path, write_executable
 from ssh_fake import (
     SYSTEM,
     Workers,
+    proven_copilot_plugin,
     seed_worker_identity,
     windows_executable,
 )
@@ -129,6 +130,8 @@ def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkey
 
 
 def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A deployed worker can still have a descriptor that does not admit its system.
+    proven_copilot_plugin(worker_home, monkeypatch, systems=())
     binaries = worker_home / "bin"
     binaries.mkdir()
     only_on_path(monkeypatch, binaries)
@@ -497,6 +500,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
 def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, stopped: bool, copilot: bool) -> None:
     reason = "account is not a stock worker account in its own folder"
     if copilot:
+        proven_copilot_plugin(worker_home, monkeypatch, systems=())
         settings = _home.settings_path(worker_home)
         settings.parent.mkdir(parents=True, exist_ok=True)
         agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}

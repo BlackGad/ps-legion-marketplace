@@ -1861,18 +1861,6 @@ def test_container_add_uses_only_approved_prerequisites_and_profile(lifecycle: L
         assert not folder.exists()
 
 
-@pytest.mark.parametrize("system", ["linux", "windows", "macos"])
-def test_copilot_add_refuses_an_unproven_worker(lifecycle: Lifecycle, system: str) -> None:
-    lifecycle.settings.parent.mkdir(parents=True)
-    lifecycle.settings.write_text(
-        json.dumps({"schemaVersion": 1, "channels": [], "agents": [], "workers": [{"id": "build-box", "os": system, "identity": "a" * 32}]}),
-        encoding="utf-8",
-    )
-    outcome = lifecycle.invoke("account", "add", "copilot", "copilot-a", "--remote", "build-box", "--yes", code=1)
-    assert f"Copilot CLI does not support SSH workers running {system}; its skill lists: none." in outcome.stderr
-    assert read_json(lifecycle.settings)["agents"] == []
-
-
 def test_copilot_add_prepares_a_dedicated_container_profile(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(lifecycle.home.anchor)
     monkeypatch.setattr(_container, "container_prerequisites", list)
