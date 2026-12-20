@@ -225,8 +225,15 @@ function Set-RemoteKeyPermissions {
 
 function Add-RemoteAuthorizedKey {
     param([string]$ProfilePath, [string]$UserSid)
+    Write-Host 'HOST is the computer that will connect to this worker.'
+    Write-Host 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
+    Write-Host 'On HOST, copy the public key using the command for your system.'
+    Write-Host '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
+    Write-Host '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
+    Write-Host '  Linux                 cat ~/.ssh/id_ed25519.pub'
+    Write-Host 'If the prompt is still waiting after you paste, press Enter.'
     do {
-        $key = (Read-Host 'Paste one HOST public key line from your .pub file').Trim()
+        $key = (Read-Host 'Paste one HOST public key line').Trim()
         if (Test-RemoteKey $key) { break }
         Write-Host 'Use one public key line starting with ssh-ed25519 or ssh-rsa.'
     } while ($true)
@@ -291,7 +298,7 @@ function Show-RemoteHostSteps {
     Write-Host 'Set IdentityFile to the matching private key on HOST if you used a different key.'
     Write-Host 'On HOST, connect and compare the fingerprint above before accepting it.'
     Write-Host '  ssh build-box'
-    Write-Host 'After SSH works without a password prompt, run this on HOST with claude or codex in place of <tool>.'
+    Write-Host 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
     Write-Host '  legion account add <tool> --remote build-box'
     Write-Host 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
@@ -344,15 +351,23 @@ function Invoke-RemoteSetup {
     }
     if ($Install -and $Uninstall) { throw 'Choose either -Install or -Uninstall.' }
     if (-not $Install -and -not $Uninstall) {
-        Write-Host '1. Install'
-        Write-Host '2. Uninstall'
-        switch (Read-Host 'Choose 1 or 2') {
+        Write-Host '1. Set up this computer as a Legion worker'
+        Write-Host '2. Remove the worker user'
+        switch (Read-Host 'Choose 1 or 2.') {
             '1' { $Install = $true }
             '2' { $Uninstall = $true }
             default { return 'REMOTE setup cancelled.' }
         }
     }
-    if (-not $Name) { $Name = Read-Host 'Worker user name [legion]' }
+    if (-not $Name) {
+        if ($Uninstall) {
+            $Name = Read-Host 'Which worker user do you want to remove? [legion]'
+        } else {
+            Write-Host 'Setup creates a separate user on this computer.'
+            Write-Host 'Legion signs in as that user to work away from your own files.'
+            $Name = Read-Host 'Worker user name (press Enter for legion)'
+        }
+    }
     if (-not $Name) { $Name = 'legion' }
     if ($Name.Length -gt 20 -or $Name -match '["/\\\[\]:;|=,+*?<>@\p{C}]|[ .]\z') {
         throw 'Use a valid Windows user name of up to 20 characters that ends without a space or period.'

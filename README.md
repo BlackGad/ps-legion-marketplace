@@ -44,7 +44,7 @@ When you add an account, you also choose where its member runs. The overseer wor
 
 - **On your machine:** quick to set up, with your own access.
 - **In a container:** once Docker and your worker account are set up, you can get started in Legion's ready-to-use environment. Each task runs as an unprivileged user in a fresh container with its own checkout. The worker's dedicated account folder stays available across tasks, and the container can reach the network.
-- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware. One guided setup prepares a [Windows PC](docs/remote-windows.md) or a [Linux PC](docs/remote-linux.md).
+- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware. Guided setup prepares a [Windows PC](docs/remote-windows.md), a [Linux PC](docs/remote-linux.md) or a [Mac](docs/remote-macos.md).
 
 Containers work with Claude Code, Codex and Copilot members. SSH workers support Claude Code and Codex members, plus Copilot members on Windows and Linux.
 
@@ -101,21 +101,27 @@ From then on, `legion` is all you need. In a new repository it starts the overse
 
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
-### Optional: another PC as a worker
+### Optional: another computer as a worker
 
-To run members on a second Windows or Linux PC, prepare it once as its administrator; the script asks for a worker name and your public key, and prints what to check next.
+1. Copy your SSH public key on the computer running Legion (HOST). If you need a key, run `ssh-keygen -t ed25519` first.
 
-Windows (PowerShell as administrator):
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
-```
+2. Run the setup command as administrator on the worker computer (REMOTE). Choose **Set up this computer as a Legion worker**, enter a worker user name and paste the public key when asked.
 
-Linux:
+   On Windows, open PowerShell as administrator.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
-```
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
+   ```
+
+   On Linux and macOS, use the terminal.
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
+   ```
 
 Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
 
