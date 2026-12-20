@@ -81,7 +81,7 @@ def status_lines(report: StatusReport) -> list[str]:
     else:
         lines.append("guardians: none")
     knowledge = report.knowledge
-    lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'off' else knowledge.state}")
+    lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'not asked' else knowledge.state}")
     if knowledge.hub in ("missing", "invalid"):
         lines.append(f"  knowledge hub {knowledge.hub}: ~/.legion/knowledge")
     if knowledge.hub == "ready" and knowledge.hub_repository is False:

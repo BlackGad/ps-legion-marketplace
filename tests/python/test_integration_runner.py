@@ -333,7 +333,7 @@ def test_knowledge_install_restores_checkout_after_uninstall(tmp_path: Path, ste
             assert args[3:] in ((choice, "--yes"), ("--no-knowledge", "--yes"))
             installed.update(accounts)
         if args[0] == "status":
-            return json.dumps({"ok": True, "data": {"knowledge": {"state": "declined"}}, "warnings": [], "error": None})
+            return json.dumps({"ok": True, "data": {"knowledge": {"state": "off"}}, "warnings": [], "error": None})
         return ""
 
     instance.legion = legion
