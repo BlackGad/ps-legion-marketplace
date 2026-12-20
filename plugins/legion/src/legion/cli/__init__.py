@@ -466,6 +466,7 @@ def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: 
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
     from legion.cli._answer import print_answer
+    from legion.core._generated import owner_shell_literal
     from legion.services.status import _status
 
     report = _read_status_report(context, as_json, finish_setup=not as_json)
@@ -474,7 +475,8 @@ def status(context: click.Context, as_json: bool) -> None:
     if as_json:
         print_answer(report.model_dump(mode="json"))
     else:
-        for line in _status.status_lines(report):
+        legion = f"legion --home {owner_shell_literal(str(context.obj))}" if context.obj is not None else "legion"
+        for line in _status.status_lines(report, legion=legion):
             click.echo(line)
 
 

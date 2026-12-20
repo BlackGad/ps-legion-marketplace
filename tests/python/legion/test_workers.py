@@ -486,7 +486,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     ]
     assert [line for line in result.stderr.splitlines() if line in expected] == expected
     assert "is ready for sign-in." not in result.stdout
-    assert result.stdout.splitlines()[-1] == f"Ready to sign in: legion --home '{home}' account signin claude1"
+    assert result.stdout.splitlines()[-1] == f"  legion --home '{home}' account signin claude1"
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
 

@@ -140,7 +140,13 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     assert account.legion_version is None
     assert report.warnings == []
     account_line = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[ready]
-    assert f"  {tool}-box  {tool}  container  {account_line}" in _status.status_lines(report)
+    lines = _status.status_lines(report)
+    assert f"  {tool}-box  {tool}  container  {account_line}" in lines
+    if ready is False:
+        assert lines[-1] == f"  legion account signin {tool}-box"
+    else:
+        assert "Next: set up your Guardian" in lines
+        assert "Next: sign in to your account" not in lines
 
 
 @pytest.mark.integration
@@ -328,15 +334,14 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
     assert _status.status_lines(report) == [
         "accounts",
-        "  claude-a     claude   local      legion missing        ~/.claude",
-        "  codex-a      codex    local      legion missing        ~/.codex",
+        "  claude-a     claude   local      legion missing, sign-in needed  ~/.claude",
+        "  codex-a      codex    local      legion missing, sign-in needed  ~/.codex",
         "  copilot-box  copilot  container  login checked at run",
-        *(["outlanders", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  legion missing" for row in report.outlanders)] if report.outlanders else []),
+        *(["also on this computer, outside Legion", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}".rstrip() for row in report.outlanders)] if report.outlanders else []),
         "channels",
         "  main  telegram  keeper  supports: claude, codex",
         "guardians",
         "  keeper  asleep",
-        "knowledge: off (not asked)",
         "repo Shared   newest tag: none   handoff: no",
         "assigned Guardian: none",
         "strategy: no current work | backlog: 0",
@@ -434,13 +439,10 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "No accounts yet. Add one: legion account add <tool>",
-        "guardians: none",
-        "knowledge: off (not asked)",
-        "repo none",
-        "assigned Guardian: none",
-    ]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:4] == ["No accounts yet.", "guardians: none", "", "Next: add your first account"]
+    assert "repo none" not in lines
+    assert not any(line.startswith("knowledge:") for line in lines)
     assert run(["--home", str(home), "status", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["data"]
     assert report["settings"]["state"] == "missing"
@@ -893,8 +895,8 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "accounts",
-        "  claude-a  claude  local  legion 0.6.0    ~/.claude",
-        "  codex-a   codex   local  legion missing  ~/.codex-work",
+        "  claude-a  claude  local  legion 0.6.0, sign-in needed    ~/.claude",
+        "  codex-a   codex   local  legion missing, sign-in needed  ~/.codex-work",
         "channels",
         "  my-telegram  telegram  keeper  supports: claude, codex",
         "guardians",
@@ -902,8 +904,6 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         "knowledge: on",
         "  knowledge hub missing: ~/.legion/knowledge",
         "  wiki plugin missing in: codex-a",
-        "repo none",
-        "assigned Guardian: none",
     ]
     assert snapshot(home) == before
 
@@ -1107,8 +1107,8 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         assert [channel.id for channel in report.channels] == ["my-telegram"]
         assert "clean copy from a trusted release" in problem["fix"]
     lines = _status.status_lines(report)
-    assert lines[lines.index("repo none") + 1] == "assigned Guardian: none"
-    assert any(line.startswith("knowledge:") for line in lines)
+    assert "guardians" in lines
+    assert lines[-1] == "1 problem found."
     if broken in ("tool", "channel"):
         write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))
         assert status(tmp_path, home).problems == []

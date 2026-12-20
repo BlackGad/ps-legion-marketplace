@@ -1,4 +1,5 @@
 import shutil
+import stat
 from contextlib import suppress
 from pathlib import Path
 from typing import Literal, Optional
@@ -6,6 +7,7 @@ from typing import Literal, Optional
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
@@ -29,6 +31,7 @@ from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._home import (
     guardian_profile,
+    is_reparse_stat,
     handoff_path,
     legion_home,
     owner_path_safe,
@@ -46,7 +49,7 @@ from legion.core._settings_models import (
     placement,
     ssh_alias,
 )
-from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
+from legion.services.dispatch._security import SecurityError, container_folder
 from legion.core._validate import (
     DESCRIPTOR_PROBLEM,
     OLD_CHANNEL_FIX,
@@ -77,6 +80,7 @@ class AccountStatus(BaseModel):
     worker: str | None = None
     placement: Placement = "local"
     login_file_present: bool | None = None
+    local_login_file_present: bool | None = Field(default=None, exclude=True)
 
 
 class OutlanderStatus(BaseModel):
@@ -248,13 +252,25 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
     return SettingsState(state=state, path=str(file)), settings, problems
 
 
-def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
-    if tool is None or (filename := tool.login_files.get("ready")) is None:
+def _login_file_status(folder: Path, filename: str) -> bool | None:
+    if not owner_path_safe(folder, Path(folder.anchor)):
         return None
     try:
-        return login_file_present(container_folder(home, agent, settings), filename)
-    except (SecurityError, OSError):
+        info = (folder / filename).lstat()
+    except FileNotFoundError:
         return False
+    except OSError:
+        return None
+    return None if is_reparse_stat(info) else stat.S_ISREG(info.st_mode)
+
+
+def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
+    if tool is None or not tool.presence_only:
+        return None
+    try:
+        return _login_file_status(container_folder(home, agent, settings), tool.login_files["ready"])
+    except (SecurityError, OSError):
+        return None
 
 
 def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
@@ -317,7 +333,8 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
             version = _targets.installed_version(config, tool)
             if settings.knowledge_enabled and not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None):
                 missing_wiki.append(agent.id)
-            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version))
+            login = _login_file_status(config, tool.login_files["ready"]) if tool.presence_only and agent.provider is None else None
+            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version, local_login_file_present=login))
         else:
             accounts.append(AccountStatus(id=agent.id, tool=name))
     return accounts, missing_wiki

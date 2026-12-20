@@ -12,6 +12,15 @@ def list_lines(section: str | None, rows: Sequence[Sequence[str]]) -> list[str]:
     return lines
 
 
+def sign_in_lines(legion: str, account: str) -> list[str]:
+    return [
+        "Next: sign in to your account",
+        "  Run this command and follow the sign-in prompts.",
+        "",
+        f"  {legion} account signin {account}",
+    ]
+
+
 def error_line(message: str) -> str:
     message = " ".join(line.strip() for line in message.splitlines() if line.strip())
     while message.startswith("Error: "):

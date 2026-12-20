@@ -138,6 +138,8 @@ Worker apply uses the bootstrap's packaged Legion with uv's tool folder pinned t
 
 Install previews known failures and continues independent work after approval. It records the version after every step succeeds and the command is installed. Current-shell PATH availability controls launch guidance. Install and status share the PATH notice for an installed command, and a repeat install can print it without a step. Bare launch and text status finish safe work and report blockers once per version. A failed finishing step leaves the check due.
 
+Install, launch, account-add usage and text status share first-account guidance generated from the bundled tool descriptors and local command availability. Stock CLI version probes stay in explicit install and update. A successful account add ends with the same sign-in block that text status uses when it knows sign-in is needed. First-run status then points to opening a project folder with Legion to create a Guardian. Local sign-in hints use file presence only for a subscription whose descriptor supports that check. The status JSON retains its inventory and existing fields.
+
 The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
 The account launcher checks the global stop before starting receivers and before spawning the client. Its process-tree shutdown path also handles a global stop during the session.

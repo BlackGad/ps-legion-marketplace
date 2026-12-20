@@ -29,7 +29,7 @@ Use the [remember guide](references/remember.md) as soon as the owner states a c
 
 ## Add an account
 
-For a first account, point the owner to the terminal's setup guidance. It explains the tools available here, how to pick a label and what to run. The owner signs in after setup. Follow the account conversation when the owner asks to add another subscription.
+For a first account, point the owner to the terminal's setup guidance. It explains the tools available here, how to pick a label and what to run. The owner signs in after setup. Status shows the next step through creating a Guardian. Follow the account conversation when the owner asks to add another subscription.
 
 Use the [account conversation and commands](references/create.md) to preview setup and give the owner the sign-in step. For a new worker or container account, ask once in a separate message whether a kind of work should go there. Use [legion-overseer](../legion-overseer/SKILL.md) for placement rules and save one only if the owner states it.
 

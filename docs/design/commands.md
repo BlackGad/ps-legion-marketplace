@@ -344,9 +344,9 @@ after the owner's yes.
 ```text
 $ legion status
 accounts
-  claude-a  claude  local      legion missing      ~/.claude-a
+  claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
   claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1       ~/.codex-a
+  codex-a   codex   local      legion 0.48.1                   ~/.codex-a
 channels
   my-telegram  telegram  guardian-a  supports: claude, codex
 guardians
@@ -409,7 +409,7 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 `status` checks the settings file and what it refers to, each Guardian's
 folder and profile, the Guardians that channels name, and this repository's
 project file. Each problem is one plain line
-with its fix, and the last line says how many were found. A problem names
+with its fix, and the problems section ends with the count. A problem names
 accounts, workers, channels and Guardians by ID and quotes no other value
 from the settings file.
 
@@ -417,8 +417,9 @@ A script runs `legion status --json` and reads `data.problems`: a list of
 `{"problem": ..., "fix": ...}` objects, empty when everything is valid.
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
-the report. The MCP overview returns the same report. A fresh home points
-to `legion account add <tool>` when there are no settings yet.
+the report. The MCP overview returns the same report. Text status in a
+fresh home ends with the first-account list and example. Once an account
+exists, it points to sign-in if needed or to creating a Guardian.
 
 ### Push and author check in skills
 

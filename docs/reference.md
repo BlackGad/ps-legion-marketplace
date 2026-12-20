@@ -168,13 +168,13 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-An account connects one AI subscription. When no account is registered, install and bare `legion` show the available tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. When no account is registered, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
 ```
 
-Approve the setup, then run the sign-in command Legion prints. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
+Approve the setup, then run the command under `Next: sign in to your account`. After signing in, open a terminal in your project folder and run `legion`. Legion helps you create a Guardian, the lasting identity that leads the work for you. Run `legion status` to pick up at the next setup step. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
 
 ### Choose the account and sign in
 
@@ -184,7 +184,7 @@ From any directory, use `legion account add <tool> [<id>] [--remote <alias>] [--
 2. Approve the plan when prompted. To apply separately, use the printed command with its ID and approval code. Adding an account can run during an overseer session. The plan names any remote installer and local prerequisite repairs it needs, including a Node.js executable on PATH that cannot run.
 3. After setup succeeds, run the printed sign-in command yourself. On failure, follow the printed guidance. An occupied container account folder is preserved. Its retry uses the same home and environment and omits the ID.
 
-For a local account, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. Run the printed `log in: <command>` outside Legion once. It starts the tool with the account folder variable set.
+For a local account, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. The printed `legion account signin <id>` command starts the tool with the account folder variable set.
 
 If CLI installation fails or needs a new terminal, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion install`. Install also covers the command, PATH and whole-home repairs. Start the overseer with `legion --account <id>` or `legion pick`.
 
@@ -216,31 +216,23 @@ For local Claude accounts, install and account add supply the permission rule `B
 
 Legion records only what it adds. A pre-existing permission rule stays yours. If Legion reports a symbolic link or hard link in place of the settings file, replace the link with a regular file and repeat the command.
 
-An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists outlanders separately from accounts. The optional llm-wiki plugin goes into Legion accounts only.
+An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists them under `also on this computer, outside Legion`. The optional llm-wiki plugin goes into Legion accounts only.
 
 ### Read status before making changes
 
 For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Put `--home <folder>` before the verb to select a home. Otherwise Legion uses `LEGION_HOME` when set or your login home. Text status can finish pending setup.
 
-Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem has a line with its fix and identifies affected records by their IDs. The last line gives the count.
+Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem has a line with its fix and identifies affected records by their IDs. The problems section ends with a count.
 
 `legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
 
 For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
-- **`accounts` and `outlanders`.** Accounts come from settings that pass the settings checks. A remote row includes the worker, for example `claude-remote  claude  worker build-box`. The separate outlanders heading appears when a stock command is available.
+- **Accounts and other tools.** Accounts come from settings that pass the settings checks. A remote row includes the worker, for example `claude-remote  claude  worker build-box`. An account shows `sign-in needed` when Legion can tell from the absence of the file its tool uses to store sign-in. Legion checks for the file without reading it.
 - **Guardians and channels.** Status lists valid Guardians, channel bindings to known Guardian folders, where each awake Guardian is registered, and this repository's assignment (`none` if missing). CLI `data` and the MCP result include `outlanders`, `guardians` and `repository.guardian`. The status report flags settings with account-bound channel rows as `outdated`.
 - **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON has an empty `data.dispatches` array. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `data.recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
 
-Before setup, outside an orchestrated repository with no stock CLI on PATH, status prints
-
-```text
-No legion settings yet at "<home>/.legion/configuration/personalisation.json". Run legion account add <tool> to add an account.
-guardians: none
-knowledge: off (not asked)
-repo none
-assigned Guardian: none
-```
+During first setup, text status ends with the next step for adding an account, signing in when Legion knows sign-in is needed, or creating a Guardian. It leaves out knowledge until you choose whether to use it and repository details until the current repository is set up for Legion.
 
 ### Give the overseer a request
 
@@ -734,7 +726,7 @@ Codex uses device authorization and stores its login in the worker profile. Legi
 ### Host checklist
 
 1. Add a worker account with `legion account add <tool> --remote build-box`. Use `claude` or `codex` and your exact SSH alias. Review the read-only preview and answer `y` once, or decline to get the command for later approval.
-2. Run the `legion account signin <id>` command printed under `Ready to sign in:`. It opens sign-in on the worker for that account.
+2. Run the `legion account signin <id>` command printed under `Next: sign in to your account`. It opens sign-in on the worker for that account.
 3. <a id="confirm-worker-cli-version"></a>After sign-in, the overseer checks the worker's last approved deploy result for the tool version and asks you if neither the result nor your saved answer gives it, with any answer or override you supply for that worker and tool valid until that worker's next deploy. From a Legion session, dispatch the first task on that account, wait for it to finish and collect the result. For a read-only check that reports the Git version or its error and leaves the checkout unchanged, use the [worker check brief](../plugins/legion/skills/legion-personalisation/references/worker-check.md).
 4. To prepare or update the worker later, settle its runs, then run `legion remote deploy build-box` and approve the plan. See [Update or retry](#update-or-retry).
 5. To retire the worker, settle its runs, remove its accounts while it is reachable and forget the enrollment. Remove its SSH alias from the host's config if you no longer need it. Then use the guide for your system to retire the worker login. See [Remove an account or replace enrollment](#remove-an-account-or-replace-enrollment).
