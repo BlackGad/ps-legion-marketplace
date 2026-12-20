@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 from conftest import REPO, Fence
-from remote_shell_harness import KEY, SH, run_remote
+from remote_shell_harness import (
+    KEY,
+    KEY_WITH_COMMENT,
+    SH,
+    run_remote,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform == "win32", reason="requires a POSIX terminal")]
 
@@ -302,19 +307,19 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
 
 
 def test_install_with_key_option(mac: Mac) -> None:
-    result = mac.run("--install", "--user", "legion", "--key", KEY, answers="y\n")
+    result = mac.run("--install", "--user", "legion", "--key", KEY_WITH_COMMENT, answers="y\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Paste one HOST public key line" not in result.stdout
     assert "Apply this setup on REMOTE? [y/N]" in result.stdout
     assert "192.0.2.10" in result.stdout
     assert "Return to legion remote setup on HOST and enter one of the addresses shown above." in result.stdout
     assert "Host build-box" not in result.stdout
-    assert mac.keys.read_text(encoding="utf-8") == f"{KEY}\n"
+    assert mac.keys.read_bytes() == f"{KEY_WITH_COMMENT}\n".encode()
+    assert not (mac.root / "pwned").exists()
 
 
-@pytest.mark.parametrize("via_option", [False, True])
-def test_install_refuses_bad_key(mac: Mac, via_option: bool) -> None:
-    key = "ssh-ed25519 !!!"
+@pytest.mark.parametrize(("key", "via_option"), [("ssh-ed25519 !!!", False), ("ssh-ed25519 !!!", True), (f"command=whoami {KEY}", True), (f" {KEY}\r", True)])
+def test_install_refuses_bad_key(mac: Mac, key: str, via_option: bool) -> None:
     options = ("--key", key) if via_option else ()
     result = mac.run("--install", "--user", "legion", *options, answers="" if via_option else f"{key}\n")
     assert result.returncode != 0

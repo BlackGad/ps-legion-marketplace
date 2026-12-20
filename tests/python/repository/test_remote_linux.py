@@ -9,6 +9,7 @@ from conftest import REPO, Fence
 from remote_shell_harness import (
     KEY,
     KEY_BLOB,
+    KEY_WITH_COMMENT,
     SH,
     run_remote,
 )
@@ -178,17 +179,18 @@ def test_install_and_repeat(remote: Remote) -> None:
 
 
 def test_install_with_key_option(remote: Remote) -> None:
-    result = remote.run("--install", "--user", "legion", "--key", KEY, answers="y\n")
+    result = remote.run("--install", "--user", "legion", "--key", KEY_WITH_COMMENT, answers="y\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Paste one HOST public key line" not in result.stdout
     assert "Allow inbound SSH through ufw on REMOTE? [y/N]" in result.stdout
     assert "192.0.2.10" in result.stdout
     assert "Return to legion remote setup on HOST and enter one of the addresses shown above." in result.stdout
     assert "Host build-box" not in result.stdout
-    assert remote.keys.read_text(encoding="utf-8") == f"{KEY}\n"
+    assert remote.keys.read_bytes() == f"{KEY_WITH_COMMENT}\n".encode()
+    assert not (remote.root / "pwned").exists()
 
 
-@pytest.mark.parametrize("key", ["ssh-ed25519 !!!", "", f"{KEY}\n{KEY}"])
+@pytest.mark.parametrize("key", ["ssh-ed25519 !!!", "", f"{KEY}\n{KEY}", f"command=whoami {KEY}", f" {KEY}\r"])
 def test_install_refuses_bad_key_option(remote: Remote, key: str) -> None:
     result = remote.run("--install", "--user", "legion", "--key", key)
     assert result.returncode != 0
@@ -196,6 +198,21 @@ def test_install_refuses_bad_key_option(remote: Remote, key: str) -> None:
     assert "Paste one HOST public key line" not in result.stdout
     assert not remote.log.exists()
     assert not remote.home.exists()
+
+
+def test_unknown_option_shows_key_usage(remote: Remote) -> None:
+    result = remote.run("--unknown")
+    assert result.returncode != 0
+    assert "--key '<public key line>'" in result.stderr
+
+
+@pytest.mark.parametrize(("options", "answers"), [(("--uninstall", "--key", KEY), ""), (("--key", ""), "2\n")])
+def test_uninstall_refuses_key_option(remote: Remote, options: tuple[str, ...], answers: str) -> None:
+    result = remote.run(*options, answers=answers)
+    assert result.returncode != 0
+    assert result.stderr.strip() == "REMOTE uninstall failed. A HOST public key applies only to setup."
+    assert "Which worker user" not in result.stdout
+    assert not remote.log.exists()
 
 
 @pytest.mark.parametrize(

@@ -369,6 +369,8 @@ function Invoke-RemoteSetup {
             default { return 'REMOTE setup cancelled.' }
         }
     }
+    $hasPublicKey = $PSBoundParameters.ContainsKey('PublicKey')
+    if ($Uninstall -and $hasPublicKey) { throw 'A HOST public key applies only to setup.' }
     if (-not $Name) {
         if ($Uninstall) {
             $Name = Read-Host 'Which worker user do you want to remove? [legion]'
@@ -384,8 +386,8 @@ function Invoke-RemoteSetup {
     }
     if ($Uninstall) { return Remove-RemoteWorker $Name }
 
-    $hasPublicKey = $PSBoundParameters.ContainsKey('PublicKey')
     if ($hasPublicKey) {
+        if ($PublicKey -match '[\r\n]') { throw $remoteBadKey }
         $PublicKey = $PublicKey.Trim()
         if (-not (Test-RemoteKey $PublicKey)) { throw $remoteBadKey }
     }

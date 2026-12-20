@@ -726,7 +726,7 @@ main() {
                 [ "$#" -gt 1 ] || fail 'Supply a HOST public key line after --key.'
                 public_key=$2
                 shift ;;
-            *) fail 'Use --install or --uninstall and optionally --user <name>.' ;;
+            *) fail "Use --install or --uninstall and optionally --user <name>. For setup, you can also pass --key '<public key line>'." ;;
         esac
         shift
     done
@@ -739,7 +739,10 @@ main() {
         ask 'Choose 1 or 2.'
         case $answer in 1) action=install ;; 2) action=uninstall ;; *) cancel ;; esac
     fi
-    if [ "$action" = uninstall ]; then action_label=uninstall; fi
+    if [ "$action" = uninstall ]; then
+        action_label=uninstall
+        [ -z "${public_key+x}" ] || fail 'A HOST public key applies only to setup.'
+    fi
     if [ -z "$name" ]; then
         if [ "$action" = uninstall ]; then
             ask 'Which worker user do you want to remove? [legion]'

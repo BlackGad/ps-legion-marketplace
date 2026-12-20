@@ -48,6 +48,7 @@ switch ($Scenario) {
         $script:choice = '2'
         $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
         Assert-Decision ($output[3] -ceq 'Which worker user do you want to remove? [legion]' -and $output[-1] -ceq 'Remove legion') 'Ask which user to remove and default to legion.'
+        Assert-Refusal { Invoke-RemoteSetup -PublicKey '' } 'A HOST public key applies only to setup.'
     }
     'key' {
         $bytes = [byte[]](@(0, 0, 0, 11) + [Text.Encoding]::ASCII.GetBytes('ssh-ed25519') + @(0, 0, 0, 32) + @(1..32))
@@ -139,16 +140,20 @@ switch ($Scenario) {
         Assert-Decision ($manual -contains 'Host build-box') 'Show the manual SSH configuration after a paste.'
         Remove-Item -LiteralPath $keys
 
-        foreach ($invalid in @($badKey, '', "$key`n$key")) {
+        foreach ($invalid in @($badKey, '', "$key`n$key", "command=whoami $key", " $key`r")) {
             Assert-Refusal { Invoke-RemoteSetup -Install -Name 'legion' -PublicKey $invalid } $badKeyMessage
             Assert-Decision (-not (Test-Path -LiteralPath $keys)) 'A bad argument should not save a key.'
         }
-        $output = @(Invoke-RemoteSetup -Install -Name 'legion' -PublicKey $key 6>&1 | ForEach-Object { [string]$_ })
+        $literalKey = $key + ' a''b"$(touch pwned)`x`;y'
+        $output = @(Invoke-RemoteSetup -Install -Name 'legion' -PublicKey $literalKey 6>&1 | ForEach-Object { [string]$_ })
         Assert-Decision ($script:pasteCount -eq 2 -and $output -notcontains $prompt) 'Skip the paste prompt when the key is supplied.'
-        Assert-Decision ((Get-Content -LiteralPath $keys) -ceq $key) 'Save the supplied public key.'
+        Assert-Decision ([IO.File]::ReadAllText($keys) -ceq ($literalKey + [Environment]::NewLine)) 'Save the supplied public key literally.'
+        Assert-Decision (-not (Test-Path -LiteralPath 'pwned')) 'Leave shell syntax in the key comment inert.'
         Assert-Decision (($output -match '192\.0\.2\.10') -and ($output -match 'legion remote setup.*enter.*address')) 'Show the address and return to HOST setup.'
         Assert-Decision ($output -notcontains 'Host build-box') 'Skip the manual SSH configuration with a supplied key.'
         Assert-Decision ($output[-1] -eq 'REMOTE setup complete.') 'Finish REMOTE setup.'
+        function Remove-RemoteWorker { throw 'Uninstall must not run when a key was supplied.' }
+        Assert-Refusal { Invoke-RemoteSetup -Uninstall -PublicKey $key } 'A HOST public key applies only to setup.'
     }
     'profile' {
         $expected = Join-Path (Get-Location) 'legion'

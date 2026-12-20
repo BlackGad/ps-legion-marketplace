@@ -41,7 +41,7 @@
    ssh build-box
    ```
 
-To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. Add `--key '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still asks for any approvals it needs. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `--key` for the manual steps above.
+To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. For setup only, add `--key '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still asks for any approvals it needs. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `--key` for the manual steps above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --install --user legion

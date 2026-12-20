@@ -41,7 +41,7 @@
    ssh build-box
    ```
 
-To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. Add `-PublicKey '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still prompts for any password or approval it needs. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `-PublicKey` for the manual steps above.
+To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. For setup only, add `-PublicKey '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still prompts for any password or approval it needs. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `-PublicKey` for the manual steps above.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1))) -Install -UserName legion
