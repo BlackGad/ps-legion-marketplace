@@ -23,6 +23,32 @@ function Assert-Refusal {
 }
 
 switch ($Scenario) {
+    'menu' {
+        function Test-RemoteAdministrator { return $true }
+        function Read-Host {
+            param($Prompt)
+            Write-Host $Prompt
+            if ($Prompt -eq 'Choose 1 or 2.') { return $script:choice }
+            if ($Prompt -eq 'Install OpenSSH Server on REMOTE? [y/N]') { return 'n' }
+            return ''
+        }
+        function Get-Service {}
+        function Remove-RemoteWorker { param($Name) return "Remove $Name" }
+        $script:choice = '1'
+        $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
+        $expected = @(
+            '1. Set up this computer as a Legion worker'
+            '2. Remove the worker user'
+            'Choose 1 or 2.'
+            'Setup creates a separate user on this computer.'
+            'Legion signs in as that user to work away from your own files.'
+            'Worker user name (press Enter for legion)'
+        )
+        Assert-Decision (($output[0..5] -join "`n") -ceq ($expected -join "`n")) 'Explain setup, the separate user and the default name.'
+        $script:choice = '2'
+        $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
+        Assert-Decision ($output[3] -ceq 'Which worker user do you want to remove? [legion]' -and $output[-1] -ceq 'Remove legion') 'Ask which user to remove and default to legion.'
+    }
     'key' {
         $bytes = [byte[]](@(0, 0, 0, 11) + [Text.Encoding]::ASCII.GetBytes('ssh-ed25519') + @(0, 0, 0, 32) + @(1..32))
         $body = [Convert]::ToBase64String($bytes)
@@ -35,7 +61,7 @@ switch ($Scenario) {
     }
     'authorized_keys' {
         $key = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAABAESNFY='
-        function Read-Host { return "$key new comment" }
+        function Read-Host { return "$key new comment$lineEnding" }
         function Set-RemoteKeyPermissions {
             param($Path, $UserSid)
             Assert-Decision ((Test-Path -LiteralPath $Path -PathType Leaf) -and $UserSid -eq 'worker-sid') 'Lock the regular authorized_keys file.'
@@ -49,11 +75,22 @@ switch ($Scenario) {
         $restricted = 'command="echo ' + $key + ' inside \"a command\"",restrict'
         $otherLine = "$restricted $other $key"
         $previous = "$comment`n$otherLine`n$otherLine"
-        [IO.File]::WriteAllText($file, $previous)
-        Add-RemoteAuthorizedKey $profilePath 'worker-sid'
-        $expected = $previous + [Environment]::NewLine + (Read-Host) + [Environment]::NewLine
-        $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-        Assert-Decision ($bytes -ceq [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) 'Append the key without changing the existing bytes.'
+        foreach ($lineEnding in @('', "`r`n")) {
+            [IO.File]::WriteAllText($file, $previous)
+            $output = @(Add-RemoteAuthorizedKey $profilePath 'worker-sid' 6>&1 | ForEach-Object { [string]$_ })
+            foreach ($hint in @(
+                'HOST is the computer that will connect to this worker.',
+                'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.',
+                '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard',
+                '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub',
+                '  Linux                 cat ~/.ssh/id_ed25519.pub'
+            )) {
+                Assert-Decision ($output -contains $hint) "Show the HOST public key instructions. Missing $hint"
+            }
+            $expected = $previous + [Environment]::NewLine + "$key new comment" + [Environment]::NewLine
+            $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+            Assert-Decision ($bytes -ceq [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) 'Append the key without changing the existing bytes.'
+        }
 
         [IO.File]::WriteAllText($file, "$previous`n`t$restricted`t$key old comment")
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
