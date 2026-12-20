@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
@@ -17,7 +18,7 @@ from legion.services.repository._repository import (
     read_guardian,
     repository_mode,
 )
-from legion.services.installation import _knowledge_hub, _uv_tool
+from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
 from legion.services.strategy import (
     StrategyError,
     StrategySummary,
@@ -77,6 +78,7 @@ class AccountStatus(BaseModel):
     worker: str | None = None
     placement: Placement = "local"
     login_file_present: bool | None = None
+    local_login_file_present: bool | None = Field(default=None, exclude=True)
 
 
 class OutlanderStatus(BaseModel):
@@ -249,12 +251,12 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
 
 
 def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
-    if tool is None or (filename := tool.login_files.get("ready")) is None:
+    if tool is None or not (filename := tool.login_files.get("ready")):
         return None
     try:
         return login_file_present(container_folder(home, agent, settings), filename)
     except (SecurityError, OSError):
-        return False
+        return None
 
 
 def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
@@ -302,6 +304,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     if settings is None:
         return accounts, missing_wiki
     descriptors = {tool.id: tool for tool in tools}
+    platform = _tool_install.current_platform()
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if settings.knowledge_enabled and tools else None
     for agent in settings.agents:
         kind = placement(agent)
@@ -317,7 +320,12 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
             version = _targets.installed_version(config, tool)
             if settings.knowledge_enabled and not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None):
                 missing_wiki.append(agent.id)
-            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version))
+            login = None
+            if agent.provider is None and (filename := tool.login_files.get("ready")):
+                login = login_file_present(config, filename)
+                if login is False and platform not in tool.local_login_file_only_on:
+                    login = None
+            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version, local_login_file_present=login))
         else:
             accounts.append(AccountStatus(id=agent.id, tool=name))
     return accounts, missing_wiki

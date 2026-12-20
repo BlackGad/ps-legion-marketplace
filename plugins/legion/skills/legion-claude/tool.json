@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "claude", "command": "claude", "configEnv": "CLAUDE_CONFIG_DIR",
+  "displayName": "Claude Code",
   "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
+  "localLoginFileOnlyOn": ["windows", "linux"],
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredToken": "sonnet"},
   "roles": ["overseer", "member"],

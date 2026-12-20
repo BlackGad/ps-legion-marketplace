@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "fixture",
+  "displayName": "Sample Studio",
   "command": "sample-cli",
   "configEnv": "SAMPLE_HOME",
   "signinArgs": ["connect"],

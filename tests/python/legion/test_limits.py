@@ -1230,7 +1230,7 @@ def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.Ca
     if as_json:
         assert json.loads(output.out) == {"ok": True, "data": [], "warnings": [], "error": None}
     else:
-        assert output.out == "No accounts yet. Add one: legion account add <tool>\n"
+        assert output.out == "No accounts yet. Run legion account add to see the tools.\n"
 
 
 @pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])

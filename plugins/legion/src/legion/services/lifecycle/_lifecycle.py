@@ -14,7 +14,7 @@ from typing import Literal
 
 import click
 
-from legion.core._output import error_line
+from legion.core._output import error_line, list_lines, sign_in_lines
 from legion.core._apply import (
     Failure,
     Plan,
@@ -232,25 +232,59 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     return recipe.docs
 
 
-def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
-    tools = [tool for tool in tools if "overseer" in tool.roles]
-    if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools) or not _uv_tool.reachable():
-        return []
-    message = "No coding CLI that can host a Legion Guardian was found."
-    candidates = [tool for tool in tools if tool.id not in rejected_tools]
-    if tools and not candidates:
-        return [message, "The command on PATH is not the real CLI or needs an update. Put a supported CLI first on PATH and run `legion install` again."]
-    retry = "Then run `legion install` again to install the plugin."
+PREREQUISITE_NAMES = {"node": "Node.js", "winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
+
+
+# Prefer an existing CLI, then one Legion can install, then a tool the owner can install.
+def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
+    if rejected:
+        return "Install a supported version first.", 3
+    if _tool_install.command_available(tool.command):
+        return "Found on this computer", 0
+    recipe = tool.install
+    if platform == "windows":
+        windows = recipe.windows
+        if windows is None:
+            return "No install recipe for this system.", 2
+        if not (windows.npm_when_available and _tool_install.command_available(windows.npm_when_available.check)) and not _tool_install.command_available("winget"):
+            return f"Install {PREREQUISITE_NAMES['winget']} first", 2
+    else:
+        unix = recipe.macos if platform == "macos" else recipe.linux
+        if not unix.commands:
+            return (f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system."), 2
+        missing = [need for need in unix.needs if not _tool_install.command_available(_tool_install.find_recipe(need).check[0])]
+        manager = unix.commands[0][0]
+        if manager in _tool_install.PACKAGE_MANAGER_PAGES and not _tool_install.command_available(manager) and manager not in missing:
+            missing.append(manager)
+        if missing:
+            names = ", ".join(PREREQUISITE_NAMES.get(need, need) for need in missing)
+            return f"Install {names} first", 2
+    return "Legion can install it", 1
+
+
+def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion") -> list[str]:
+    lines = [
+        "Next: add your first account",
+        "  An account lets Legion use one AI subscription that you sign in to yourself.",
+        "",
+    ]
+    rows = []
     platform = _tool_install.current_platform()
-    for tool in candidates:
-        if platform == "windows" and tool.install.windows is None:
-            continue
-        if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion account add {tool.id}`, which offers to install the CLI.", retry]
-    hints = [hint for tool in candidates if (hint := _install_hint(tool))]
-    if not hints:
-        return [message]
-    return [message, "Next: follow the CLI install hints.", *hints, retry]
+    rejected_tools = rejected_tools or set()
+    example = None
+    best_rank = 3
+    for tool in tools:
+        description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
+        rows.append((tool.id, tool.title, description))
+        if rank < best_rank:
+            example, best_rank = tool.id, rank
+    if rows:
+        lines.extend("  " + line for line in list_lines("Tools you can use", rows))
+    lines.extend(["", f"  {legion} account add <tool> <name>"])
+    if example is not None:
+        lines.append(f"  Example: {legion} account add {example} {example}-personal")
+    lines.extend(["", "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens."])
+    return lines
 
 
 def _installation_steps(
@@ -271,7 +305,7 @@ def _installation_steps(
                     account_folders[key] = account_folders.get(key, False) or agent.command is None
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
         show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
-        problem = _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
+        problem = None if finishing else _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
@@ -715,15 +749,14 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 target = _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
                 if changes.steps:
-                    changes.summary = f"Ready to sign in: {legion} account signin {account}"
+                    changes.summary = "\n".join(sign_in_lines(legion, account))
                 retry = add_command(account)
                 return _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors, remote=True)
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
             _profile_add_steps(changes, home, settings, tool, agent, source)
-            if (summary := changes.summary or "").startswith("Sign in: legion "):
-                changes.summary = summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
+            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -837,7 +870,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
     location = where if file.is_file() else f"{where} in {file}"
-    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -935,9 +967,9 @@ def _install_cli(home: Path, entry: CatalogTool, say: Say) -> str:
     return "available"
 
 
-def _cli_step(home: Path, entry: CatalogTool) -> Step:
+def _cli_step(home: Path, entry: CatalogTool, *, show_result: bool = True) -> Step:
     hints = ", ".join(_tool_install.install_hints(entry.id, _tool_install.current_platform()))
-    return Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry))
+    return Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry), show_result=show_result)
 
 
 def _home_steps(changes: Plan, home: Path) -> None:
@@ -997,7 +1029,7 @@ def _profile_steps(
     command = _targets.account_command(home, entry, agent.command)
     steps: list[Step] = []
     if command is None and agent.command is None:
-        steps.append(_cli_step(home, entry))
+        steps.append(_cli_step(home, entry, show_result=False))
     if prepare is not None:
         steps.append(prepare)
     tool = _accounts.get_tool(agent.tool)

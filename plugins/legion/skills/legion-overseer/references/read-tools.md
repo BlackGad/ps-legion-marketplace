@@ -4,7 +4,7 @@ Use `status` and `limits` on the plugin's `legion` MCP server for structured res
 
 At takeover, use the [takeover brief](takeover.md). Use the overview when the brief directs you to the full dispatch list or you need the wider inventory. Finish any [paged read](#paged-reads) before using it.
 
-Status shows `accounts` and `outlanders` separately. Outlanders are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
+Status shows `accounts` and `outlanders` separately in JSON. Text status lists the outlanders under `also on this computer, outside Legion`. These are the default folders of stock CLIs on PATH. Use IDs from `accounts` when choosing who runs a task or checking limits.
 
 Read `problems` in the MCP overview or `data.problems` in CLI JSON status. Each item gives the problem and its fix. An empty list means the checks found no problems. Read `warnings` for notices such as stray bot-token files.
 

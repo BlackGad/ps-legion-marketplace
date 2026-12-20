@@ -138,6 +138,8 @@ Worker apply uses the bootstrap's packaged Legion with uv's tool folder pinned t
 
 Install previews known failures and continues independent work after approval. It records the version after every step succeeds and the command is installed. Current-shell PATH availability controls launch guidance. Install and status share the PATH notice for an installed command, and a repeat install can print it without a step. Bare launch and text status finish safe work and report blockers once per version. A failed finishing step leaves the check due.
 
+Install, launch, account-add usage and text status share first-account guidance generated from the bundled tool descriptors and local command availability. Stock CLI version probes stay in explicit install and update. A successful account add prints its sign-in command. Until a Guardian exists, text status tells the owner to open a project folder and run `legion`, with a conditional sign-in command if no account is known to be signed in. A local subscription's regular login file is evidence of sign-in. Its absence is conclusive only on systems listed in the tool descriptor's `localLoginFileOnlyOn`. Status checks file metadata. Local sign-in evidence stays out of JSON.
+
 The account launcher (`legion run --account <id>`) starts the account's program with the right folder and registers the run, so update can find and stop it and `legion limits` can count live members. Member work reaches it through the `dispatch` tool, whose detached runner uses the same launcher with the arguments from the tool skill's plan script; overseers do not build these commands.
 
 The account launcher checks the global stop before starting receivers and before spawning the client. Its process-tree shutdown path also handles a global stop during the session.
@@ -210,7 +212,7 @@ The bootstraps `install.ps1` and `install.sh` only obtain uv and then run `legio
 
 Install uses the plugin copies on disk to decide whether to announce each version probe. It announces the probe when a target with a command has no installed copy. The probe still runs before planning plugin commands.
 
-Legion installs the plugin through each eligible CLI's own plugin commands. It installs or refreshes the `legion` command as a uv tool pinned to the plugin's lockfile even when no CLI qualifies and no account failed. After a successful install, if `legion` is reachable but no CLI can host a Guardian, install excludes rejected tools and suggests `legion account add <tool>` for the first remaining CLI with a platform recipe. Without a recipe it shows any available platform guidance. Both forms of guidance tell the owner to run `legion install` again after installing the CLI. If all candidates failed, it explains how to fix PATH. Install prints the guidance before its final result.
+Legion installs the plugin through each eligible CLI's own plugin commands. It installs or refreshes the `legion` command as a uv tool pinned to the plugin's lockfile even when no CLI qualifies and no account failed. When install succeeds with no registered accounts, it prints account setup guidance before its final result. Bare `legion` with no accounts and `legion account add` with a missing or unknown tool use the same guidance. It reads tool IDs, display names and platform recipes from the packaged descriptors and uses executable lookups to show local availability and prerequisites. Install also passes along the commands rejected by its existing version checks. The example prefers a tool found on PATH, then a tool whose installer is available. A stock CLI folder stays outside the account registry.
 
 `install.ps1` is Legion's only PowerShell runtime script. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux and macOS to set up the worker login and SSH access. On macOS, `remote.sh` records the directory UUID under `/var/db/legion-workers` before creating the account with `dscl`. Setup checks for a literal `*` password field and no authentication authority before saving the public key or granting SSH access. Setup keeps an existing Remote Login list and adds the worker as needed. If Remote Login is off, the plan describes who will get access. Setup creates a worker-only list when no list exists. An already enabled all-users setting stays in effect. Uninstall verifies the account's UUID against the setup record, refuses removal while worker processes are running, and clears the record after the account and home are gone. [Mac worker guide](docs/remote-macos.md)
 
@@ -360,7 +362,7 @@ Copilot sign-in for container accounts and SSH workers requires the owner's term
 
 - Admission and sign-in still apply the lexical link check to `config.json`, the folder overlap checks and the single account mount.
 - Proof of login comes only from the login check before staging.
-- Offline status reports `login_file_present: null` for a Copilot container account and displays `login checked at run`.
+- Offline status reports `login_file_present: null` and displays `login checked at run` for a container account with no declared ready file or an unreadable login path.
 
 Claude and Codex keep their file checks.
 

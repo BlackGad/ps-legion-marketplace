@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
+  "displayName": "Copilot CLI",
   "signinArgs": ["login", "--device-code"], "loginFiles": {"link": "config.json"},
   "foundry": {"deploymentPrefix": "claude", "aliases": [], "preferredToken": "sol"},
   "roles": ["overseer", "member"],

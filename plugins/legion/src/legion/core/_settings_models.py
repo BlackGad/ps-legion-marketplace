@@ -614,10 +614,12 @@ class IdentityEnvironment(ToolModel):
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
+    display_name: Text | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
+    local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
     foundry: Optional[Foundry]
     roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
     overseer_args: list[str] = Field(default_factory=list)
@@ -638,7 +640,13 @@ class ToolDescriptor(ToolModel):
     def _overseer_needs_arguments(self) -> Self:
         if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
             raise ValueError("a tool with the overseer role needs overseerArgs")
+        if self.local_login_file_only_on and "ready" not in self.login_files:
+            raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
+
+    @property
+    def title(self) -> str:
+        return self.display_name or self.id
 
     @property
     def presence_only(self) -> bool:

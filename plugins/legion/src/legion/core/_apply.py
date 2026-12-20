@@ -33,6 +33,7 @@ class Step:
     stop_on_failure: bool = False
     progress: str | None = None
     loads_skills: bool = True
+    show_result: bool = True
 
 
 @dataclass
@@ -136,8 +137,8 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
         except errors as error:
             result = f"failed: {' '.join(str(error).split())}"
             results.failures.append(Failure(step.target, result))
+            rows.append((step.target, str(step.folder), result))
             if step.stop_on_failure:
-                rows.append((step.target, str(step.folder), result))
                 break
         else:
             if isinstance(outcome, str):
@@ -146,7 +147,8 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
             summary = outcome.summary or summary
             if outcome.ready and not changes.dry_run:
                 results.ready_targets.add(step.target)
-        rows.append((step.target, str(step.folder), result))
+            if step.show_result:
+                rows.append((step.target, str(step.folder), result))
     if not changes.dry_run or results.failures:
         for line in list_lines("Results:", rows):
             say(line)

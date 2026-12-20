@@ -19,8 +19,7 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
-from legion.core._skill_limits import tool_label
-from legion.core._validate import placement_refusal
+from legion.core._validate import placement_refusal, tool_title
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
@@ -108,7 +107,7 @@ class Target:
             return f"skip: worker {self.alias} with {', '.join(labels)} (already done)"
         prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
         legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
-        tools = [f"{tool_label(key, full=True)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
+        tools = [f"{tool_title(key)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
         refreshed = f" Refreshed with the official installer: {', '.join(prepared.refreshed)}." if prepared.refreshed else ""
         return f"worker {self.alias} updated: {', '.join([legion, *tools])}.{refreshed}"
 
@@ -131,7 +130,7 @@ class Target:
         if self.probe.system == "windows":
             lines.append("Check Git and install MinGit in the user's home if needed.")
         for tool in self.tools:
-            name = tool_label(tool, full=True)
+            name = tool_title(tool)
             if before.programs.get(tool):
                 lines.append(f"Refresh {name} with its official installer and check the resulting version.")
             elif tool in before.programs:
@@ -328,7 +327,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
 
 
 def _part_name(part: str) -> str | None:
-    return tool_label(part, full=True) if part in EXCHANGE_TOOLS else _PART_NAMES.get(part)
+    return tool_title(part) if part in EXCHANGE_TOOLS else _PART_NAMES.get(part)
 
 
 def _say_step(target: Target, line: bytes, say: Say) -> None:

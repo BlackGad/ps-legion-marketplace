@@ -189,19 +189,20 @@ def _report_overseer(
     from legion.services.channels import _overseer
     from legion.services.channels._channel import ChannelError
     from legion.services.repository._repository import RepositoryError
-    from legion.core._settings_io import SettingsError
+    from legion.core._settings_io import SettingsError, load_or_empty
 
-    from legion.services.lifecycle._lifecycle import first_run
+    from legion.services.installation._tool_install import load_tools
+    from legion.services.lifecycle._lifecycle import account_guidance, first_run
 
-    # Validate pairing options before first-run setup can write anything.
-    if pair is None and kind is None:
-        first_run(_home.legion_home(context.obj))
+    home = _home.legion_home(context.obj)
     try:
-        context.exit(
-            _overseer.run(
-                repo, _home.legion_home(context.obj), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick, pair=pair, kind=kind
-            )
-        )
+        if context.command is main and not load_or_empty(home, references=False).agents:
+            click.echo("No accounts yet.\n" + "\n".join(account_guidance(load_tools())), err=True)
+            context.exit(1)
+        # Validate pairing options before first-run setup can write anything.
+        if pair is None and kind is None:
+            first_run(home)
+        context.exit(_overseer.run(repo, home, account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick, pair=pair, kind=kind))
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
@@ -289,6 +290,7 @@ def _run_lifecycle(
     knowledge: bool | None = None,
 ) -> None:
     from legion.core._run import bound_commands
+    from legion.core._settings_io import load_or_empty
     from legion.services.installation import _tool_install
     from legion.services.lifecycle import _lifecycle
 
@@ -312,14 +314,14 @@ def _run_lifecycle(
                 dry_run=dry_run,
                 knowledge=knowledge,
             )
-            tools = _tool_install.load_tools() if intent == "install" and not dry_run else []
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
-            if intent == "install" and changes.steps and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
-                _lifecycle.finish_install(home)
-            if tools and code == 0:
-                for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
-                    click.echo(line, err=True)
+            if intent == "install" and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
+                if changes.steps:
+                    _lifecycle.finish_install(home)
+                if not load_or_empty(home).agents:
+                    guidance = _lifecycle.account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools)
+                    click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
             if results.summary:
                 click.echo(results.summary)
     except errors as error:
@@ -491,6 +493,7 @@ def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: 
 @click.pass_context
 def status(context: click.Context, as_json: bool) -> None:
     from legion.cli._answer import print_answer
+    from legion.core._generated import owner_shell_literal
     from legion.services.status import _status
 
     report = _read_status_report(context, as_json, finish_setup=not as_json)
@@ -499,7 +502,8 @@ def status(context: click.Context, as_json: bool) -> None:
     if as_json:
         print_answer(report.model_dump(mode="json"))
     else:
-        for line in _status.status_lines(report):
+        legion = f"legion --home {owner_shell_literal(str(context.obj))}" if context.obj is not None else "legion"
+        for line in _status.status_lines(report, legion=legion):
             click.echo(line)
 
 
@@ -942,8 +946,36 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
     _report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
 
 
-@account.command("add", help="Add a new claude, codex or copilot account. Omit placement options for a local account.")
-@click.argument("tool")
+def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:
+    from legion.core._settings_models import NAME_PATTERN
+    from legion.core._validate import load_tool_descriptor
+    from legion.services.installation._tool_install import ToolInstallError, load_tools
+    from legion.services.lifecycle._lifecycle import account_guidance
+
+    try:
+        if tool is not None and load_tool_descriptor(tool) is not None:
+            return tool
+        tools = load_tools()
+        guidance = account_guidance(tools)
+    except (OSError, ValueError, ToolInstallError) as error:
+        click.echo(error_line(str(error)), err=True)
+        context.exit(1)
+    if tool is None:
+        click.echo("\n".join(guidance), err=True)
+        context.exit(2)
+    click.echo(error_line(f"{tool!r} is not a tool."), err=True)
+    click.echo("\n".join(guidance), err=True)
+    prefix = max((item.id for item in tools if tool.startswith(item.id)), key=len, default=None)
+    if prefix:
+        name = account_id or tool
+        if not re.fullmatch(NAME_PATTERN, name):
+            name = f"{prefix}-personal"
+        click.echo(f"Try: legion account add {prefix} {name}", err=True)
+    return context.exit(1)
+
+
+@account.command("add", help="Add an account. Omit TOOL to see the tools, or omit placement options for a local account.")
+@click.argument("tool", required=False)
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.argument("account_id", required=False, metavar="[ID]")
 @click.option("--remote", metavar="ALIAS", help="Use this SSH alias.")
@@ -960,7 +992,7 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
 @click.pass_context
 def account_add(
     context: click.Context,
-    tool: str,
+    tool: str | None,
     yes: bool,
     account_id: str | None,
     remote: str | None,
@@ -977,6 +1009,7 @@ def account_add(
 ) -> None:
     from legion.core._settings_models import NAME_PATTERN
 
+    tool = _account_add_tool(context, tool, account_id)
     if remote is not None and container_name is not None:
         click.echo(error_line("Choose either --remote or --container."), err=True)
         context.exit(1)
