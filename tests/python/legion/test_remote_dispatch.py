@@ -424,22 +424,25 @@ def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) 
     (account / "renew-login").touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert (reading["state"], reading["rows"][0]["left"]) == ("current", "60%")
     assert "private diagnostic" not in result.output
     assert bench.verbs() == ["probe"]
 
 
-def test_cli_limits_shows_an_old_worker_record_as_unknown_without_ssh(bench: Bench) -> None:
+@pytest.mark.parametrize("tool", ["claude", "copilot"])
+def test_cli_limits_shows_an_old_worker_record_as_unknown_without_ssh(bench: Bench, tool: str) -> None:
     path = _home.settings_path(bench.home)
     settings = json.loads(path.read_text(encoding="utf-8"))
     del settings["workers"][0]["os"]
+    settings["agents"][0]["tool"] = tool
     path.write_text(json.dumps(settings), encoding="utf-8")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert reading["state"] == "unknown"
     assert reading["rows"][0]["status"] == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
+    assert reading["reason"] == "worker needs a deploy"
     assert bench.workers.calls() == []
 
 
@@ -457,7 +460,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
         (account / signal).touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert (reading["state"], reading["reason"]) == ("unknown", reason)
     assert [(row["window"], row["left"]) for row in reading["rows"]] == [("-", "unknown")]
     assert "worker-fixture" not in result.output
@@ -500,7 +503,7 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
             hold.unlink()
         result = limits.result(timeout=15)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert reading["state"] == "unknown"
     assert reading["rows"][0]["left"] == "unknown"
     assert not list((bench.home / ".legion/temp/limits").glob("*.json"))

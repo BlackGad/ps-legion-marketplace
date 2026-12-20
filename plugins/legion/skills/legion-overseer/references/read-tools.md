@@ -28,6 +28,8 @@ For an owner's limits request, infer the account scope from the request, the ros
 
 Use `legion limits --details` for individual windows, reset times, plans and paid amounts. The table rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool.
 
+If a reading says `worker needs a deploy`, relay the row's advice to run `legion remote deploy <worker>` once. The request still checks the other selected accounts.
+
 `pool` lists accounts that may share one subscription quota. Report matching windows once for the pool and add up `Running` across its accounts. Use each account's current windows when routing. A null `pool` means no subscription pool is reported. A successful check with subscription identity learns its pool.
 Include the plan once per pool when `plan` is available.
 

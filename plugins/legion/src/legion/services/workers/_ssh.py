@@ -148,6 +148,10 @@ class WorkerError(Exception):
     pass
 
 
+class WorkerNeedsDeployError(WorkerError):
+    pass
+
+
 @dataclass(frozen=True)
 class Call:
     command: list[str]
@@ -172,7 +176,7 @@ class SystemProbe:
 
 def require_system(worker: str, system: WorkerSystem | None) -> WorkerSystem:
     if system is None:
-        raise WorkerError(f"worker {worker} was set up before deploy; run legion remote deploy {worker} once.")
+        raise WorkerNeedsDeployError(f"worker {worker} was set up before deploy; run legion remote deploy {worker} once.")
     return system
 
 

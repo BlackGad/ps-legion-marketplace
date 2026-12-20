@@ -56,7 +56,7 @@ from legion.services.limits.limit_probes import (
     ThrottledError,
     probe,
 )
-from legion.services.workers import _setup
+from legion.services.workers import _setup, _ssh
 
 __all__ = [
     "AccountLimits",
@@ -178,8 +178,12 @@ def limits(
                 progress(agent.id)
             try:
                 worker = resolve_worker(settings, agent.worker)
+                if worker.alias is not None:
+                    _ssh.require_system(worker.alias, worker.system)
             except UnknownWorkerError:
                 checked[agent.id] = _unknown("worker unreachable")
+            except _ssh.WorkerNeedsDeployError as error:
+                checked[agent.id] = LimitSnapshot(state="unknown", rows=[LimitRow(status=str(error))], reason="worker needs a deploy")
             else:
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
                 checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
@@ -269,20 +273,13 @@ def check_account(
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
         return _unknown(error.reason)
-    except (LimitsError, ProbeError, subprocess.TimeoutExpired) as error:
-        return _probe_failure(error)
+    except (ProbeError, subprocess.TimeoutExpired) as error:
+        return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
     except PackagedToolsError:
         raise
     except (KeyError, LauncherError, OSError, SettingsError, ValueError) as error:
         return _unknown("tool missing" if getattr(error, "program_missing", False) else "could not prepare the probe")
     return _measured_snapshot(home, agent, worker, model, measurement) if bound else _unknown("account changed during the check")
-
-
-def _probe_failure(error: LimitsError | ProbeError | subprocess.TimeoutExpired) -> LimitSnapshot:
-    if isinstance(error, LimitsError):
-        # The worker cannot be probed yet (for example, it needs one deploy); say so for this account only.
-        return LimitSnapshot(state="unknown", rows=[LimitRow(status=str(error))], reason="sign-in verification failed")
-    return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
 
 
 def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: str | None, measurement: Measurement) -> LimitSnapshot:

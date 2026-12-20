@@ -1244,10 +1244,13 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
 REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
 
 
-def write_remote_settings(home: Path, identity: str, agents: list[dict[str, Any]] = REMOTE_ACCOUNTS) -> None:
+def write_remote_settings(home: Path, identity: str, agents: list[dict[str, Any]] = REMOTE_ACCOUNTS, *, deployed: bool = True) -> None:
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+    worker = {"id": "build-box", "identity": identity}
+    if deployed:
+        worker["os"] = "linux"
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": [], "workers": [worker]}), encoding="utf-8")
 
 
 def test_remote_backoff_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
@@ -1488,7 +1491,7 @@ def test_local_and_ssh_accounts_share_a_pool(bench: Bench) -> None:
 @pytest.mark.integration
 def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(bench: Bench) -> None:
     remote = {"id": "codex-remote", "tool": "codex", "worker": "build-box"}
-    write_remote_settings(bench.home, "a" * 32, [ACCOUNTS[1], remote])
+    write_remote_settings(bench.home, "a" * 32, [ACCOUNTS[1], remote], deployed=False)
     codex_pool_reply(bench)
 
     results = limits(bench.home, ["codex-a", "codex-remote"], remote_probe=probe_worker_account)
@@ -1497,6 +1500,17 @@ def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(benc
     assert local.state == "current"
     assert worker.state == "unknown"
     assert worker.display_reason == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+
+
+def test_unrelated_limits_error_from_worker_probe_propagates(bench: Bench) -> None:
+    remote = {"id": "codex-remote", "tool": "codex", "worker": "build-box"}
+    write_remote_settings(bench.home, "a" * 32, [remote])
+
+    def remote_probe(_worker: ResolvedWorker, _agent: Agent, _deadline: float) -> Measurement:
+        raise LimitsError("worker settings are invalid")
+
+    with pytest.raises(LimitsError, match="worker settings are invalid"):
+        limits(bench.home, ["codex-remote"], remote_probe=remote_probe)
 
 
 @pytest.mark.integration
