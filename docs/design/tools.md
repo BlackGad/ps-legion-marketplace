@@ -49,7 +49,7 @@ form of tool, including a desktop app.
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
 | An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |
-| One environment variable that selects the account's profile folder | Both | Yes | No. A tool that only reads a fixed home, or a variable shared by all programs such as `HOME`, cannot hold two accounts. |
+| One environment variable that selects the account's profile folder | Both | Yes | No. Not built: a tool that reads only one fixed folder, used as a single account; see [One fixed profile](#one-fixed-profile). Not supported: switching accounts through a variable all programs share, such as `HOME`. |
 | An executable name and a profile variable that no other tool in the catalog uses | Both | Yes | No. Not supported: two tools sharing either, such as a desktop app beside its command-line sibling. Install finds a tool by its command, and every launch clears all tools' profile variables before setting the account's. |
 | An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
@@ -102,6 +102,23 @@ built. It must keep what the plugin gives:
 
 Hooks and the MCP server are optional for such a tool, as in the table
 above. Until this is built, `plugin` is required in `tool.json`.
+
+### One fixed profile
+
+Some tools read one fixed folder for each login on the computer and
+cannot be pointed at another. Legion already installs its plugin into a
+tool's default folder when the stock command is on `PATH`, but treats it
+as the owner's own installation, not as an account: the launcher does not
+offer it and dispatch cannot name it. The missing shared contract is a
+tool that declares no profile variable and may have one account on this
+machine, which is that default folder. It would have limits the owner
+must accept:
+
+- one account of that tool on this machine; more need a container or a
+  worker, where the skill supports them;
+- Legion's sessions share the owner's login, settings, history and limits
+  in that tool;
+- removing the account forgets it and leaves the installation alone.
 
 ## Words
 
