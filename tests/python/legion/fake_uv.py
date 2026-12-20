@@ -21,6 +21,8 @@ def main(args: list[str]) -> int:
         raise ValueError(f"unexpected uv arguments: {args}")
     if os.environ.get("FAKE_UV_STALL") == verb:
         stall(Path(os.environ["LEGION_HOME"]) / "uv-stall-pid")
+    if verb in ("install", "uninstall") and (module := os.environ.get("FAKE_UV_REMOVE_MODULE")):
+        Path(module).unlink()
     if os.environ.get("FAKE_UV_FAIL") == verb:
         print(f"fake uv: {verb} failed", file=sys.stderr)
         return 1

@@ -281,7 +281,7 @@ Every write must send `tags`. Copy the whole tag map from the latest reads, incl
 
 ### SSH worker setup
 
-SSH workers require a standard local login with SSH access before Legion enrolls them. Send the REMOTE administrator to the instructions for their system. [Set up a worker](docs/reference.md#set-up-a-worker)
+SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux and macOS. [Set up a worker](docs/reference.md#set-up-a-worker)
 
 Preview remote add or deploy with closed input. Both check the worker's identity before showing a plan, including for a login with an older or missing Legion launcher. If deploy reports different account lists, give the owner the recovery commands it prints for each side. Show the owner the read-only plan and ask for approval. After approval, run the printed `Apply with:` command exactly. If Legion prints a changed plan, get fresh approval. An already-current add can report a skip. Give the owner the `Ready to sign in:` command when an add prints it. [Host checklist](docs/reference.md#host-checklist)
 
