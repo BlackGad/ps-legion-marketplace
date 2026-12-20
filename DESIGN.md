@@ -50,43 +50,7 @@ The repository tests check the public entry boundary, local link targets and anc
 
 ### Tool roles
 
-Each tool declares `roles` in its skill's `tool.json` as a nonempty list of distinct values from `overseer` and `member`. The Guardian launcher offers only accounts whose tools declare `overseer`, including for pairing. Automatic selection skips ineligible saved accounts. The launcher refuses explicit requests for an ineligible tool or account with a reason. Dispatch refuses a tool without the `member` role with a reason before preparing fresh or resumed work. Plain `legion run` serves setup and diagnostics and runs independently of declared roles.
-
-Each tool must meet the required features for every role it declares, with its Legion adapter or launcher handling the parts it owns. Optional features follow their own checks when used. The shared descriptor fields `command`, `signinArgs`, `plugin`, `hooks` and `install` apply to every role. Descriptor validation checks the role list and requires `overseerArgs` for tools that declare `overseer`, accepting an empty array for the default interactive invocation. Member-only tools may omit it. Test each declared role and verify actual client behavior in installed-client checks. Launch and dispatch eligibility use the descriptor and require no live capability probes.
-
-#### Overseer
-
-An app, including a desktop app, needs a Guardian launch path and must start through the launcher to receive the Guardian receipt that authorizes repository changes.
-
-| Feature | Need | Reason |
-| --- | --- | --- |
-| Interactive session with the chosen local account and repository | Required | The owner needs an ongoing conversation in the right repository. |
-| Read Legion skills and repository instructions | Required | The session follows the overseer workflow and local rules. |
-| Session-start hook | Optional | The Guardian reads its context through MCP or `legion mcp context`. The hook gives that instruction at session start and after a supported reset. |
-| Guardian receipt and launch identity | Required | They establish which session may coordinate the repository. |
-| Read the context pack and takeover brief | Required | The overseer needs the current rules, handoff and work status. |
-| Shell and Legion MCP access | Required | Shell commands manage waits, and MCP starts dispatches with the caller's identity. |
-| Conversation-specific identity | Optional | The launch receipt identifies the Guardian on its own. |
-| Turn-end reminders and completion notifications | Optional | The overseer can use foreground waits. |
-| External channels and pairing | Optional | The owner can work at the console. |
-| Inbox nudge or enqueue | Optional | The overseer can read stored messages directly. |
-| Reopen a saved conversation | Optional | A fresh session can take over with the brief. |
-| Session naming | Optional | A name helps the owner identify a session. |
-
-#### Member
-
-| Feature | Need | Reason |
-| --- | --- | --- |
-| Headless execution | Required | The process runs one task and exits without interaction or approval prompts, and the supervisor can stop it. |
-| Staged brief, role markers and task inputs | Required | The brief and supplied inputs give the member its task and boundaries. |
-| Read Legion skills and repository rules | Required | The member must follow the task workflow within its assigned scope. |
-| Work in the private checkout with the selected account | Required | Reviews preserve the checkout and builds can write and commit within scope. |
-| Write the staged report file | Required | Legion collects the report from the assigned output path. |
-| Process exit status | Required | Legion uses it with the stop and quota results to determine success. |
-| Separate final-answer fallback | Optional | The launch plan can use the staged report as its fallback path. |
-| Session-start hook | Optional | The staged task can activate member mode. Members need no Legion tool; the brief or inbox supplies strategy evidence ([member boundary](docs/design/members.md)). |
-| Native client sandbox, container or SSH support | Optional | Local execution is sufficient. Each additional placement has its own rules. |
-| Resume | Optional | Fresh tasks require no previous session. Resume needs a matching settled run. |
+Each tool declares in its skill's `tool.json` whether it can take the overseer role, the member role or both. The launcher offers only overseer tools, and dispatch refuses a tool without the member role. Plain `legion run` serves setup and diagnostics whatever the roles. The required and optional features for each role, what Legion does without an optional one, the ways tools may differ, and what an account is are in [Tools, roles and accounts](docs/design/tools.md). What one tool supports is in its own skill.
 
 ### Python app and CLI
 
@@ -159,6 +123,8 @@ The collector shares the settings, strategy and dispatch readers and the inbox's
 The context pack carries the workflow file, global owner notes and personal repository notes; it names the owner-home list of lesson candidates. Reflect uses the existing owner approval step before filing a candidate in the hub. Reflect reads the current candidates file and removes each handled line after the owner answers. [CLI and MCP contract](AI.md#shared-memory)
 
 ### Accounts and `legion run`
+
+What an account is, where it can run, who signs in and how one is chosen are in [Tools, roles and accounts](docs/design/tools.md#accounts). This section holds the mechanism.
 
 Use `legion account add <tool> [<id>]` with `--remote <alias>` or `--container <name>` to set placement. `legion account signin <id>` routes through the saved account binding. The reserved name `default` stores `container`. A named environment stores `container:<name>` and uses the same dedicated-profile rules. SSH aliases and enrollment identities apply only to SSH bindings.
 
@@ -490,4 +456,4 @@ Legion validates executable basenames in packaged commands. A skill's `versionBa
 - Ordinary pull requests run the unit gate and a short aggregate job that reports a successful `integration` check. For the bot's release pull request, PR-triggered jobs use alternate check names and the release workflow publishes the required `gate` and `integration` statuses on the resolved head SHA. Both integration matrices must pass for that status to succeed.
 - Generated files: `tools.json`, the [repository tools index](tools/README.md) and the shipped schemas come from [tools/generate.py](tools/generate.py). Freshness tests fail when they are out of date.
 - Releases: the [release workflow](.github/workflows/release.yml) keeps one release pull request with versions and changelog, publishes the tag and advances `stable`. A commit pushed to the release pull request by hand needs a `workflow_dispatch` run to post its `gate` and `integration` statuses.
-- For a new client, follow [Adding a CLI](docs/adding-a-cli.md). For a new channel kind, add `channel.json` and a reference per supported CLI, then test with the [fixture channel](tests/fixtures/channels/legion-fixture-channel/channel.json). New method or lesson: follow the [baseline sources](docs/knowledge-sources/legion-baseline/README.md). New strategy action: agree its input and effect first, then change MCP validation and the strategy service together.
+- For a new tool, follow [Add a tool](docs/design/tools.md#add-a-tool). For a new channel kind, add `channel.json` and a reference per supported CLI, then test with the [fixture channel](tests/fixtures/channels/legion-fixture-channel/channel.json). New method or lesson: follow the [baseline sources](docs/knowledge-sources/legion-baseline/README.md). New strategy action: agree its input and effect first, then change MCP validation and the strategy service together.

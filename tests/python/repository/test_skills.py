@@ -254,6 +254,7 @@ def test_judge_summary_and_body_require_matching_verdict() -> None:
         REPO / "DESIGN.md",
         REPO / "AI.md",
         REPO / "docs/reference.md",
+        REPO / "docs/design/tools.md",
         REPO / "docs/remote-windows.md",
         REPO / "docs/remote-linux.md",
         REPO / "docs/remote-macos.md",
