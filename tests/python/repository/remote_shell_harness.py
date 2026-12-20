@@ -9,6 +9,7 @@ import pytest
 
 if sys.platform != "win32":
     import pty
+    import termios
 
 SH = shutil.which("sh")
 
@@ -33,6 +34,10 @@ def run_remote(root: Path, source: str, *options: str, answers: str, **settings:
         pytest.skip("requires a POSIX terminal")
     master, terminal = pty.openpty()
     try:
+        # macOS waits for unread echo when the shell closes its terminal, so turn echo off.
+        attributes = termios.tcgetattr(terminal)
+        attributes[3] &= ~termios.ECHO
+        termios.tcsetattr(terminal, termios.TCSANOW, attributes)
         # An explicit terminal EOF lets a mistaken extra prompt fail without hanging.
         os.write(master, (answers + "\x04").encode("ascii"))
         return subprocess.run(
