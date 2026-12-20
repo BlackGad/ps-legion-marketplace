@@ -29,9 +29,23 @@ from legion.services.installation._update import compare_versions
 from legion.services.workers import WorkerError, _setup, _ssh
 
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin"}
+_INSTALL_FAILURES = {
+    "download": "download failed. Check HTTPS access on the worker.",
+    "no asset": "the official release has no matching download.",
+    "no digest": "the official download has no SHA-256 digest.",
+    "hash mismatch": "the download did not match its SHA-256 digest.",
+    "bad zip": "the download is not a valid ZIP.",
+    "no executable": "the download is missing the expected executable.",
+    "linked folder": "the installation folder contains a link.",
+    "in use": "the installed program is in use on the worker. Stop it, then run this again.",
+    "occupied folder": "the installation folder already has files. Move or remove it, then run this again.",
+    "no version": "the installed command did not report a version.",
+}
 _STEP = re.compile(
     rb"legion-step (guard|admin|identity|runs|policy|curl|copilot-prerequisites|uv|python|legion|git|plugin|claude|codex|copilot) "
-    rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
+    rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)"
+    rb"(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?"
+    rb"(?: (" + "|".join(_INSTALL_FAILURES).encode("ascii") + rb"|exit -?[0-9]{1,10}))?\r?\n"
 )
 _LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
 _HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
@@ -124,13 +138,14 @@ class Target:
                 lines.append(f"Install {name} with its official installer.")
             else:
                 lines.append(f"Install or refresh {name} with its official installer.")
-            if tool == "copilot":
-                if self.probe.system == "windows":
-                    lines.append("Copilot CLI uses the official per-user MSI on Windows.")
-                else:
-                    commands = _tool_install.install_commands(_tool_install.find_recipe(tool), self.probe.system)
-                    lines.append(_COPILOT_REQUIREMENTS)
-                    lines.extend(f"After approval, Legion runs {display_command(command)}." for command in commands)
+            if self.probe.system == "windows":
+                windows = _tool_install.find_recipe(tool).windows
+                if windows is not None and windows.download.zip.kind == "zip":
+                    lines.append(f"{name} uses the verified official ZIP in the worker's home on Windows.")
+            elif tool == "copilot":
+                commands = _tool_install.install_commands(_tool_install.find_recipe(tool), self.probe.system)
+                lines.append(_COPILOT_REQUIREMENTS)
+                lines.extend(f"After approval, Legion runs {display_command(command)}." for command in commands)
         return "\n".join(lines)
 
     @contextmanager
@@ -284,7 +299,9 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
             raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
         name = _part_name(part)
         if status == "failed" and name is not None:
-            raise WorkerError(f"worker {alias}: preparing {name} failed; run this again, and check HTTPS access from there if it repeats.")
+            detail = (match[4] or b"").decode("ascii")
+            reason = f"installation command exited {detail.removeprefix('exit ')}." if detail.startswith("exit ") else _INSTALL_FAILURES.get(detail)
+            raise WorkerError(f"worker {alias}: preparing {name} failed" + (f": {reason}" if reason else ". Run this again."))
         if status == "refreshed":
             if name is None:
                 raise WorkerError(_INCOMPLETE.format(w=alias))

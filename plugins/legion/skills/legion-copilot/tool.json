@@ -36,6 +36,7 @@
   "hooks": {"hint": "", "rulesFile": "AGENTS.md", "importPrefix": "@", "turnEnd": ["stopReason", "end_turn"]},
   "install": {
     "container": true,
+    "sshSystems": ["windows"],
     "check": ["copilot", "--version"], "hint": "npm install -g @github/copilot",
     "windows": {
       "wingetId": "GitHub.Copilot", "portableCommand": "copilot.exe",

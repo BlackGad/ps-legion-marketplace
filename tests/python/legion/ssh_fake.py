@@ -94,14 +94,14 @@ REJECTED = 2
 FAILURE_LOG = "failure.txt"
 
 
-def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
     source = _validate.PLUGIN_ROOT
     plugin = home / "proven-plugin"
     shutil.copytree(source / "skills", plugin / "skills")
     shutil.copyfile(source / "tools.json", plugin / "tools.json")
     descriptor = plugin / "skills/legion-copilot/tool.json"
     data = json.loads(descriptor.read_bytes())
-    data["install"]["sshSystems"] = [SYSTEM]
+    data["install"]["sshSystems"] = list(systems)
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
 

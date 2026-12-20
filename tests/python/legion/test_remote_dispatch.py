@@ -668,16 +668,41 @@ def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> N
 
 
 @pytest.mark.integration
-def test_copilot_admission_refuses_an_unproven_worker(bench: Bench) -> None:
+@pytest.mark.parametrize("system", ["windows", "linux", "macos"])
+def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) -> None:
     settings = _home.settings_path(bench.home)
-    settings.write_text(settings.read_text(encoding="utf-8").replace('"tool": "claude"', '"tool": "copilot"'), encoding="utf-8")
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["tool"] = "copilot"
+    data["workers"][0]["os"] = system
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    run_root = r"C:\worker\remote"
+    if system == "windows":
+        replies = {
+            "hello": {
+                "protocol": 5,
+                "identity": IDENTITY,
+                "os": system,
+                "root": run_root,
+                "version": "1.0.0",
+                "programs": {"claude": False, "codex": False, "copilot": True, "git": True},
+            },
+            "versions": {"copilot": "1.0.125"},
+            "account": {"state": "ok", "tool": "copilot"},
+        }
+        (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    with pytest.raises(DispatchError, match="Copilot CLI does not support SSH workers"):
-        start(bench.home, request)
-    assert _journal.get(bench.home, ID) is None
-    assert bench.verbs() == []
+    if system == "windows":
+        assert not start(bench.home, request).skip
+        assert bench.verbs() == ["hello", "versions", "account"]
+        launch = json.loads(bench.row()["launch"])
+        assert f"--add-dir={run_root}\\{launch['run_token']}" in launch["args"]
+    else:
+        with pytest.raises(DispatchError, match="Copilot CLI does not support SSH workers; its skill lists: windows"):
+            start(bench.home, request)
+        assert _journal.get(bench.home, ID) is None
+        assert bench.verbs() == []
 
 
 @pytest.fixture

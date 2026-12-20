@@ -684,10 +684,12 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     worker = {"id": "fixture-worker", "identity": "a" * 32, "os": system}
     data = {"schemaVersion": 1, "agents": [{"id": "copilot-a", "tool": "copilot", "worker": "fixture-worker"}], "channels": [], "workers": [worker, worker]}
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
-    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
+    expected = [
         "personalisation.json: Worker fixture-worker (workers[1]) duplicates worker fixture-worker (workers[0])",
-        "personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: none.",
     ]
+    if system != "windows":
+        expected.append("personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: windows.")
+    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == expected
 
 
 def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

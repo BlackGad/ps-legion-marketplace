@@ -541,7 +541,9 @@ def test_deploy_reports_the_plugin_change_result_and_the_vendor_refresh(home: Pa
         ),
         (Reply(0, b"legion-deploy done\n", None), 4, INCOMPLETE),
         (Reply(0, b"x" * (1024**2) + b"\nlegion-deploy done\n", None), 5, INCOMPLETE),
-        (Reply(2, b"legion-step codex failed\n", None), 5, "preparing Codex failed; run this again, and check HTTPS access from there if it repeats."),
+        (Reply(2, b"legion-step codex failed\n", None), 5, "preparing Codex failed. Run this again."),
+        (Reply(2, b"legion-step codex failed exit 1601\n", None), 5, "preparing Codex failed: installation command exited 1601."),
+        (Reply(2, b"legion-step codex failed download\n", None), 5, "preparing Codex failed: download failed. Check HTTPS access on the worker."),
     ],
 )
 def test_deploy_keeps_worker_unavailable_after_interruption(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, reply: Reply, protocol: int, message: str) -> None:
@@ -1276,12 +1278,30 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, tr
     assert stored(home).agents == []
 
 
-def test_add_remote_refusals_call_nothing(home: Path, transport: Transport) -> None:
+@pytest.mark.parametrize("system", ["windows", "linux", "macos"])
+def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: str) -> None:
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
+    save_settings(home, settings)
+    if system == "windows":
+        monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("windows"))
+        transport.reply(hello=hello(IDENTITY, os="windows", copilot=True), account_add=Reply(0, b"added", None))
+        transport.replies["account"] = [account("absent", None)] * 3 + [account("ok", "copilot")]
+
+    result = ssh_add(home, "copilot-remote", "--yes", tool="copilot")
+    if system == "windows":
+        assert result.exit_code == 0, result.output
+        assert ("account-add", "5", IDENTITY, "copilot-remote", "copilot") in transport.calls
+        assert [(agent.id, agent.tool, agent.worker) for agent in stored(home).agents] == [("copilot-remote", "copilot", "build-box")]
+    else:
+        assert result.exit_code == 1
+        assert f"Copilot CLI does not support SSH workers running {system}; its skill lists: windows." in result.output
+        assert transport.calls == []
+        assert stored(home).agents == []
+
+
+def test_add_remote_refuses_a_local_id_conflict_without_ssh(home: Path, transport: Transport) -> None:
     record(home)
     save_settings(home, stored(home).model_copy(update={"agents": [Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(home / "a")})]}))
-    unsupported = ssh_add(home, "copilot-remote", "--yes", tool="copilot")
-    assert unsupported.exit_code == 1
-    assert "Copilot CLI does not support SSH workers running linux; its skill lists: none." in unsupported.output
     conflict = ssh_add(home, "claude-a", "--yes")
     assert conflict.exit_code == 1
     assert "account 'claude-a' already exists" in conflict.output

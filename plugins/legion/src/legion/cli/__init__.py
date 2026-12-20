@@ -1111,7 +1111,7 @@ def remote_command(context: click.Context, words: tuple[str, ...]) -> None:
 
     home = _home.legion_home(context.meta["session_home"])
     own_bin = Path(sys.argv[0]).absolute().parent
-    with saved_path(own_bin, home / ".local" / "bin"):
+    with saved_path(own_bin, home / ".local" / "bin", worker_home=home):
         context.exit(worker_main(words, home=home))
 
 
