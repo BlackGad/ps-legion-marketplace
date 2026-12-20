@@ -171,12 +171,15 @@ def listed(entry: dict[str, Any], output: str, include_disabled: bool = False, k
     if kind == "marketplace":
         return any(isinstance(item, dict) and item.get(listing["nameField"]) == wanted for item in items)
     marketplace_field = listing.get("marketplaceField")
+    required_fields = listing.get("requiredFields", {})
     name, _, marketplace = wanted.partition("@")
     id_value = name if marketplace_field else wanted
     for item in items:
         if not isinstance(item, dict) or item.get(listing["idField"]) != id_value:
             continue
         if marketplace_field is not None and item.get(marketplace_field) != marketplace:
+            continue
+        if any(key in item and item[key] != value for key, value in required_fields.items()):
             continue
         enabled = item.get(listing["enabledField"])
         if isinstance(enabled, bool) and (enabled or include_disabled):

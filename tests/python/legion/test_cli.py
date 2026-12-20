@@ -335,6 +335,8 @@ def test_remote_deploy_previews_tools_in_sorted_order(tools: tuple[str, ...], tm
             return subprocess.CompletedProcess(command, 0, b"", b"")
         if command[-1].startswith("printf 'legion-os"):
             return subprocess.CompletedProcess(command, 0, b"legion-os Linux\ngit version 2.43.0\n", b"")
+        if "legion-identity" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, b"legion-identity absent\n", b"")
         assert command[-3:-1] == ["_remote", "hello"]
         return subprocess.CompletedProcess(command, 127, b"", b"legion not found")
 

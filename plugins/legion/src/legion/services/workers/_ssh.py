@@ -70,6 +70,26 @@ if (Test-Path -LiteralPath '{_PROGRAM["windows"]}' -PathType Leaf -ErrorAction S
 """
 _POWERSHELL = ("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand")
 _ENCODED_WINDOWS_PROBE = base64.b64encode(_WINDOWS_PROBE.encode("utf-16-le")).decode("ascii")
+# Match the bootstrap's identity file format without returning its contents.
+_POSIX_IDENTITY = r"""IFS= read -r expected || exit 1
+file=$HOME/.legion/run/remote/identity
+if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    printf 'legion-identity absent\n'
+elif [ -n "$expected" ] && [ ! -L "$file" ] && [ -f "$file" ] &&
+    [ "$(wc -c < "$file")" -eq 33 ] && IFS= read -r actual < "$file" && [ "$actual" = "$expected" ]; then
+    printf 'legion-identity match\n'
+else
+    printf 'legion-identity mismatch\n'
+fi"""
+_WINDOWS_IDENTITY = r"""
+$expected = [Console]::ReadLine()
+$file = Get-Item -LiteralPath (Join-Path $HOME '.legion/run/remote/identity') -Force -ErrorAction SilentlyContinue
+if (-not $file) { Write-Output 'legion-identity absent' }
+elseif ($expected -and $file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+    $file.Length -eq 33 -and [IO.File]::ReadAllText($file.FullName) -ceq "$expected`n") { Write-Output 'legion-identity match' }
+else { Write-Output 'legion-identity mismatch' }
+"""
+_ENCODED_WINDOWS_IDENTITY = base64.b64encode(_WINDOWS_IDENTITY.encode("utf-16-le")).decode("ascii")
 _GIT_MARKER = re.compile(rb"git version ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?)(?: \(Apple Git-[0-9.]+\))?")
 _SYSTEM_MARKER = re.compile(rb"legion-os [!-~]{1,64}")
 _PROBE_NOISE = "worker {w}: this login prints text on every SSH connection, which breaks file transfer; silence its shell startup files for non-interactive sessions, then run this again."
@@ -338,3 +358,16 @@ def probe(worker: str) -> SystemProbe:
     if any(lines):
         raise WorkerError(_PROBE_NOISE.format(w=worker))
     raise WorkerError(f"worker {worker}: Legion supports Windows, Linux and macOS workers with the default SSH shell; this one answered as neither.")
+
+
+def probe_identity(worker: str, system: WorkerSystem, expected: str | None, *, required: bool) -> bool:
+    check_config(worker)
+    command = (*_POWERSHELL, _ENCODED_WINDOWS_IDENTITY) if system == "windows" else (_POSIX_IDENTITY,)
+    step = "checking the worker identity"
+    reply = _run(_call(worker, *command), worker, timeout=_PROBE_SECONDS, stdin=f"{expected or ''}\n".encode("ascii"))
+    if reply.failure is not None or reply.code:
+        raise WorkerError(setup_failure(worker, step, reply.failure or "ssh failed"))
+    lines = reply.out.splitlines()
+    if lines not in ([b"legion-identity absent"], [b"legion-identity match"], [b"legion-identity mismatch"]):
+        raise WorkerError(_PROBE_NOISE.format(w=worker))
+    return lines == [b"legion-identity match"] or (lines == [b"legion-identity absent"] and not required)
