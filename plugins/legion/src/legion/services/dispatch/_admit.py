@@ -37,6 +37,7 @@ from legion.core import (
 )
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._pack import container_member_skill_dirs
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._session_id import valid_session_id
@@ -224,7 +225,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
     try:
         script = tool_file(agent.tool, "plan.py")
     except PackagedToolsError as error:
@@ -235,6 +236,8 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
     payload = request.model_dump(mode="json", include={"brief", "report", "worktree", "model"})
     payload.update(brief=str(layout.brief), report=str(layout.report), worktree=str(layout.repo), run=str(layout.directory))
     payload["resume"] = session
+    if contained:
+        payload["member_skills"] = [str(path) for path in container_member_skill_dirs(agent.tool)]
     failure = f"{agent.tool} plan failed"
     try:
         result = subprocess.run(
@@ -876,7 +879,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan = _plan(agent, request, session, layout)
+                plan = _plan(agent, request, session, layout, contained=destination == "container")
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector

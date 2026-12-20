@@ -547,7 +547,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
     report = (output / "report.md").read_text(encoding="utf-8")
     assert "Write the report to `../out/report.md`" in report
-    assert report.startswith(build_member_pack("claude"))
+    assert report.startswith("Read this staged brief to the end and follow its task.\n\n" + build_member_pack("claude"))
     assert report.endswith("brief contents + attachment contents")
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
     git = shutil.which("git")
