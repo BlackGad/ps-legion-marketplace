@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import IO, Protocol, Self
 
+from legion.core import _validate
 from legion.core._limit_hit import Hit
 from legion.core._plugin import (
     UPDATE_PLUGIN,
@@ -60,7 +61,9 @@ def load_output_stream(tool: str) -> type[OutputReader] | None:
 
 
 def tool_label(tool: str, *, full: bool = False) -> str:
+    if full:
+        descriptor = _validate.load_tool_descriptor(tool)
+        return descriptor.title if descriptor is not None else tool
     if tool not in packaged_skills():
         return tool
-    name = "TITLE" if full else "LABEL"
-    return getattr(load_limits(tool, name), name)
+    return load_limits(tool, "LABEL").LABEL

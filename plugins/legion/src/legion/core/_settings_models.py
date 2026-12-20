@@ -614,6 +614,7 @@ class IdentityEnvironment(ToolModel):
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
+    display_name: Text | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
@@ -639,6 +640,10 @@ class ToolDescriptor(ToolModel):
         if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
             raise ValueError("a tool with the overseer role needs overseerArgs")
         return self
+
+    @property
+    def title(self) -> str:
+        return self.display_name or self.id
 
     @property
     def presence_only(self) -> bool:

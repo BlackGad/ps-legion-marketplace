@@ -28,7 +28,7 @@ The install one-liners are in the [README](../README.md#quick-start). The bootst
 
 ### Install and update targets
 
-Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. If installation succeeds and `legion` is on PATH (including the saved Windows PATH) but no Guardian CLI has a working plugin, open a new terminal and run `legion account add <tool>` as suggested, which offers to install the CLI, or follow the platform instructions. After installing the CLI, run `legion install` again. If every Guardian CLI failed the check, put a supported CLI first on PATH and rerun install. To install a CLI with a local account, run `legion account add <tool>`.
+Install, update and uninstall target the stock CLI folders (`~/.claude`, `~/.codex`, `~/.copilot`) and local accounts recorded in personalisation. When a packaged skill defines a version banner, install and update check that the stock command on PATH reports the expected CLI and meets any minimum version. On install, Legion shows version-check progress for tools with targets that need a plugin copy. If the check fails, Legion skips the stock folder and prints the reason and any install hint. Each registered account that relies on that command fails, while accounts with their own commands continue. With no eligible CLI and no failed accounts, Legion installs or refreshes the `legion` command. When install succeeds and no account is registered, it prints [first-account guidance](#first-run). A tool you already use in its stock folder appears as found and still needs a Legion account.
 
 - **Install** skips completed steps and preserves hook approval. It can create missing account folders.
 - **Update** refreshes installed copies, including disabled ones, and installs missing copies across accounts and outlanders. With no changes it prints `Legion is already up to date.`
@@ -168,11 +168,13 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-Ask your AI tool to add the first account, or add it yourself. For a local Claude Code account, run
+An account connects one AI subscription. When no account is registered, install and bare `legion` show the available tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
-legion account add claude
+legion account add codex codex-personal
 ```
+
+Approve the setup, then run the sign-in command Legion prints. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
 
 ### Choose the account and sign in
 
@@ -180,7 +182,7 @@ From any directory, use `legion account add <tool> [<id>] [--remote <alias>] [--
 
 1. Review the selected ID. Adding the same tool again without an explicit ID creates another account. For SSH, Legion verifies the ID at both ends and checks the stock tool on the worker's non-interactive PATH. Supply an existing ID to adopt a matching account.
 2. Approve the plan when prompted. To apply separately, use the printed command with its ID and approval code. Adding an account can run during an overseer session. The plan names any remote installer and local prerequisite repairs it needs, including a Node.js executable on PATH that cannot run.
-3. After setup succeeds, run the printed sign-in command yourself. On failure, use the printed retry command. An occupied container account folder is preserved. Its retry uses the same home and environment and omits the ID.
+3. After setup succeeds, run the printed sign-in command yourself. On failure, follow the printed guidance. An occupied container account folder is preserved. Its retry uses the same home and environment and omits the ID.
 
 For a local account, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. Run the printed `log in: <command>` outside Legion once. It starts the tool with the account folder variable set.
 

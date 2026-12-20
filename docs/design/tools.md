@@ -399,6 +399,7 @@ adds; replace each value with the tool's own:
 {
   "schemaVersion": 1,
   "id": "quill",
+  "displayName": "Quill",
   "command": "quill",
   "configEnv": "QUILL_HOME",
   "signinArgs": ["login"],
@@ -434,7 +435,7 @@ adds; replace each value with the tool's own:
 ```python
 from legion.services.limits.limit_probes import Measurement, ProbeError
 
-LABEL = TITLE = "Quill"
+LABEL = "Quill"
 ICON = "Q"
 BAR_WINDOWS = (None, None, None)
 BAR_SCOPES = {}
@@ -669,6 +670,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | Startup reports a conversation ID | O | `[field, value, idField]`; the first ID per launch wins. |
+| `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
 | `minimumMemberVersion` | Older releases lack a feature | O, M | Install and update check the command on `PATH` against it, whatever the roles; dispatch checks the member's executable. Needs `versionBanner`. |
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
@@ -742,7 +744,7 @@ from `legion.services.limits.limit_probes`.
 
 | Export | Called | Contract |
 | --- | --- | --- |
-| `LABEL, TITLE, ICON: str` | Status and limits view | Short and full name, one-character icon. |
+| `LABEL, ICON: str` | Status and limits view | Short name and one-character icon. |
 | `BAR_WINDOWS: tuple` | Status bars | Three entries (short window, week, month), each a tuple of row window names or `None`. Example: `(("5h",), ("weekly",), None)`. |
 | `BAR_SCOPES: dict` | Status bars | Limit IDs to allowed windows, `None` for all windows of that ID. Rows without a limit ID always pass; `{}` keeps only those. `BAR_WINDOWS` then picks the bars. |
 | `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command. A local probe runs in a scratch folder with the account's profile selected and identity prefixes cleared. |

@@ -688,6 +688,10 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "type": "string"
     },
+    "displayName": {
+      "minLength": 1,
+      "type": "string"
+    },
     "command": {
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"

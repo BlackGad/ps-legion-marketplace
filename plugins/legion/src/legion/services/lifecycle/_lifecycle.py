@@ -232,25 +232,61 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     return recipe.docs
 
 
-def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
-    tools = [tool for tool in tools if "overseer" in tool.roles]
-    if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools) or not _uv_tool.reachable():
-        return []
-    message = "No coding CLI that can host a Legion Guardian was found."
-    candidates = [tool for tool in tools if tool.id not in rejected_tools]
-    if tools and not candidates:
-        return [message, "The command on PATH is not the real CLI or needs an update. Put a supported CLI first on PATH and run `legion install` again."]
-    retry = "Then run `legion install` again to install the plugin."
+@dataclass(frozen=True)
+class ToolAvailability:
+    description: str
+    ready: bool = False
+    found: bool = False
+
+
+def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> ToolAvailability:
+    if rejected:
+        return ToolAvailability("Needs a supported CLI on PATH first.")
+    if _tool_install.command_available(tool.command):
+        return ToolAvailability("Found here.", ready=True, found=True)
+    recipe = tool.install
+    if platform == "windows":
+        windows = recipe.windows
+        if windows is None:
+            return ToolAvailability("No install recipe for this system.")
+        if not (windows.npm_when_available and _tool_install.command_available(windows.npm_when_available.check)) and not _tool_install.command_available("winget"):
+            return ToolAvailability("Needs winget first.")
+    else:
+        unix = recipe.macos if platform == "macos" else recipe.linux
+        if not unix.commands:
+            return ToolAvailability(f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system.")
+        missing = [need for need in unix.needs if not _tool_install.command_available(_tool_install.find_recipe(need).check[0])]
+        manager = unix.commands[0][0]
+        if manager in _tool_install.PACKAGE_MANAGER_PAGES and not _tool_install.command_available(manager) and manager not in missing:
+            missing.append(manager)
+        if missing:
+            return ToolAvailability(f"Needs {', '.join(missing)} first.")
+    return ToolAvailability("Legion can install it.", ready=True)
+
+
+def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None) -> list[str]:
+    lines = ["A Legion account connects one AI subscription.", "Tools on this computer"]
     platform = _tool_install.current_platform()
-    for tool in candidates:
-        if platform == "windows" and tool.install.windows is None:
-            continue
-        if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion account add {tool.id}`, which offers to install the CLI.", retry]
-    hints = [hint for tool in candidates if (hint := _install_hint(tool))]
-    if not hints:
-        return [message]
-    return [message, "Next: follow the CLI install hints.", *hints, retry]
+    ready: list[str] = []
+    found: list[str] = []
+    for tool in tools:
+        availability = _tool_availability(tool, platform, rejected=tool.id in (rejected_tools or ()))
+        lines.append(f"  {tool.id} ({tool.title}): {availability.description}")
+        if availability.ready:
+            ready.append(tool.id)
+        if availability.found:
+            found.append(tool.id)
+    lines.extend(
+        [
+            "Add an account with legion account add <tool> <name>.",
+            "The name is your label. Start with a lowercase letter and use only lowercase letters, digits and hyphens.",
+        ]
+    )
+    if candidates := found or ready:
+        tool_id = candidates[0]
+        lines.append(f"Example: legion account add {tool_id} {tool_id}-personal")
+    lines.append("Then run the sign-in command Legion prints.")
+    return lines
 
 
 def _installation_steps(
