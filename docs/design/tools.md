@@ -291,7 +291,8 @@ logins on two subscriptions.
 | Container | No | Yes, when the skill allows containers |
 | SSH worker | No | Yes, on the systems the skill lists |
 
-Only an account on this machine can lead an overseer or own a channel. A
+An account can lead a Guardian when it runs on this machine and its tool
+supports the overseer role. Channel owners also need a local account. A
 Foundry account is a local account that reaches models through the
 owner's Azure Foundry deployments, paid per use; it has its own sign-in
 check and no channels.
@@ -302,9 +303,10 @@ opens the tool bare with the account's profile; in a container or on a
 worker it runs `signinArgs`. Legion leaves the login to the tool. It does
 not copy, store or print a login, and never answers the tool's questions
 about where to keep one. A quota check may use the account's own login to
-ask its provider for usage. Local status shows a sign-in hint when the
-ready file is absent on a system in `localLoginFileOnlyOn`. A launch can
-still proceed. For a container
+ask its provider for usage. A local status row shows `sign-in needed`
+when the ready file is absent on a system in `localLoginFileOnlyOn`.
+See [first Guardian guidance](commands.md#status-shows-problems) for
+the next step. For a container
 account Legion requires the `loginFiles.ready` file when declared.
 Container and worker sign-in records the identity from the skill's live
 check (`check_login_stdio`), and the runner compares it before each run,

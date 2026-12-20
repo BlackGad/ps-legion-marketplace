@@ -66,12 +66,14 @@ def problem_note(report: StatusReport) -> str | None:
 def _next_step(report: StatusReport, legion: str) -> list[str]:
     if report.guardians or report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
         return []
-    if not report.accounts:
-        return account_guidance(load_tools(), legion=legion)
+    eligible = [agent for agent in report.accounts if agent.can_lead]
+    if not eligible:
+        tools = [tool for tool in load_tools() if tool.can_lead("local")]
+        return account_guidance(tools, legion=legion, adding_local=bool(report.accounts))
     lines = ["Next: set up your Guardian"]
-    if not any(agent.local_login_file_present or agent.login_file_present for agent in report.accounts):
-        lines.extend(["  If you haven't signed in yet, run:", "", f"  {legion} account signin {report.accounts[0].id}"])
-        if len(report.accounts) > 1:
+    if not any(agent.local_login_file_present for agent in eligible):
+        lines.extend(["  If you haven't signed in yet, run:", "", f"  {legion} account signin {eligible[0].id}"])
+        if len(eligible) > 1:
             lines.append("  Or sign in to another of your accounts.")
         lines.append("")
     return [

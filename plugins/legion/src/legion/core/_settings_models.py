@@ -620,6 +620,9 @@ class ToolDescriptor(ToolModel):
     def title(self) -> str:
         return self.display_name or self.id
 
+    def can_lead(self, placement: Placement) -> bool:
+        return placement == "local" and "overseer" in self.roles
+
     @property
     def presence_only(self) -> bool:
         return bool(self.identity_environment and self.identity_environment.local_presence_only and "ready" in self.login_files)

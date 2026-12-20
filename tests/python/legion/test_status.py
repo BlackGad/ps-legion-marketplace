@@ -155,8 +155,32 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     account_line = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[ready]
     lines = _status.status_lines(report)
     assert f"  {tool}-box  {tool}  container  {account_line}" in lines
-    assert "Next: set up your Guardian" in lines
-    assert (f"  legion account signin {tool}-box" in lines) == (ready is not True)
+    assert "Next: add a local account" in lines
+    assert "  legion account add <tool> <name>" in lines
+    assert not any("account signin" in line for line in lines)
+
+
+@pytest.mark.parametrize("local_login", [None, False, True])
+def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_login: bool | None) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    agents = [{"id": "remote-a", "tool": "codex", "worker": "build-box"}]
+    if local_login is not None:
+        container = home / ".legion/agents/claude-box"
+        local = home / ".legion/agents/local-a"
+        agents.extend([{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(container)}, {"id": "local-a", "tool": "codex", "configDir": str(local)}])
+        write(container / ".credentials.json", "")
+    if local_login:
+        write(home / ".legion/agents/local-a/auth.json", "")
+    write(home / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "workers": [{"id": "build-box", "identity": "5b1e" * 8}], "agents": agents, "channels": []}))
+    report = status(tmp_path, home)
+    assert report.settings.state == "ok", report.problems
+    lines = _status.status_lines(report)
+    heading = "Next: add a local account" if local_login is None else "Next: set up your Guardian"
+    assert heading in lines
+    assert [line for line in lines if "account signin" in line] == (["  legion account signin local-a"] if local_login is False else [])
+    assert "  Or sign in to another of your accounts." not in lines
 
 
 def test_container_status_uses_ready_file_without_presence_only_signin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

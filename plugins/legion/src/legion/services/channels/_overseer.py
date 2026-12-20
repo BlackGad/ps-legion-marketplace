@@ -143,11 +143,11 @@ def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian:
 
 
 def _can_oversee(tool: str) -> bool:
-    return "overseer" in get_tool(tool).roles
+    return get_tool(tool).can_lead("local")
 
 
 def _leads(settings: PersonalisationSettings, agent: Agent) -> bool:
-    return resolve_worker(settings, agent.worker).kind == "local" and _can_oversee(agent.tool)
+    return get_tool(agent.tool).can_lead(resolve_worker(settings, agent.worker).kind)
 
 
 def _require_overseer(tool: str) -> None:

@@ -418,9 +418,12 @@ A script runs `legion status --json` and reads `data.problems`: a list of
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
 the report. The MCP overview returns the same report. Text status in a
-fresh home ends with the first-account list and example. With accounts
-and no Guardian, status points to creating a Guardian. It includes a
-conditional sign-in command when no account is known to be signed in.
+fresh home ends with the first-account list and an example when a tool
+is found or its install recipe can start. Before a Guardian exists,
+status shows how to add an eligible local account or open a project
+with one. It includes a conditional sign-in command if none of the
+eligible local accounts is known to be signed in. Printed first-account
+commands keep an explicit `--home`.
 
 ### Push and author check in skills
 

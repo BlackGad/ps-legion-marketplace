@@ -216,14 +216,11 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
     changes.failures.append(Failure(target.label, reason))
 
 
-def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
-    if isinstance(entry, CatalogTool):
-        tool, fallback = load_tool_descriptor(entry.id), entry.install_hint
-    else:
-        tool, fallback = entry, entry.install.hint
+def _install_hint(entry: CatalogTool) -> str:
+    tool = load_tool_descriptor(entry.id)
     platform = _tool_install.current_platform()
     if platform == "windows":
-        return fallback
+        return entry.install_hint
     if tool is None:
         return ""
     recipe = tool.install.macos if platform == "macos" else tool.install.linux
@@ -235,10 +232,10 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
 PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
 
 
-# Prefer an existing CLI, then one Legion can install, then a tool the owner can install.
+# Prefer an existing CLI, then one Legion can install.
 def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
     if rejected:
-        return "Install a supported version first.", 3
+        return "Install a supported version first.", 2
     if _tool_install.command_available(tool.command) or _launchers.local_bin_command(tool.command):
         return "Found on this computer", 0
     recipe = tool.install
@@ -246,25 +243,27 @@ def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -
         windows = recipe.windows
         if windows is None:
             return "No install recipe for this system.", 2
-        if not (windows.npm_when_available and _tool_install.command_available(windows.npm_when_available.check)) and not _tool_install.command_available("winget"):
-            return f"Install {PREREQUISITE_NAMES['winget']} first", 2
+        npm = windows.npm_when_available
+        executable = npm.command[0] if npm and _tool_install.command_available(npm.check) else "winget"
+        if not _tool_install.command_available(executable):
+            return f"Install {PREREQUISITE_NAMES.get(executable, executable)} first", 2
     else:
         unix = recipe.macos if platform == "macos" else recipe.linux
         if not unix.commands:
             return (f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system."), 2
         missing = [need for need in unix.needs if not _tool_install.command_available(_tool_install.find_recipe(need).check[0])]
-        manager = unix.commands[0][0]
-        if manager in _tool_install.PACKAGE_MANAGER_PAGES and not _tool_install.command_available(manager) and manager not in missing:
-            missing.append(manager)
+        executable = unix.commands[0][0]
+        if executable not in missing and not _tool_install.command_available(executable):
+            missing.append(executable)
         if missing:
             names = ", ".join(PREREQUISITE_NAMES.get(need, need) for need in missing)
             return f"Install {names} first", 2
     return "Legion can install it", 1
 
 
-def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion") -> list[str]:
+def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False) -> list[str]:
     lines = [
-        "Next: add your first account",
+        "Next: add a local account" if adding_local else "Next: add your first account",
         "  An account lets Legion use one AI subscription that you sign in to yourself.",
         "",
     ]
@@ -272,7 +271,7 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
     platform = _tool_install.current_platform()
     rejected_tools = rejected_tools or set()
     example = None
-    best_rank = 3
+    best_rank = 2
     for tool in tools:
         description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
         rows.append((tool.id, tool.title, description))
