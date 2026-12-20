@@ -232,7 +232,7 @@ def test_roadmap_add_reports_input_problems_together(tmp_path: Path) -> None:
     assert failed
     for field in ("tags", "intent", "item.title", "item.origin", "item.reason", "why"):
         assert field in message, message
-    assert "item.status" not in message
+    assert "item.status: not accepted; omit this field" in message
 
     failed, message = call(tmp_path, "backlog_write", {"action": "set", "item": {"id": ITEM_ONE}, "intent": "Extra", "why": "Extra", "tags": {}})
     assert failed
@@ -1038,14 +1038,10 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     if status == "done":
         goal = mcp_write(repo, "goals_write", action="add", item={"title": "Extracted goal"}, target={"kind": "goal"}, intent="Extract the milestone.", tags={})["item"]
         before = commits(owner)
-        moved = mcp_write(
-            repo,
-            "goals_write",
-            action="move",
-            item=move_item(milestone, milestone["status"]),
-            target={"kind": "milestone", "goalId": goal["id"]},
-            tags=goals_show(repo, GOAL).tags,
-        )["item"]
+        tags = goals_show(repo, GOAL).tags
+        request = {"action": "move", "item": milestone, "target": {"goalId": goal["id"]}}
+        moved = mcp_write(repo, "goals_write", **request, tags=tags)["item"]
+        mcp_refuse(repo, "goals_write", f"read the log from {tags[f'{path}/milestone.json']}", **request, tags=tags)
         assert commits(owner) == before + 1
         assert moved == {**milestone, "goalId": goal["id"], "revision": milestone["revision"] + 1}
         path = f"goals/{goal['id']}/milestones/{DOCS}"
@@ -1062,8 +1058,11 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     target = {"kind": "milestone", "historyFile": history_file}
     before = commits(owner)
 
-    receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=goals_show(repo, milestone["goalId"]).tags)
-    mcp_refuse(repo, "goals_write", f"item {DOCS} not found", action="close", item=milestone, why="milestone settled", target=target, tags={})
+    tags = goals_show(repo, milestone["goalId"]).tags
+    request = {"action": "close", "item": milestone, "why": "milestone settled", "target": target}
+    receipt = mcp_write(repo, "goals_write", **request, tags=tags)
+    mcp_refuse(repo, "goals_write", f"read the log from {tags[f'{path}/milestone.json']}", **request, tags=tags)
+    mcp_refuse(repo, "goals_write", f"item {DOCS} not found", **request, tags={})
 
     assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
     assert f"history/{history_file}" in receipt["tags"]
@@ -1176,7 +1175,8 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path, monkeypatch: pytest.M
             host.close()
     assert sorted(bool(result["isError"]) for result in results) == [False, True]
     loser = next(result for result in results if result["isError"])
-    assert f"item {ITEM_ONE} not found" in loser["content"][0]["text"]
+    path = f"backlog/{ITEM_ONE}.json"
+    assert f"changed since you read it:\n{path} (you saw {tags[path]})\nread the log from {tags[path]}" in loser["content"][0]["text"]
     assert int(git(repo, "rev-list", "--count", "HEAD")) == 2
     assert git(repo, "status", "--porcelain", "--", ".legion/state") == ""
 

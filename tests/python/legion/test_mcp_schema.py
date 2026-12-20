@@ -239,6 +239,7 @@ def test_write_schema_requires_tags(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            assert "Kind is inferred from id and parent IDs" in tools["goals_write"].inputSchema["properties"]["item"]["properties"]["id"]["description"]
             for name in ("goals_write", "backlog_write"):
                 schema = tools[name].inputSchema
                 assert schema["type"] == "object"

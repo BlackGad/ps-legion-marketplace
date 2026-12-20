@@ -34,8 +34,6 @@ Nonblank = Annotated[str, Field(pattern=r"\S")]
 # Hand-built, reason: JSON Schema keywords and values depend on the field type.
 Schema = dict[str, Any]
 
-# Creation metadata is supplied by Legion. Read decorations describe children, not edits.
-ASSIGNED = {"id", "status", "revision", "goalId", "milestoneId", "fromBacklog", "waitingOn"}
 DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "queue"}
 FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
 WORK_MOVES = {
@@ -52,7 +50,7 @@ MOVES = {
 }
 CLOSABLE = ["done", "dropped"]
 
-FIELDS = ConfigDict(extra="forbid", strict=True, alias_generator=to_camel, populate_by_name=True)
+FIELDS = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)
 
 
 class Item(BaseModel):
@@ -86,7 +84,7 @@ WORK = "title? external? fromBacklog? waitingOn? stage? goalId? milestoneId?"
 PARKED = "title? external? origin? reason?"
 SOURCE = "kind? goalId? milestoneId?"
 # Each row lists item, target and other keys. A trailing ? marks optional keys.
-_ACTION_ARGUMENTS = {
+_WRITE_FIELDS = {
     "goals": {
         "add": {
             "goal": ("title external?", "kind", "intent why?"),
@@ -137,9 +135,7 @@ def _kind(action: str, item: dict[str, object], scope: dict[str, object], proble
         hint = "milestone"
     if kind and ((hint and kind != hint) or (kind == "task" and isinstance(identifier, str) and not numbered)):
         problems.append(f"target.kind: item {identifier} not found as {kind}; check its kind and parent IDs")
-    if action == "move" and scope.get("goalId") is not None:
-        return hint or kind or "milestone"
-    return hint or kind
+    return hint or kind or ("milestone" if action == "move" and scope.get("goalId") is not None else None)
 
 
 def _keys(data: dict[str, object], spec: str, problems: list[str], prefix: str = "") -> None:
@@ -157,18 +153,16 @@ def _model[Model: BaseModel](model: type[Model], value: object, prefix: str, pro
     except ValidationError as error:
         for issue in error.errors(include_url=False, include_input=False):
             path = ".".join(map(str, (prefix, *issue["loc"])))
-            message = "not accepted; omit this field" if issue["type"] == "extra_forbidden" else issue["msg"]
-            problems.append(f"{path}: {message}")
+            problems.append(f"{path}: {issue['msg']}")
         return model.model_construct()
 
 
 def validate_write(group: Group, arguments: dict[str, object]) -> tuple[str | None, dict[str, object], Target]:
-    actions = _ACTION_ARGUMENTS[group]
+    actions = _WRITE_FIELDS[group]
     action = arguments.get("action")
     item, raw_target = arguments.get("item", {}), arguments.get("target", {})
     if isinstance(item, dict):
-        ignored = DERIVED | ASSIGNED if action == "add" else DERIVED
-        item = {key: value for key, value in item.items() if key not in ignored}
+        item = {key: value for key, value in item.items() if key not in DERIVED}
     problems: list[str] = []
     fields = item if isinstance(item, dict) else {}
     scope = raw_target if isinstance(raw_target, dict) else {}
@@ -177,22 +171,25 @@ def validate_write(group: Group, arguments: dict[str, object]) -> tuple[str | No
         kind = _kind(action, fields, scope, problems) if group == "goals" or action == "pick_up" else "backlog"
         variants = actions[action]
         variant = "reparent" if action == "move" and kind == "milestone" and scope.get("goalId") is not None else (kind or "")
-        if variant not in variants and "" not in variants:
+        row = variants.get(variant) or variants.get("")
+        if row is None:
             problems.append("target.kind: send goal, milestone or task")
-        item_keys, target_keys, other = variants.get(variant) or variants.get("") or variants["goal"]
-        if item_keys:
-            _keys(fields, item_keys, problems, "item.")
             _model(Item, item, "item", problems)
-        if target_keys:
-            _keys(scope, target_keys, problems, "target.")
-        root = "action tags repo?" + (" item" if item_keys else "") + (" target?" if target_keys else "")
-        _keys({key: arguments[key] for key in sorted(arguments) if not (key == "target" and arguments[key] == {})}, f"{root} {other}", problems)
-        status = fields.get("status")
-        statuses = BacklogStatus if group == "backlog" else WorkStatus
-        if item_keys and isinstance(status, str) and status not in get_args(statuses):
-            problems.append(f"item.status: send one of {', '.join(get_args(statuses))}")
-        if action == "move" and status == "dropped" and not str(arguments.get("why") or "").strip():
-            problems.append("a reason is required; send nonblank why when dropping")
+        else:
+            item_keys, target_keys, other = row
+            if item_keys:
+                _keys(fields, item_keys, problems, "item.")
+                _model(Item, item, "item", problems)
+            if target_keys:
+                _keys(scope, target_keys, problems, "target.")
+            root = "action tags repo?" + (" item" if item_keys else "") + (" target?" if target_keys else "")
+            _keys({key: value for key, value in arguments.items() if key != "target" or value != {}}, f"{root} {other}", problems)
+            status = fields.get("status")
+            statuses = BacklogStatus if group == "backlog" else WorkStatus
+            if item_keys and isinstance(status, str) and status not in get_args(statuses):
+                problems.append(f"item.status: send one of {', '.join(get_args(statuses))}")
+            if action == "move" and status == "dropped" and not str(arguments.get("why") or "").strip():
+                problems.append("a reason is required; send nonblank why when dropping")
     else:
         problems.append(f"action: send one of {', '.join(actions)}")
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
@@ -206,7 +203,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> tuple[str | No
         elif isinstance(value, str) and not value.strip() and (name == "intent" or (name == "why" and action == "close")):
             problems.append(f"{name}: send nonblank text")
     if problems:
-        raise StrategyError("Input validation error:\n" + "\n".join(dict.fromkeys(problems)))
+        raise StrategyError("Input validation error:\n" + "\n".join(problems))
     return kind, fields, target
 
 
@@ -228,7 +225,7 @@ def _compact(node: Any, definitions: Schema) -> Any:
 
 
 def input_schema(group: Group) -> Schema:
-    actions = _ACTION_ARGUMENTS[group]
+    actions = _WRITE_FIELDS[group]
     guide = []
     properties: Schema = {
         "repo": {"type": "string", "description": "Checkout path (default: cwd)."},
@@ -258,7 +255,7 @@ def input_schema(group: Group) -> Schema:
     item = properties["item"]
     fields = item["properties"]
     editable = ", ".join(name for name in fields if name not in FIXED | {"revision"})
-    item["description"] = f"Existing: id, revision. Set edits {editable}. Echo other read fields unchanged. Ignore read projections. Add ignores assigned fields."
+    item["description"] = f"Existing: id, revision. Set edits {editable}. Echo other read fields unchanged. Ignore read projections."
     statuses = BacklogStatus if group == "backlog" else WorkStatus
     moves = MOVES["backlog" if group == "backlog" else "goal"]
     transitions = ". ".join(f"{status} to {', '.join(destinations)}" for status, destinations in moves.items())
@@ -276,7 +273,7 @@ def input_schema(group: Group) -> Schema:
     target["order"]["items"] = time_ref
     if group == "goals":
         definitions["itemId"] = {"anyOf": [time_ref, task_ref]}
-        fields["id"] = {"$ref": "#/$defs/itemId", "description": "If ambiguous, send item.goalId, item.milestoneId or target.kind."}
+        fields["id"] = {"$ref": "#/$defs/itemId", "description": "Kind is inferred from id and parent IDs. If ambiguous, send item.goalId, item.milestoneId or target.kind."}
         target["order"]["items"] = {"$ref": "#/$defs/itemId"}
         target["order"]["description"] += " Include every task number."
         for name in ("goalId", "milestoneId", "fromBacklog"):

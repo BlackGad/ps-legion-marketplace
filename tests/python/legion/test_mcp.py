@@ -515,16 +515,14 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
             annotations = tools["goals_write"].annotations
             assert annotations is not None
             assert annotations.readOnlyHint is False
-            for tool in ("goals_write", "backlog_write"):
-                arguments = (
-                    write
-                    if tool == "backlog_write"
-                    else {"action": "add", "item": {"title": "A goal", "status": "active"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
-                )
-                result = await session.call_tool(tool, arguments)
-                assert not result.isError, result.content
-                assert result.structuredContent is not None
-                assert result.structuredContent["item"]["status"] == ("open" if tool == "backlog_write" else "planned")
+            goal = {"action": "add", "item": {"title": "A goal", "status": "active"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
+            refusal = await session.call_tool("goals_write", goal)
+            assert refusal.isError
+            assert any(part.type == "text" and "item.status: not accepted" in part.text for part in refusal.content)
+            result = await session.call_tool("backlog_write", write)
+            assert not result.isError, result.content
+            assert result.structuredContent is not None
+            assert result.structuredContent["item"]["status"] == "open"
             assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
 
     anyio.run(check)

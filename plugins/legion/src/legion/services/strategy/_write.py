@@ -163,10 +163,10 @@ def _no_links(state: Path, path: Path) -> None:
         current = current.parent
 
 
-def _stored(place: Place, missing: str = STALE) -> Any:
+def _stored(place: Place, missing: str | StrategyError = STALE) -> Any:
     _no_links(place.state, place.file)
     if not place.file.is_file():
-        raise StrategyError(missing)
+        raise StrategyError(missing) if isinstance(missing, str) else missing
     try:
         return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
     except ValidationError as error:
@@ -855,9 +855,9 @@ def plan_write(
 
 
 class _RevisionChangedError(StrategyError):
-    def __init__(self, file: str) -> None:
-        super().__init__(STALE)
-        self.file = file
+    def __init__(self, place: Place, message: str = STALE) -> None:
+        super().__init__(message)
+        self.file = place.file.relative_to(place.state).as_posix()
 
 
 def _plan(state: Path, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
@@ -868,9 +868,9 @@ def _plan(state: Path, group: Group, action: str, kind: str | None, raw: dict[st
         assert kind is not None
         return _reorder(state, group, kind, target)
     place = _source_place(state, kind, raw, target, action) if group == "goals" else _place(state, "backlog", _text(raw.get("id")))
-    old = _stored(place, missing=f"item {place.id} not found")
+    old = _stored(place, missing=_RevisionChangedError(place, f"item {place.id} not found"))
     if raw["revision"] != old.revision:
-        raise _RevisionChangedError(place.file.relative_to(state).as_posix())
+        raise _RevisionChangedError(place)
     if (place.kind in ("task", "milestone") and old.goal_id != place.goal) or (place.kind == "task" and old.milestone_id != place.milestone):
         raise StrategyError("the stored item's parent IDs do not match its location; read it again and check its state")
     if action == "set":
