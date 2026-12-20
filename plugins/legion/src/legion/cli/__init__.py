@@ -293,6 +293,8 @@ def _run_lifecycle(
             if tools and code == 0:
                 for line in _lifecycle.guardian_hint(tools, results.ready_targets, changes.rejected_tools):
                     click.echo(line, err=True)
+            if results.summary:
+                click.echo(results.summary)
     except errors as error:
         message = " ".join(str(error).split())
         if intent == "update" and not message.startswith("Update failed"):

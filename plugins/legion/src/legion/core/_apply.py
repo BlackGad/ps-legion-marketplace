@@ -13,6 +13,7 @@ from legion.core._output import error_line, list_lines
 
 Say = Callable[[str], None]
 _progress = partial(click.echo, err=True)
+_DRY_RUN_RESULT = "Nothing changed (dry run)."
 
 
 @dataclass
@@ -62,6 +63,7 @@ class Plan:
 class Results:
     failures: list[Failure]
     ready_targets: set[str] = field(default_factory=set)
+    summary: str | None = None
 
     @property
     def exit_code(self) -> int:
@@ -83,12 +85,20 @@ def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ..
     if changes.name == "update":
         return _apply_update(changes, yes, errors)
     if not (changes.steps or changes.failures):
-        click.echo("Nothing changed (dry run)." if changes.dry_run else changes.summary or "Nothing to do.")
-        return Results([], set() if changes.dry_run else changes.current_targets.copy())
+        if changes.dry_run:
+            click.echo(_DRY_RUN_RESULT)
+            return Results([])
+        results = Results([], changes.current_targets.copy())
+        summary = changes.summary or "Nothing to do."
+        if changes.name == "install":
+            results.summary = summary
+        else:
+            click.echo(summary)
+        return results
     if not approve_plan(changes, yes=yes):
         return Results([])
     if changes.dry_run and changes.name == "install":
-        click.echo("Nothing changed (dry run).")
+        click.echo(_DRY_RUN_RESULT)
         return Results(list(changes.failures))
     results = apply_steps(changes, errors=errors)
     if results.failures:
@@ -120,7 +130,7 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
     step_output = say if changes.dry_run else _progress
     for step in changes.steps:
         if not changes.dry_run:
-            _progress(step.line)
+            _progress(step.progress or step.line)
         try:
             outcome = step.run(step_output)
         except errors as error:
@@ -141,9 +151,13 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
         for line in list_lines("Results:", rows):
             say(line)
         if not results.failures:
-            say(summary or f"{changes.name.capitalize()} completed.")
+            summary = summary or f"{changes.name.capitalize()} completed."
+            if changes.name == "install":
+                results.summary = summary
+            else:
+                say(summary)
     else:
-        say("Nothing changed (dry run).")
+        say(_DRY_RUN_RESULT)
     return results
 
 
@@ -156,11 +170,9 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
                 click.echo(f"  {step.line}")
     if changes.dry_run or not changes.steps:
         if results.failures:
-            _progress(error_line("Update failed. Nothing changed."))
-        elif changes.dry_run:
-            click.echo("Preview complete. Nothing changed.")
-        else:
-            click.echo("Legion is already up to date.")
+            _progress(error_line("Update failed." if changes.dry_run else "Update failed. Nothing changed."))
+        if changes.dry_run or not results.failures:
+            click.echo(_DRY_RUN_RESULT if changes.dry_run else "Legion is already up to date.")
         return results
     if not yes and not _approved():
         click.echo("Update declined. Nothing changed.")

@@ -46,6 +46,7 @@ from legion.services.installation._constraints import export_constraints
 UV_MISSING = "uv is missing. Ask the owner before installing it, then run the legion installer again."
 TOOL = "legion"
 STOP_NOTICE = "stop     running legion sessions (mcp servers and runs) end first"
+STOP_PROGRESS = "Waiting for running Legion sessions to exit..."
 HANDOVER_LOG = Path(".legion/temp/uv-tool.log")
 SOURCE_RECEIPT = Path(".legion/uv-source")
 
@@ -165,7 +166,7 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
         raise UvToolError("The legion stop file path contains a link; resolve it before continuing")
     stopping = False
     try:
-        with dispatch_lock(home) if updating or removing else nullcontext():
+        with dispatch_lock(home, remove_new_file=removing) if updating or removing else nullcontext():
             if removing:
                 require_no_active_dispatches(home)
             if updating:
@@ -352,7 +353,7 @@ def install(
 
 def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None) -> str | None:
     detached = sys.platform == "win32" and running_from_tool(uv)
-    progress("Waiting for running Legion sessions to exit...")
+    progress(STOP_PROGRESS)
     stop_running(home, updating=updating)
     folder: Optional[Path] = None
     handed_over = False
@@ -406,7 +407,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
     if not (command or purge):
         return None
     if dry_run:
-        return Result("previewed", (STOP_NOTICE, display_command(command))) if command else None
+        return Result("previewed", (display_command(command),)) if command else None
     if command and not stopped:
         stop_running(home)
         stopped = True

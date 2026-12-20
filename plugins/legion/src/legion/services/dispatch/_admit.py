@@ -168,13 +168,19 @@ class _RefusalError(DispatchError):
 
 
 @contextmanager
-def dispatch_lock(home: Path) -> Iterator[None]:
+def dispatch_lock(home: Path, *, remove_new_file: bool = False) -> Iterator[None]:
     path = _home.run_folder(home) / "dispatch.lock"
     if not _home.owner_path_safe(path, home):
         raise _RefusalError(_home.link_refusal(path))
+    remove_on_exit = remove_new_file and sys.platform != "win32" and not path.exists()
     try:
         with FileLock(path, timeout=10):
-            yield
+            try:
+                yield
+            finally:
+                if remove_on_exit:
+                    # Unlink while held so another operation cannot acquire this inode first.
+                    path.unlink(missing_ok=True)
     except Timeout:
         raise _RefusalError("another dispatch is being admitted; try again") from None
 

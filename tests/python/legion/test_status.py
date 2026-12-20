@@ -323,6 +323,7 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
     before = snapshot(home), snapshot(repo)
     report = status(repo, home)
     assert (snapshot(home), snapshot(repo)) == before
+    assert report.knowledge.state == "not asked"
     tool_width = max((len(row.tool) for row in report.outlanders), default=0)
     folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
     assert _status.status_lines(report) == [

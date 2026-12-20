@@ -1355,7 +1355,7 @@ asyncio.run(main())
         pointer_before = pointer.read_bytes()
         output = self.legion("install", "--source", str(self.checkout), "--no-knowledge", "--yes")
         if repeat:
-            contains(output, "skip: knowledge declined (already done)")
+            contains(output, "skip: knowledge off (already done)")
             unchanged(before, self.home_snapshot())
         else:
             unchanged(before, snapshot(hub))
@@ -1363,7 +1363,7 @@ asyncio.run(main())
         require(pointer.read_bytes() == pointer_before, "disabling knowledge changed the wiki pointer")
         self.check_wiki_removed()
         status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
-        require(status["state"] == "declined", f"wiki choice was not declined: {status}")
+        require(status["state"] == "off", f"expected knowledge off: {status}")
         return output
 
     def knowledge_uninstall(self, repeat: bool) -> str:
@@ -1383,7 +1383,7 @@ asyncio.run(main())
             self.restore_wiki_accounts("--no-knowledge")
             self.manual_wiki()
         status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
-        require(status["state"] == "declined", f"wiki choice was not declined: {status}")
+        require(status["state"] == "off", f"expected knowledge off: {status}")
         output = self.legion("uninstall", "--yes")
         for tool, folder in self.wiki_accounts():
             self.check_uninstalled(tool, folder)

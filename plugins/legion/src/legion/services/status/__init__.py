@@ -116,7 +116,7 @@ class GuardianStatus(BaseModel):
 class KnowledgeStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["on", "off", "declined"]
+    state: Literal["on", "off", "not asked"]
     hub: Optional[Literal["ready", "missing", "invalid"]] = None
     hub_repository: Optional[bool] = None
     missing_accounts: list[str]
@@ -379,7 +379,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(
-            state="on" if knowledge else "declined" if knowledge is False else "off",
+            state="on" if knowledge else "off" if knowledge is False else "not asked",
             hub=_knowledge_hub.hub_status(home) if knowledge else None,
             hub_repository=_knowledge_hub.is_repository(home) if knowledge else None,
             missing_accounts=missing_wiki,

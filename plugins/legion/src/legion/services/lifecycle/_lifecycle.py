@@ -378,7 +378,7 @@ def _plan_update_plugin(changes: Plan, tool: CatalogTool, folder: Path, source: 
 
 def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationSettings, catalog: ToolsCatalog, choice: bool) -> None:
     if choice == settings.knowledge_enabled:
-        changes.notices.append(f"skip: knowledge {'enabled' if choice else 'declined'} (already done)")
+        changes.notices.append(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
         return
     line = f"Turn knowledge {'on' if choice else 'off'}"
     changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, choice)))
@@ -499,7 +499,7 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
         for recipe in (None, pin) if pin else (None,):
             plugin = "llm-wiki" if recipe else "legion"
             line = f"Remove {plugin} for {entry.id} in {folder}"
-            label = f"{entry.id} knowledge" if recipe else entry.id
+            label = f"{entry.id} {'llm-wiki' if recipe else 'Legion'} plugin setup"
             action: Callable[[Say], str]
             try:
                 arguments = _plugins.removal_steps(target, folder, recipe)
@@ -531,9 +531,9 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
             stop_cleanup.callback(_stop_event.clear_stop, home)
             return "stopped"
 
-        changes.steps.insert(0, Step("Waiting for running Legion sessions to exit...", "sessions", home, stop, stop_on_failure=True))
+        changes.steps.insert(0, Step("Stop running Legion sessions before removal", "sessions", home, stop, stop_on_failure=True, progress=_uv_tool.STOP_PROGRESS))
 
-    preview = [*path_lines, *uv_preview.lines[1:]] if uv_preview else path_lines
+    preview = [*path_lines, *uv_preview.lines] if uv_preview else path_lines
     if folders or hub:
         preview.append(f"Remove folder: {legion}")
     if hub:
@@ -622,13 +622,14 @@ def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_roo
                     say(line)
             return StepResult(outcome.state, ready=updating or _uv_tool.reachable())
         result = outcome.state
-        if updating and result == "not on PATH":
+        if result == "not on PATH":
             say(outcome.lines[-1])
         if result == "scheduled" and not updating:
             result = f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
         elif result == "installed":
             result = f"installed ({version})"
-        return StepResult(result, outcome.lines[-1], ready=outcome.state not in ("scheduled", "not on PATH"))
+        summary = outcome.lines[-1] if updating or outcome.state == "scheduled" else None
+        return StepResult(result, summary, ready=outcome.state not in ("scheduled", "not on PATH"))
 
     return Step(line, COMMAND_TARGET, home, run)
 
@@ -998,7 +999,7 @@ def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) ->
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         if settings.knowledge_enabled == choice:
-            say(f"skip: knowledge {'enabled' if choice else 'declined'} (already done)")
+            say(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
             return "already done"
         if not choice and settings.knowledge_enabled:
             for entry, folder, command, pin in _removal_targets(home, catalog, settings):
@@ -1011,7 +1012,7 @@ def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) ->
                 _remove_from(target, folder, _plugins.removal_steps(target, folder, pin), False, say)
         settings.knowledge_enabled = choice
         _settings_io.save_locked(home, settings)
-    return "enabled" if choice else "declined"
+    return "enabled" if choice else "off"
 
 
 def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
