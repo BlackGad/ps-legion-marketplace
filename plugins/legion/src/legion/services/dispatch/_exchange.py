@@ -164,7 +164,7 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: P
 
 
 @contextmanager
-def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Iterator[IO[bytes]]:
+def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, contained: bool = False) -> Iterator[IO[bytes]]:
     root = _home.run_folder(home)
     if not _home.owner_path_safe(root, home):
         raise DispatchError(_home.link_refusal(root))
@@ -183,7 +183,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch) -> Ite
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n---\n\n"
         )
-        staged_brief.write_bytes((build_member_pack(request["tool"]) + "\n---\n\n").encode() + header.encode() + brief.read_bytes())
+        staged_brief.write_bytes((build_member_pack(request["tool"], contained=contained) + "\n---\n\n").encode() + header.encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:

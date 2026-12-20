@@ -222,6 +222,17 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
     assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")
 
 
+def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> None:
+    skills = ["/opt/legion/plugin/skills/legion-member", "/opt/legion/plugin/skills/legion-copilot"]
+    request = {"brief": "/run/brief.md", "report": "/run/out/report.md", "worktree": "/run/repo", "run": "/run", "model": None, "resume": None, "member_skills": skills}
+    result = run_plan("copilot", request)
+    assert result.returncode == 0, result.stderr
+    assert [arg for arg in json.loads(result.stdout)["args"] if arg.startswith("--add-dir=")] == [
+        "--add-dir=/run",
+        *(f"--add-dir={path}" for path in skills),
+    ]
+
+
 def test_copilot_needs_the_run_folder_and_other_plans_ignore_it() -> None:
     request = {"brief": "/b", "report": "/r", "worktree": "/w", "model": None, "resume": None}
     assert run_plan("copilot", request).returncode != 0

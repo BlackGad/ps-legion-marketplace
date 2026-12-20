@@ -202,7 +202,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
 def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, stopped: Callable[[], bool], current_account: Callable[[], Agent]) -> Exception | None:
     try:
-        with _exchange.input_archive(home, request, launch) as archive:
+        with _exchange.input_archive(home, request, launch, contained=isinstance(placement, _contained_run.ContainedRun)) as archive:
             placement.stage(home, launch["commit"], archive)
         if stopped():
             return _exchange.AttachmentTransferStoppedError()

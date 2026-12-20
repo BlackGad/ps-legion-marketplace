@@ -8,7 +8,7 @@ The Copilot skill recognizes monthly quota exhaustion and unavailable-model erro
 
 Resume only when `legion wait` reports a session ID. Legion retains the ID after successful settlement, including a completed build import. A failure, quota hit, stop or late collection calls for a fresh dispatch. If the session folder is missing, Legion refuses the resume before starting the member and asks for a fresh dispatch.
 
-The plan grants the `run` folder with `--add-dir` and excludes the Legion MCP server. If Copilot still refuses to read a file there, follow the [member's run-folder rule](../../legion-member/references/task.md#task-inputs-and-checks). The overseer reads the refusal in the member's report as evidence. Legion leaves the verdict to the overseer.
+The plan grants the `run` folder with `--add-dir` and excludes the Legion MCP server. For container members it also grants the two skill folders named by the member pack. If Copilot still refuses to read a file, follow the [member's run-folder rule](../../legion-member/references/task.md#task-inputs-and-checks). The overseer reads the refusal in the member's report as evidence. Legion leaves the verdict to the overseer.
 
 For interactive launches, use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance). The launcher checks the exact saved session folder before reopening. If the folder is missing, it starts a fresh conversation. Legion sets the name to `<guardian-id> · <repository-folder>` on start. A reopened session keeps its existing name.
 
