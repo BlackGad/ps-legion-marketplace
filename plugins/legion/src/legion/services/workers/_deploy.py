@@ -41,7 +41,7 @@ _INSTALL_FAILURES = {
     "no version": "the installed command did not report a version.",
 }
 _STEP = re.compile(
-    rb"legion-step (guard|admin|identity|runs|policy|curl|copilot-prerequisites|uv|python|legion|git|plugin|claude|codex|copilot) "
+    rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex|copilot) "
     rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)"
     rb"(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?"
     rb"(?: (" + "|".join(_INSTALL_FAILURES).encode("ascii") + rb"|exit -?[0-9]{1,10}))?\r?\n"
@@ -49,8 +49,6 @@ _STEP = re.compile(
 _LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
 _HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
 _NO_CURL = "worker {w}: curl is missing; install it on the worker, then run this again."
-_COPILOT_REQUIREMENTS = "Copilot CLI requires Node.js 22 or later and npm on PATH, with a writable npm global install folder and its bin folder on PATH."
-_NO_COPILOT_PREREQUISITES = "worker {w}: " + _COPILOT_REQUIREMENTS + ' Set these up for the worker login, for example with `npm config set prefix "$HOME/.local"`, then run deploy again.'
 _POLICY = "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."
 _RECOVERY = "Wait a few minutes, then run the same command again."
 _INCOMPLETE = "worker {w}: preparation stopped before it finished; the worker may still be finishing. " + _RECOVERY
@@ -141,9 +139,8 @@ class Target:
                 windows = _tool_install.find_recipe(tool).windows
                 if windows is not None and windows.download.zip.kind == "zip":
                     lines.append(f"{name} uses the verified official ZIP in the worker's home on Windows.")
-            elif tool == "copilot":
+            else:
                 commands = _tool_install.install_commands(_tool_install.find_recipe(tool), self.probe.system)
-                lines.append(_COPILOT_REQUIREMENTS)
                 lines.extend(f"After approval, Legion runs {display_command(command)}." for command in commands)
         return "\n".join(lines)
 
@@ -302,7 +299,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
     ready = False
     lines = reply.out.splitlines(keepends=True)
     refusals = {"admin": _setup.ADMIN, "guard": _INCOMPLETE, "identity": _setup.DIFFERENT_MACHINE if target.record else _setup.OTHER_HOST, "runs": _HOLDING, "policy": _POLICY, "git": _setup.NO_GIT}
-    missing = {"git": _setup.NO_GIT, "curl": _NO_CURL, "copilot-prerequisites": _NO_COPILOT_PREREQUISITES}
+    missing = {"git": _setup.NO_GIT, "curl": _NO_CURL}
     for match in filter(None, map(_STEP.fullmatch, lines)):
         part, status = match[1].decode(), match[2].decode()
         ready |= part == "guard" and status == "ready"

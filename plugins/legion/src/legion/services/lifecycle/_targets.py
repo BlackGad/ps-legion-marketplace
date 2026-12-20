@@ -26,7 +26,7 @@ from legion.core._settings_models import (
 )
 from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor, read_text
-from legion.services.accounts._launchers import registered_command
+from legion.services.accounts._launchers import local_bin_command, registered_command
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import VersionProbeTimeoutError, host_tool_version
 from legion.services.installation._update import compare_versions
@@ -45,9 +45,9 @@ def account_folder(home: Path, agent: Agent) -> Path:
 
 
 def account_command(home: Path, tool: CatalogTool | ToolDescriptor, configured: str | None) -> str | None:
-    if configured is None:
-        return tool.command if shutil.which(tool.command) else None
-    command = registered_command(configured, home)
+    if configured is None and shutil.which(tool.command):
+        return tool.command
+    command = local_bin_command(tool.command) if configured is None else registered_command(configured, home)
     return str(command) if command else None
 
 
@@ -62,11 +62,12 @@ def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | Non
 
 def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str] | None:
     folder = default_folder(home, tool)
-    return (folder, tool.command) if folder is not None and shutil.which(tool.command) else None
+    command = account_command(home, tool, None) if folder is not None else None
+    return (folder, command) if folder is not None and command is not None else None
 
 
 def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
-    program = shutil.which(tool.command)
+    program = shutil.which(tool.command) or local_bin_command(tool.command)
     if not program:
         return None
     descriptor = load_tool_descriptor(tool.id)

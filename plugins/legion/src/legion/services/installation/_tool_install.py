@@ -59,7 +59,7 @@ def load_tools() -> list[ToolDescriptor]:
     return load_descriptors(ToolDescriptor, "tool.json")
 
 
-# Tool descriptors plus the helpers (git, node, az, uv, bun) that have no tool skill.
+# Tool descriptors plus the helpers that have no tool skill.
 def find_recipe(tool: str) -> InstallRecipe:
     for descriptor in load_tools():
         if descriptor.id == tool:
@@ -187,7 +187,7 @@ class Release(BaseModel):
     assets: list[Asset]
 
 
-class NodeVersion(BaseModel):
+class LtsVersion(BaseModel):
     version: str
     lts: Union[bool, str]
 
@@ -245,7 +245,7 @@ class ToolInstaller:
             if digest is None:
                 raise ToolInstallError(f"no SHA-256 digest for {asset.name}", worker_reason="no digest")
             return Download(asset.browser_download_url, digest[1].lower(), recipe.kind, recipe.arguments, path_folder)
-        versions = [NodeVersion.model_validate(item) for item in json.loads(self.fetch_text(str(recipe.metadata_url)))]
+        versions = [LtsVersion.model_validate(item) for item in json.loads(self.fetch_text(str(recipe.metadata_url)))]
         version = next((item.version for item in versions if item.lts), "")
         if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
             raise ToolInstallError(f"no {tool} LTS release found")

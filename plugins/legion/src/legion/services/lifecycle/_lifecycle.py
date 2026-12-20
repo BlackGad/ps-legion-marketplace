@@ -232,14 +232,14 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     return recipe.docs
 
 
-PREREQUISITE_NAMES = {"node": "Node.js", "winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
+PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
 
 
 # Prefer an existing CLI, then one Legion can install, then a tool the owner can install.
 def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
     if rejected:
         return "Install a supported version first.", 3
-    if _tool_install.command_available(tool.command):
+    if _tool_install.command_available(tool.command) or _launchers.local_bin_command(tool.command):
         return "Found on this computer", 0
     recipe = tool.install
     if platform == "windows":
@@ -306,13 +306,14 @@ def _installation_steps(
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
         show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
         problem = None if finishing else _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
+        stock_command = _targets.account_command(home, entry, None)
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
             knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
             folders = _targets.folders(home, entry, settings, include_stock=False)
         offered_folders: set[str] = set()
-        if not problem and any(account_folders.values()) and _targets.account_command(home, entry, None) is None:
+        if not problem and any(account_folders.values()) and stock_command is None:
             offered_folders = {key for key, uses_stock in account_folders.items() if uses_stock}
             changes.steps.append(_cli_step(home, entry))
             stock = _targets.default_folder(home, entry)
@@ -325,7 +326,7 @@ def _installation_steps(
         for folder, command in folders:
             key = _targets.folder_key(folder)
             target = _update_target(home, entry, folder, settings) if updating else None
-            reason = problem if command == entry.command else None
+            reason = problem if command == stock_command else None
             if command is None and key not in offered_folders:
                 retry = ". Check this account's command and retry" if updating else ". Check the configured command"
                 reason = f"{entry.id} command is missing{retry}"
@@ -994,7 +995,8 @@ def _install_target(
     *,
     prepared: _plugins.Installation | None = None,
 ) -> str:
-    if _targets.account_command(home, entry, None) is None:
+    command = _targets.account_command(home, entry, None)
+    if command is None:
         raise LifecycleError(f"{entry.id} command is missing; install it or repair the configured command.")
     if profile:
         _, notices = profile.changes("apply")
@@ -1002,7 +1004,7 @@ def _install_target(
             say(f"skip: {notice} (already done)")
     if prepared is not None and not prepared.commands:
         return "ready"
-    return _install_plugin(entry, folder, source, roots, say, prepared=prepared)
+    return _install_plugin(entry.model_copy(update={"command": command}), folder, source, roots, say, prepared=prepared)
 
 
 def _profile_plugin_copy(home: Path, agent: Agent, entry: CatalogTool, source: _plugins.Source) -> Copy | None:

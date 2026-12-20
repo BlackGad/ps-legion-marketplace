@@ -345,8 +345,8 @@ def test_remote_deploy_previews_tools_in_sorted_order(tools: tuple[str, ...], tm
     flags = [word for tool in tools for word in ("--tool", tool)]
     assert run(["--home", str(tmp_path), "remote", "deploy", "build-box", *flags]) == 0
     output = capsys.readouterr().out
-    assert "Node.js 22 or later" in output
-    assert "npm install -g @github/copilot" in output
+    assert "https://gh.io/copilot-install" in output
+    assert "npm install" not in output
     assert "remote deploy build-box --tool claude --tool codex --tool copilot --approval " in output
     assert not (tmp_path / ".legion").exists()
 

@@ -2,7 +2,7 @@
 
 Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#dispatch-checklist) for routing, model tiers and Foundry selection. Use the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route) for the Judge, read-only reviews and reviewer follow-ups. Follow [settle and close](../../legion-overseer/references/task-loop.md#settle-and-close) when the run ends.
 
-Dispatch Copilot members through local, container, Windows SSH or Linux SSH accounts with Copilot CLI 1.0.125 or later. macOS SSH workers are refused. If Legion refuses the version, follow the [installation guidance](install.md).
+Dispatch Copilot members through local or container accounts and through SSH accounts on Windows, Linux or macOS, with Copilot CLI 1.0.125 or later. If Legion refuses the version, follow the [installation guidance](install.md).
 
 The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports `resets unknown` for the quota diagnostic and suggests choosing another model for a recognized model error. Use the [named limits check](limits.md) for a live reading and the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) for quota and any replacement model.
 

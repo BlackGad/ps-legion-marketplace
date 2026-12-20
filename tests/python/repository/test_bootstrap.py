@@ -722,33 +722,12 @@ def test_posix_worker_identity_and_handoff(shell: Shell, intent: str, contents: 
     assert "bootstrap_path=unset" in shell.uv_log()
 
 
-@pytest.mark.parametrize("prerequisite", ["no-node", "old-node", "no-npm", "bad-prefix", "ready"])
 @POSIX_ONLY
-def test_posix_worker_checks_copilot_prerequisites_before_enrollment(shell: Shell, prerequisite: str) -> None:
-    if prerequisite != "no-node":
-        version = "v21.9.0" if prerequisite == "old-node" else "v22.0.0"
-        shell.write_tool(shell.bin / "node", f'#!/bin/sh\n[ "$1" = --version ] && echo {version}\n')
-    if prerequisite != "no-npm":
-        if prerequisite == "bad-prefix":
-            (shell.home / ".local").mkdir()
-            (shell.home / ".local/bin").touch()
-        shell.write_tool(shell.bin / "npm", '#!/bin/sh\n[ "$*" = "prefix -g" ] && echo "$HOME/.local"\n')
-
+def test_posix_worker_passes_copilot_to_worker_apply_without_node(shell: Shell) -> None:
     code, output = shell.run("--identity", WORKER_ID, "--intent", "enroll", "--tool", "copilot", "--tool", "codex", piped=True)
-
-    if prerequisite == "ready":
-        assert code == 0, output
-        assert "legion-deploy done" in output
-        assert shell.uv_log()[8:11] == ["_worker-apply", "copilot", "codex"]
-    else:
-        assert code != 0
-        assert "legion-step copilot-prerequisites missing" in output
-        assert "Node.js 22 or later and npm on PATH" in output
-        assert "writable npm global install folder" in output
-        assert not shell.curl_log.exists()
-        assert not shell.log.exists()
-        assert not shell.installed_uv.exists()
-        assert not (shell.home / ".legion").exists()
+    assert code == 0, output
+    assert "legion-deploy done" in output
+    assert shell.uv_log()[8:11] == ["_worker-apply", "copilot", "codex"]
 
 
 @pytest.mark.parametrize("fault", ["root", "git", "runs", "intent", "uv", "python", "archive", "apply"])

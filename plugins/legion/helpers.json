@@ -97,58 +97,6 @@
       "docs": "https://learn.microsoft.com/cli/azure/install-azure-cli-linux"
     }
   },
-  "node": {
-    "check": [
-      "node",
-      "--version"
-    ],
-    "windows": {
-      "wingetId": "OpenJS.NodeJS.LTS",
-      "portableCommand": "node-v*-win-x64/node.exe",
-      "download": {
-        "msi": {
-          "kind": "msi",
-          "resolver": "lts-index",
-          "metadataUrl": "https://nodejs.org/dist/index.json",
-          "assetName": "node-{version}-x64.msi",
-          "url": "https://nodejs.org/dist/{version}/node-{version}-x64.msi",
-          "checksumUrl": "https://nodejs.org/dist/{version}/SHASUMS256.txt",
-          "verification": "checksum-file",
-          "arguments": [
-            "/qn",
-            "/norestart"
-          ]
-        },
-        "zip": {
-          "kind": "zip",
-          "resolver": "lts-index",
-          "metadataUrl": "https://nodejs.org/dist/index.json",
-          "assetName": "node-{version}-win-x64.zip",
-          "url": "https://nodejs.org/dist/{version}/node-{version}-win-x64.zip",
-          "checksumUrl": "https://nodejs.org/dist/{version}/SHASUMS256.txt",
-          "verification": "checksum-file",
-          "arguments": [],
-          "pathFolder": "node-{version}-win-x64"
-        }
-      }
-    },
-    "macos": {
-      "needs": [],
-      "commands": [
-        [
-          "brew",
-          "install",
-          "node"
-        ]
-      ],
-      "docs": ""
-    },
-    "linux": {
-      "needs": [],
-      "commands": [],
-      "docs": "https://nodejs.org/en/download"
-    }
-  },
   "uv": {
     "check": ["uv", "--version"],
     "windows": {

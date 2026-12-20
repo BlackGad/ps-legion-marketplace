@@ -11,9 +11,6 @@
     {"name":"copilot-win32-x64.zip","browser_download_url":"https://github.com/github/copilot-cli/releases/download/v1.2.3/copilot-win32-x64.zip","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"},
     {"name":"copilot-x64.msi","browser_download_url":"https://github.com/github/copilot-cli/releases/download/v1.2.3/copilot-x64.msi","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"}
   ]},
-  "https://nodejs.org/dist/index.json": [
-    {"version":"v29.0.0","lts":false}, {"version":"v28.1.0","lts":"Test"}, {"version":"v26.1.0","lts":"Older"}
-  ],
   "https://fixture.test/releases/latest": {"assets":[{"name":"fourth-x64.zip","browser_download_url":"https://fixture.test/fourth.zip","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"}]},
   "https://fixture.test/versions": [{"version":"v43.0.0","lts":false},{"version":"v42.3.1","lts":"Current"},{"version":"v40.0.1","lts":"Older"}],
   "https://fixture.test/v42.3.1/sums": "3333333333333333333333333333333333333333333333333333333333333333  fourth-v42.3.1.zip"
