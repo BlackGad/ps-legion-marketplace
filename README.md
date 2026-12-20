@@ -109,7 +109,7 @@ Add more subscriptions the same way whenever you like. `legion status` shows wha
    - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
    - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
 
-2. Run the setup command as administrator on the worker computer (REMOTE). Choose **Install**, enter a worker name and paste the public key when asked.
+2. Run the setup command as administrator on the worker computer (REMOTE). Choose **Set up this computer as a Legion worker**, enter a worker user name and paste the public key when asked.
 
    On Windows, open PowerShell as administrator.
 

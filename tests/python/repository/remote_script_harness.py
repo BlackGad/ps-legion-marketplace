@@ -23,6 +23,32 @@ function Assert-Refusal {
 }
 
 switch ($Scenario) {
+    'menu' {
+        function Test-RemoteAdministrator { return $true }
+        function Read-Host {
+            param($Prompt)
+            Write-Host $Prompt
+            if ($Prompt -eq 'Choose 1 or 2.') { return $script:choice }
+            if ($Prompt -eq 'Install OpenSSH Server on REMOTE? [y/N]') { return 'n' }
+            return ''
+        }
+        function Get-Service {}
+        function Remove-RemoteWorker { param($Name) return "Remove $Name" }
+        $script:choice = '1'
+        $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
+        $expected = @(
+            '1. Set up this computer as a Legion worker'
+            '2. Remove the worker user'
+            'Choose 1 or 2.'
+            'Setup creates a separate user on this computer.'
+            'Legion signs in as that user to work away from your own files.'
+            'Worker user name (press Enter for legion)'
+        )
+        Assert-Decision (($output[0..5] -join "`n") -ceq ($expected -join "`n")) 'Explain setup, the separate user and the default name.'
+        $script:choice = '2'
+        $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
+        Assert-Decision ($output[3] -ceq 'Which worker user do you want to remove? [legion]' -and $output[-1] -ceq 'Remove legion') 'Ask which user to remove and default to legion.'
+    }
     'key' {
         $bytes = [byte[]](@(0, 0, 0, 11) + [Text.Encoding]::ASCII.GetBytes('ssh-ed25519') + @(0, 0, 0, 32) + @(1..32))
         $body = [Convert]::ToBase64String($bytes)

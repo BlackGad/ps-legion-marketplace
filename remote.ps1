@@ -351,15 +351,23 @@ function Invoke-RemoteSetup {
     }
     if ($Install -and $Uninstall) { throw 'Choose either -Install or -Uninstall.' }
     if (-not $Install -and -not $Uninstall) {
-        Write-Host '1. Install'
-        Write-Host '2. Uninstall'
-        switch (Read-Host 'Choose 1 or 2') {
+        Write-Host '1. Set up this computer as a Legion worker'
+        Write-Host '2. Remove the worker user'
+        switch (Read-Host 'Choose 1 or 2.') {
             '1' { $Install = $true }
             '2' { $Uninstall = $true }
             default { return 'REMOTE setup cancelled.' }
         }
     }
-    if (-not $Name) { $Name = Read-Host 'Worker user name [legion]' }
+    if (-not $Name) {
+        if ($Uninstall) {
+            $Name = Read-Host 'Which worker user do you want to remove? [legion]'
+        } else {
+            Write-Host 'Setup creates a separate user on this computer.'
+            Write-Host 'Legion signs in as that user to work away from your own files.'
+            $Name = Read-Host 'Worker user name (press Enter for legion)'
+        }
+    }
     if (-not $Name) { $Name = 'legion' }
     if ($Name.Length -gt 20 -or $Name -match '["/\\\[\]:;|=,+*?<>@\p{C}]|[ .]\z') {
         throw 'Use a valid Windows user name of up to 20 characters that ends without a space or period.'

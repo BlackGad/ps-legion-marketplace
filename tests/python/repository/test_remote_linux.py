@@ -275,9 +275,10 @@ def test_package_install_needs_approval(remote: Remote, manager: str, install: s
 
 def test_uninstall_removes_worker_and_home(remote: Remote) -> None:
     remote.account()
-    cancelled = remote.run("--uninstall", "--user", "legion", answers="n\n")
+    cancelled = remote.run(answers="2\n\nn\n")
     assert cancelled.returncode == 0, cancelled.stdout + cancelled.stderr
     lines = cancelled.stdout.splitlines()
+    assert lines[3] == "Which worker user do you want to remove? [legion]"
     assert lines.index("  legion account remove <id>") < lines.index("  legion remote remove <alias>") < lines.index("Remove the worker user and its home? [y/N]")
     assert lines[-1] == "REMOTE uninstall cancelled."
     assert remote.home.is_dir()

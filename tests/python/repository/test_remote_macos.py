@@ -249,6 +249,14 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
         (mac.root / "ssh-on").touch()
     result = mac.run(answers=f"1\n\n{KEY}\ny\n")
     assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[:6] == [
+        "1. Set up this computer as a Legion worker",
+        "2. Remove the worker user",
+        "Choose 1 or 2.",
+        "Setup creates a separate user on this computer.",
+        "Legion signs in as that user to work away from your own files.",
+        "Worker user name (press Enter for legion)",
+    ]
     assert result.stdout.count("[y/N]") == 1
     assert "192.0.2.10" in result.stdout
     assert "127.0.0.1" not in result.stdout

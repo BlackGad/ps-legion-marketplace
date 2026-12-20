@@ -722,14 +722,20 @@ main() {
     ( : </dev/tty ) 2>/dev/null || fail "Run $action_label from an interactive terminal on REMOTE."
     exec 3</dev/tty
     if [ -z "$action" ]; then
-        say '1. Install'
-        say '2. Uninstall'
+        say '1. Set up this computer as a Legion worker'
+        say '2. Remove the worker user'
         ask 'Choose 1 or 2.'
         case $answer in 1) action=install ;; 2) action=uninstall ;; *) cancel ;; esac
     fi
     if [ "$action" = uninstall ]; then action_label=uninstall; fi
     if [ -z "$name" ]; then
-        ask 'Worker user name [legion]'
+        if [ "$action" = uninstall ]; then
+            ask 'Which worker user do you want to remove? [legion]'
+        else
+            say 'Setup creates a separate user on this computer.'
+            say 'Legion signs in as that user to work away from your own files.'
+            ask 'Worker user name (press Enter for legion)'
+        fi
         name=${answer:-legion}
     fi
     case $name in

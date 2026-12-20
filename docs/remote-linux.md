@@ -10,7 +10,7 @@
    curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
    ```
 
-2. Choose **Install** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the comment `Legion worker`, gives the user a home and a Bash shell, and locks its password for key-only sign-in. If your chosen name belongs to another kind of account or a member of `sudo`, `wheel` or `admin`, choose a different name.
+2. Choose **Set up this computer as a Legion worker** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the comment `Legion worker`, gives the user a home and a Bash shell, and locks its password for key-only sign-in. If your chosen name belongs to another kind of account or a member of `sudo`, `wheel` or `admin`, choose a different name.
 
 3. On HOST, use an existing SSH key or create one. For a new key, press Enter to accept the default path and leave the passphrase empty so Legion can sign in unattended. Keep the private key on HOST.
 
@@ -41,7 +41,7 @@
    ssh build-box
    ```
 
-To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass the action and user name directly. Setup still asks for HOST's public key and any approvals it needs.
+To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. Setup still asks for HOST's public key and any approvals it needs.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --install --user legion
@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 ## Uninstall
 
-1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Run the command below and confirm the removal after checking the user and home path it shows. Uninstall removes the account and its home, including all its files. It accepts only standard accounts with the `Legion worker` comment and no running processes. To use the menu, run the setup command from step 1 above and choose **Uninstall**.
+1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Run the command below and confirm the removal after checking the user and home path it shows. Uninstall removes the account and its home, including all its files. It accepts only standard accounts with the `Legion worker` comment and no running processes. To use the menu, run the setup command from step 1 above and choose **Remove the worker user**.
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --uninstall --user legion
