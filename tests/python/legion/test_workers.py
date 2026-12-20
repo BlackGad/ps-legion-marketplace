@@ -1279,22 +1279,22 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, tr
 
 
 @pytest.mark.parametrize("system", ["windows", "linux", "macos"])
-def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: str) -> None:
+def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: WorkerSystem) -> None:
     settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
     save_settings(home, settings)
-    if system == "windows":
-        monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("windows"))
-        transport.reply(hello=hello(IDENTITY, os="windows", copilot=True), account_add=Reply(0, b"added", None))
+    if system != "macos":
+        monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe(system, git_version=transport.git))
+        transport.reply(hello=hello(IDENTITY, os=system, copilot=True), account_add=Reply(0, b"added", None))
         transport.replies["account"] = [account("absent", None)] * 3 + [account("ok", "copilot")]
 
     result = ssh_add(home, "copilot-remote", "--yes", tool="copilot")
-    if system == "windows":
+    if system != "macos":
         assert result.exit_code == 0, result.output
         assert ("account-add", "5", IDENTITY, "copilot-remote", "copilot") in transport.calls
         assert [(agent.id, agent.tool, agent.worker) for agent in stored(home).agents] == [("copilot-remote", "copilot", "build-box")]
     else:
         assert result.exit_code == 1
-        assert f"Copilot CLI does not support SSH workers running {system}; its skill lists: windows." in result.output
+        assert "Copilot CLI does not support SSH workers running macos; its skill lists: windows, linux." in result.output
         assert transport.calls == []
         assert stored(home).agents == []
 

@@ -687,8 +687,8 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     expected = [
         "personalisation.json: Worker fixture-worker (workers[1]) duplicates worker fixture-worker (workers[0])",
     ]
-    if system != "windows":
-        expected.append("personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: windows.")
+    if system == "macos":
+        expected.append("personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: windows, linux.")
     assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == expected
 
 
