@@ -16,6 +16,7 @@ SH = shutil.which("sh")
 # SSH public wire format with synthetic key bytes. No private key is used.
 KEY_BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode("ascii")
 KEY = f"ssh-ed25519 {KEY_BLOB} host"
+KEY_WITH_COMMENT = KEY + " a'b\"$(touch pwned)`x`;y"
 
 # Give the shell a controlling terminal while its stdin is still the script pipe.
 START_SHELL = """
