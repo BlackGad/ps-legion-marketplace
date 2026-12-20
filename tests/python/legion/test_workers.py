@@ -388,7 +388,7 @@ def deploy(home: Path, *flags: str) -> Result:
 
 
 @pytest.mark.parametrize("ready", [False, True])
-def test_approved_deploy_reports_copilot_progress_or_prerequisite(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
+def test_approved_deploy_reports_copilot_progress_or_failure(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, ready: bool) -> None:
     transport.reply(hello=Reply(127, b"", "legion not found"))
 
     def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], *, progress: Callable[[bytes], None], **_kwargs: object) -> tuple[int, bytes]:
@@ -398,7 +398,7 @@ def test_approved_deploy_reports_copilot_progress_or_prerequisite(home: Path, tr
             transport.reply(hello=hello(pending.identity, copilot=True), versions=Reply(0, b'{"copilot":"1.0.125"}', None))
             out = b"legion-step guard ready\nlegion-step copilot installed 1.0.125\nlegion-deploy done\n"
         else:
-            out = b"legion-step copilot-prerequisites missing\n"
+            out = b"legion-step guard ready\nlegion-step copilot failed exit 22\n"
         for line in out.splitlines(keepends=True):
             progress(line)
         output.write(out)
@@ -417,9 +417,8 @@ def test_approved_deploy_reports_copilot_progress_or_prerequisite(home: Path, tr
         assert "Copilot CLI unavailable → 1.0.125" in result.stdout
         assert [worker.os for worker in settings.workers or []] == ["linux"]
     else:
-        assert "Node.js 22 or later and npm on PATH" in result.stderr
-        assert "writable npm global install folder" in result.stderr
-        assert not settings.workers
+        assert "preparing Copilot CLI failed: installation command exited 22" in result.stderr
+        assert [worker.os for worker in settings.workers or []] == [None]
 
 
 def applied(preview: Result) -> list[str]:
@@ -1321,21 +1320,14 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, tr
 def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: WorkerSystem) -> None:
     settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
     save_settings(home, settings)
-    if system != "macos":
-        monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe(system, git_version=transport.git))
-        transport.reply(hello=hello(IDENTITY, os=system, copilot=True), account_add=Reply(0, b"added", None))
-        transport.replies["account"] = [account("absent", None)] * 3 + [account("ok", "copilot")]
+    monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe(system, git_version=transport.git))
+    transport.reply(hello=hello(IDENTITY, os=system, copilot=True), account_add=Reply(0, b"added", None))
+    transport.replies["account"] = [account("absent", None)] * 3 + [account("ok", "copilot")]
 
     result = ssh_add(home, "copilot-remote", "--yes", tool="copilot")
-    if system != "macos":
-        assert result.exit_code == 0, result.output
-        assert ("account-add", "5", IDENTITY, "copilot-remote", "copilot") in transport.calls
-        assert [(agent.id, agent.tool, agent.worker) for agent in stored(home).agents] == [("copilot-remote", "copilot", "build-box")]
-    else:
-        assert result.exit_code == 1
-        assert "Copilot CLI does not support SSH workers running macos; its skill lists: windows, linux." in result.output
-        assert transport.calls == []
-        assert stored(home).agents == []
+    assert result.exit_code == 0, result.output
+    assert ("account-add", "5", IDENTITY, "copilot-remote", "copilot") in transport.calls
+    assert [(agent.id, agent.tool, agent.worker) for agent in stored(home).agents] == [("copilot-remote", "copilot", "build-box")]
 
 
 def test_add_remote_refuses_a_local_id_conflict_without_ssh(home: Path, transport: Transport) -> None:

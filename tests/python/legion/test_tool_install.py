@@ -194,50 +194,24 @@ def test_installed_tool_without_yes_only_reports_its_version(bench: Bench) -> No
     assert bench.lines == ["git: installed 1.2.3"]
 
 
-def test_preview_names_prerequisite_and_exact_command(bench: Bench) -> None:
-    assert bench.run("copilot", "linux") == 0
+@pytest.mark.parametrize("platform", ["macos", "linux"])
+def test_copilot_previews_and_runs_the_official_installer_after_approval(bench: Bench, platform: str) -> None:
+    assert bench.run("copilot", platform) == 0
     assert bench.commands == []
-    assert "node" in bench.text()
-    assert "npm install -g @github/copilot" in bench.text()
-
-
-def test_prerequisite_runs_before_the_tool_and_a_repeat_skips(bench: Bench) -> None:
-    bench.available = {"npm", "brew"}
-
-    def mark(command: list[str]) -> None:
-        if "@github/copilot" in command:
-            bench.installed.add("copilot")
-
-    bench.on_execute = mark
-    bench.installed = {"node"}
-    assert bench.run("copilot", "macos", yes=True) == 0
-    assert [" ".join(command) for command in bench.commands] == ["npm install -g @github/copilot"]
-    assert bench.run("copilot", "windows", yes=True) == 0
-    assert len(bench.commands) == 1
+    assert "https://gh.io/copilot-install" in bench.text()
+    bench.on_execute = lambda _command: bench.installed.add("copilot")
+    assert bench.run("copilot", platform, yes=True) == 0
+    assert bench.run("copilot", platform, yes=True) == 0
+    [command] = bench.commands
+    assert command[:2] == ["bash", "-c"]
+    assert "https://gh.io/copilot-install" in command[2]
     assert "skip: copilot already installed" in bench.text()
-
-
-def test_missing_node_installs_first_in_the_consent_order(bench: Bench) -> None:
-    bench.available = {"npm", "brew"}
-
-    def mark(command: list[str]) -> None:
-        bench.installed.add("node" if command[0] == "brew" else "copilot")
-
-    bench.on_execute = mark
-    assert bench.run("copilot", "macos", yes=True) == 0
-    assert "; ".join(" ".join(command) for command in bench.commands) == "brew install node; npm install -g @github/copilot"
 
 
 def test_docs_only_tool_prints_its_link_and_runs_nothing(bench: Bench) -> None:
     assert bench.run("git", "linux", yes=True) == 0
     assert bench.commands == []
     assert "https://git-scm.com/download/linux" in bench.text()
-
-
-def test_docs_only_prerequisite_blocks_the_tool(bench: Bench) -> None:
-    with pytest.raises(ToolInstallError, match="copilot needs node"):
-        bench.run("copilot", "linux", yes=True)
-    assert bench.commands == []
 
 
 def test_missing_package_manager_is_named(bench: Bench) -> None:
@@ -312,11 +286,10 @@ def test_explicit_winget_never_switches_to_a_remote_script(bench: Bench, tool: s
 # --- Windows downloads ---
 
 
-@pytest.mark.parametrize("tool", ["git", "node", "az", "copilot"])
+@pytest.mark.parametrize("tool", ["git", "az", "copilot"])
 @pytest.mark.parametrize("method", ["msi", "zip"])
 def test_vendor_downloads_resolve_with_a_hash(bench: Bench, tool: str, method: str) -> None:
-    folders = {"git": "cmd", "node": "node-v28.1.0-win-x64", "az": "bin", "copilot": ""}
-    bench.sources["https://nodejs.org/dist/v28.1.0/SHASUMS256.txt"] = f"{HASH}  node-v28.1.0-x64.msi\n{HASH}  node-v28.1.0-win-x64.zip"
+    folders = {"git": "cmd", "az": "bin", "copilot": ""}
     download = bench.installer().resolve_download(tool, method)
     assert download.sha256 == HASH
     assert download.url.startswith("https://")
@@ -330,8 +303,6 @@ def test_vendor_downloads_resolve_with_a_hash(bench: Bench, tool: str, method: s
     else:
         assert download.kind == "msi"
         assert "/qn" in download.arguments
-    if tool == "node":
-        assert "v28.1.0" in download.url
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex"])
@@ -534,14 +505,6 @@ def test_portable_glob_compares_numbers_numerically(tmp_path: Path) -> None:
     assert _tool_install.portable_command(fourth(), tmp_path / "empty") is None
 
 
-def test_portable_node_selects_the_newest_version(tmp_path: Path) -> None:
-    for version in ("22.9.0", "22.10.0", "20.99.0"):
-        folder = tmp_path / f"node-v{version}-win-x64"
-        folder.mkdir()
-        (folder / "node.exe").write_text("", encoding="utf-8")
-    assert _tool_install.portable_command(recipe("node"), tmp_path) == tmp_path / "node-v22.10.0-win-x64" / "node.exe"
-
-
 def test_roots_with_brackets_still_glob(tmp_path: Path) -> None:
     root = tmp_path / "home[1]" / "tools"
     (root / "fourth-v3").mkdir(parents=True)
@@ -590,34 +553,6 @@ def test_release_assets_resolver_reads_the_digest(bench: Bench, monkeypatch: pyt
         bench.sources["https://fixture.test/releases/latest"]["assets"][0]["digest"] = digest
         with pytest.raises(ToolInstallError):
             bench.installer().resolve_download("fourth", "zip")
-
-
-def test_lts_resolver_keeps_the_leading_v_and_matches_the_file_name(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    def lts(data: dict[str, Any]) -> None:
-        data["windows"]["download"]["zip"] = {
-            "kind": "zip",
-            "resolver": "lts-index",
-            "metadataUrl": "https://fixture.test/versions",
-            "assetName": "fourth-{version}.zip",
-            "url": "https://fixture.test/{version}/fourth-{version}.zip",
-            "checksumUrl": "https://fixture.test/{version}/sums",
-            "verification": "checksum-file",
-            "arguments": [],
-            "pathFolder": "fourth-{version}",
-        }
-
-    monkeypatch.setattr(_tool_install, "find_recipe", lambda _tool: fourth(lts))
-    download = bench.installer().resolve_download("fourth", "zip")
-    assert download.url == "https://fixture.test/v42.3.1/fourth-v42.3.1.zip"
-    assert download.path_folder == "fourth-v42.3.1"
-    assert "https://fixture.test/v42.3.1/sums" in bench.requests
-    assert download.sha256 == "3" * 64
-    bench.sources["https://fixture.test/v42.3.1/sums"] = ("3" * 64) + "  other.zip"
-    with pytest.raises(ToolInstallError, match=r"no SHA-256 checksum for fourth-v42\.3\.1\.zip"):
-        bench.installer().resolve_download("fourth", "zip")
-    bench.sources["https://fixture.test/versions"] = '[{"version":"v99.0.0","lts":false}]'
-    with pytest.raises(ToolInstallError, match=r"^no fourth LTS release found$"):
-        bench.installer().resolve_download("fourth", "zip")
 
 
 def test_vendor_script_alone_has_no_hash_and_bypasses_extraction(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -819,12 +754,6 @@ def test_the_saved_user_folders_honor_the_test_path_file(bench: Bench) -> None:
 # --- the install hints the setup plan shows ---
 
 
-def test_hints_list_a_missing_prerequisite_before_the_tool(bench: Bench) -> None:
-    assert _tool_install.install_hints("copilot", "macos") == ["brew install node", "npm install -g @github/copilot"]
-    bench.installed.add("node")
-    assert _tool_install.install_hints("copilot", "macos") == ["npm install -g @github/copilot"]
-
-
 def test_hints_follow_the_platform_recipe(bench: Bench) -> None:
     quote = '"' if sys.platform == "win32" else "'"
     for platform in ("linux", "macos"):
@@ -872,18 +801,7 @@ def test_a_download_that_is_not_https_is_a_tool_install_error(tmp_path: Path) ->
 # --- the vendor recipes on macOS and Linux ---
 
 
-def test_unattended_copilot_install_refuses_missing_node_before_running_package_managers(bench: Bench) -> None:
-    bench.available = {"brew", "npm"}
-    installer = bench.installer("macos", yes=True, unattended=True)
-
-    with pytest.raises(ToolInstallError, match=r"copilot needs node; install it for this login, then run this again"):
-        installer.install("copilot")
-
-    assert bench.commands == []
-    assert bench.requests == []
-
-
-@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_vendor_recipes_need_no_node_and_run_one_bash_command(tool: str) -> None:
     for platform in (recipe(tool).macos, recipe(tool).linux):
         assert platform.needs == []
@@ -902,7 +820,7 @@ def fake_bin(folder: Path, curl: str) -> dict[str, str]:
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="the vendor recipes run on macOS and Linux")
-@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_a_failed_download_fails_the_recipe(tool: str, tmp_path: Path) -> None:
     command = recipe(tool).linux.commands[0]
     environment = fake_bin(tmp_path / "bin", "exit 22")
@@ -911,13 +829,51 @@ def test_a_failed_download_fails_the_recipe(tool: str, tmp_path: Path) -> None:
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="the vendor recipes run on macOS and Linux")
-@pytest.mark.parametrize("tool", ["claude", "codex"])
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 def test_the_recipe_never_reads_the_callers_stdin(tool: str, tmp_path: Path) -> None:
     command = recipe(tool).linux.commands[0]
     seen = tmp_path / "seen.txt"
     environment = fake_bin(tmp_path / "bin", f"cat > {seen}; echo true")
     assert subprocess.run(command, env=environment, input=b"typed text", capture_output=True, check=False).returncode == 0
     assert seen.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform == "win32", reason="the vendor recipe runs on macOS and Linux")
+def test_copilot_recipe_isolates_the_installer_and_skips_the_path_prompt(tmp_path: Path) -> None:
+    environment = fake_bin(
+        tmp_path / "bin",
+        """[ "$*" = "-fsSL https://gh.io/copilot-install" ] || exit 22
+cat <<'INSTALLER'
+set -eu
+test -z "${GH_TOKEN-}${GITHUB_TOKEN-}${GH_ENTERPRISE_TOKEN-}${GITHUB_ENTERPRISE_TOKEN-}${COPILOT_GITHUB_TOKEN-}"
+test -z "${VERSION+x}"
+test "$HTTPS_PROXY" = "http://proxy.example.test:8080"
+test "$SSL_CERT_FILE" = "$HOME/fixture-ca.pem"
+test "$TMPDIR" = "$HOME/tmp"
+test "$PREFIX" = "$HOME/.local"
+mkdir -p "$PREFIX/bin"
+touch "$PREFIX/bin/copilot"
+chmod +x "$PREFIX/bin/copilot"
+# Like the vendor installer, a failed lookup would lead to a prompt on /dev/tty.
+test "$(command -v copilot)" = "$PREFIX/bin/copilot"
+INSTALLER""",
+    )
+    home = tmp_path / "fresh home"
+    environment.update(
+        HOME=str(home),
+        PREFIX=str(tmp_path / "other-prefix"),
+        VERSION="fixture-version",
+        HTTPS_PROXY="http://proxy.example.test:8080",
+        SSL_CERT_FILE=str(home / "fixture-ca.pem"),
+        TMPDIR=str(home / "tmp"),
+    )
+    environment.update(dict.fromkeys(("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"), "fixture"))
+    [command] = recipe("copilot").macos.commands
+    result = subprocess.run(command, env=environment, input=b"", capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr.decode()
+    assert (home / ".local/bin/copilot").is_file()
+    assert not (home / ".profile").exists()
 
 
 # --- reinstall and explicit methods ---

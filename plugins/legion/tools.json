@@ -241,7 +241,7 @@
       "hooks": {
         "hint": ""
       },
-      "installHint": "npm install -g @github/copilot"
+      "installHint": "See the Copilot CLI installation guide at https://gh.io/install-copilot-readme"
     }
   ]
 }

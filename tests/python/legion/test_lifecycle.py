@@ -245,8 +245,6 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("found", [False, True])
 def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, found: bool) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
-    command_available = _tool_install.command_available
-    monkeypatch.setattr(_tool_install, "command_available", lambda command: command != "node" and command_available(command))
     if found:
         lifecycle.enable("codex")
     start = lifecycle.invoke(code=1)
@@ -256,7 +254,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         "  Tools you can use\n"
         "    claude   Claude Code  Legion can install it\n"
         f"    codex    Codex        {'Found on this computer' if found else 'Legion can install it'}\n"
-        "    copilot  Copilot CLI  Install Node.js first\n\n"
+        "    copilot  Copilot CLI  Legion can install it\n\n"
         "  legion account add <tool> <name>\n"
         f"  Example: legion account add {'codex codex' if found else 'claude claude'}-personal\n\n"
         "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens.\n"
@@ -650,15 +648,15 @@ def test_worker_apply_reruns_official_vendor_recipes_and_compares_versions(lifec
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-@pytest.mark.parametrize("platform", ["windows", "linux"])
+@pytest.mark.parametrize("platform", ["windows", "linux", "macos"])
 def test_worker_apply_uses_the_copilot_recipe_for_its_platform(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
     monkeypatch.chdir(lifecycle.home)
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
     suffix = ".exe" if sys.platform == "win32" else ""
-    for tool in ("git", "node", "npm"):
-        (lifecycle.bin_dir / f"{tool}{suffix}").touch(mode=0o700)
+    (lifecycle.bin_dir / f"git{suffix}").touch(mode=0o700)
+    (lifecycle.bin_dir / f"bash{suffix}").touch(mode=0o700)
     filename = "copilot-win32-x64.zip"
     url = f"https://fixture.invalid/{filename}"
     portable = lifecycle.home / ".legion/tools/copilot/copilot.exe"
@@ -688,12 +686,14 @@ def test_worker_apply_uses_the_copilot_recipe_for_its_platform(lifecycle: Lifecy
                 assert Path(executable) == portable
                 banner = f"GitHub Copilot CLI {portable.read_text(encoding='ascii')}."
                 return RunResult(exit_code=0, output=banner, error="", timed_out=False)
-            output = {"git": "2.43.0", "node": "v22.0.0", "copilot": version}[tool]
+            output = {"git": "2.43.0", "copilot": version}[tool]
             return RunResult(exit_code=0, output=output, error="", timed_out=False)
-        assert tool == "npm"
-        assert list(arguments) == ["install", "-g", "@github/copilot"]
+        assert tool == "bash"
+        flag, script = arguments
+        assert flag == "-c"
+        assert "https://gh.io/copilot-install" in script
         installs.append(tool)
-        (lifecycle.bin_dir / f"copilot{suffix}").touch(mode=0o700)
+        (lifecycle.home / ".local" / "bin" / f"copilot{suffix}").touch(mode=0o700)
         return RunResult(exit_code=0, output="", error="", timed_out=False)
 
     def metadata(*_args: object) -> bytes:
@@ -726,7 +726,7 @@ def test_worker_apply_uses_the_copilot_recipe_for_its_platform(lifecycle: Lifecy
             monkeypatch.setattr(_tool_version, "run_command", version_command)
             assert json.loads(lifecycle.invoke("_remote", "versions", str(EXCHANGE_PROTOCOL), identity).stdout) == {"copilot": version}
     else:
-        assert installs == ["npm"]
+        assert installs == ["bash"]
     assert not lifecycle.settings.exists()
 
 
@@ -979,7 +979,8 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
 
     output = lifecycle.install().output
 
-    ordered(output, "skip: copilot (could not verify the Copilot CLI version on PATH)\nnpm install -g @github/copilot", "Refresh the legion command", f"installed ({lifecycle.version})")
+    hint = "https://gh.io/install-copilot-readme" if sys.platform == "win32" else "https://gh.io/copilot-install"
+    ordered(output, "skip: copilot (could not verify the Copilot CLI version on PATH)", hint, "Refresh the legion command", f"installed ({lifecycle.version})")
     assert "GitHub Copilot CLI was not found" not in output
     assert "Install legion for copilot" not in output
     assert "Install failed." not in output
@@ -1132,11 +1133,12 @@ def test_install_omits_guardian_hint_when_plugin_failure_skips_command(lifecycle
 def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, banner: str, reason: str) -> None:
     lifecycle.enable("copilot")
     monkeypatch.setitem(fake_cli.BANNERS, "copilot", banner)
+    hint = "https://gh.io/install-copilot-readme" if sys.platform == "win32" else "https://gh.io/copilot-install"
     for attempt in range(2):
         output = lifecycle.install().output
         if attempt:
             assert "Nothing to do." in output
-        ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})\nnpm install -g @github/copilot")
+        ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})", hint)
         ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", ADD_FORM, INSTALL_CURRENT if attempt else INSTALL_DONE)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version

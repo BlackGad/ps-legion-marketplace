@@ -20,7 +20,7 @@ For an agent CLI, use [legion-claude](../../legion-claude/SKILL.md), [legion-cod
 
 These downloads target Windows x64. `msi` selects the vendor's MSI or EXE; MSIs require an administrator session. Git's EXE uses `/CURRENTUSER`. `zip` extracts into `~/.legion/tools/<tool>/` and adds the executable folder to the user PATH once; open a new terminal afterwards.
 
-GitHub release metadata comes from `https://api.github.com/repos/<repo>/releases/latest`; the asset's `browser_download_url` supplies the download URL and its `digest` supplies `sha256:<hex>`. A missing hash stops the install. Node uses its vendor checksum file. A mismatch deletes the download before extraction or execution.
+GitHub release metadata comes from `https://api.github.com/repos/<repo>/releases/latest`; the asset's `browser_download_url` supplies the download URL and its `digest` supplies `sha256:<hex>`. A missing hash stops the install. A mismatch deletes the download before extraction or execution.
 
 `plugins/legion/helpers.json` holds each helper's download URL pattern, checksum source, executable folder in the ZIP and installer arguments.
 

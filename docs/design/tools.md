@@ -659,7 +659,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
-| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. |
+| `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. Copilot uses GitHub's Bash installer on both systems. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
 | `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
 | `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | Required | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
@@ -683,7 +683,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `overseerNameArgs.arguments`, `overseerNameArgs.onResume` | Naming | O | Template with `{name}`, and whether it applies on reopen. |
 | `inboxQueueArgs` | Inbox nudge | O | Arguments with whole-argument `{session}` and `{pointer}`. |
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
-| `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed (with `versionBanner` and `probe_guest`); SSH systems with evidence, for a tool the worker protocol lists. |
+| `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker each check their packaged list of supported SSH systems. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
 ### plan.py exports
 

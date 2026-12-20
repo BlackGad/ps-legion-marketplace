@@ -676,33 +676,26 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     data["workers"][0]["os"] = system
     settings.write_text(json.dumps(data), encoding="utf-8")
     run_root = PureWindowsPath(r"C:\worker\remote") if system == "windows" else PurePosixPath("/worker/remote")
-    if system != "macos":
-        replies = {
-            "hello": {
-                "protocol": 5,
-                "identity": IDENTITY,
-                "os": system,
-                "root": str(run_root),
-                "version": "1.0.0",
-                "programs": {"claude": False, "codex": False, "copilot": True, "git": True},
-            },
-            "versions": {"copilot": "1.0.125"},
-            "account": {"state": "ok", "tool": "copilot"},
-        }
-        (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
+    replies = {
+        "hello": {
+            "protocol": 5,
+            "identity": IDENTITY,
+            "os": system,
+            "root": str(run_root),
+            "version": "1.0.0",
+            "programs": {"claude": False, "codex": False, "copilot": True, "git": True},
+        },
+        "versions": {"copilot": "1.0.125"},
+        "account": {"state": "ok", "tool": "copilot"},
+    }
+    (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    if system != "macos":
-        assert not start(bench.home, request).skip
-        assert bench.verbs() == ["hello", "versions", "account"]
-        launch = json.loads(bench.row()["launch"])
-        assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
-    else:
-        with pytest.raises(DispatchError, match=r"Copilot CLI does not support SSH workers; its skill lists: windows, linux\."):
-            start(bench.home, request)
-        assert _journal.get(bench.home, ID) is None
-        assert bench.verbs() == []
+    assert not start(bench.home, request).skip
+    assert bench.verbs() == ["hello", "versions", "account"]
+    launch = json.loads(bench.row()["launch"])
+    assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
 
 
 @pytest.fixture
