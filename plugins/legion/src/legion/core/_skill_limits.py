@@ -59,8 +59,7 @@ def load_output_stream(tool: str) -> type[OutputReader] | None:
     return load_skill(tool, script, "OutputStream").OutputStream if script is not None else None
 
 
-def tool_label(tool: str, *, full: bool = False) -> str:
+def tool_label(tool: str) -> str:
     if tool not in packaged_skills():
         return tool
-    name = "TITLE" if full else "LABEL"
-    return getattr(load_limits(tool, name), name)
+    return load_limits(tool, "LABEL").LABEL

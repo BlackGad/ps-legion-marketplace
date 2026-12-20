@@ -1,7 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "claude", "command": "claude", "configEnv": "CLAUDE_CONFIG_DIR",
+  "displayName": "Claude Code",
   "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
+  "localLoginFileOnlyOn": ["windows", "linux"],
   "versionBanner": "{version} \\(Claude Code\\)(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "claude", "aliases": ["opus", "sonnet", "haiku", "fable"], "preferredToken": "sonnet"},
   "roles": ["overseer", "member"],
@@ -28,12 +30,12 @@
     "marketplaceRemove": ["plugin", "marketplace", "remove", "ps-legion-marketplace"],
     "install": ["plugin", "install", "legion@ps-legion-marketplace"],
     "marketplaceUpdate": ["plugin", "marketplace", "update", "ps-legion-marketplace"],
-    "update": ["plugin", "update", "legion@ps-legion-marketplace"],
+    "update": ["plugin", "update", "legion@ps-legion-marketplace", "--scope", "user"],
     "marketplaceList": ["plugin", "marketplace", "list", "--json"],
     "listingEnv": {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
     "marketplaceListing": {"format": "json", "nameField": "name"},
     "list": ["plugin", "list", "--json"],
-    "listing": {"format": "json", "idField": "id", "enabledField": "enabled"}
+    "listing": {"format": "json", "idField": "id", "enabledField": "enabled", "requiredFields": {"scope": "user"}}
   },
   "hooks": {"hint": "", "rulesFile": "CLAUDE.md", "importPrefix": "@", "turnEnd": ["hook_event_name", "Stop"]},
   "install": {

@@ -25,10 +25,15 @@ def test_desktop_account_keeps_the_stock_profile(tmp_path: Path, monkeypatch: py
     settings.write_text("{}", encoding="utf-8")
     runner = CliRunner()
     args = ["account", "add", "claude-desktop", "--yes"]
+    assert "Claude Desktop" in runner.invoke(main, ["account", "add"]).output
+    assert "Claude Desktop" not in runner.invoke(main, ["account", "add", "--container", "default"]).output
+    assert "Claude Desktop" not in runner.invoke(main, ["--home", str(tmp_path / "other"), "account", "add"]).output
     first = runner.invoke(main, args)
     assert first.exit_code == 0, first.output
     [account] = load(tmp_path).agents
     assert (account.tool, account.config_dir) == ("claude-desktop", "~/.claude")
+    assert f"legion account signin {account.id}" in first.output
+    assert not (tmp_path / ".legion" / "agents" / account.id).exists()
     assert "already done" in runner.invoke(main, args).output
     listing = runner.invoke(main, ["account", "list"])
     assert "Claude Desktop" in listing.output

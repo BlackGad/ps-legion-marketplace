@@ -61,7 +61,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
         if agent is None:
             return [f"skip: account remove {account} (already done)"]
         tool = load_tool_descriptor(agent.tool)
-        if tool and tool.plugin_from and any(_stop_event.guardian_registration(home, launch_id, account=account) for _, _, launch_id in _stop_event.awake_launches(home)):
+        if tool and tool.fixed_profile and any(_stop_event.guardian_registration(home, launch_id, account=account) for _, _, launch_id in _stop_event.awake_launches(home)):
             raise AccountError("End the account's Guardian launch in its terminal, then remove the account again.")
         try:
             worker = resolve_worker(settings, agent.worker)

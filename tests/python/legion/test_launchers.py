@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from launcher_fakes import (
@@ -66,6 +67,18 @@ def test_a_missing_stock_cli_names_the_command_that_repairs_the_caller_case(home
 
 def test_target_is_the_stock_command_without_a_command(home: Path, stock: Path) -> None:
     assert _launchers.target(agent("codex-a", home / "a"), codex(), home) == stock
+
+
+def test_posix_stock_command_finds_copilot_in_path_or_the_user_bin(home: Path, stock: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_launchers, "sys", SimpleNamespace(platform="linux"), raising=False)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    installed = fake_cli(stock.parent, "copilot", "COPILOT_HOME")
+    local = fake_cli(home / ".local/bin", "copilot", "COPILOT_HOME")
+    account = agent("copilot-a", home / "a", "copilot")
+    descriptor = tool("copilot")
+    assert _launchers.target(account, descriptor, home) == installed
+    only_on_path(monkeypatch, home)
+    assert _launchers.target(account, descriptor, home) == local
 
 
 # shutil.which spells the extension as PATHEXT does (codex.CMD); the file is codex.cmd.

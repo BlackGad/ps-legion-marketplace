@@ -26,7 +26,6 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_selector,
 )
-from legion.core._skill_limits import tool_label
 from legion.core._validate import load_tool_descriptor, settings_issues
 from legion.services.foundry import (
     FoundryRecipe,
@@ -81,7 +80,7 @@ def check_new_id(settings: PersonalisationSettings, account: str) -> None:
 
 
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
-    if get_tool(tool).plugin_from and (existing := next((row for row in settings.agents if row.tool == tool), None)):
+    if (existing := next((row for row in settings.agents if row.tool == tool), None)) and get_tool(tool).fixed_profile:
         return existing.id
     number = 1
     while True:
@@ -129,8 +128,8 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     _check_id(account)
     wanted = resolve_worker(settings, worker)
     descriptor = get_tool(tool)
-    if descriptor.plugin_from:
-        if wanted.kind != "local" or not same_path(resolve_directory(home), resolve_directory(Path.home())):
+    if descriptor.fixed_profile:
+        if not same_path(resolve_directory(home), resolve_directory(Path.home())):
             raise AccountError("This account uses the tool's default profile. Add it locally in Legion's default home.")
         if other := next((row for row in settings.agents if row.tool == tool and row.id != account), None):
             raise AccountError(f"Use the existing account {other.id} and switch login in the tool.")
@@ -140,7 +139,7 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
             raise AccountError(f"account '{account}' already exists with other values")
         return existing
     check_new_id(settings, account)
-    if descriptor.plugin_from:
+    if descriptor.fixed_profile:
         return Agent.model_validate({"id": account, "tool": tool, "configDir": descriptor.plugin.default_config_dir})
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
@@ -244,7 +243,7 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
-    tool_name = tool_label(tool.id, full=True)
+    tool_name = tool.title
     changes.notices.append(f"Add {tool_name} account {name} on SSH worker {alias} ({system}).")
     binding.extend(target.binding())
     binding.extend([identity or "", existing.model_dump_json() if existing else "", before])
@@ -389,7 +388,7 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        if get_tool(old.tool).plugin_from:
+        if get_tool(old.tool).fixed_profile:
             raise AccountError("To change this account's ID, end its launch, remove the account and add it with the new ID.")
         if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")

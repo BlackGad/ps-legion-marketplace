@@ -335,7 +335,7 @@ after the owner's yes.
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
 | A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
-| An empty list says so and names the next step. | `No accounts yet. Add one: legion account add <tool>` |
+| An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
 | A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
@@ -344,9 +344,9 @@ after the owner's yes.
 ```text
 $ legion status
 accounts
-  claude-a  claude  local      legion missing      ~/.claude-a
+  claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
   claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1       ~/.codex-a
+  codex-a   codex   local      legion 0.48.1                   ~/.codex-a
 channels
   my-telegram  telegram  guardian-a  supports: claude, codex
 guardians
@@ -409,7 +409,7 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 `status` checks the settings file and what it refers to, each Guardian's
 folder and profile, the Guardians that channels name, and this repository's
 project file. Each problem is one plain line
-with its fix, and the last line says how many were found. A problem names
+with its fix, and the problems section ends with the count. A problem names
 accounts, workers, channels and Guardians by ID and quotes no other value
 from the settings file.
 
@@ -417,8 +417,13 @@ A script runs `legion status --json` and reads `data.problems`: a list of
 `{"problem": ..., "fix": ...}` objects, empty when everything is valid.
 `data.warnings` keeps things worth knowing that do not make setup invalid,
 such as a stray bot token file. `status` exits 0 whenever it could build
-the report. The MCP overview returns the same report. A fresh home points
-to `legion account add <tool>` when there are no settings yet.
+the report. The MCP overview returns the same report. Text status in a
+fresh home ends with the first-account list and an example when a tool
+is found or its install recipe can start. Before a Guardian exists,
+status shows how to add an eligible local account or open a project
+with one. It includes a conditional sign-in command if none of the
+eligible local accounts is known to be signed in. Printed first-account
+commands keep an explicit `--home`.
 
 ### Push and author check in skills
 

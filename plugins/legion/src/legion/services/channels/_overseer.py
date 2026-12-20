@@ -149,11 +149,11 @@ def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian:
 
 
 def _can_oversee(tool: str) -> bool:
-    return "overseer" in get_tool(tool).roles
+    return get_tool(tool).can_lead("local")
 
 
 def _leads(settings: PersonalisationSettings, agent: Agent) -> bool:
-    return resolve_worker(settings, agent.worker).kind == "local" and _can_oversee(agent.tool)
+    return get_tool(agent.tool).can_lead(resolve_worker(settings, agent.worker).kind)
 
 
 def _require_overseer(tool: str) -> None:
@@ -187,7 +187,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         raise OverseerError("Choose an account: --account " + " | ".join(agent.id for agent in eligible))
     for number, agent in enumerate(eligible, 1):
         descriptor = get_tool(agent.tool)
-        label = tool_label(agent.tool, full=True) if descriptor.plugin_from else agent.tool
+        label = descriptor.title if descriptor.fixed_profile else agent.tool
         line = f"{number}) {agent.id} ({label})"
         if agent.id == last:
             line += " (last)"
@@ -513,35 +513,35 @@ def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path
     return result
 
 
+def _app_opener(tool: str) -> Callable[[Path, str], None] | None:
+    return getattr(load_skill(tool, "plan.py"), "open_session", None)
+
+
 def _checked_opener(home: Path, tool: str, launch: Launch) -> Callable[[Path, str], None] | None:
-    plan = load_skill(tool, "plan.py")
-    opener = getattr(plan, "open_session", None)
+    opener = _app_opener(tool)
     if opener is None:
         return None
     if launch.channels or launch.pairing or launch.arguments:
         raise OverseerError("Run legion pick without channels, pairing or extra arguments for this account.")
     if not _home.same_path(_home.resolve_directory(home), _home.resolve_directory(Path.home())):
         raise OverseerError("This app uses Legion's default home. Run legion pick without --home.")
-    if problem := plan.check_install():
+    if problem := load_skill(tool, "plan.py").check_install():
         raise OverseerError(problem)
+    return opener
 
-    def open_app(folder: Path, code: str) -> None:
-        try:
-            opener(folder, code)
-        except OSError:
-            click.echo("The app did not open. Check the app and run Legion again.", err=True)
-            raise
 
-    return open_app
+def _terminal_command(repo: Path, launch: Launch) -> list[str] | None:
+    # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
+    serialized = launch.model_dump_json()
+    if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
+        return [terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)]
+    return None
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
-    if WINDOWS and not in_place:
-        # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
-        serialized = launch.model_dump_json()
-        if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
+    if WINDOWS and not in_place and (command := _terminal_command(repo, launch)):
+        return subprocess.run(command, check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     with ExitStack() as registration:
@@ -609,10 +609,10 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 channels=folders,
                 before_start=prepare_session,
             )
-        saved = launch.saved
-        session = read_thread(home, launch.launch_id) if saved is not None else ""
-        if saved is not None and (session or (saved.session and code and not _stop_event.stop_raised(home))):
-            save_last(repo, home, saved.model_copy(update={"session": session}), only_if_current=True)
+        if (saved := launch.saved) is not None:
+            session = read_thread(home, launch.launch_id)
+            if session or (saved.session and code and not _stop_event.stop_raised(home)):
+                save_last(repo, home, saved.model_copy(update={"session": session}), only_if_current=True)
         return code
 
 
@@ -656,9 +656,6 @@ def _pairing_agents(settings: PersonalisationSettings, required: str | None) -> 
 
 
 def _check_pairing_account(settings: PersonalisationSettings, kind: str, account: str | None, tool: str | None) -> None:
-    selected = _channel.require_agent(settings, account).tool if account else tool
-    if selected and getattr(load_skill(selected, "plan.py"), "open_session", None):
-        raise OverseerError("This account opens without channels. Run legion pick, or pair using a channel-capable account.")
     required = _channel._descriptor(kind).pairing_tool or ""
     if tool is not None and tool != required:
         raise OverseerError(f"pairing requires a {tool_label(required)} account")
@@ -830,7 +827,7 @@ def run(
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
-    if launch.arguments:
+    if _app_opener(launch.tool) is None:
         _report_launch_result(code, home, repo, launch, connection)
     return code
 

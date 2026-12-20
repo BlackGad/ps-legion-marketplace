@@ -56,7 +56,7 @@ from legion.services.limits.limit_probes import (
     ThrottledError,
     probe,
 )
-from legion.services.workers import _setup
+from legion.services.workers import _setup, _ssh
 
 __all__ = [
     "AccountLimits",
@@ -178,8 +178,12 @@ def limits(
                 progress(agent.id)
             try:
                 worker = resolve_worker(settings, agent.worker)
+                if worker.alias is not None:
+                    _ssh.require_system(worker.alias, worker.system)
             except UnknownWorkerError:
                 checked[agent.id] = _unknown("worker unreachable")
+            except _ssh.WorkerNeedsDeployError as error:
+                checked[agent.id] = LimitSnapshot(state="unknown", rows=[LimitRow(status=str(error))], reason="worker needs a deploy")
             else:
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
                 checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)

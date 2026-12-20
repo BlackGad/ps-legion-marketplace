@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 from pathlib import Path
+from collections.abc import Iterator
 
 from legion.core._apply import Say
 from legion.core._home import (
@@ -24,9 +25,9 @@ from legion.core._settings_models import (
     ToolDescriptor,
     placement,
 )
-from legion.core._skill_limits import load_skill, tool_label
+from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor, read_text
-from legion.services.accounts._launchers import registered_command
+from legion.services.accounts._launchers import local_bin_command, registered_command
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import VersionProbeTimeoutError, host_tool_version
 from legion.services.installation._update import compare_versions
@@ -45,9 +46,9 @@ def account_folder(home: Path, agent: Agent) -> Path:
 
 
 def account_command(home: Path, tool: CatalogTool | ToolDescriptor, configured: str | None) -> str | None:
-    if configured is None:
-        return tool.command if shutil.which(tool.command) else None
-    command = registered_command(configured, home)
+    if configured is None and shutil.which(tool.command):
+        return tool.command
+    command = local_bin_command(tool.command) if configured is None else registered_command(configured, home)
     return str(command) if command else None
 
 
@@ -64,17 +65,18 @@ def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str
     if tool.plugin_from:
         return None
     folder = default_folder(home, tool)
-    return (folder, tool.command) if folder is not None and shutil.which(tool.command) else None
+    command = account_command(home, tool, None) if folder is not None else None
+    return (folder, command) if folder is not None and command is not None else None
 
 
 def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
-    program = shutil.which(tool.command)
+    program = shutil.which(tool.command) or local_bin_command(tool.command)
     if not program:
         return None
     descriptor = load_tool_descriptor(tool.id)
     if descriptor is None or descriptor.version_banner is None:
         return None
-    name = tool_label(tool.id, full=True)
+    name = descriptor.title
     if progress:
         progress(f"Checking the {name} version on PATH...")
     unreadable = f"could not verify the {name} version on PATH"
@@ -92,16 +94,17 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
     return None
 
 
-def provisioning_tool(agent: Agent) -> str:
-    descriptor = load_tool_descriptor(agent.tool)
-    return (descriptor.plugin_from or descriptor.id) if descriptor else agent.tool
+def local_accounts(tool: CatalogTool, settings: PersonalisationSettings) -> Iterator[Agent]:
+    for agent in settings.agents:
+        if placement(agent) != "local":
+            continue
+        descriptor = load_tool_descriptor(agent.tool) if agent.tool != tool.id else None
+        if agent.tool == tool.id or (descriptor and descriptor.plugin_from == tool.id):
+            yield agent
 
 
 def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_stock: bool = True) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if placement(agent) == "local" and agent.tool == tool.id]
-    default = default_folder(home, tool)
-    if default and any(placement(agent) == "local" and agent.tool != tool.id and provisioning_tool(agent) == tool.id for agent in settings.agents):
-        accounts.append((default, account_command(home, tool, None)))
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in local_accounts(tool, settings)]
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool) if include_stock else None
     for folder, command in ([stock] if stock else []) + accounts:

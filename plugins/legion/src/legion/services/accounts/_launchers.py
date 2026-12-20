@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -51,8 +52,15 @@ def find_command(name: str) -> Optional[Path]:
     return _on_disk(Path(found).absolute()) if found else None
 
 
+def local_bin_command(name: str) -> Optional[Path]:
+    if sys.platform == "win32":
+        return None
+    found = shutil.which(name, path=str(Path.home() / ".local/bin"))
+    return Path(found) if found else None
+
+
 def stock_command(tool: ToolDescriptor) -> Optional[Path]:
-    return find_command(tool.command)
+    return find_command(tool.command) or local_bin_command(tool.command)
 
 
 def registered_command(path: str, home: Path) -> Optional[Path]:

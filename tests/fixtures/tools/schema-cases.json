@@ -54,6 +54,25 @@
     "valid": false
   },
   {
+    "name": "zip-needs-path-folder",
+    "tool": "copilot",
+    "path": "/install/windows/download/zip/pathFolder",
+    "valid": false
+  },
+  {
+    "name": "msi-has-no-path-folder",
+    "tool": "copilot",
+    "path": "/install/windows/download/msi/pathFolder",
+    "value": "tool",
+    "valid": false
+  },
+  {
+    "name": "release-assets-needs-pattern",
+    "tool": "copilot",
+    "path": "/install/windows/download/zip/assetPattern",
+    "valid": false
+  },
+  {
     "name": "real-claude",
     "tool": "claude",
     "valid": true

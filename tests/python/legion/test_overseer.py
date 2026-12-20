@@ -192,7 +192,8 @@ def test_desktop_picker_reaches_the_bound_code_pane(home: Path, repo: Path, monk
         references.append(code)
         assert prompt == (
             f"Continue as the overseer. Load legion-claude-desktop. Call Legion bind_overseer with code {code}, "
-            "then read context and the takeover brief. If binding is refused, stop and tell me to run Legion again."
+            "then read context and the takeover brief. On retry, call bind_overseer again with the same code. "
+            "If binding is refused, stop and tell me to run Legion again."
         )
         bound = _stop_event.claim_handoff(home, repo, engine, code)
         assert bound is not None
@@ -211,19 +212,43 @@ def test_desktop_picker_reaches_the_bound_code_pane(home: Path, repo: Path, monk
     captured = capsys.readouterr()
     assert "desktop (Claude Desktop)" in captured.out
     assert "press Send" in captured.out
-    assert "launch ended" in captured.out
+    assert "stopped for an update" in captured.err
+    assert "launched desktop" not in captured.out
     [reference] = references
     assert reference not in captured.out + captured.err
 
 
-@pytest.mark.parametrize("flags", [{"channels": ("main",)}, {"arguments": ("--verbose",)}, {"pair": "new"}])
-def test_desktop_refuses_cli_launch_options(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]) -> None:
+def test_desktop_open_failure_has_one_result(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    plan = load_skill("claude-desktop", "plan.py")
+    monkeypatch.setattr(plan, "check_install", lambda: None)
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+
+    def fail(_folder: Path, _code: str) -> None:
+        raise OSError("The link handler is unavailable")
+
+    monkeypatch.setattr(plan, "open_session", fail)
+    assert _overseer.run(repo, home, account="desktop") == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "starting overseer: desktop, console only",
+        "The app could not be opened (The link handler is unavailable).",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [({"channels": ("main",)}, "legion pick"), ({"arguments": ("--verbose",)}, "legion pick"), ({"pair": "new"}, "pairing requires")],
+)
+def test_desktop_refuses_cli_launch_options(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any], message: str) -> None:
     monkeypatch.setattr(Path, "home", lambda: home)
     settings = _settings_io.load(home)
     settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
     save_settings(home, settings)
     scripted_input(monkeypatch, "")
-    with pytest.raises(_overseer.OverseerError, match="legion pick"):
+    with pytest.raises(_overseer.OverseerError, match=message):
         _overseer.run(repo, home, account="desktop", **flags)
 
 
@@ -242,7 +267,7 @@ def recording_account(home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         agent.command = str(program)
     save_settings(home, settings)
     real_which = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name: None if name == "wt" else real_which(name))
+    monkeypatch.setattr(shutil, "which", lambda name, **options: None if name == "wt" else real_which(name, **options))
     return log
 
 
@@ -257,7 +282,7 @@ def capture_terminal(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         return real_run(words, **kwargs)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(shutil, "which", lambda name: "wt.exe" if name == "wt" else real_which(name))
+    monkeypatch.setattr(shutil, "which", lambda name, **options: "wt.exe" if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(subprocess, "run", terminal)
     return calls
 
@@ -1542,7 +1567,7 @@ def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionall
     assert lines.count(f"telegram: {reason}; close and reopen this session") == 1
     assert len(timeouts) == 1
     assert timeouts[0] is not None
-    assert 0 < timeouts[0] <= _receivers.WARNING_SECONDS
+    assert 0 < timeouts[0] <= _receivers.WARNING_SECONDS + 1e-6  # float rounding
     assert lines.count("Telegram: fixture send failed") == (1 if send_fails else 0)
 
 
@@ -1861,7 +1886,8 @@ def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeyp
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", session=THREAD))
     calls = []
 
-    def start(*_args: object, **_kwargs: object) -> int:
+    def start(_repo: Path, launch: _overseer.Launch, **_kwargs: object) -> int:
+        launch.arguments.clear()
         calls.append(1)
         return code
 
@@ -2030,7 +2056,7 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
         return SimpleNamespace(returncode=5)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
-    monkeypatch.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if terminal else None) if name == "wt" else real_which(name))
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name, **options: ("wt.exe" if terminal else None) if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(_overseer.subprocess, "run", child)
     accounts = fake_account(monkeypatch, 5)
     assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
@@ -2139,7 +2165,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     monkeypatch.setattr(_launch, "run_account", account)
     with monkeypatch.context() as transport:
         transport.setattr(_overseer, "WINDOWS", mode == "new-tab" or sys.platform == "win32")
-        transport.setattr(_overseer.shutil, "which", lambda name: ("wt.exe" if mode == "new-tab" else None) if name == "wt" else real_which(name))
+        transport.setattr(_overseer.shutil, "which", lambda name, **options: ("wt.exe" if mode == "new-tab" else None) if name == "wt" else real_which(name, **options))
         transport.setattr(_overseer.subprocess, "run", child)
         assert _overseer.start_launch(repo, launch, in_place=mode == "in-place") == 0
     assert len(calls) == (2 if mode == "new-tab" else 1)
@@ -2165,7 +2191,7 @@ def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Pat
     monkeypatch.setattr(_overseer, "WINDOWS", True)
     real_which = shutil.which
     real_run = subprocess.run
-    monkeypatch.setattr(_overseer.shutil, "which", lambda name: "wt.exe" if name == "wt" else real_which(name))
+    monkeypatch.setattr(_overseer.shutil, "which", lambda name, **options: "wt.exe" if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(
         _overseer.subprocess, "run", lambda command, **kwargs: (calls.append((command, kwargs)) or SimpleNamespace(returncode=5)) if command[0] == "wt.exe" else real_run(command, **kwargs)
     )

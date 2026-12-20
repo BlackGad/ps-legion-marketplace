@@ -9,7 +9,8 @@ from urllib.parse import quote
 BUNDLE = "com.anthropic.claudefordesktop"
 PROMPT = (
     "Continue as the overseer. Load legion-claude-desktop. Call Legion bind_overseer with code {code}, "
-    "then read context and the takeover brief. If binding is refused, stop and tell me to run Legion again."
+    "then read context and the takeover brief. On retry, call bind_overseer again with the same code. "
+    "If binding is refused, stop and tell me to run Legion again."
 )
 MISSING = "Claude Desktop could not be found. Install it and make it the default app for Claude links."
 

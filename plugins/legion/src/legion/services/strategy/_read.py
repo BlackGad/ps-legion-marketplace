@@ -9,6 +9,7 @@
 
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional, TypeVar
@@ -24,6 +25,7 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     Task,
+    TIMESTAMP_ID_PATTERN,
 )
 
 Item = TypeVar("Item", bound=BaseModel)
@@ -185,6 +187,13 @@ class _Reader:
         folder = self.root / "goals"
         return self._arrange(self._folders(folder, "goal.json", Goal), folder / "order.json", str)
 
+    def has_milestone(self, goal: Goal, reference: str) -> bool:
+        path = self.root / "goals" / goal.id / "milestones" / reference / "milestone.json"
+        if not self._is_file(path):
+            return False
+        milestone = self._load(path, Milestone)
+        return milestone is not None and milestone.id == reference and milestone.goal_id == goal.id
+
     def with_children(self, goal: Goal) -> Goal:
         folder = self.root / "goals" / goal.id / "milestones"
         found = {key: item for key, item in self._folders(folder, "milestone.json", Milestone).items() if self._owned(item.goal_id == goal.id, folder / key / "milestone.json", "goalId")}
@@ -292,6 +301,8 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     heads, _ = reader.goals()
     wanted = [goal for goal in heads if goal.id == reference]
     if not wanted:
+        if re.fullmatch(TIMESTAMP_ID_PATTERN, reference) and any(reader.has_milestone(goal, reference) for goal in heads):
+            raise StrategyError(f"{reference} is a milestone ID. Use a goal ID or title.")
         wanted = [goal for goal in heads if reference.lower() in goal.title.lower()]
     if len(wanted) > 1:
         raise StrategyError("title matches several goals; use an id")

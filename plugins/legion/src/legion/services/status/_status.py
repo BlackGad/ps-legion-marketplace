@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.core._output import NO_ACCOUNTS, list_lines
-from legion.core._skill_limits import tool_label
-from legion.core._validate import load_tool_descriptor, problem_line
+from legion.core._validate import DESCRIPTOR_PROBLEM, load_tool_descriptor, problem_line
+from legion.services.installation._tool_install import load_tools
+from legion.services.lifecycle._lifecycle import account_guidance
 
 if TYPE_CHECKING:
     from legion.services.status import (
         AccountStatus,
         ChannelStatus,
+        KnowledgeStatus,
         RepositoryStatus,
         StatusReport,
     )
@@ -42,12 +45,14 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
             detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
+            if show_folder and agent.local_login_file_present is False:
+                detail += ", sign-in needed"
         folder = (agent.config_dir or "unknown") if show_folder and agent.placement == "local" else ""
-        descriptor = load_tool_descriptor(agent.tool)
+        tool = load_tool_descriptor(agent.tool)
         label = agent.tool
-        if descriptor and descriptor.plugin_from:
-            label = tool_label(agent.tool, full=True)
-            detail += " · sign-in unknown"
+        if tool and tool.fixed_profile:
+            label = tool.title
+            detail += ", sign-in unknown"
         rows.append([agent.id, label, agent.placement, detail, folder])
     return report.accounts, list_lines("accounts", rows)
 
@@ -64,16 +69,56 @@ def problem_note(report: StatusReport) -> str | None:
     return f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else None
 
 
-def status_lines(report: StatusReport) -> list[str]:
-    settings = report.settings
-    if settings.state == "ok":
+def _next_step(report: StatusReport, legion: str, home: Path | None) -> list[str]:
+    if report.guardians or report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
+        return []
+    eligible = [agent for agent in report.accounts if agent.can_lead]
+    if not eligible:
+        tools = [tool for tool in load_tools() if tool.can_lead("local")]
+        return account_guidance(tools, home=home, legion=legion, adding_local=bool(report.accounts))
+    lines = ["Next: set up your Guardian"]
+    if not any(agent.local_login_file_present for agent in eligible):
+        lines.extend(["  If you haven't signed in yet, run:", "", f"  {legion} account signin {eligible[0].id}"])
+        if len(eligible) > 1:
+            lines.append("  Or sign in to another of your accounts.")
+        lines.append("")
+    return [
+        *lines,
+        "  Open a terminal in your project folder and run:",
+        "",
+        f"  {legion}",
+        "",
+        "  Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.",
+    ]
+
+
+def _knowledge_lines(knowledge: KnowledgeStatus) -> list[str]:
+    lines = []
+    if knowledge.state != "not asked":
+        lines.append(f"knowledge: {knowledge.state}")
+    if knowledge.hub in ("missing", "invalid"):
+        lines.append(f"  knowledge hub {knowledge.hub}: ~/.legion/knowledge")
+    if knowledge.hub == "ready" and knowledge.hub_repository is False:
+        lines.append("  knowledge hub is not a git repository: ~/.legion/knowledge")
+    if knowledge.missing_accounts:
+        lines.append(f"  wiki plugin missing in: {', '.join(knowledge.missing_accounts)}")
+    return lines
+
+
+def status_lines(report: StatusReport, *, home: Path | None = None, legion: str = "legion") -> list[str]:
+    if report.accounts:
         _, lines = account_list(report, show_folder=True)
-    elif settings.state == "missing":
-        lines = [NO_ACCOUNTS]
+    elif report.settings.state in ("ok", "missing"):
+        lines = ["No accounts yet."]
     else:
-        lines = [f"settings: {settings.path}"]
+        lines = [f"settings: {report.settings.path}"]
     if report.outlanders:
-        lines.extend(list_lines("outlanders", [(row.tool, row.config_dir, f"legion {row.legion_version or 'missing'}") for row in report.outlanders]))
+        lines.extend(
+            list_lines(
+                "also on this computer, outside Legion",
+                [(row.tool, row.config_dir, f"Legion {row.legion_version}" if row.legion_version else "Legion not installed") for row in report.outlanders],
+            )
+        )
     if report.channels:
         lines.extend(channel_list(report)[1])
     if report.guardians:
@@ -88,16 +133,10 @@ def status_lines(report: StatusReport) -> list[str]:
         lines.extend(list_lines("guardians", rows))
     else:
         lines.append("guardians: none")
-    knowledge = report.knowledge
-    lines.append(f"knowledge: {'off (not asked)' if knowledge.state == 'off' else knowledge.state}")
-    if knowledge.hub in ("missing", "invalid"):
-        lines.append(f"  knowledge hub {knowledge.hub}: ~/.legion/knowledge")
-    if knowledge.hub == "ready" and knowledge.hub_repository is False:
-        lines.append("  knowledge hub is not a git repository: ~/.legion/knowledge")
-    if knowledge.missing_accounts:
-        lines.append(f"  wiki plugin missing in: {', '.join(knowledge.missing_accounts)}")
-    lines.append(repository_line(report.repository))
-    lines.append(f"assigned Guardian: {report.repository.guardian or 'none'}")
+    lines.extend(_knowledge_lines(report.knowledge))
+    if report.repository.mode != "none":
+        lines.append(repository_line(report.repository))
+        lines.append(f"assigned Guardian: {report.repository.guardian or 'none'}")
     if report.strategy is not None:
         lines.append(strategy_line(report.strategy))
     if report.dispatches:
@@ -107,4 +146,6 @@ def status_lines(report: StatusReport) -> list[str]:
         lines.extend(["problems", *(f"  {problem_line(problem)}" for problem in report.problems)])
         count = len(report.problems)
         lines.append(f"{count} {'problem' if count == 1 else 'problems'} found.")
+    if next_step := _next_step(report, legion, home):
+        lines.extend(["", *next_step])
     return lines
