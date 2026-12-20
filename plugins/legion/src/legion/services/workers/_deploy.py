@@ -221,6 +221,20 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
         raise WorkerError(f"worker {alias} has runs to settle: {', '.join(sorted(runs))}; collect them, then run this again.")
 
 
+def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *, required: bool) -> _setup.Hello:
+    before = _setup.Hello() if probe.launcher_present is False else _setup.deploy_hello(alias, probe.system, recorded=record is not None)
+    if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
+        raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
+    if before.version is None:
+        if not _ssh.probe_identity(alias, probe.system, record.identity if record else None, required=required):
+            raise WorkerError((_setup.DIFFERENT_MACHINE if record else _setup.OTHER_HOST).format(w=alias))
+    elif record is None and before.identity is not None:
+        raise WorkerError(_setup.OTHER_HOST.format(w=alias))
+    elif record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or required):
+        raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    return before
+
+
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
     _ssh._checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
@@ -240,17 +254,7 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
         raise WorkerError(reason)
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
-    before = _setup.Hello()
-    if probe.launcher_present is not False:
-        before = _setup.deploy_hello(alias, probe.system, recorded=record is not None)
-    if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
-        raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
-    # A protocol refusal supplies no identity. The bootstrap guard checks it before writing.
-    if before.version is not None:
-        if record is None and before.identity is not None:
-            raise WorkerError(_setup.OTHER_HOST.format(w=alias))
-        if record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or accounts):
-            raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    before = _inspect_hello(alias, probe, record, required=bool(accounts))
     if account_tool is None and record is not None and before.protocol == int(_setup.PROTOCOL) and before.identity == record.identity and record.os is not None:
         _refuse_unlisted_accounts(alias, probe.system, record.identity, accounts)
     target = Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)

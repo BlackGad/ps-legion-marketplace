@@ -30,6 +30,7 @@ Send the REMOTE administrator the worker guide for [Windows](https://github.com/
 - Add with `legion account add <tool> [<id>] --remote <alias>`. The add shows `Ready to sign in: legion account signin <id>` for the owner. Prepare or update with `legion remote deploy <alias>`.
 - “Update the remote machine” means deploy to the named worker or the only enrolled worker. Ask which worker if several fit.
 - Preview with closed input. After the owner's yes, run the exact `Apply with:` command. If work remains and approval no longer matches, show the new preview and ask again. An already-current add reports a skip.
+- If the preview refuses the worker identity, give the owner the refusal and its next step before asking for approval.
 - If the preview names a refused SSH setting, check the host and system-wide SSH config. Follow the [SSH configuration guidance](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#resolve-an-ssh-configuration-refusal).
 - After sign-in, the owner supplies the tool version if the overseer asks for it. Dispatch the owner's first task or use the [worker check brief](worker-check.md) on the new account. Wait for the task and collect its result.
 

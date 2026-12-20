@@ -74,8 +74,9 @@ class Transport:
         self.calls: list[tuple[str, ...]] = []
         self.versions: dict[str, str] = {}
         self.signin_code = 0
+        self.identity: str | None = None
 
-    def process(self, command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def process(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert command[0] == "fake-ssh"
         if "-G" in command:
             return subprocess.CompletedProcess(command, 0, b"", b"")
@@ -85,6 +86,11 @@ class Transport:
             assert not words
             git = f"git version {self.git}\n" if self.git else ""
             return subprocess.CompletedProcess(command, 0, f"legion-os Linux\n{git}".encode(), b"")
+        if program == _ssh._POSIX_IDENTITY or (program == "powershell.exe" and words[-1] == _ssh._ENCODED_WINDOWS_IDENTITY):
+            expected = kwargs["input"]
+            assert isinstance(expected, bytes)
+            status = "absent" if self.identity is None else "match" if expected == f"{self.identity}\n".encode() else "mismatch"
+            return subprocess.CompletedProcess(command, 0, f"legion-identity {status}\n".encode(), b"")
         assert program in (".local/bin/legion", r".local\bin\legion.exe")
         entry, verb, *operands = words
         assert entry == "_remote"
@@ -296,10 +302,30 @@ def test_deploy_refuses_missing_posix_git_before_hello(home: Path, transport: Tr
     assert not transport.calls
 
 
+@pytest.mark.parametrize("operation", [("remote", "deploy", "build-box"), ("account", "add", "claude", "--remote", "build-box")])
+@pytest.mark.parametrize("system", ["linux", "windows"])
+def test_remote_preview_refuses_a_foreign_identity_without_usable_legion(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: WorkerSystem, operation: tuple[str, ...]) -> None:
+    only_on_path(monkeypatch, home / "bin")
+    transport.reply(hello=Reply(2, PROTOCOL_LINE.encode(), None))
+    transport.identity = OTHER
+    if system == "windows":
+        monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe("windows", launcher_present=False))
+    result = CliRunner().invoke(main, ["--home", str(home), *operation], input="n\n")
+    assert result.exit_code == 1, result.output
+    assert result.stderr.splitlines()[-1] == "Error: " + _setup.OTHER_HOST.format(w="build-box")
+    assert "Apply?" not in result.output
+    assert not (home / ".legion").exists()
+
+
 def test_deploy_checks_older_workers_identity_at_bootstrap(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
     record(home, account_ids=["claude-remote"])
     previous = _home.settings_path(home).read_bytes()
     transport.reply(hello=Reply(2, PROTOCOL_LINE.encode(), None))
+    transport.identity = OTHER
+    refused = deploy(home)
+    assert refused.exit_code == 1
+    assert refused.stderr.strip() == "Error: " + _setup.DIFFERENT_MACHINE.format(w="build-box")
+    transport.identity = IDENTITY
 
     def ssh(command: list[str], _environment: dict[str, str], output: IO[bytes], **_kwargs: object) -> tuple[int, bytes]:
         assert command[command.index("--") + 1 :] == ["build-box", "sh", "-s", "--", "--identity", IDENTITY, "--intent", "verify", "--tool", "claude"]
@@ -313,7 +339,7 @@ def test_deploy_checks_older_workers_identity_at_bootstrap(home: Path, transport
     result = deploy(home, "--yes")
     assert result.exit_code == 1, result.output
     assert result.stderr.splitlines()[-1] == "Error: " + _setup.DIFFERENT_MACHINE.format(w="build-box")
-    assert transport.calls == [("hello", _setup.PROTOCOL)] * 3
+    assert transport.calls == [("hello", _setup.PROTOCOL)] * 4
     assert _home.settings_path(home).read_bytes() == previous
 
 
@@ -912,6 +938,9 @@ def test_deploy_prepares_a_fresh_windows_login_without_localized_diagnostics(hom
             return subprocess.CompletedProcess(command, 0, b"Microsoft Windows [Versione 10.0.22631]\r\n", b"")
         if words[0] == "powershell.exe":
             assert words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"]
+            if words[4] == _ssh._ENCODED_WINDOWS_IDENTITY:
+                assert identity is None
+                return subprocess.CompletedProcess(command, 0, b"legion-identity absent\r\n", b"")
             assert r"Test-Path -LiteralPath '.local\bin\legion.exe'" in base64.b64decode(words[4]).decode("utf-16-le")
             status = b"absent" if identity is None else b"present"
             probes.append(status)
@@ -1392,6 +1421,8 @@ def test_deploy_reports_bootstrap_transport_failures_and_keeps_pending_enrollmen
                 if case == "config-error":
                     raise OSError(MARKER)
             return subprocess.CompletedProcess(command, 0, b"", b"")
+        if command[-1] == _ssh._POSIX_IDENTITY:
+            return subprocess.CompletedProcess(command, 0, b"legion-identity absent\n", b"")
         remote_calls.append(command)
         if len(remote_calls) in (1, 3):
             return subprocess.CompletedProcess(command, 0, b"legion-os Linux\ngit version 2.43.0\n", b"")
