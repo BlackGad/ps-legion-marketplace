@@ -7,21 +7,21 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 ```
 
 1. On HOST, use an existing SSH key or create one with `ssh-keygen -t ed25519`. For a new key, accept the default path and leave the passphrase empty so Legion can connect unattended. Keep the private key on HOST.
-2. Paste the entire public key line from the HOST `.pub` file when the script asks. Review and approve the plan. Setup creates a Standard user with its own home, a zsh login shell and no usable password. It hides the user from the login window. If Remote Login is off and there is no access list, setup creates a list with only the worker before turning it on. If a list exists, setup adds the worker as needed and keeps the other entries. Turning Remote Login back on restores access for the users on that list. If Remote Login is already on for all users, setup keeps that setting.
-3. If setup reports that Git is missing, run `xcode-select --install` on REMOTE and approve the Command Line Tools installation before running setup again. If macOS blocks the terminal from turning on Remote Login, give the terminal **Full Disk Access** in **System Settings → Privacy & Security** and rerun setup. [Apple's Command Line Tools guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) · [Apple's Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
-4. On HOST, use the printed address and user name to configure the `build-box` SSH alias. Use the private key that matches the public key you pasted. Run `ssh build-box` and compare the ED25519 fingerprint with the one printed on REMOTE before accepting it. Check that SSH reaches the worker shell without a password prompt, then close the session and follow the [HOST checklist](reference.md#host-checklist).
+2. Paste the entire public key line from the HOST `.pub` file when the script asks. Review and approve the plan. Setup creates a Standard user with its own home, a zsh login shell and no usable password. It hides the user from the login window. If Remote Login is off and there is no access list, setup creates a list with only the worker before turning it on. If a list exists, setup adds the worker as needed and keeps the other entries. When the plan turns on Remote Login, it names the worker and the other users who will get access. It mentions this Mac's administrators if the admin group is listed and flags any other groups on the list. If Remote Login is already on for all users, setup keeps that setting.
+3. If setup reports that Git is missing, run `xcode-select --install` on REMOTE and approve the Command Line Tools installation before running setup again. If macOS blocks the terminal from turning on Remote Login, turn it on in **System Settings → General → Sharing → Remote Login**, then run setup again. [Apple's Command Line Tools guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) · [Apple's Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
+4. On HOST, use the printed address and user name to configure the `build-box` SSH alias. Use the private key that matches the public key you pasted. Run `ssh build-box` and compare the ED25519 fingerprint with the one printed on REMOTE before accepting it. Check that SSH reaches the worker shell without a password prompt, then close the session. Use `claude` or `codex` when adding the SSH account. [HOST checklist](reference.md#host-checklist)
 
 Omit `-s -- --install --user legion` to choose the action and name from the prompts. If you already have the script on the Mac, run `sudo sh remote.sh --install --user legion`.
 
 ## Remove the worker login
 
-After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker on REMOTE. If uninstall reports that processes are still running, run `sudo pkill -u legion` on REMOTE and retry. Use the worker name from your setup. Review and confirm removal of the account and all files in its home.
+After retiring the worker on HOST, sign out the worker on REMOTE. If uninstall reports that processes are still running, run `sudo launchctl bootout user/<uid>` on REMOTE with the numeric user ID printed by the script, then run uninstall again. Review and confirm removal of the account and all files in its home. macOS may ask to let Terminal administer the computer. Allow it so removal can finish. [HOST checklist](reference.md#host-checklist)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --uninstall --user legion
 ```
 
-Removal checks that setup created the account. If the account is gone but its home remains, inspect and remove the leftover folder, then rerun uninstall to clear the setup record. If macOS blocks removal, give the terminal **Full Disk Access**. Remote Login and Command Line Tools stay available.
+Removal checks that setup created the account. If the account is gone but its home remains, inspect and remove the leftover folder, then rerun uninstall to clear the setup record. If macOS still blocks removal, give the terminal **Full Disk Access**. Remote Login and Command Line Tools stay available.
 
 ## Manual setup
 

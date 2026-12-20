@@ -8,13 +8,13 @@ host_key=/etc/ssh/ssh_host_ed25519_key.pub
 
 say() { printf '%s\n' "$*"; }
 skip() { say "skip: $* (already done)"; }
-fail() { say "REMOTE setup failed. $*" >&2; exit 1; }
+fail() { say "REMOTE $action_label failed. $*" >&2; exit 1; }
 cancel() { say "REMOTE $action_label cancelled."; exit 0; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 ask() {
     say "$1"
-    IFS= read -r answer <&3 || fail 'Run setup again from an interactive terminal and answer its prompts.'
+    IFS= read -r answer <&3 || fail "Run $action_label again from an interactive terminal and answer its prompts."
 }
 
 confirm() {
@@ -284,7 +284,9 @@ show_host_steps() {
     say 'Set IdentityFile to the matching private key on HOST if you used a different key.'
     say 'On HOST, connect and compare the fingerprint above before accepting it.'
     say '  ssh build-box'
-    say 'After SSH works without a password prompt, run this on HOST with claude or codex in place of <tool>.'
+    tools='claude or codex'
+    if [ "$remote_system" = Linux ]; then tools='claude, codex or copilot'; fi
+    say "After SSH works without a password prompt, run this on HOST with $tools in place of <tool>."
     say '  legion account add <tool> --remote build-box'
     say 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
@@ -506,8 +508,56 @@ mac_remote_login() {
     case $(systemsetup -getremotelogin 2>/dev/null) in
         'Remote Login: On') mac_ssh_on=yes ;;
         'Remote Login: Off') mac_ssh_on=no ;;
-        *) fail "Check Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy" ;;
+        *) fail 'Check Remote Login in System Settings > General > Sharing, then run setup again.' ;;
     esac
+}
+
+mac_plan_remote_login() {
+    if [ "$mac_create_ssh_list" = yes ]; then
+        say "  Turn on Remote Login for $name only."
+        return
+    fi
+    access_list=$(dscl . -read "/Groups/$mac_ssh_group" 2>/dev/null) ||
+        fail 'Check who can use Remote Login in System Settings > General > Sharing, then run setup again.'
+    directory_users=
+    if printf '%s\n' "$access_list" | grep -Eq '^GroupMembers:[[:space:]]+[^[:space:]]'; then
+        directory_users=$(dscl . -list /Users GeneratedUID 2>/dev/null) ||
+            fail 'Check who can use Remote Login in System Settings > General > Sharing, then run setup again.'
+    fi
+    # The built-in admin group's directory UUID is the same on every Mac.
+    printf '%s\n' "$access_list" | awk -v name="$name" -v users="$directory_users" \
+        -v admin="this Mac's administrators" -v admin_uuid=ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050 '
+        function add(user) {
+            if (!listed[tolower(user)]++) others = others ", " user
+        }
+        BEGIN {
+            listed[tolower(name)] = 1
+            count = split(users, records, "\n")
+            for (r=1; r<=count; r++) {
+                split(records[r], fields)
+                names[toupper(fields[2])] = fields[1]
+            }
+        }
+        $1 == "GroupMembership:" { for (i=2; i<=NF; i++) add($i) }
+        $1 == "GroupMembers:" {
+            for (i=2; i<=NF; i++) {
+                user = names[toupper($i)]
+                if (user != "") add(user)
+                else unknown_user = 1
+            }
+        }
+        $1 == "NestedGroups:" {
+            for (i=2; i<=NF; i++) {
+                if (toupper($i) == admin_uuid) add(admin)
+                else unknown_group = 1
+            }
+        }
+        END {
+            if (unknown_user) add("other user entries on the Remote Login list")
+            if (unknown_group) add("other groups on the Remote Login list")
+            printf "  Turn on Remote Login for %s%s.\n", name, (others == "" ? " only" : others)
+        }
+    '
 }
 
 mac_install_worker() {
@@ -551,12 +601,10 @@ mac_install_worker() {
         if [ -z "$account" ]; then say "  Create the local user $name with no usable password."; fi
         if [ ! -e "$worker_home" ]; then say "  Create the home at $worker_home."; fi
         if [ "$mac_save_key" = yes ]; then say "  Set up authorized_keys for $name."; fi
-        if [ "$mac_create_ssh_list" = yes ]; then
-            say "  Turn on Remote Login for $name only."
-        else
-            if [ "$mac_add_ssh" = yes ]; then say "  Add $name to the existing Remote Login list."; fi
-            if [ "$mac_ssh_on" = no ]; then say '  Turn on Remote Login so the listed users will get access again.'; fi
+        if [ "$mac_create_ssh_list" = no ] && [ "$mac_add_ssh" = yes ]; then
+            say "  Add $name to the existing Remote Login list."
         fi
+        if [ "$mac_ssh_on" = no ]; then mac_plan_remote_login; fi
         if [ -z "$fingerprint" ]; then say '  Generate missing SSH host keys.'; fi
         confirm 'Apply this setup on REMOTE?'
     fi
@@ -585,7 +633,7 @@ mac_install_worker() {
         say 'Turning on Remote Login on REMOTE.'
         systemsetup -setremotelogin on >/dev/null 2>&1
         [ "$(systemsetup -getremotelogin 2>/dev/null)" = 'Remote Login: On' ] ||
-            fail "Check Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
+            fail 'Turn on Remote Login in System Settings > General > Sharing > Remote Login, then run setup again.'
     else
         skip 'Remote Login'
     fi
@@ -604,7 +652,7 @@ mac_uninstall_worker() {
         processes=$(ps -ax -o uid=UID -o ruid=RUID -o state=STAT 2>/dev/null) ||
             fail "Check the running processes for $name, then run uninstall again."
         if printf '%s\n' "$processes" | awk -v uid="$worker_uid" 'NR > 1 && $3 !~ /^Z/ && ($1 == uid || $2 == uid) {found=1} END {exit !found}'; then
-            fail "Sign out $name. Run sudo pkill -u $name on REMOTE to stop its remaining sessions, then run uninstall again."
+            fail "Sign out $name. Run sudo launchctl bootout user/$worker_uid on REMOTE to stop its remaining sessions, then run uninstall again."
         fi
         mac_plan_groups
         mac_remove_ssh=no
@@ -628,6 +676,7 @@ mac_uninstall_worker() {
             dseditgroup -o edit -n /Local/Default -d "$name" -t user "$mac_ssh_group" >/dev/null 2>&1 ||
                 fail "Remove $name from Remote Login in System Settings > General > Sharing. $mac_privacy"
         fi
+        say 'macOS may ask to let Terminal administer the computer. Allow it so removal can finish.'
         say "Removing the local user $name and its home."
         sysadminctl -deleteUser "$name" >/dev/null 2>&1
         if id -u "$name" >/dev/null 2>&1 || dscl . -read "/Users/$name" RecordName >/dev/null 2>&1; then
@@ -651,12 +700,14 @@ mac_uninstall_worker() {
 
 main() {
     action=
+    action_label=setup
     name=
     while [ "$#" -gt 0 ]; do
         case $1 in
             --install|--uninstall)
                 [ -z "$action" ] || fail 'Choose either --install or --uninstall.'
-                action=${1#--} ;;
+                action=${1#--}
+                if [ "$action" = uninstall ]; then action_label=uninstall; fi ;;
             --user)
                 [ "$#" -gt 1 ] && [ -n "$2" ] || fail 'Supply a worker user name after --user.'
                 name=$2
@@ -665,10 +716,9 @@ main() {
         esac
         shift
     done
-    [ "$(id -u)" = 0 ] || fail 'On REMOTE, run setup with sudo sh from an administrator account.'
-    ( : </dev/tty ) 2>/dev/null || fail 'Run setup from an interactive terminal on REMOTE.'
+    [ "$(id -u)" = 0 ] || fail "On REMOTE, run $action_label with sudo sh from an administrator account."
+    ( : </dev/tty ) 2>/dev/null || fail "Run $action_label from an interactive terminal on REMOTE."
     exec 3</dev/tty
-    action_label=setup
     if [ -z "$action" ]; then
         say '1. Install'
         say '2. Uninstall'

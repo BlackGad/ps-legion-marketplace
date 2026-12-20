@@ -10,6 +10,7 @@ from remote_shell_harness import KEY, SH, run_remote
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform == "win32", reason="requires a POSIX terminal")]
 
 WORKER_UUID = "12345678-1234-1234-1234-123456789ABC"
+ADMIN_UUID = "ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050"
 FAKE = """#!/bin/sh
 case ${0##*/} in
     uname) test "$*" = -s && printf 'Darwin\\n' ;;
@@ -25,6 +26,8 @@ case ${0##*/} in
             '. -list /Users UniqueID')
                 printf 'root 0\\nadmin 501\\n'
                 if [ -f "$FAKE_ROOT/uid" ] && [ -f "$FAKE_ROOT/user" ]; then printf 'legion 502\\n'; fi ;;
+            '. -list /Users GeneratedUID')
+                printf 'old-user 12345678-1234-1234-1234-000000000001\\n' ;;
             '. -list /Groups')
                 printf 'admin\\n'
                 if [ -f "$FAKE_ROOT/allowlist" ]; then printf 'com.apple.access_ssh\\n'; fi ;;
@@ -63,6 +66,7 @@ case ${0##*/} in
                 test -f "$FAKE_ROOT/user" && test ! -e "$FAKE_ROOT/uid" || exit 2
                 rm -f "$FAKE_ROOT/user" "$FAKE_ROOT/password" "$FAKE_ROOT/shell" ;;
             '. -read /Groups/com.apple.access_ssh')
+                cat "$FAKE_ROOT/allowlist" || exit 2
                 printf 'GroupMembership:'
                 if [ -f "$FAKE_ROOT/old-member" ]; then printf ' old-user'; fi
                 if [ -f "$FAKE_ROOT/member" ]; then printf ' legion'; fi
@@ -76,6 +80,7 @@ case ${0##*/} in
         mkdir "$FAKE_ROOT/Users/legion" ;;
     sudo)
         if [ "$*" = 'dscl . -delete /Users/legion' ]; then exec "$@"; fi
+        if [ "$*" = 'launchctl bootout user/502' ]; then exec "$@"; fi
         test "$1 $2 $3 $4 $5" = '-H -u legion -- /bin/sh' || exit 2
         shift 5
         FAKE_WORKER=1 exec sh "$@" ;;
@@ -109,7 +114,11 @@ case ${0##*/} in
                 test -f "$FAKE_ROOT/allowlist" && test -f "$FAKE_ROOT/member" || exit 2
                 printf 'systemsetup on\\n' >> "$FAKE_ROOT/actions"
                 # systemsetup may print a privacy denial even when its exit status is zero.
-                if [ "${FAKE_PRIVACY:-0}" = 1 ]; then printf 'raw privacy error\\n' >&2; else touch "$FAKE_ROOT/ssh-on"; fi ;;
+                if [ -n "${FAKE_PRIVACY:-}" ]; then
+                    printf 'raw privacy error\\n' >&2
+                    exit "$FAKE_PRIVACY"
+                fi
+                touch "$FAKE_ROOT/ssh-on" ;;
             *) exit 2 ;;
         esac ;;
     dseditgroup)
@@ -133,7 +142,9 @@ case ${0##*/} in
         if [ "${FAKE_KEEP_HOME:-0}" = 0 ]; then rm -rf "$FAKE_ROOT/Users/legion"; fi ;;
     ps)
         printf 'UID RUID STAT\\n'
-        if [ "${FAKE_BUSY:-0}" = 1 ]; then printf '502 0 S\\n'; fi ;;
+        if [ -f "$FAKE_ROOT/busy" ]; then printf '502 0 S\\n'; fi ;;
+    launchctl)
+        test "$*" = 'bootout user/502' && rm "$FAKE_ROOT/busy" ;;
     ssh-keygen)
         case "$*" in
             '-A') printf 'ssh-keygen -A\\n' >> "$FAKE_ROOT/actions"; touch "$FAKE_ROOT/host-key" ;;
@@ -155,7 +166,9 @@ class Mac:
         self.keys = self.home / ".ssh/authorized_keys"
         self.receipt = root / "workers/legion"
         self.actions = root / "actions"
+        self.allowlist = root / "allowlist"
         self.home.parent.mkdir(parents=True)
+        self.allowlist.write_text(f"NestedGroups: {ADMIN_UUID}\n", encoding="utf-8")
         commands = root / "bin"
         commands.mkdir()
         fake = commands / "fake"
@@ -175,6 +188,7 @@ class Mac:
             "dseditgroup",
             "sysadminctl",
             "ps",
+            "launchctl",
             "ssh-keygen",
             "ifconfig",
             "base64",
@@ -214,8 +228,9 @@ def mac(fence: Fence) -> Mac:
 @pytest.mark.parametrize("ssh_on", [True, False])
 def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     if restricted:
-        (mac.root / "allowlist").touch()
         (mac.root / "old-member").touch()
+    else:
+        mac.allowlist.unlink()
     if ssh_on:
         (mac.root / "ssh-on").touch()
     result = mac.run(answers=f"1\n\n{KEY}\ny\n")
@@ -225,6 +240,7 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     assert "127.0.0.1" not in result.stdout
     assert "SHA256:fakefingerprint remote (ED25519)" in result.stdout
     assert "    User legion" in result.stdout
+    assert "with claude or codex in place of <tool>" in result.stdout
     assert result.stdout.splitlines()[-1] == "REMOTE setup complete."
     assert mac.keys.read_text(encoding="utf-8") == f"{KEY}\n"
     assert (mac.root / "key-modes").read_text(encoding="utf-8").splitlines() == ["mkdir 0077", "mktemp 0077"]
@@ -238,12 +254,14 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
         expected.append("grant ssh")
     if not ssh_on:
         if restricted:
-            assert "the listed users will get access again" in result.stdout
+            assert "Turn on Remote Login for legion, this Mac's administrators, old-user." in result.stdout
         expected.append("systemsetup on")
     else:
         assert "Turn on Remote Login" not in result.stdout
     assert mac.actions.read_text(encoding="utf-8").splitlines() == [*expected, "ssh-keygen -A"]
-    assert (mac.root / "allowlist").exists() == (restricted or not ssh_on)
+    assert mac.allowlist.exists() == (restricted or not ssh_on)
+    if restricted:
+        assert mac.allowlist.read_text(encoding="utf-8") == f"NestedGroups: {ADMIN_UUID}\n"
     assert (mac.root / "old-member").exists() == restricted
 
     repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\n")
@@ -260,12 +278,24 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     assert mac.keys.read_text(encoding="utf-8") == f"# Keep this line\n{KEY}\n"
 
 
-def test_declined_plan_changes_nothing(mac: Mac) -> None:
-    (mac.root / "allowlist").touch()
+@pytest.mark.parametrize(
+    ("access_list", "planned_access"),
+    [
+        (f"NestedGroups: {ADMIN_UUID}\n", "legion, this Mac's administrators"),
+        (
+            f"NestedGroups: {ADMIN_UUID} {WORKER_UUID}\n",
+            "legion, this Mac's administrators, other groups on the Remote Login list",
+        ),
+        ("GroupMembers: 12345678-1234-1234-1234-000000000001\n", "legion, old-user"),
+        ("", "legion only"),
+    ],
+)
+def test_declined_plan_changes_nothing(mac: Mac, access_list: str, planned_access: str) -> None:
+    mac.allowlist.write_text(access_list, encoding="utf-8")
     result = mac.run("--install", "--user", "legion", answers=f"{KEY}\nn\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Create the local user legion" in result.stdout
-    assert "Turn on Remote Login" in result.stdout
+    assert f"Turn on Remote Login for {planned_access}." in result.stdout
     assert "Add legion to the existing Remote Login list" in result.stdout
     assert result.stdout.splitlines()[-1] == "REMOTE setup cancelled."
     assert not mac.actions.exists()
@@ -289,7 +319,7 @@ def test_refuses_foreign_user_even_with_a_stale_receipt(mac: Mac, action: str) -
 
 @pytest.mark.parametrize(
     ("settings", "message"),
-    [({"FAKE_NO_GIT": "1"}, "xcode-select --install"), ({"FAKE_BAD_STATUS": "1"}, "Full Disk Access")],
+    [({"FAKE_NO_GIT": "1"}, "xcode-select --install"), ({"FAKE_BAD_STATUS": "1"}, "Check Remote Login in System Settings > General > Sharing")],
 )
 def test_reports_system_setup_steps(mac: Mac, settings: dict[str, str], message: str) -> None:
     result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", **settings)
@@ -301,17 +331,19 @@ def test_reports_system_setup_steps(mac: Mac, settings: dict[str, str], message:
     assert not mac.receipt.exists()
 
 
-def test_retries_enabling_remote_login(mac: Mac) -> None:
-    failed = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_PRIVACY="1")
+@pytest.mark.parametrize("privacy_status", ["0", "1"])
+def test_retries_after_enabling_remote_login_in_system_settings(mac: Mac, privacy_status: str) -> None:
+    failed = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_PRIVACY=privacy_status)
     assert failed.returncode != 0
-    assert "Full Disk Access" in failed.stderr
-    assert (mac.root / "allowlist").exists()
+    assert failed.stderr == "REMOTE setup failed. Turn on Remote Login in System Settings > General > Sharing > Remote Login, then run setup again.\n"
+    assert mac.allowlist.read_text(encoding="utf-8") == f"NestedGroups: {ADMIN_UUID}\n"
     assert (mac.root / "member").exists()
     assert not (mac.root / "ssh-on").exists()
     before = mac.actions.read_text(encoding="utf-8")
-    repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
+    (mac.root / "ssh-on").touch()
+    repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_PRIVACY=privacy_status)
     assert repeat.returncode == 0, repeat.stdout + repeat.stderr
-    assert mac.actions.read_text(encoding="utf-8") == before + "systemsetup on\nssh-keygen -A\n"
+    assert mac.actions.read_text(encoding="utf-8") == before + "ssh-keygen -A\n"
 
 
 @pytest.mark.parametrize(
@@ -419,24 +451,28 @@ def test_keeps_worker_side_error(mac: Mac) -> None:
 
 
 def test_uninstall_removes_only_the_worker(mac: Mac) -> None:
-    (mac.root / "allowlist").touch()
     install = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
     assert install.returncode == 0, install.stdout + install.stderr
     mac.actions.unlink()
-    busy = mac.run("--uninstall", "--user", "legion", FAKE_BUSY="1")
+    (mac.root / "busy").touch()
+    busy = mac.run("--uninstall", "--user", "legion")
     assert busy.returncode != 0
-    assert "sudo pkill -u legion" in busy.stderr
+    assert busy.stderr.startswith("REMOTE uninstall failed.")
+    assert "sudo launchctl bootout user/502" in busy.stderr
+    bootout = run_remote(mac.root, "sudo launchctl bootout user/502\n", answers="")
+    assert bootout.returncode == 0, bootout.stdout + bootout.stderr
     declined = mac.run("--uninstall", "--user", "legion", answers="n\n")
     assert declined.returncode == 0, declined.stdout + declined.stderr
     assert declined.stdout.splitlines()[-1] == "REMOTE uninstall cancelled."
     assert not mac.actions.exists()
     removed = mac.run("--uninstall", "--user", "legion", answers="y\n")
     assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert removed.stdout.index("macOS may ask to let Terminal administer the computer") < removed.stdout.index("Removing the local user")
     assert removed.stdout.splitlines()[-1] == "REMOTE uninstall complete."
     assert mac.actions.read_text(encoding="utf-8").splitlines() == ["revoke ssh", "sysadminctl -deleteUser legion"]
     assert not mac.home.exists()
     assert not mac.receipt.exists()
-    assert (mac.root / "allowlist").exists()
+    assert mac.allowlist.read_text(encoding="utf-8") == f"NestedGroups: {ADMIN_UUID}\n"
     assert (mac.root / "ssh-on").exists()
 
     repeat = mac.run("--uninstall", "--user", "legion")

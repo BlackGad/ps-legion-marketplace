@@ -152,6 +152,7 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "192.0.2.10" in result.stdout
     assert "SHA256:fakefingerprint" in result.stdout
     assert "legion account add <tool> --remote build-box" in result.stdout
+    assert "with claude, codex or copilot in place of <tool>" in result.stdout
     assert remote.keys.read_text(encoding="utf-8") == KEY + "\n"
     assert f"700 {remote.keys.parent}\n" in remote.modes.read_text(encoding="utf-8")
     actions = remote.log.read_text(encoding="utf-8")
@@ -307,6 +308,7 @@ def test_uninstall_refuses_other_busy_or_admin_user(remote: Remote, comment: str
     remote.account(comment)
     result = remote.run("--uninstall", "--user", "legion", FAKE_GROUPS=groups, FAKE_BUSY=busy)
     assert result.returncode != 0
+    assert result.stderr.startswith("REMOTE uninstall failed.")
     assert message in result.stdout + result.stderr
     assert remote.home.is_dir()
     assert not remote.log.exists()

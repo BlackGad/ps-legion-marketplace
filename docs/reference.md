@@ -731,7 +731,7 @@ Codex uses device authorization and stores its login in the worker profile. Legi
 
 ### Host checklist
 
-1. Add a worker account with `legion account add <tool> --remote build-box`. Use `claude` or `codex` and your exact SSH alias. Review the read-only preview and answer `y` once, or decline to get the command for later approval.
+1. Add a worker account with `legion account add <tool> --remote build-box` and use your exact SSH alias. Choose `claude` or `codex` on macOS, or `claude`, `codex` or `copilot` on Windows and Linux. Review the read-only preview and answer `y` once, or decline to get the command for later approval.
 2. Run the `legion account signin <id>` command printed under `Ready to sign in:`. It opens sign-in on the worker for that account.
 3. <a id="confirm-worker-cli-version"></a>After sign-in, the overseer checks the worker's last approved deploy result for the tool version and asks you if neither the result nor your saved answer gives it, with any answer or override you supply for that worker and tool valid until that worker's next deploy. From a Legion session, dispatch the first task on that account, wait for it to finish and collect the result. For a read-only check that reports the Git version or its error and leaves the checkout unchanged, use the [worker check brief](../plugins/legion/skills/legion-personalisation/references/worker-check.md).
 4. To prepare or update the worker later, settle its runs, then run `legion remote deploy build-box` and approve the plan. See [Update or retry](#update-or-retry).
