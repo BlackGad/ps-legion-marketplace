@@ -38,15 +38,17 @@ case ${0##*/} in
                     printf 'NFSHomeDirectory: %s/Users/legion\\nUserShell: %s\\n' "$FAKE_ROOT" "$(cat "$FAKE_ROOT/shell")" ;;
             '. -read /Users/legion')
                 test -f "$FAKE_ROOT/password" || exit 2
-                printf 'Password: %s\\n' "$(cat "$FAKE_ROOT/password")"
+                printf 'Password: %s\\n' "${FAKE_PASSWORD:-$(cat "$FAKE_ROOT/password")}"
                 if [ "${FAKE_AUTHORITY:-0}" = 1 ]; then printf 'AuthenticationAuthority: ;ShadowHash;\\n'; fi ;;
             '. -create /Users/legion UserShell /usr/bin/false')
-                test ! -e "$FAKE_ROOT/user" && test -s "$FAKE_ROOT/workers/legion" || exit 2
-                printf 'create user\\n' >> "$FAKE_ROOT/actions"
-                touch "$FAKE_ROOT/user"
+                test "${FAKE_FAIL_DISABLED_SHELL:-0}" = 0 || exit 2
+                if [ ! -e "$FAKE_ROOT/user" ]; then
+                    printf '12345678-1234-1234-1234-000000000000\\n' > "$FAKE_ROOT/user"
+                fi
                 printf '/usr/bin/false\\n' > "$FAKE_ROOT/shell" ;;
             '. -create /Users/legion GeneratedUID '*)
                 test "$5" = "$(cat "$FAKE_ROOT/workers/legion")" || exit 2
+                printf 'create user\\n' >> "$FAKE_ROOT/actions"
                 printf '%s\\n' "$5" > "$FAKE_ROOT/user" ;;
             '. -create /Users/legion Password *')
                 printf '%s\\n' "$5" > "$FAKE_ROOT/password" ;;
@@ -54,7 +56,12 @@ case ${0##*/} in
             '. -create /Users/legion UniqueID 502') touch "$FAKE_ROOT/uid" ;;
             ". -create /Users/legion NFSHomeDirectory $FAKE_ROOT/Users/legion") ;;
             '. -create /Users/legion IsHidden 1') touch "$FAKE_ROOT/hidden" ;;
-            '. -create /Users/legion UserShell /bin/zsh') printf '/bin/zsh\\n' > "$FAKE_ROOT/shell" ;;
+            '. -create /Users/legion UserShell /bin/zsh')
+                test "${FAKE_FAIL_LOGIN_SHELL:-0}" = 0 || exit 2
+                printf '/bin/zsh\\n' > "$FAKE_ROOT/shell" ;;
+            '. -delete /Users/legion')
+                test -f "$FAKE_ROOT/user" && test ! -e "$FAKE_ROOT/uid" || exit 2
+                rm -f "$FAKE_ROOT/user" "$FAKE_ROOT/password" "$FAKE_ROOT/shell" ;;
             '. -read /Groups/com.apple.access_ssh')
                 printf 'GroupMembership:'
                 if [ -f "$FAKE_ROOT/old-member" ]; then printf ' old-user'; fi
@@ -68,6 +75,7 @@ case ${0##*/} in
         printf 'createhomedir\\n' >> "$FAKE_ROOT/actions"
         mkdir "$FAKE_ROOT/Users/legion" ;;
     sudo)
+        if [ "$*" = 'dscl . -delete /Users/legion' ]; then exec "$@"; fi
         test "$1 $2 $3 $4 $5" = '-H -u legion -- /bin/sh' || exit 2
         shift 5
         FAKE_WORKER=1 exec sh "$@" ;;
@@ -274,6 +282,7 @@ def test_refuses_foreign_user_even_with_a_stale_receipt(mac: Mac, action: str) -
     result = mac.run(action, "--user", "legion")
     assert result.returncode != 0
     assert "was not created by this setup" in result.stderr
+    assert "dscl . -delete" not in result.stderr
     assert mac.home.exists()
     assert not mac.actions.exists()
 
@@ -305,19 +314,74 @@ def test_retries_enabling_remote_login(mac: Mac) -> None:
     assert mac.actions.read_text(encoding="utf-8") == before + "systemsetup on\nssh-keygen -A\n"
 
 
-def test_refuses_authentication_authority_before_granting_access(mac: Mac) -> None:
-    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", FAKE_AUTHORITY="1")
+@pytest.mark.parametrize(
+    ("action", "next_step", "settings", "reason"),
+    [
+        ("--install", "setup", {"FAKE_AUTHORITY": "1"}, "has an authentication authority"),
+        ("--uninstall", "uninstall", {"FAKE_PASSWORD": "changed"}, "does not have an unusable password"),
+        ("--install", "setup", {"FAKE_FAIL_DISABLED_SHELL": "1"}, "Could not finish creating the worker record"),
+    ],
+)
+def test_recovers_incomplete_worker(mac: Mac, action: str, next_step: str, settings: dict[str, str], reason: str) -> None:
+    delete = "sudo dscl . -delete /Users/legion"
+    result = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", **settings)
     assert result.returncode != 0
-    assert "has an authentication authority" in result.stderr
-    assert "remove the worker record" in result.stderr
+    assert reason in result.stderr
+    assert f"Run {delete} on REMOTE, then run setup again for legion." in result.stderr
+    if "FAKE_FAIL_DISABLED_SHELL" not in settings:
+        assert (mac.root / "shell").read_text(encoding="utf-8").strip() == "/usr/bin/false"
     assert mac.actions.read_text(encoding="utf-8") == "create user\n"
-    assert (mac.root / "shell").read_text(encoding="utf-8").strip() == "/usr/bin/false"
     assert not mac.keys.exists()
 
-    repeat = mac.run("--install", "--user", "legion")
+    repeat = mac.run(action, "--user", "legion")
     assert repeat.returncode != 0
     assert "worker record for legion is incomplete" in repeat.stderr
+    assert f"Run {delete} on REMOTE, then run {next_step} again for legion." in repeat.stderr
     assert mac.actions.read_text(encoding="utf-8") == "create user\n"
+    assert (mac.root / "user").read_text(encoding="utf-8").strip() == WORKER_UUID
+
+    cleared = run_remote(mac.root, f"{delete}\n", answers="")
+    assert cleared.returncode == 0, cleared.stdout + cleared.stderr
+    assert mac.receipt.exists()
+    finished = mac.run(action, "--user", "legion", answers=f"{KEY}\ny\n" if action == "--install" else "")
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert finished.stdout.splitlines()[-1] == f"REMOTE {next_step} complete."
+    if action == "--install":
+        assert mac.keys.is_file()
+        assert (mac.root / "user").read_text(encoding="utf-8").strip() == WORKER_UUID
+    else:
+        assert not mac.receipt.exists()
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        ({"FAKE_AUTHORITY": "1"}, "has an authentication authority"),
+        ({"FAKE_PASSWORD": "changed"}, "does not have an unusable password"),
+        ({"FAKE_FAIL_LOGIN_SHELL": "1"}, "login shell"),
+    ],
+)
+def test_recovers_complete_worker(mac: Mac, settings: dict[str, str], reason: str) -> None:
+    create_settings = settings if "FAKE_FAIL_LOGIN_SHELL" in settings else {}
+    created = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n", **create_settings)
+    assert created.returncode == (1 if create_settings else 0), created.stdout + created.stderr
+    recovery = "Run uninstall for legion, then run setup again."
+    if create_settings:
+        assert recovery in created.stderr
+
+    repeat = mac.run("--install", "--user", "legion", answers=f"{KEY}\n", **settings)
+    assert repeat.returncode != 0
+    assert reason in repeat.stderr
+    assert recovery in repeat.stderr
+    assert "dscl . -delete" not in repeat.stderr
+
+    removed = mac.run("--uninstall", "--user", "legion", answers="y\n")
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert removed.stdout.splitlines()[-1] == "REMOTE uninstall complete."
+    assert not mac.receipt.exists()
+    finished = mac.run("--install", "--user", "legion", answers=f"{KEY}\ny\n")
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert finished.stdout.splitlines()[-1] == "REMOTE setup complete."
 
 
 def test_reuses_identity_from_interrupted_install(mac: Mac) -> None:

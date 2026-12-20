@@ -385,6 +385,10 @@ mac_receipts=/var/db/legion-workers
 mac_ssh_group=com.apple.access_ssh
 mac_privacy='If macOS blocks terminal access, use System Settings > Privacy & Security > Full Disk Access, then try again.'
 
+mac_incomplete_worker() {
+    fail "$1 Run sudo dscl . -delete /Users/$name on REMOTE, then run $action_label again for $name."
+}
+
 mac_lookup_worker() {
     account=
     worker_home=$mac_home_base/$name
@@ -410,7 +414,7 @@ mac_lookup_worker() {
         [ -n "$mac_uuid" ] && [ "$account" = "GeneratedUID: $mac_uuid" ] ||
             fail "The user $name was not created by this setup. Choose a different worker user name."
         worker_uid=$(id -u "$name" 2>/dev/null) ||
-            fail "The worker record for $name is incomplete. Ask a Mac administrator to inspect it before trying again."
+            mac_incomplete_worker "The worker record for $name is incomplete."
         [ "$worker_uid" = "$mac_local_uid" ] && [ "$worker_uid" -ge 501 ] || fail 'Choose a standard local worker user.'
         groups=$(id -Gn "$name" 2>/dev/null) || fail "Check the group memberships for $name."
         case " $groups " in
@@ -422,7 +426,7 @@ mac_lookup_worker() {
             fail "Set the home for $name to $worker_home, then run setup again."
         if [ "$action" = install ]; then
             printf '%s\n' "$details" | grep -Fxq "UserShell: ${1:-/bin/zsh}" ||
-                fail "Check the login shell and setup record for $name with a Mac administrator before running setup again."
+                fail "The login shell for $name is incorrect. Run uninstall for $name, then run setup again."
         fi
     fi
     [ ! -L "$worker_home" ] || fail "Use an ordinary folder in place of the link at $worker_home."
@@ -450,10 +454,16 @@ mac_check_password() {
     attributes=$(dscl . -read "/Users/$name" 2>/dev/null) ||
         fail "Check the password settings for $name. $mac_privacy"
     if printf '%s\n' "$attributes" | grep -Eq '^(dsAttrTypeStandard:)?AuthenticationAuthority:'; then
-        fail "The user $name has an authentication authority. Ask a Mac administrator to remove the worker record, then run setup again."
+        password_problem="The user $name has an authentication authority."
+    elif ! printf '%s\n' "$attributes" | grep -Fxq 'Password: *'; then
+        password_problem="The user $name does not have an unusable password."
+    else
+        return 0
     fi
-    printf '%s\n' "$attributes" | grep -Fxq 'Password: *' ||
-        fail "The user $name does not have an unusable password. Ask a Mac administrator to remove the worker record, then run setup again."
+    if [ -z "$account" ]; then
+        mac_incomplete_worker "$password_problem"
+    fi
+    fail "$password_problem Run uninstall for $name, then run setup again."
 }
 
 mac_create_worker() {
@@ -468,11 +478,14 @@ mac_create_worker() {
     fi
     say "Creating the local user $name."
     user_record=/Users/$name
+    # The first write creates the record, so reruns can identify it before it has a numeric ID.
+    dscl . -create "$user_record" GeneratedUID "$mac_uuid" >/dev/null 2>&1 ||
+        fail "Could not write the directory identity for $name. Run setup again. $mac_privacy"
     (
         dscl . -create "$user_record" UserShell /usr/bin/false &&
-            dscl . -create "$user_record" GeneratedUID "$mac_uuid" &&
             dscl . -create "$user_record" Password '*'
-    ) >/dev/null 2>&1 || fail "Create the standard local user $name, then run setup again. $mac_privacy"
+    ) >/dev/null 2>&1 ||
+        mac_incomplete_worker "Could not finish creating the worker record for $name. $mac_privacy"
     mac_check_password
     (
         dscl . -create "$user_record" RealName "$worker_mark" &&
@@ -481,12 +494,12 @@ mac_create_worker() {
             dscl . -create "$user_record" IsHidden 1 &&
             dscl . -create "$user_record" UniqueID "$worker_uid"
     ) >/dev/null 2>&1 ||
-        fail "The worker record for $name is incomplete. Ask a Mac administrator to inspect it before trying again. $mac_privacy"
+        mac_incomplete_worker "The worker record for $name is incomplete. $mac_privacy"
     mac_lookup_worker /usr/bin/false
     [ -n "$account" ] || fail "Check the local user $name in System Settings > Users & Groups, then run setup again."
     # Check the actual group memberships before giving the worker a login shell.
     dscl . -create "$user_record" UserShell /bin/zsh >/dev/null 2>&1 ||
-        fail "Check the login shell for $name in System Settings > Users & Groups. $mac_privacy"
+        fail "Could not enable the login shell for $name. Run uninstall for $name, then run setup again. $mac_privacy"
 }
 
 mac_remote_login() {
