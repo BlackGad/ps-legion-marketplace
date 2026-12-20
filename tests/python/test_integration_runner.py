@@ -703,7 +703,7 @@ def test_local_refusal_only_skips_its_cli(tmp_path: Path, text: str) -> None:
         raise RuntimeError("Results:\ncodex  /cfg  failed: " + text.replace("\n", " "))
 
     def cli(tool: str, _args: list[str], folder: Path) -> str:
-        plugin = {"id": "legion@ps-legion-marketplace", "name": "legion", "marketplace": "ps-legion-marketplace", "enabled": True}
+        plugin = {"id": "legion@ps-legion-marketplace", "name": "legion", "marketplace": "ps-legion-marketplace", "enabled": True, "scope": "user"}
         return json.dumps([plugin] if folder == instance.folder(tool) else [])
 
     instance.install_legion = install

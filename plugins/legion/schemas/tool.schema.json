@@ -348,6 +348,16 @@
         "enabledField": {
           "minLength": 1,
           "type": "string"
+        },
+        "requiredFields": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "type": "object"
         }
       },
       "required": [

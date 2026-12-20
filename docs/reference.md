@@ -263,7 +263,7 @@ Run `legion --help` for the owner commands. Use `legion <command> --help` for op
 | Command | What it does |
 | --- | --- |
 | `legion install [--source <source>] [--ref release\|main] [--knowledge/--no-knowledge] [--dry-run] [--yes]` | Set up or repair Legion. Use a knowledge flag to choose whether accounts use llm-wiki. See [Knowledge baseline](#knowledge-baseline). |
-| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update listed targets along the registered marketplace track (release or `main`). Run from a terminal after closing the Legion session. The stop warning for an active dispatch gives a collect command to run from the Guardian session for its repository. |
+| `legion update [--source <source>] [--ref release\|main] [--dry-run] [--yes]` | Update Legion-managed installs along the registered marketplace track (release or `main`). If changing the source requires replacing a marketplace shared across scopes, run `legion update` to use its registered source. Run from a terminal after closing the Legion session. The stop warning for an active dispatch gives a collect command to run from the Guardian session for its repository. |
 | `legion update --check [--force] [--json]` | Check for a newer release. `--force` refreshes the cached result. JSON puts `installed`, `available` and `newer` in `data` and sends progress to stderr. `--json` requires `--check`. |
 | `legion uninstall [--purge] [--dry-run] [--yes]` | Remove Legion once all dispatches have finished. Purge also removes settings, notes and Legion-made logins. |
 

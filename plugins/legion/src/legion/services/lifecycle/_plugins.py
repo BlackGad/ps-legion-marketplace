@@ -51,6 +51,14 @@ class Installation:
 
 
 @dataclass(frozen=True)
+class PluginState:
+    listed: bool
+    enabled: bool
+    version: str | None
+    shared_marketplace: bool
+
+
+@dataclass(frozen=True)
 class UpdateTarget:
     tool: str
     name: str
@@ -148,24 +156,32 @@ def _marketplace_item(entry: CatalogTool, folder: Path, name: str, target: Updat
     return matches[0] if matches else {}
 
 
-def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: UpdateTarget | None = None) -> tuple[bool, bool, str | None]:
+def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: UpdateTarget | None = None) -> PluginState:
     name, _, marketplace = plugin_id.partition("@")
     arguments = [word.replace("{marketplace}", marketplace) for word in entry.plugin.list_command]
     listing = entry.plugin.listing
     field = listing.marketplace_field
-    matches = [
-        item
-        for item in _listing(entry, folder, "plugin", arguments, listing.collection_field, target)
-        if item.get(listing.id_field) == (name if field else plugin_id) and (field is None or item.get(field) == marketplace)
-    ]
+    matches = []
+    shared_marketplace = False
+    for item in _listing(entry, folder, "plugin", arguments, listing.collection_field, target):
+        item_id = item.get(listing.id_field)
+        if not isinstance(item_id, str):
+            continue
+        item_marketplace = item.get(field) if field else item_id.partition("@")[2]
+        if item_marketplace != marketplace:
+            continue
+        if any(item.get(key) != value for key, value in listing.required_fields.items()):
+            shared_marketplace = True
+        elif item_id == (name if field else plugin_id):
+            matches.append(item)
     if len(matches) > 1:
         raise PluginError(f"{entry.id} plugin listing is ambiguous for {plugin_id}")
     if not matches:
-        return False, False, None
+        return PluginState(False, False, None, shared_marketplace)
     enabled, version = matches[0].get(listing.enabled_field), matches[0].get("version")
     if not isinstance(enabled, bool):
         raise PluginError(f"{entry.id} plugin listing returned invalid JSON")
-    return True, enabled, version if isinstance(version, str) else None
+    return PluginState(True, enabled, version if isinstance(version, str) else None, shared_marketplace)
 
 
 def command_line(entry: CatalogTool, arguments: list[str], folder: Path) -> str:
@@ -202,8 +218,8 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
 
 
 def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> Copy | None:
-    _, enabled, version = _plugin_state(entry, folder, LEGION_PLUGIN, target)
-    if not enabled:
+    state = _plugin_state(entry, folder, LEGION_PLUGIN, target)
+    if not state.enabled:
         return None
     item = _marketplace_item(entry, folder, LEGION_MARKETPLACE, target)
     if not item:
@@ -213,7 +229,7 @@ def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target:
         if source.repairs_origin:
             return None
         raise PluginError(f"{entry.id} marketplace origin could not be verified")
-    return _targets.plugin_copy(folder, entry, version=version, origin=origin)
+    return _targets.plugin_copy(folder, entry, version=state.version, origin=origin)
 
 
 def installation_steps(
@@ -235,22 +251,24 @@ def installation_steps(
     add = [word.replace("{source}", location).replace("{ref}", branch) for word in template]
 
     item = _marketplace_item(entry, folder, marketplace, target)
-    listed, enabled, version = _plugin_state(entry, folder, plugin_id, target)
+    state = _plugin_state(entry, folder, plugin_id, target)
     registered = bool(item)
     origin = _marketplace_origin(entry, folder, item, marketplace) if registered else None
     matching = origin == (pin.source, pin.tag) if pin else source.matches_origin(origin)
     if registered and not matching and not (pin or source.repairs_origin):
         raise PluginError(f"{entry.id} marketplace origin could not be verified")
-    before = _targets.plugin_copy(folder, entry, version=version, origin=origin) if listed and not pin and (not registered or origin is not None) else None
+    before = _targets.plugin_copy(folder, entry, version=state.version, origin=origin) if state.listed and not pin and (not registered or origin is not None) else None
     ready = matching and (pin is not None or before is not None)
     if checkout and not pin:
         if ready and before and _targets.plugin_digest(before[1]) == source.digest:
-            return Installation(before, [] if enabled else [plugin.install])
+            return Installation(before, [] if state.enabled else [plugin.install])
         matching = False
-    steps = _removal_steps(plugin, listed, registered) if not matching and (registered or checkout or pin) else []
+    if not matching and registered and state.shared_marketplace:
+        raise PluginError(f"{entry.id} marketplace {marketplace} has plugins in other scopes. Run legion update to use the registered marketplace.")
+    steps = _removal_steps(plugin, state.listed, registered) if not matching and (registered or checkout or pin) else []
     if steps:
         ready = registered = False
-    if ready and enabled:
+    if ready and state.enabled:
         if updating and not (isinstance(origin, Path) and before and _targets.plugin_digest(origin / _targets.LEGION_PATH) == _targets.plugin_digest(before[1])):
             return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
         return Installation(before, [])
@@ -378,6 +396,6 @@ def _removal_steps(plugin: Plugin, listed: bool, registered: bool) -> list[list[
 
 def removal_steps(entry: CatalogTool, folder: Path, pin: PluginPin | None = None) -> list[list[str]]:
     plugin = _wiki_recipe(entry.plugin, pin) if pin else entry.plugin
-    listed, _, _ = _plugin_state(entry, folder, pin.plugin_id if pin else LEGION_PLUGIN)
+    state = _plugin_state(entry, folder, pin.plugin_id if pin else LEGION_PLUGIN)
     registered = bool(_marketplace_item(entry, folder, pin.marketplace if pin else LEGION_MARKETPLACE))
-    return _removal_steps(plugin, listed, registered)
+    return _removal_steps(plugin, state.listed, registered and not state.shared_marketplace)

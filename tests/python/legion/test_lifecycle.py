@@ -320,6 +320,36 @@ def test_codex_refuses_ambiguous_plugin_listing(lifecycle: Lifecycle) -> None:
     assert read_json(state_file) == state
 
 
+@pytest.mark.parametrize("extra_scope", ["project", "user"])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, extra_scope: str) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    lifecycle.invoke("install", answer="y\n")
+    lifecycle.publish_update()
+    run = _plugins.run_command
+
+    def with_extra_scope(command: str, arguments: Sequence[str], **kwargs: Any) -> RunResult:
+        result = run(command, arguments, **kwargs)
+        if list(arguments[-3:]) == ["plugin", "list", "--json"]:
+            rows = json.loads(result.output)
+            if rows:
+                rows = [dict(rows[0], scope=extra_scope, enabled=False, version="0.0.1"), dict(rows[0], scope="user")]
+            return result.model_copy(update={"output": json.dumps(rows)})
+        return result
+
+    monkeypatch.setattr(_plugins, "run_command", with_extra_scope)
+    result = lifecycle.invoke("update", "--yes", code=int(extra_scope == "user"))
+    if extra_scope == "user":
+        assert f"claude plugin listing is ambiguous for {PLUGIN}" in result.output
+    else:
+        assert "Updating the Claude plugin" in result.output
+        assert "0.0.1" not in result.output
+        lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED)
+        result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1)
+        assert "marketplace ps-legion-marketplace has plugins in other scopes" in result.output
+
+
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)

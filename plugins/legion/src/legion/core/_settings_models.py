@@ -442,6 +442,7 @@ class JsonListing(ToolModel):
     id_field: Text
     marketplace_field: Optional[Text] = None
     enabled_field: Text
+    required_fields: dict[Text, Text] = Field(default_factory=dict)
 
 
 class Plugin(ToolModel):
