@@ -149,7 +149,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert goals_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
     assert "required" not in goals_item
     backlog_item = next(tool for tool in tools if tool["name"] == "backlog_write")["inputSchema"]["properties"]["item"]
-    assert "properties" not in backlog_item
+    assert backlog_item["properties"]["title"]["maxLength"] == TITLE_LIMIT
 
 
 def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_path: Path) -> None:
@@ -158,7 +158,7 @@ def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_
             result = await session.call_tool("goals_write", {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1)}, "tags": {}})
             assert result.isError
             assert "Input validation error" in str(result.content)
-            assert "is too long" in str(result.content)
+            assert f"item.title: String should have at most {TITLE_LIMIT} characters" in str(result.content)
 
     anyio.run(check)
 
@@ -515,10 +515,14 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
             annotations = tools["goals_write"].annotations
             assert annotations is not None
             assert annotations.readOnlyHint is False
-            for tool in ("goals_write", "backlog_write"):
-                arguments = write if tool == "backlog_write" else {"action": "add", "item": {"title": "A goal"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
-                result = await session.call_tool(tool, arguments)
-                assert not result.isError, result.content
+            goal = {"action": "add", "item": {"title": "A goal", "status": "active"}, "target": {"kind": "goal"}, "intent": "Start it.", "tags": {}, "repo": str(repo)}
+            refusal = await session.call_tool("goals_write", goal)
+            assert refusal.isError
+            assert any(part.type == "text" and "item.status: not accepted" in part.text for part in refusal.content)
+            result = await session.call_tool("backlog_write", write)
+            assert not result.isError, result.content
+            assert result.structuredContent is not None
+            assert result.structuredContent["item"]["status"] == "open"
             assert not (await session.call_tool("backlog", {"action": "list", "repo": str(repo)})).isError
 
     anyio.run(check)
