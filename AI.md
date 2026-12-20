@@ -3,12 +3,14 @@
 ## Capabilities
 
 - Overseer sessions coordinate work as Guardians launched for the repository. Member sessions run one assigned task.
-- Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`).
+- Register accounts for Claude Code (`claude`), Codex CLI (`codex`), Copilot CLI (`copilot`) and Claude Desktop (`claude-desktop`, overseer only).
 - Track goals, milestones, tasks and backlog items with revision checks and Git history.
 - Read account quota metadata without a model turn and show live member counts.
 - Bind Telegram channels to Guardians and optionally enable the llm-wiki knowledge hub.
 
 ## Install and initialise
+
+Claude Desktop has one local account in the default Legion home. Register it with `legion account add claude-desktop [id]`. The account uses the stock Claude plugin in `~/.claude` and reports unknown sign-in and quota. Choose it with `legion pick`. The owner confirms the repository and presses Send in the Code pane. Protected calls use native stdio MCP after `bind_overseer`. The shell can wait for a known dispatch with `legion wait <id> --timeout 60`. The app launch stays in the starting terminal and uses the Guardian inbox. Choose a CLI account for pairing, channels or extra arguments. [Desktop run guide](plugins/legion/skills/legion-claude-desktop/references/desktop.md)
 
 Use the approved form after the owner consents. To preview instead, replace `-Yes` with `-DryRun` or `--yes` with `--dry-run`. A bootstrap preview can stop early if uv or Python is missing.
 

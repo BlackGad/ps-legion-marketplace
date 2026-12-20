@@ -203,7 +203,8 @@ def _report_overseer(
     home = _home.legion_home(context.obj)
     try:
         if context.command is main and not load_or_empty(home, references=False).agents:
-            click.echo("No accounts yet.\n" + "\n".join(account_guidance(load_tools(), legion=_owner_command(context))), err=True)
+            guidance = account_guidance(load_tools(), home=home, legion=_owner_command(context), allow_fixed=not (channels or pair or arguments))
+            click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
             context.exit(1)
         # Validate pairing options before first-run setup can write anything.
         if pair is None and kind is None:
@@ -326,7 +327,7 @@ def _run_lifecycle(
                 if changes.steps:
                     _lifecycle.finish_install(home)
                 if not load_or_empty(home).agents:
-                    guidance = _lifecycle.account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=_owner_command(context))
+                    guidance = _lifecycle.account_guidance(_tool_install.load_tools(), home=home, rejected_tools=changes.rejected_tools, legion=_owner_command(context))
                     click.echo("No accounts yet.\n" + "\n".join(guidance), err=True)
             if results.summary:
                 click.echo(results.summary)
@@ -507,7 +508,7 @@ def status(context: click.Context, as_json: bool) -> None:
     if as_json:
         print_answer(report.model_dump(mode="json"))
     else:
-        for line in _status.status_lines(report, legion=_owner_command(context)):
+        for line in _status.status_lines(report, home=context.meta["session_home"], legion=_owner_command(context)):
             click.echo(line)
 
 
@@ -867,7 +868,7 @@ def remote_remove(context: click.Context, alias: str) -> None:
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
     from legion.core._settings_models import resolve_worker
-    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._accounts import AccountError, get_tool
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
     from legion.services.limits import _pool
@@ -880,6 +881,10 @@ def account_signin(context: click.Context, account_id: str) -> None:
         agent = next((row for row in settings.agents if row.id == account_id), None)
         if agent is None:
             raise AccountError(f"unknown account '{account_id}'")
+        tool = get_tool(agent.tool)
+        if tool.fixed_profile:
+            click.echo(f"Open {tool.title} and sign in there.")
+            return
         worker = resolve_worker(settings, agent.worker)
         try:
             if worker.kind == "container":
@@ -957,7 +962,7 @@ def _report_worker(context: click.Context, change: Callable[[], list[str]]) -> N
     _report_lines(context, change, (WorkerError, SettingsError, ValueError, OSError))
 
 
-def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:
+def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None, *, local: bool) -> str:
     from legion.core._settings_models import NAME_PATTERN
     from legion.core._validate import load_tool_descriptor
     from legion.services.installation._tool_install import ToolInstallError, load_tools
@@ -968,7 +973,7 @@ def _account_add_tool(context: click.Context, tool: str | None, account_id: str 
         if tool is not None and load_tool_descriptor(tool) is not None:
             return tool
         tools = load_tools()
-        guidance = account_guidance(tools, legion=legion)
+        guidance = account_guidance(tools, home=_home.legion_home(context.obj), legion=legion, allow_fixed=local)
     except (OSError, ValueError, ToolInstallError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
@@ -1021,7 +1026,7 @@ def account_add(
 ) -> None:
     from legion.core._settings_models import NAME_PATTERN
 
-    tool = _account_add_tool(context, tool, account_id)
+    tool = _account_add_tool(context, tool, account_id, local=remote is None and container_name is None and provider is None)
     if remote is not None and container_name is not None:
         click.echo(error_line("Choose either --remote or --container."), err=True)
         context.exit(1)

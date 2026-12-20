@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "claude-desktop",
+  "displayName": "Claude Desktop",
+  "fixedProfile": true,
+  "pluginFrom": "claude",
+  "roles": ["overseer"],
+  "overseerArgs": [],
+  "signinArgs": [],
+  "loginFiles": {},
+  "foundry": null,
+  "hooks": {"hint": ""}
+}

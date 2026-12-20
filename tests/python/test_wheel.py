@@ -89,7 +89,7 @@ for tool in tools:
     for name in ("SKILL.md", "plan.py", "limits.py"):
         assert (skill / name).is_file()
     if tool.install.container:
-        assert (skill / "Dockerfile").is_file()
+        assert (PLUGIN_ROOT / f"skills/legion-{tool.plugin_from or tool.id}" / "Dockerfile").is_file()
 assert (PLUGIN_ROOT / "containment/devcontainer.json").is_file()
 assert (PLUGIN_ROOT / "hooks/session_start.py").is_file()
 assert (PLUGIN_ROOT / "hooks/hooks.json").is_file()

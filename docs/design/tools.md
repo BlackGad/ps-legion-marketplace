@@ -52,16 +52,16 @@ form of tool, including a desktop app.
 
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
-| An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |
-| One environment variable that selects the account's profile folder | Both | Yes | No. Not built: a tool that reads only one fixed folder, used as a single account; see [One fixed profile](#one-fixed-profile). Not supported: switching accounts through a variable all programs share, such as `HOME`. |
-| An executable name and a profile variable that no other tool in the catalog uses | Both | Yes | No. Not supported: two tools sharing either, such as a desktop app beside its command-line sibling. Install finds a tool by its command, and every launch clears all tools' profile variables before setting the account's. |
-| An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
-| The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
+| An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | CLI tools | An app can open a Guardian session through `open_session`. |
+| One environment variable that selects the account's profile folder | Both | Configurable profiles | A tool that uses a single profile can register one local account. See [One fixed profile](#one-fixed-profile). |
+| An executable name and a profile variable unique among the tools that supply provisioning recipes | Both | Tools with their own recipe | A tool that shares its CLI sibling's plugin can use `pluginFrom`. |
+| An install check that runs without opening a window | Both | Yes | CLI tools use a command that exits 0. An app uses the `check_install` plan hook. |
+| A running process for as long as the session | Overseer | Yes | An app launch waits for the session to claim the launch and then tracks the engine. |
 | Legion can put its skills into the account's profile, at its own version, and update and remove them there | Both | Yes | No. Today this needs plugin commands: add, remove and list a marketplace; install, uninstall and list plugins, with JSON listings; a marketplace row that shows its source. Update commands may be absent. Not built: a tool without these commands that loads skills another way, such as from a folder; see [Skills without a plugin](#skills-without-a-plugin). |
 | The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
-| The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the plan adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
+| The session can call Legion's MCP tools with its launch ID | Overseer | Yes | The tool starts Legion's MCP server on this machine over standard input and output, or the agent runs `legion mcp <tool>` in its shell. A CLI launch supplies the launch ID through the environment or `LAUNCH_OVERRIDES`. An app session binds through local MCP with its handoff code. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
-| An interactive session started in the repository, taking a positional first prompt | Overseer | Yes | No. Legion starts it in the repository and appends the prompt `continue as the overseer`, which loads the overseer skill. |
+| An interactive session started in the repository with a first prompt | Overseer | Yes | CLI tools receive a positional prompt. The app's `open_session` hook passes the repository and prepares the prompt that loads the overseer skill. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
 | The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the plan's fallback. |
 | An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |
@@ -108,24 +108,17 @@ built. It must keep what the plugin gives:
 - uninstall removes them and nothing else.
 
 Hooks and the MCP server are optional for such a tool, as in the table
-above. Until this is built, `plugin` is required in `tool.json`.
+above. A tool recipe needs `plugin` in `tool.json` unless it uses
+`pluginFrom` to share an existing recipe.
 
 ### One fixed profile
 
-Some tools read one fixed folder for each login on the computer and
-cannot be pointed at another. Legion already installs its plugin into a
-tool's default folder when the stock command is on `PATH`, but treats it
-as the owner's own installation, not as an account: the launcher does not
-offer it and dispatch cannot name it. The missing shared contract is a
-tool that declares no profile variable and may have one account on this
-machine, which is that default folder. It would have limits the owner
-must accept:
-
-- one account of that tool on this machine; more need a container or a
-  worker, where the skill supports them;
-- Legion's sessions share the owner's login, settings, history and limits
-  in that tool;
-- removing the account forgets it and leaves the installation alone.
+A tool with `fixedProfile` can register one local account in Legion's
+default home using the tool's default profile folder. Sessions share that
+profile's login and settings. The owner switches logins in the tool.
+Removing the account leaves the folder and plugin in place. Claude
+Desktop uses this option alongside `pluginFrom` to share the stock
+Claude Code plugin.
 
 ## Words
 
@@ -469,16 +462,16 @@ Shared checklist:
   with a letter; the folder and the `SKILL.md` `name` are `legion-<id>`.
   The generator rejects a duplicate ID or a
   [helper](../../plugins/legion/helpers.json) ID. Check by hand that no
-  other tool in the [catalog](../../plugins/legion/tools.json) uses your
-  `command` or `configEnv`, ignoring case; nothing checks it for you.
-- [ ] **Install.** `install.check` must exit 0 without opening a window. A
+  other tool with its own recipe in the [catalog](../../plugins/legion/tools.json)
+  uses your `command` or `configEnv`, ignoring case.
+- [ ] **Install.** For a CLI recipe, `install.check` must exit 0 without opening a window. A
   system with empty `commands` shows its `docs` as a manual install;
   `windows: null` says "no Windows install". Not supported: declaring a
-  system unsupported.
+  system unsupported. For an app, export `check_install` from its plan.
 - [ ] **Version** *(optional)*. Set `versionBanner` with `{version}` to
   check `command --version`; `versionCheckArgs` go before `--version`.
   Without a banner, install skips the version check.
-- [ ] **Plugin.** Fill `plugin` from the recorded replies. Legion must
+- [ ] **Plugin.** For your own recipe, fill `plugin` from the recorded replies. Legion must
   find the installed copy: set `plugin.installedRoot`, or export
   `installed_manifests`. Each marketplace row must show its source: a
   `path` to the checkout, or `owner/repo` with a `ref`, which
@@ -487,7 +480,7 @@ Shared checklist:
   [plugin manifests](../../plugins/legion) when the tool accepts their
   format. Add a marketplace or plugin manifest only for another path or
   format, pointing at `skills/`, the generated hooks and `.mcp.json`, and
-  set `plugin.manifestPath`.
+  set `plugin.manifestPath`. To share a recipe, use `pluginFrom`.
 - [ ] **Profile** *(optional)*. Export `PROFILE = None` from `plan.py`
   unless setup must edit a file in the profile; see
   [plan.py exports](#planpy-exports).
@@ -533,16 +526,18 @@ session. An overseer launch gets a receipt whatever its first argument,
 so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
 
 - [ ] **Launch.** A real launch opens a session in the repository that
-  reads the prompt `continue as the overseer`, loads the overseer skill,
-  reads `context` and runs `dispatch`. Not built: a tool without a
-  positional first prompt.
+  loads the overseer skill, reads `context` and runs `dispatch`. A CLI
+  receives `continue as the overseer` as a positional prompt. An app
+  supplies the first prompt through `open_session`.
 - [ ] **Legion's MCP tools.** With a server: the tool's MCP configuration
   passes `LEGION_LAUNCH_ID` through (`.mcp.json` uses
   `${LEGION_LAUNCH_ID:-}`). If the tool does not expand environment
   variables there, export `LAUNCH_OVERRIDES` from `plan.py`. Without a
   server: the agent's shell keeps `LEGION_LAUNCH_ID`, finds `legion` on
   `PATH`, and `legion mcp status -p view takeover` answers for this launch;
-  say in `references/run.md` that the session uses the shell form.
+  say in `references/run.md` that the session uses the shell form. An app
+  uses a local MCP server and calls `bind_overseer` with the code from
+  its first prompt.
 - [ ] **Turn end** *(optional)*. Set `hooks.turnEnd` and a stop hook that
   pipes the event to `legion _turn-end`. Without it: foreground waits.
 - [ ] **Reopen** *(optional)*. Export `overseer_session`; declare
@@ -654,16 +649,19 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
-| `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
+| `schemaVersion`, `id` | Required | O, M | `1` and the tool ID. |
+| `command`, `configEnv` | Required unless `pluginFrom` | O, M | Bare executable name and profile variable. |
+| `fixedProfile` | Optional | O, M | Allow one local account in Legion's default home using the plugin's default profile folder. Defaults to `false`. |
+| `pluginFrom` | Optional | O, M | ID of the tool that supplies the CLI and plugin recipe. Declare the account tool's own roles, hooks and plans. |
 | `roles` | Required | O, M | Nonempty list of distinct roles. |
-| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
+| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker. Local CLI sign-in starts the tool bare. Fixed-profile users sign in inside the tool. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before reopening a run. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
-| `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
+| `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required unless `pluginFrom` | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. Copilot uses GitHub's Bash installer on both systems. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
-| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
+| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required unless `pluginFrom` | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
 | `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | Required | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
 | `plugin.marketplaceListing`, `plugin.listing`, `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | Required | O, M | `json` and the row keys. The enabled value is a boolean. A plugin row's `version`, when present, must match the installed manifest. |
 | `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested listings | O, M | A dotted path to the array of rows; the row key holding the source root; the row key holding the marketplace. |
@@ -687,11 +685,19 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
 | `install.container`, `install.sshSystems` | Placement beyond local | M | Containers allowed with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker each check their packaged list of supported SSH systems. The Copilot descriptor lists Windows, Linux and macOS. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
+With `pluginFrom`, omit `command`, `configEnv`, `install` and `plugin`
+from `tool.json`. Name a tool that defines its own recipe. Legion borrows
+one level and provisions the recipe through the supplying tool.
+
 ### plan.py exports
 
 `plan.py` is loaded inside Legion for its constants and functions, and run
 alone (`python -I`) for the member request, so the `__main__` part
 imports nothing from Legion or beside it.
+
+A plan with `open_session` selects the app launch path. Legion calls
+`check_install` before opening the app. The waiting launch stays in the
+starting terminal. App launches use the console and Guardian inbox.
 
 | Export | Called | Contract |
 | --- | --- | --- |
@@ -699,6 +705,8 @@ imports nothing from Legion or beside it.
 | `NONINTERACTIVE_MODES: set[str]` | Direct and overseer launches | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
 | `PROFILE: tuple \| None` | Account setup | `None`, or `(scope, filename, encoding, read_error, describe)`. `scope` is `"local"` (this machine only) or `"worker"` (container and SSH only). `filename` is a bare name in the profile, not a login file. `describe(path, text, tool)` gets the decoded text or `None`, and returns `(new_bytes or None, actions, notices)`. |
 | `overseer_session(saved, folder, tool)` | Overseer launch | The only way to reopen. Returns `(conversation_id, args)`. `args` reopen `saved`, or start fresh with a chosen ID; `("", [])` starts plain. Example: `return (saved, ["--resume", saved]) if saved else ("", [])`. |
+| `check_install() -> str \| None` | Fixed-profile account setup and app launch | Return a plain reason if the app is unavailable, or `None` when it is ready. Required with `open_session`. |
+| `open_session(repo, code)` | App overseer launch | Open an app session for the repository and pass the handoff code in its first prompt. Raise a short reason if the app could not open. |
 | `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the plan supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
 | `LAUNCH_OVERRIDES: tuple[str, ...]` | Receipt launches | Argument templates put first, formatted with `{LEGION_LAUNCH_ID}` and `{LEGION_HOME}` as JSON strings. Example: `("--mcp-env=LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",)`. |
 | `installed_manifests(folder, cache, plugin_id, manifest)` | Plugin checks | Returns `(root, manifest paths)`, or `None` to search `installedRoot`. |

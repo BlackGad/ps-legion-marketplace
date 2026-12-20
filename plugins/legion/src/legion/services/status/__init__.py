@@ -27,7 +27,7 @@ from legion.services.strategy import (
 )
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
-from legion.services.lifecycle._catalog import load_catalog
+from legion.services.lifecycle._catalog import load_catalog, provisioning_tools
 from legion.core._home import (
     guardian_profile,
     handoff_path,
@@ -339,7 +339,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     tools, kinds = validation_descriptors()
     if tools is None or kinds is None:
         problems.append(DESCRIPTOR_PROBLEM)
-    if parsed_settings is not None and (findings := settings_reference_problems(parsed_settings, tools, kinds)):
+    if parsed_settings is not None and (findings := settings_reference_problems(parsed_settings, tools, kinds, home=home)):
         settings_state = SettingsState(state="invalid", path=settings_state.path)
         problems.extend({**problem, "problem": f"personalisation.json: {problem['problem']}"} for problem in findings)
     # Invalid fields can contain misplaced secrets. Inventory uses verified settings.
@@ -349,7 +349,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     knowledge = settings.knowledge_enabled if settings else None
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool))
-        for tool in tools or []
+        for tool in provisioning_tools(tools or [])
         if (target := _targets.outlander(home, tool)) is not None
     ]
     warnings.extend(_channel_token_warnings(home, settings if tools is not None else None, tools or [], kinds or []))

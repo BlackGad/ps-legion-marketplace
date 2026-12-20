@@ -34,6 +34,7 @@ from legion.core import (
 )
 from legion.core._home import (
     full_path,
+    is_default_home,
     is_reparse,
     owner_path_safe,
     path_contains,
@@ -56,7 +57,7 @@ from legion.core._settings_models import (
     placement,
     resolve_worker,
 )
-from legion.core._skill_limits import tool_label
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
@@ -72,6 +73,7 @@ from legion.services.lifecycle._catalog import (
     CatalogError,
     catalog_tool,
     load_catalog,
+    provisioning_tools,
 )
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
@@ -118,7 +120,7 @@ def saved_path(*first: Path, worker_home: Path | None = None) -> Iterator[None]:
     before = os.environ.get("PATH")
     try:
         if worker_home is not None and sys.platform == "win32":
-            for tool in _tool_install.load_tools():
+            for tool in provisioning_tools(_tool_install.load_tools()):
                 windows = tool.install.windows
                 if windows is None or windows.download.zip.kind != "zip":
                     continue
@@ -203,7 +205,7 @@ def _source_label(source: _plugins.Source) -> str:
 
 def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
+        (agent.id for agent in _targets.local_accounts(entry, settings) if _targets.folder_key(_targets.account_folder(home, agent)) == _targets.folder_key(folder)),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
@@ -236,8 +238,12 @@ PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Hom
 def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
     if rejected:
         return "Install a supported version first.", 2
+    if tool.fixed_profile and (check := getattr(load_skill(tool.id, "plan.py"), "check_install", None)) and (problem := check()):
+        return problem, 2
     if _tool_install.command_available(tool.command) or _launchers.local_bin_command(tool.command):
         return "Found on this computer", 0
+    if tool.plugin_from:
+        return f"Install {tool.command} for the shared plugin first.", 2
     recipe = tool.install
     if platform == "windows":
         windows = recipe.windows
@@ -261,7 +267,9 @@ def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -
     return "Legion can install it", 1
 
 
-def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False) -> list[str]:
+def account_guidance(
+    tools: list[ToolDescriptor], *, home: Path | None = None, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False, allow_fixed: bool = True
+) -> list[str]:
     lines = [
         "Next: add a local account" if adding_local else "Next: add your first account",
         "  An account lets Legion use one AI subscription that you sign in to yourself.",
@@ -272,8 +280,11 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
     rejected_tools = rejected_tools or set()
     example = None
     best_rank = 2
+    default_home = home is None or is_default_home(home)
     for tool in tools:
-        description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
+        if tool.fixed_profile and not (allow_fixed and default_home and tool.can_lead("local")):
+            continue
+        description, rank = _tool_availability(tool, platform, rejected=(tool.plugin_from or tool.id) in rejected_tools)
         rows.append((tool.id, tool.title, description))
         if rank < best_rank:
             example, best_rank = tool.id, rank
@@ -295,13 +306,15 @@ def _installation_steps(
     has_targets = False
     skipped: list[str] = []
     knowledge_agents = settings.agents
-    for entry in catalog.tools:
+    for entry in provisioning_tools(catalog.tools):
         account_folders: dict[str, bool] = {}
+        profile_folders: set[str] = set()
         if not updating:
-            for agent in settings.agents:
-                if agent.tool == entry.id and placement(agent) == "local":
-                    key = _targets.folder_key(_targets.account_folder(home, agent))
-                    account_folders[key] = account_folders.get(key, False) or agent.command is None
+            for agent in _targets.local_accounts(entry, settings):
+                key = _targets.folder_key(_targets.account_folder(home, agent))
+                account_folders[key] = account_folders.get(key, False) or agent.command is None
+                if agent.tool == entry.id:
+                    profile_folders.add(key)
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
         show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
         problem = None if finishing else _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
@@ -309,7 +322,8 @@ def _installation_steps(
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
-            knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
+            unsuitable = {agent.id for agent in _targets.local_accounts(entry, settings) if agent.command is None}
+            knowledge_agents = [agent for agent in knowledge_agents if agent.id not in unsuitable]
             folders = _targets.folders(home, entry, settings, include_stock=False)
         offered_folders: set[str] = set()
         if not problem and any(account_folders.values()) and stock_command is None:
@@ -339,7 +353,7 @@ def _installation_steps(
             if target:
                 changed = _plan_update_plugin(changes, tool, folder, source, roots, copies, target)
             else:
-                profile = account_profile(home, folder, _accounts.get_tool(entry.id)) if key in account_folders else None
+                profile = account_profile(home, folder, _accounts.get_tool(entry.id)) if key in profile_folders else None
                 changed = _plan_install_plugin(changes, home, tool, folder, profile, source, roots, copies, pending_cli=command is None)
             plugins_may_change |= changed
     enabled = settings.knowledge_enabled if knowledge is None else knowledge
@@ -550,7 +564,7 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
         for agent in settings.agents:
             if placement(agent) == "local":
                 wiki_accounts.setdefault((agent.tool, _targets.folder_key(_targets.account_folder(home, agent))), agent.id)
-    for entry in catalog.tools:
+    for entry in provisioning_tools(catalog.tools):
         for folder, command in _targets.folders(home, entry, settings):
             account = wiki_accounts.get((entry.id, _targets.folder_key(folder)))
             wiki_account = account if account is not None and not _targets.is_default_folder(home, entry, folder) else None
@@ -738,7 +752,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     try:
         with saved_path():
             tool = _accounts.get_tool(tool_id)
-            if alias is None and (reason := placement_refusal(tool, destination)):
+            if (alias is None or tool.fixed_profile) and (reason := placement_refusal(tool, destination)):
                 raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
             if alias is not None:
@@ -755,8 +769,12 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
-            _profile_add_steps(changes, home, settings, tool, agent, source)
-            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
+            if tool.fixed_profile:
+                _fixed_profile_steps(changes, home, settings, tool, agent, source)
+                changes.summary = f"\nOpen {tool.title} and sign in there."
+            else:
+                _profile_add_steps(changes, home, settings, tool, agent, source)
+                changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -857,6 +875,28 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
             raise SecurityError(prerequisite.hint)
     _container.apply_prerequisites(prerequisites)
     return "verified"
+
+
+def _fixed_profile_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
+    if any(row.id == agent.id for row in settings.agents):
+        changes.notices.append(f"skip: account {agent.id} (already done)")
+        return
+    plugin = "the shared plugin" if tool.plugin_from else "the plugin"
+    if source:
+        raise LifecycleError(f"Add this account without --source. Use legion install to set up {plugin}.")
+    if (check := getattr(load_skill(tool.id, "plan.py"), "check_install", None)) and (problem := check()):
+        raise LifecycleError(problem)
+    if _targets.account_command(home, tool, None) is None:
+        if tool.plugin_from:
+            raise LifecycleError(f"The shared plugin needs {tool.command}. Run legion tool install --tool {tool.plugin_from}, then add the account again.")
+        raise LifecycleError(f"Run legion tool install --tool {tool.id}, then add the account again.")
+
+    def record(_say: Say) -> str:
+        _accounts.record_profile(home, agent, None, lambda: None)
+        return "created"
+
+    changes.steps.append(Step(f"Record {tool.title} account {agent.id}.", agent.id, home, record))
+    changes.notices.append(f"Run legion install for {plugin} before launching this account.")
 
 
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:

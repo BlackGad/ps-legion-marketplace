@@ -1,12 +1,17 @@
+from contextlib import nullcontext
 from pathlib import Path
 
-from legion.core import _settings_io
+from filelock import FileLock
+
+from legion.core import _settings_io, _stop_event
+from legion.core._home import guardians_lock, settings_path
 from legion.core._settings_models import (
     Agent,
     ResolvedWorker,
     UnknownWorkerError,
     resolve_worker,
 )
+from legion.core._validate import load_tool_descriptor
 from legion.services.accounts._accounts import AccountError, _find
 from legion.services.dispatch import _journal
 from legion.services.limits import _pool
@@ -49,11 +54,15 @@ def _remove_on_worker(home: Path, agent: Agent, name: str, worker: ResolvedWorke
 
 def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
     # Dispatch reservation uses the same writer lock, so it cannot race the unsettled check and deletion.
-    with _settings_io.writer(home):
+    guardian_lock = FileLock(guardians_lock(home), timeout=10) if settings_path(home).is_file() else nullcontext()
+    with guardian_lock, _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         agent = _find(settings, account)
         if agent is None:
             return [f"skip: account remove {account} (already done)"]
+        tool = load_tool_descriptor(agent.tool)
+        if tool and tool.fixed_profile and any(_stop_event.guardian_registration(home, launch_id, account=account) for _, _, launch_id in _stop_event.awake_launches(home)):
+            raise AccountError("End the account's Guardian launch in its terminal, then remove the account again.")
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError as error:

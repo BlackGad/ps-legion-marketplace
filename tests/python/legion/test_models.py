@@ -21,7 +21,12 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_alias,
 )
-from legion.core._validate import check_text, problem_line, read_channel
+from legion.core._validate import (
+    check_text,
+    problem_line,
+    read_channel,
+    resolve_tool_descriptor,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -78,7 +83,12 @@ def problems(error: pytest.ExceptionInfo[ValidationError]) -> list[str]:
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/tool.json")), FIXTURES / "tools" / "legion-fourth" / "tool.json"], ids=lambda path: path.parent.name)
 def test_every_tool_descriptor_is_accepted(path: Path) -> None:
-    assert ToolDescriptor.model_validate_json(path.read_text(encoding="utf-8")).schema_version == 1
+    source = json.loads(path.read_bytes())
+
+    def resolve(tool: str) -> JsonValue:
+        return json.loads((SKILLS / f"legion-{tool}/tool.json").read_bytes())
+
+    assert resolve_tool_descriptor(source, resolve).schema_version == 1
 
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)

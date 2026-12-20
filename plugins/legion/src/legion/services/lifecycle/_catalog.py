@@ -1,6 +1,7 @@
 # Read Legion's CLI recipes from the selected marketplace source.
 
 import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 
 from legion.core._http import HttpsError, get_bytes
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
-from legion.core._settings_models import CatalogTool, ToolsCatalog
+from legion.core._settings_models import CatalogTool, ToolDescriptor, ToolsCatalog
 
 
 class CatalogError(ValueError):
@@ -43,3 +44,9 @@ def catalog_tool(catalog: ToolsCatalog, tool_id: str) -> CatalogTool:
         if entry.id == tool_id:
             return entry
     raise CatalogError(f"unknown tool '{tool_id}'")
+
+
+def provisioning_tools[Tool: CatalogTool | ToolDescriptor](tools: Iterable[Tool]) -> Iterator[Tool]:
+    for tool in tools:
+        if not tool.plugin_from:
+            yield tool

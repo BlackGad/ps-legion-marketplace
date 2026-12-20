@@ -6,6 +6,8 @@ Reconcile all promised future outcomes under [pending results](pending-results.m
 
 ## Launch context
 
+In Claude Desktop, follow [the Claude Desktop skill](../../legion-claude-desktop/SKILL.md) for native MCP and context rereads. Use a CLI Guardian if you need the protected shell fallback.
+
 In the repository opened through `legion`, read `context` at session start and every takeover, including on resume, relaunch or after context compaction. If native MCP is unavailable, run `legion mcp context` from the launch's repository. For shell fallback with an explicit home, put `--home <home>` before `mcp` and use the [shell answer contract](read-tools.md#shell-answers).
 
 Follow the [shared paging rule](read-tools.md#paged-reads) and load the listed skills. Tell the owner once per session if you see a size warning. Follow the context pack for owner notes, routing lines, the Guardian's profile, repository rules and the knowledge hub overview. Use it at every dispatch, resume and review round. If owner notes or the Guardian profile are missing or unreadable, stop and tell the owner. Repository notes and the knowledge hub may be absent. Save durable choices through [personalisation](../../legion-personalisation/SKILL.md#durable-choices).

@@ -70,7 +70,7 @@ FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices
 
 def limits_footer() -> str:
     entries = [load_limits(tool, "ICON", "LABEL") for tool in packaged_skills()]
-    return " · ".join(f"{entry.ICON} {entry.LABEL}" for entry in entries)
+    return " · ".join(f"{entry.ICON} {entry.LABEL}" for entry in entries if hasattr(entry, "read_pipe"))
 
 
 class Bench:

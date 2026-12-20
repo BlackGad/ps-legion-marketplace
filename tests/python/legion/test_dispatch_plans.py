@@ -1,4 +1,4 @@
-# Plan scripts of the tool skills: request JSON in, argument list out.
+# Member plan scripts: request JSON in, argument list out.
 
 import json
 import os
@@ -15,13 +15,14 @@ from uuid import UUID
 import pytest
 from conftest import REPO
 
-from legion.services.lifecycle._catalog import load_catalog
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_descriptors
 from legion.services.runs._entry import run_layout
 
 pytestmark = pytest.mark.integration
 
 SKILLS = REPO / "plugins/legion/skills"
-TOOLS = [tool.id for tool in load_catalog(REPO, "release").tools]
+MEMBER_TOOLS = [tool.id for tool in load_descriptors(ToolDescriptor, "tool.json") if "member" in tool.roles]
 SENTINEL = "LEGION_PLAN_PARENT_SENTINEL"
 
 
@@ -159,7 +160,7 @@ def test_copilot_new_run_and_resume():
     assert plan("copilot", resume=session)["args"] == [f"--resume={session}", *tail]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", MEMBER_TOOLS)
 def test_awkward_values_stay_one_argument(tool):
     folder = "/w x/a&b;c/ünï"
     model = "m\"o 'd;el"
@@ -185,7 +186,7 @@ def test_awkward_values_stay_one_argument(tool):
         assert "s &1" in result["args"]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", MEMBER_TOOLS)
 @pytest.mark.parametrize(
     "raw",
     [

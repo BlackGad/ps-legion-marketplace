@@ -16,7 +16,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
     ToolsCatalog,
 )
-from legion.core._validate import read_channel, read_text
+from legion.core._validate import read_channel, read_text, resolve_tool_descriptor
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1] / "plugins" / "legion"
 MAINTENANCE_TOOLS = {
@@ -80,26 +80,40 @@ def render_tools_index(skills: Path) -> str:
         raise ValueError(f"missing skills directory: {skills}")
     tools: dict[str, ToolDescriptor] = {}
     entries: dict[str, dict[str, object]] = {}
+    sources: dict[str, object] = {}
     skill_error: Optional[ValueError] = None
-    for path in _descriptor_paths(skills, "tool.json"):
+    paths = _descriptor_paths(skills, "tool.json")
+    for path in paths:
         try:
             if not all(owner_path_safe(file, skills.parent) for file in (path, path.with_name("SKILL.md"))):
                 raise ValueError("linked tool skill")
             source = from_json(read_text(path))
-            tool = ToolDescriptor.model_validate(source)
         except ValueError as error:
             raise ValueError(f"invalid tool descriptor '{path}': {error}") from error
-        if tool.id in tools:
-            raise ValueError(f"duplicate tool id '{tool.id}': {path}")
+        tool_id = source.get("id") if isinstance(source, dict) else None
+        if not isinstance(tool_id, str):
+            raise ValueError(f"invalid tool descriptor '{path}': missing id")  # noqa: TRY004 - A malformed descriptor is a data error.
+        if tool_id in sources:
+            raise ValueError(f"duplicate tool id '{tool_id}': {path}")
+        sources[tool_id] = source
+    for path, source in zip(paths, sources.values(), strict=True):
+        try:
+            tool = resolve_tool_descriptor(source, sources.get)
+        except ValueError as error:
+            raise ValueError(f"invalid tool descriptor '{path}': {error}") from error
         tools[tool.id] = tool
+        provider = sources[tool.plugin_from] if tool.plugin_from else source
+        assert isinstance(provider, dict)
         entries[tool.id] = {
             "id": tool.id,
             "command": tool.command,
             "configEnv": tool.config_env,
-            "plugin": source["plugin"],
+            "plugin": provider["plugin"],
             "hooks": {"hint": tool.hooks.hint},
             "installHint": tool.install.hint,
         }
+        if tool.plugin_from:
+            entries[tool.id]["pluginFrom"] = tool.plugin_from
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
         if skill_error is None:
             try:

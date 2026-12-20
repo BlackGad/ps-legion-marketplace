@@ -109,6 +109,10 @@ def same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(str(left)) == os.path.normcase(str(right))
 
 
+def is_default_home(home: Path) -> bool:
+    return same_path(resolve_directory(home), resolve_directory(Path.home()))
+
+
 def path_contains(value: str, folder: Path, *, separator: str = os.pathsep) -> bool:
     target = resolve_directory(folder)
     for entry in value.split(separator):

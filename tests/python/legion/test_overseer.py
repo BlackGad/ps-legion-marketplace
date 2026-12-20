@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import base64
+import ctypes
 import io
 import json
 import os
@@ -16,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 
 import dispatch_fakes
 import psutil
@@ -48,6 +50,10 @@ from legion.core import (
     _validate,
 )
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._skill_limits import load_skill
+from legion.services.accounts._remove import remove
+from legion.services.accounts._accounts import AccountError
+from legion.core._process import process_info
 from legion.hook._hook import mode_text
 from waiting import eventually
 
@@ -159,6 +165,106 @@ def use_python_account(home: Path) -> None:
         home,
         PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": sys.executable}]}),
     )
+
+
+@pytest.fixture
+def windows_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = load_skill("claude-desktop", "plan.py")
+    monkeypatch.setattr(plan, "sys", SimpleNamespace(platform="win32"))
+
+    def query(flags: int, kind: int, scheme: str, extra: object, name: ctypes.Array[ctypes.c_wchar], _size: object) -> int:
+        assert flags == 0x1000
+        assert kind == 4
+        assert scheme == "claude"
+        assert extra is None
+        name.value = "Claude Desktop"
+        return 0
+
+    def dll(name: str) -> SimpleNamespace:
+        assert name == "shlwapi"
+        return SimpleNamespace(AssocQueryStringW=query)
+
+    monkeypatch.setattr(plan, "ctypes", SimpleNamespace(WinDLL=dll, create_unicode_buffer=ctypes.create_unicode_buffer, c_ulong=ctypes.c_ulong, byref=ctypes.byref))
+
+
+@pytest.mark.usefixtures("windows_desktop")
+def test_desktop_picker_reaches_the_bound_code_pane(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    engine = process_info(os.getpid())
+    assert engine is not None
+    references = []
+
+    def open_link(uri: str) -> None:
+        link = urlsplit(uri)
+        assert (link.scheme, link.netloc, link.path) == ("claude", "code", "/new")
+        assert "%20" in link.query
+        fields = parse_qs(link.query)
+        assert fields["folder"] == [str(_home.resolve_directory(repo))]
+        [prompt] = fields["q"]
+        code = prompt.split("with code ")[1].split(",")[0]
+        references.append(code)
+        assert prompt == (
+            f"Continue as the overseer. Load legion-claude-desktop. Call Legion bind_overseer with code {code}, "
+            "then read context and the takeover brief. On retry, call bind_overseer again with the same code. "
+            "If binding is refused, stop and tell me to run Legion again."
+        )
+        bound = _stop_event.claim_handoff(home, repo, engine, code)
+        assert bound is not None
+        assert (bound.account, bound.channel, bound.pairing) == ("desktop", "", None)
+        [guardian] = status(repo, home).guardians
+        assert guardian.awake_in == str(_home.resolve_directory(repo))
+        with pytest.raises(AccountError, match="End the account's Guardian launch"):
+            remove(home, "desktop")
+        _stop_event.raise_stop(home)
+
+    monkeypatch.setattr(os, "startfile", open_link, raising=False)
+    scripted_input(monkeypatch, "4\n")
+    assert _overseer.run(repo, home, pick=True) == 0
+    assert saved_launch(repo, home).account == "desktop"
+    captured = capsys.readouterr()
+    assert "desktop (Claude Desktop)" in captured.out
+    assert "press Send" in captured.out
+    assert "stopped for an update" in captured.err
+    assert "launched desktop" not in captured.out
+    [reference] = references
+    assert reference not in captured.out + captured.err
+
+
+@pytest.mark.usefixtures("windows_desktop")
+def test_desktop_open_failure_has_one_result(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    tabs = capture_terminal(monkeypatch)
+
+    def fail(_uri: str) -> None:
+        raise OSError("The link handler is unavailable")
+
+    monkeypatch.setattr(os, "startfile", fail, raising=False)
+    assert _overseer.run(repo, home, account="desktop") == 1
+    assert not tabs
+    assert capsys.readouterr().err.splitlines() == [
+        "starting overseer: desktop, console only",
+        "The app could not be opened (the Claude link handler failed).",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [({"channels": ("main",)}, "legion pick"), ({"arguments": ("--verbose",)}, "legion pick"), ({"pair": "new"}, "pairing requires")],
+)
+def test_desktop_refuses_cli_launch_options(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any], message: str) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    scripted_input(monkeypatch, "")
+    with pytest.raises(_overseer.OverseerError, match=message):
+        _overseer.run(repo, home, account="desktop", **flags)
 
 
 def scripted_input(monkeypatch: pytest.MonkeyPatch, answers: str, *, terminal: bool = True) -> None:
@@ -1795,7 +1901,8 @@ def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeyp
     _overseer.save_last(repo, home, _overseer.LastLaunch(account="codex-a", guardian="fixture", session=THREAD))
     calls = []
 
-    def start(*_args: object, **_kwargs: object) -> int:
+    def start(_repo: Path, launch: _overseer.Launch, **_kwargs: object) -> int:
+        assert launch.arguments[-1] == "continue as the overseer"
         calls.append(1)
         return code
 
