@@ -135,6 +135,8 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
+        if receipt.handoff is not None:
+            return require_guardian(repo, home) == receipt
         return read_guardian_launch(home, receipt.launch_id) == receipt
 
     try:

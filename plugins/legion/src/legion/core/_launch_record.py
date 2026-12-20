@@ -4,7 +4,8 @@ import json
 import re
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -21,6 +22,7 @@ LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+HANDOFF_REFUSED = "No matching desktop launch. Run Legion again."
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class GuardianLaunch:
     channel: str
     channel_kind: str = ""
     pairing: tuple[str, str] | None = None
+    handoff: dict[str, int | str] | None = field(default=None, repr=False)
 
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.
@@ -80,22 +83,59 @@ def read_thread(home: Path, launch_id: str) -> str:
     return ""
 
 
-def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None) -> None:
-    receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
+def publish_launch(
+    launch: Path,
+    tool: str,
+    account: str,
+    *,
+    guardian: str,
+    repo: Path | None,
+    channel: str,
+    channel_kind: str = "",
+    pairing: tuple[str, str] | None = None,
+    handoff: dict[str, int | str] | None = None,
+) -> None:
+    receipt: dict[str, object] = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
         receipt.update(guardian=guardian, repo=str(resolve_directory(repo)), channel=channel)
         if channel_kind:
             receipt["channelKind"] = channel_kind
         if pairing is not None:
             receipt["pairing"] = pairing
+        if handoff is not None:
+            receipt["handoff"] = handoff
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
-def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
+def publish_handoff(home: Path, launch: GuardianLaunch, state: dict[str, int | str]) -> None:
+    publish_launch(launch_path(home, launch.launch_id), launch.tool, launch.account, guardian=launch.guardian, repo=launch.repo, channel="", handoff=state)
+
+
+def _valid_handoff(state: object) -> bool:
+    if not isinstance(state, dict) or type(state.get("launcherPid")) is not int or state["launcherPid"] <= 0:
+        return False
+    fields = state.keys() - {"launcherPid", "launcherStartedAt"}
+    times = ["launcherStartedAt"]
+    if fields == {"openedAt", "expiresAt", "claimDigest"}:
+        digest = state["claimDigest"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return False
+        times += ["openedAt", "expiresAt"]
+    elif fields == {"enginePid", "engineStartedAt"} and type(state["enginePid"]) is int and state["enginePid"] > 0:
+        times.append("engineStartedAt")
+    else:
+        return False
+    return all(datetime.fromisoformat(state[key]).utcoffset() == UTC.utcoffset(None) for key in times)
+
+
+def read_guardian_launch(home: Path, launch_id: str, *, include_handoff: bool = False) -> GuardianLaunch | None:
     if not LAUNCH_ID_PATTERN.fullmatch(launch_id):
         return None
     try:
-        data = json.loads(launch_path(home, launch_id).read_text(encoding="utf-8"))
+        path = launch_path(home, launch_id)
+        if include_handoff and not owner_path_safe(path, home):
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("launchId") != launch_id:
             return None
         tool, account, guardian, repo = (data.get(key) for key in ("tool", "account", "guardian", "repo"))
@@ -111,6 +151,9 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         if channel_kind:
             check_guardian_id(channel_kind)
         pairing = data.get("pairing")
+        handoff = data.get("handoff")
+        if "handoff" in data and (not include_handoff or channel or channel_kind or pairing is not None or not _valid_handoff(handoff)):
+            return None
         if pairing is not None:
             if not isinstance(pairing, list) or len(pairing) != 2 or not all(isinstance(value, str) for value in pairing):
                 return None
@@ -118,8 +161,8 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 check_guardian_id(value)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None)
-    except (OSError, ValueError, TypeError):
+            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, handoff)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         pass
     return None
 

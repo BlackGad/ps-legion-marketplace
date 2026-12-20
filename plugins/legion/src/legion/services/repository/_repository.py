@@ -1,6 +1,9 @@
 import os
 import re
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -17,6 +20,7 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._launch_record import (
+    HANDOFF_REFUSED,
     LAUNCH_ID,
     GuardianLaunch,
     is_member,
@@ -24,9 +28,10 @@ from legion.core._launch_record import (
     read_registered_guardian_launch,
 )
 from legion.core._plugin import PLUGIN_ROOT
+from legion.core._process import ProcessInfo
 from legion.core._run import run_command
 from legion.core._settings_models import ToolDescriptor
-from legion.core._stop_event import guardian_registration
+from legion.core._stop_event import guardian_registration, lookup_handoff
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -213,10 +218,34 @@ def read_guardian(repo: Path, home: Path) -> str | None:
 
 
 def requesting_launch_id() -> str:
-    return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
+    if is_member(os.environ):
+        return ""
+    scope = _handoff.get()
+    return scope[0].launch_id if scope else os.environ.get(LAUNCH_ID, "")
+
+
+_handoff: ContextVar[tuple[GuardianLaunch, ProcessInfo] | None] = ContextVar("handoff", default=None)
+
+
+@contextmanager
+def handoff_call(launch: GuardianLaunch, engine: ProcessInfo) -> Iterator[None]:
+    token = _handoff.set((launch, engine))
+    try:
+        yield
+    finally:
+        _handoff.reset(token)
+
+
+def _require_handoff(home: Path, scope: tuple[GuardianLaunch, ProcessInfo], *, repo: Path | None = None, launch_id: str | None = None) -> GuardianLaunch:
+    launch, engine = scope
+    if (repo is None or same_path(resolve_directory(repo), launch.repo)) and (launch_id is None or launch_id == launch.launch_id) and lookup_handoff(home, launch.repo, engine) == launch:
+        return launch
+    raise RepositoryError(HANDOFF_REFUSED)
 
 
 def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None = None) -> GuardianLaunch:
+    if (scope := _handoff.get()) is not None:
+        return _require_handoff(home, scope, launch_id=launch_id)
     identifier = requesting_launch_id() if launch_id is None else launch_id
     registration = None if is_member(os.environ) else guardian_registration(home, identifier)
     if registration is not None:
@@ -228,6 +257,8 @@ def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None 
 
 
 def require_guardian(repo: Path, home: Path) -> GuardianLaunch:
+    if (scope := _handoff.get()) is not None:
+        return _require_handoff(home, scope, repo=repo)
     # The launch receipt proves the caller is a Guardian launched for this repository.
     launch = read_guardian_launch(home, requesting_launch_id())
     if launch is None or not same_path(launch.repo, resolve_directory(repo)):

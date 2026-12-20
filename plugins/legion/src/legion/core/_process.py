@@ -23,6 +23,8 @@ SKIPPED_NAMES = frozenset({"pwsh", "powershell", "cmd", "sh", "bash", "zsh", "uv
 WINDOWS = sys.platform == "win32"
 STOP_SECONDS = 3.0
 PYTHON_NAME = re.compile(r"python[0-9.]*")
+_STDIO_WRAPPERS = {"legion", "uv", "uvx"}
+_SHELLS = SKIPPED_NAMES - _STDIO_WRAPPERS | {"ash", "busybox", "csh", "dash", "fish", "ksh", "nu", "tcsh"}
 # Linux and macOS derive a start time from the clock, so two reads can differ by a few milliseconds.
 SAME_START_TOLERANCE = timedelta(milliseconds=500)
 
@@ -45,6 +47,23 @@ def same_start_time(first: datetime, second: datetime) -> bool:
 def process_started_at(pid: int) -> Optional[datetime]:
     process = process_info(pid)
     return process.started_at if process else None
+
+
+def matches_process(process: ProcessInfo, pid: int, started_at: datetime) -> bool:
+    return process.pid == pid and (process.started_at == started_at if WINDOWS else same_start_time(process.started_at, started_at))
+
+
+def live_process(pid: int, started_at: datetime) -> ProcessInfo | None:
+    process = process_info(pid)
+    return process if process and matches_process(process, pid, started_at) else None
+
+
+def stdio_engine() -> ProcessInfo | None:
+    for process in ancestors(os.getpid()):
+        name = _program(process.name)
+        if name not in _STDIO_WRAPPERS and not PYTHON_NAME.fullmatch(name):
+            return None if name in _SHELLS else process
+    return None
 
 
 # Return live parents, nearest first.

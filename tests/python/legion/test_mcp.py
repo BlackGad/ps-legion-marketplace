@@ -20,7 +20,7 @@ from launch_fakes import authorize
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp_protocol_fake import TOOLS, Connection
+from mcp_protocol_fake import STDIO_TOOLS, TOOLS, Connection
 from legion.services.repository import _guard
 from strategy_fixtures import (
     ITEM_ONE,
@@ -86,7 +86,7 @@ def assert_dead(pid: int) -> None:
 def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connection) -> None:
     connection.send("tools/list", request=3)
     tools = connection.receive(3)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == TOOLS
+    assert {tool["name"] for tool in tools} == STDIO_TOOLS
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
     assert all(tool["outputSchema"] for tool in tools)
     limits = next(tool for tool in tools if tool["name"] == "limits")
@@ -166,20 +166,13 @@ def test_goals_write_refuses_a_title_over_the_limit_before_the_service_runs(tmp_
 def test_all_hosts_register_same_installed_command() -> None:
     root = Path(__file__).resolve().parents[3] / "plugins/legion"
     config = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
-    assert config["mcpServers"] == {
-        "legion": {
-            "type": "stdio",
-            "command": "legion",
-            "args": ["mcp"],
-            "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"],
-        }
-    }
+    shared = config["mcpServers"]["legion"]
+    assert set(shared.pop("tools")) == STDIO_TOOLS
+    assert config["mcpServers"] == {"legion": {"type": "stdio", "command": "legion", "args": ["mcp"], "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")}}}
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"
     # Codex silently drops a server that carries Copilot's tools list, so it reads its own file with the same command.
     assert json.loads((root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.codex-plugin/mcp.json"
     codex = json.loads((root / ".codex-plugin/mcp.json").read_text(encoding="utf-8"))
-    shared = config["mcpServers"]["legion"]
     assert codex["mcpServers"] == {"legion": {"command": shared["command"], "args": shared["args"], "env_vars": ["LEGION_ROLE", "LEGION_TASK"]}}
     # Claude discovers the root .mcp.json automatically. No host user configuration is written.
     assert (root / ".claude-plugin/plugin.json").is_file()

@@ -4,12 +4,16 @@
 import base64
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -19,6 +23,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from legion.core import (
     _home,
+    _process,
     _run,
     _settings_io,
     _stop_event,
@@ -28,12 +33,17 @@ from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import clean_context_folders, overseer_pack
 from legion.core._launch_record import (
+    HANDOFF_REFUSED,
     LAUNCH_ID,
+    LAUNCH_ID_PATTERN,
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
+    is_member,
     launch_path,
+    publish_handoff,
     publish_launch,
+    read_guardian_launch,
     read_registered_guardian_launch,
     read_thread,
 )
@@ -449,6 +459,58 @@ def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
         return  # The size preview must not prevent a session from starting.
     if warning:
         click.echo(warning, err=True)
+
+
+def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path, str], None]) -> int:
+    path = launch_path(home, launch.launch_id)
+    published = False
+    result = 0
+    try:
+        lock = _home.guardians_lock(home)
+        try:
+            with FileLock(lock):
+                launcher = _stop_event.handoff_launcher(home, launch)
+                if (
+                    is_member(os.environ)
+                    or not LAUNCH_ID_PATTERN.fullmatch(launch.launch_id)
+                    or not _home.owner_path_safe(path, home)
+                    or path.exists()
+                    or launcher is None
+                    or launcher.pid != os.getpid()
+                    or _stop_event.stop_raised(home)
+                ):
+                    raise OverseerError(HANDOFF_REFUSED)
+                code = secrets.token_hex(16)
+                now = datetime.now(UTC)
+                published = True
+                pending: dict[str, int | str] = {"launcherPid": launcher.pid, "launcherStartedAt": launcher.started_at.isoformat(), "openedAt": now.isoformat()}
+                pending.update(expiresAt=(now + timedelta(minutes=5)).isoformat(), claimDigest=sha256(code.encode("ascii")).hexdigest())
+                publish_handoff(home, launch, pending)
+            click.echo("Waiting for the session to claim the launch.")
+            open_session(_home.resolve_directory(launch.repo), code)
+            while not _stop_event.stop_raised(home):
+                with FileLock(lock):
+                    receipt = read_guardian_launch(home, launch.launch_id, include_handoff=True)
+                if receipt is None or (state := receipt.handoff) is None:
+                    raise OverseerError(HANDOFF_REFUSED)
+                if "enginePid" in state:
+                    if not _process.live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"]))):
+                        break
+                elif datetime.now(UTC) >= datetime.fromisoformat(str(state["expiresAt"])):
+                    raise OverseerError(HANDOFF_REFUSED)
+                time.sleep(_stop_event.CHECK_SECONDS)
+        finally:
+            if published:
+                with FileLock(lock):
+                    if _home.owner_path_safe(path, home):
+                        path.unlink(missing_ok=True)
+    except KeyboardInterrupt:
+        result = 130
+    except Exception:
+        click.echo(HANDOFF_REFUSED, err=True)
+        return 1
+    click.echo("Legion launch ended.")
+    return result
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:

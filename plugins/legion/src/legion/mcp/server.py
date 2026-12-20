@@ -40,7 +40,7 @@ from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import is_member
+from legion.core._launch_record import HANDOFF_REFUSED, GuardianLaunch, is_member
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
@@ -69,7 +69,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository._repository import requesting_launch_id, require_guardian
+from legion.services.repository._repository import handoff_call, requesting_launch_id, require_guardian
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
@@ -83,6 +83,7 @@ CALL_BUDGET = 25.0
 # How long the server gets to end on its own after the stop event, before the process is ended.
 STOP_GRACE_SECONDS = 2.0
 _call_warnings: ContextVar[list[str]] = ContextVar("call_warnings")
+_BIND_REFUSAL = {"state": "refused", "message": HANDOFF_REFUSED}
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,12 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
 
         async def complete(read_tag: str) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
+            try:
+                await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
+            except OSError:
+                if launch.handoff is None:
+                    raise
+                raise ValueError("Could not save launch context state.") from None
 
         return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
@@ -439,19 +445,35 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
-def _check_tool_calls(server: FastMCP) -> None:
+def _stdio_handoff(home: Path | None, code: str | None = None) -> tuple[GuardianLaunch, _process.ProcessInfo] | None:
+    if (engine := _process.stdio_engine()) is None:
+        return None
+    folder = resolve_directory(Path.cwd())
+    owner_home = legion_home(_resolve_home(home))
+    launch = _stop_event.lookup_handoff(owner_home, folder, engine) if code is None else _stop_event.claim_handoff(owner_home, folder, engine, code)
+    return (launch, engine) if launch is not None else None
+
+
+def _check_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=True)(server.call_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
 
     async def checked_call(request: CallToolRequest) -> ServerResult:
+        binding = stdio and request.params.name == "bind_overseer"
+        if binding:
+            arguments = request.params.arguments or {}
+            if is_member(os.environ) or arguments.keys() != {"code"} or not isinstance(arguments["code"], str):
+                return ServerResult(CallToolResult(content=[TextContent(type="text", text=HANDOFF_REFUSED)], structuredContent=_BIND_REFUSAL))
         if error := _tool_call_error(request):
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
-            result = await validated_call(request)
+            claim = await anyio.to_thread.run_sync(_stdio_handoff, home) if stdio and not binding else None
+            with handoff_call(*claim) if claim else contextlib.nullcontext():
+                result = await validated_call(request)
         finally:
             _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
@@ -461,9 +483,18 @@ def _check_tool_calls(server: FastMCP) -> None:
     protocol.request_handlers[CallToolRequest] = checked_call
 
 
-def build(home: Optional[Path] = None) -> FastMCP:
+def build(home: Optional[Path] = None, *, stdio: bool = False) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
-    _check_tool_calls(server)
+    _check_tool_calls(server, home, stdio=stdio)
+
+    if stdio:
+
+        @server.tool(description="Claim a waiting Guardian launch using the one-time code.")
+        async def bind_overseer(code: str) -> dict[str, str]:
+            claim = await _finish_in_thread(lambda: _stdio_handoff(home, code))
+            return {"state": "bound", "guardian": claim[0].guardian} if claim else _BIND_REFUSAL
+
+        _close_tool_schemas(server, "bind_overseer")
 
     _add_status_tool(server, home)
     _add_context_tools(server, home)
@@ -599,6 +630,8 @@ def build(home: Optional[Path] = None) -> FastMCP:
 # The shell bridge: one call through an in-memory session with the same server, so validation, request context and time limits are MCP's.
 # `arguments` builds the argument object from the tool's input schema; a ValueError from it is a usage problem.
 async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject], JsonObject], report: Optional[Callable[[str], None]] = None) -> Answer:
+    if tool == "bind_overseer":
+        return failure("refused", HANDOFF_REFUSED)
     if is_member(os.environ):
         return failure("refused", MEMBER_BRIDGE_REFUSAL)
     server = build(home)
@@ -644,5 +677,5 @@ def _stop_serving() -> None:
 # While it serves, this process is registered for the stop event; an update makes it exit.
 def main(home: Optional[Path] = None) -> int:
     with _stop_event.registered(legion_home(_resolve_home(home)), _stop_serving), contextlib.suppress(KeyboardInterrupt):
-        build(home).run(transport="stdio")
+        build(home, stdio=True).run(transport="stdio")
     return 0
