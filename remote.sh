@@ -291,9 +291,7 @@ show_host_steps() {
     say 'Set IdentityFile to the matching private key on HOST if you used a different key.'
     say 'On HOST, connect and compare the fingerprint above before accepting it.'
     say '  ssh build-box'
-    tools='claude or codex'
-    if [ "$remote_system" = Linux ]; then tools='claude, codex or copilot'; fi
-    say "After SSH works without a password prompt, run this on HOST with $tools in place of <tool>."
+    say 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
     say '  legion account add <tool> --remote build-box'
     say 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }

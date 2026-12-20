@@ -262,7 +262,7 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
     assert "127.0.0.1" not in result.stdout
     assert "SHA256:fakefingerprint remote (ED25519)" in result.stdout
     assert "    User legion" in result.stdout
-    assert "with claude or codex in place of <tool>" in result.stdout
+    assert "with claude, codex or copilot in place of <tool>" in result.stdout
     assert result.stdout.splitlines()[-1] == "REMOTE setup complete."
     assert mac.keys.read_text(encoding="utf-8") == f"{KEY}\n"
     assert (mac.root / "key-modes").read_text(encoding="utf-8").splitlines() == ["mkdir 0077", "mktemp 0077"]
