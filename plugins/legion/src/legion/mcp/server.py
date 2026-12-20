@@ -18,6 +18,7 @@ from anyio.abc import (
     ByteReceiveStream,
     Process,
 )
+from filelock import Timeout
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import (
@@ -446,15 +447,17 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
 
 
 def _stdio_handoff(home: Path | None, code: str | None = None) -> tuple[GuardianLaunch, _process.ProcessInfo] | None:
-    if (engine := _process.stdio_engine()) is None:
-        return None
-    folder = resolve_directory(Path.cwd())
     owner_home = legion_home(_resolve_home(home))
-    launch = _stop_event.lookup_handoff(owner_home, folder, engine) if code is None else _stop_event.claim_handoff(owner_home, folder, engine, code)
-    return (launch, engine) if launch is not None else None
+    inherited = requesting_launch_id() if code is None else ""
+    if any(not inherited or launch.launch_id == inherited for launch in _stop_event.handoff_receipts(owner_home)) and (engine := _process.stdio_engine()) is not None:
+        folder = Path.cwd()
+        launch = _stop_event.lookup_handoff(owner_home, folder, engine) if code is None else _stop_event.claim_handoff(owner_home, folder, engine, code)
+        if launch is not None:
+            return launch, engine
+    return None
 
 
-def _check_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> None:
+def _configure_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=True)(server.call_tool)
@@ -466,7 +469,7 @@ def _check_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> Non
             arguments = request.params.arguments or {}
             if is_member(os.environ) or arguments.keys() != {"code"} or not isinstance(arguments["code"], str):
                 return ServerResult(CallToolResult(content=[TextContent(type="text", text=HANDOFF_REFUSED)], structuredContent=_BIND_REFUSAL))
-        if error := _tool_call_error(request):
+        elif error := _tool_call_error(request):
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
@@ -481,21 +484,24 @@ def _check_tool_calls(server: FastMCP, home: Path | None, *, stdio: bool) -> Non
         return result
 
     protocol.request_handlers[CallToolRequest] = checked_call
-
-
-def build(home: Optional[Path] = None, *, stdio: bool = False) -> FastMCP:
-    server = FastMCP("legion", log_level="ERROR")
-    _check_tool_calls(server, home, stdio=stdio)
-
     if stdio:
 
         @server.tool(description="Claim a waiting Guardian launch using the one-time code.")
         async def bind_overseer(code: str) -> dict[str, str]:
-            claim = await _finish_in_thread(lambda: _stdio_handoff(home, code))
+            try:
+                claim = await _finish_in_thread(lambda: _stdio_handoff(home, code))
+            except Timeout:
+                return {"state": "retry", "message": "The Guardian launch is busy. Try the same code again."}
+            except OSError:
+                return _BIND_REFUSAL
             return {"state": "bound", "guardian": claim[0].guardian} if claim else _BIND_REFUSAL
 
         _close_tool_schemas(server, "bind_overseer")
 
+
+def build(home: Optional[Path] = None, *, stdio: bool = False) -> FastMCP:
+    server = FastMCP("legion", log_level="ERROR")
+    _configure_tool_calls(server, home, stdio=stdio)
     _add_status_tool(server, home)
     _add_context_tools(server, home)
 
@@ -630,8 +636,6 @@ def build(home: Optional[Path] = None, *, stdio: bool = False) -> FastMCP:
 # The shell bridge: one call through an in-memory session with the same server, so validation, request context and time limits are MCP's.
 # `arguments` builds the argument object from the tool's input schema; a ValueError from it is a usage problem.
 async def call(home: Optional[Path], tool: str, arguments: Callable[[JsonObject], JsonObject], report: Optional[Callable[[str], None]] = None) -> Answer:
-    if tool == "bind_overseer":
-        return failure("refused", HANDOFF_REFUSED)
     if is_member(os.environ):
         return failure("refused", MEMBER_BRIDGE_REFUSAL)
     server = build(home)

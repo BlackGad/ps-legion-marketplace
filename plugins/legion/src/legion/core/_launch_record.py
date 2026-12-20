@@ -22,7 +22,7 @@ LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
-HANDOFF_REFUSED = "No matching desktop launch. Run Legion again."
+HANDOFF_REFUSED = "No matching Guardian launch. Run Legion again."
 
 
 @dataclass(frozen=True)
@@ -112,20 +112,13 @@ def publish_handoff(home: Path, launch: GuardianLaunch, state: dict[str, int | s
 
 
 def _valid_handoff(state: object) -> bool:
-    if not isinstance(state, dict) or type(state.get("launcherPid")) is not int or state["launcherPid"] <= 0:
+    if not isinstance(state, dict):
         return False
-    fields = state.keys() - {"launcherPid", "launcherStartedAt"}
-    times = ["launcherStartedAt"]
-    if fields == {"openedAt", "expiresAt", "claimDigest"}:
-        digest = state["claimDigest"]
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            return False
-        times += ["openedAt", "expiresAt"]
-    elif fields == {"enginePid", "engineStartedAt"} and type(state["enginePid"]) is int and state["enginePid"] > 0:
-        times.append("engineStartedAt")
-    else:
+    if state.keys() == {"enginePid", "engineStartedAt"}:
+        return type(state["enginePid"]) is int and state["enginePid"] > 0 and datetime.fromisoformat(state["engineStartedAt"]).utcoffset() == UTC.utcoffset(None)
+    if state.keys() != {"openedAt", "expiresAt", "claimDigest"} or not isinstance(digest := state["claimDigest"], str):
         return False
-    return all(datetime.fromisoformat(state[key]).utcoffset() == UTC.utcoffset(None) for key in times)
+    return bool(re.fullmatch(r"[0-9a-f]{64}", digest)) and all(datetime.fromisoformat(state[key]).utcoffset() == UTC.utcoffset(None) for key in ("openedAt", "expiresAt"))
 
 
 def read_guardian_launch(home: Path, launch_id: str, *, include_handoff: bool = False) -> GuardianLaunch | None:
@@ -167,11 +160,11 @@ def read_guardian_launch(home: Path, launch_id: str, *, include_handoff: bool = 
     return None
 
 
-def read_registered_guardian_launch(home: Path, launch_id: str, guardian: str, registration_key: str) -> GuardianLaunch | None:
+def read_registered_guardian_launch(home: Path, launch_id: str, guardian: str, registration_key: str, *, include_handoff: bool = False) -> GuardianLaunch | None:
     # The registration stores a repository key. Only the matching receipt holds the path.
     if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
         return None
-    receipt = read_guardian_launch(home, launch_id)
+    receipt = read_guardian_launch(home, launch_id, include_handoff=include_handoff)
     if receipt is not None and receipt.guardian == guardian and repo_key(receipt.repo) == registration_key:
         return receipt
     return None
