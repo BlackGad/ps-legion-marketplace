@@ -450,6 +450,15 @@ def test_a_tool_failure_keeps_its_message(tmp_path: Path, monkeypatch: pytest.Mo
     assert result["error"] == {"code": "failed", "message": "id is required for show and not allowed for list"}
 
 
+def test_mcp_goals_show_names_a_tasks_goal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+    seed(tmp_path)
+    reference = f"{strategy_fixtures.REVIEW}/1"
+    code, result = mcp_call(capsys, "goals", "-p", "action", "show", "-p", "id", reference, home=tmp_path)
+    assert code == 1
+    assert result["error"] == {"code": "failed", "message": f'goals show displays goals. Task {reference} belongs to "Build docs" ({GOAL}).'}
+
+
 def test_a_write_without_a_launch_fails_with_the_guardian_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo = make_repo(tmp_path, "shared", monkeypatch)
     monkeypatch.delenv("LEGION_LAUNCH_ID")

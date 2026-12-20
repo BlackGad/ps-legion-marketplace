@@ -168,13 +168,13 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance keep an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
 ```
 
-Approve the setup, then run the command under `Next: sign in to your account`. After signing in, open a terminal in your project folder and run `legion`. Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you. Run `legion status` to pick up at the next setup step. If status cannot confirm any account is signed in, it includes a sign-in command you can use if needed. The first-run guidance ends once a Guardian exists. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
+Approve the setup, then run the command under `Next: sign in to your account`. After signing in, open a terminal in your project folder and run `legion`. Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you. Run `legion status` to pick up at the next setup step. If no local account can lead a Guardian, status shows how to add one. With an eligible local account, status shows how to open Legion in the project and includes a conditional sign-in command if none of those accounts is known to be signed in. The first-run guidance ends once a Guardian exists. If you supply an unknown tool, Legion shows the list and suggests putting a recognizable tool name first. You can ask the overseer to add later accounts.
 
 ### Choose the account and sign in
 
@@ -419,7 +419,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 
 | Command | What it does |
 | --- | --- |
-| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap or look up one goal with its milestones and queue. To see a milestone still in the roadmap, use its goal ID or title. JSON puts the result in `data`. |
+| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap or look up one goal with its milestones and queue. When given a milestone or task ID from the current roadmap, `show` names its goal in the error. JSON puts the result in `data`. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. JSON puts the result in `data`. |
 | `legion mcp <tool> [-p <path> <value>]... [--input <file-or-->]` | Call an MCP tool once from a shell and print one JSON answer with the tool result in `data`. Without a tool it serves MCP. Use `--help` to list tools or `<tool> --help` to see a tool's description and input schema. Use `--input args.json` or `--input -` for one JSON object, or use `-p` to set individual values. Bad usage exits 2 with `usage`. Any member tool call exits 1 with `refused`. Other failures exit 1 with `failed`. [Details](../AI.md#cli) |
 | `legion mcp activity -p since <tag>` | List roadmap changes, dispatch activity and note saves from the given tag, oldest first. JSON puts the entries and interruption field in `data`. An empty `by` means no Guardian was recorded. A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. |
@@ -609,7 +609,7 @@ Use `wait` and the `dispatch` tool's `progress`, `collect` and `close` actions a
 
 ### Member placement
 
-Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
+Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Claude Code, Codex and Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
 
 ```mermaid
 flowchart TD
@@ -707,7 +707,7 @@ Each dispatch uses the full image ID recorded at admission. If that image disapp
 
 ## Remote workers
 
-Use a dedicated, trusted standard login for Claude Code or Codex. One Legion host and one SSH alias manage each worker login. A remote member can reach the worker login's tools, files, keys, account folders and other runs. Send only code and attachments suitable for that login.
+Use a dedicated, trusted standard login for a tool that supports [this placement](#member-placement). One Legion host and one SSH alias manage each worker login. A remote member can reach the worker login's tools, files, keys, account folders and other runs. Send only code and attachments suitable for that login.
 
 ### Set up a worker
 
@@ -719,13 +719,13 @@ Use a dedicated, trusted standard login for Claude Code or Codex. One Legion hos
 3. On this machine, add a `Host build-box` entry to your OpenSSH config with the worker's `HostName` and the dedicated `User`. Set `IdentityFile` if you use a separate key. Connect yourself with `ssh build-box`. Compare the server's host key fingerprint with one you get directly from the worker or its administrator before accepting it. Make sure key authentication works without a password prompt for the worker login.
 4. Continue with the [host checklist](#host-checklist).
 
-Legion prepares the worker with the standard login's rights. It puts uv and the Legion command in `~/.local/bin` and uses uv to install Python if needed. On Windows it installs MinGit under `~/.legion/tools/git` if Git is missing. Legion uses the official Claude Code or Codex installer and puts the account profile and its Legion plugin under `~/.legion/agents/<id>`. The tools also write their own files elsewhere in the login's home.
+Legion prepares the worker with the standard login's rights. It puts uv and the Legion command in `~/.local/bin` and uses uv to install Python if needed. On Windows it installs MinGit under `~/.legion/tools/git` if Git is missing. Legion uses the official installer for the selected tool and puts the account profile and its Legion plugin under `~/.legion/agents/<id>`. The tools also write their own files elsewhere in the login's home.
 
 Codex uses device authorization and stores its login in the worker profile. Legion configures a missing or empty Codex configuration for file storage. If the configuration already has content, set `cli_auth_credentials_store = "file"` at the top level before adding the account or signing in.
 
 ### Host checklist
 
-1. Add a worker account with `legion account add <tool> --remote build-box` and use your exact SSH alias. Choose `claude` or `codex` on macOS, or `claude`, `codex` or `copilot` on Windows and Linux. Review the read-only preview and answer `y` once, or decline to get the command for later approval.
+1. Choose a tool that supports your worker’s system. Add a worker account with `legion account add <tool> --remote build-box` and use your exact SSH alias. Review the read-only preview and answer `y` once, or decline to get the command for later approval. [Supported placements](#member-placement)
 2. Run the `legion account signin <id>` command printed under `Next: sign in to your account`. It opens sign-in on the worker for that account.
 3. <a id="confirm-worker-cli-version"></a>After sign-in, the overseer checks the worker's last approved deploy result for the tool version and asks you if neither the result nor your saved answer gives it, with any answer or override you supply for that worker and tool valid until that worker's next deploy. From a Legion session, dispatch the first task on that account, wait for it to finish and collect the result. For a read-only check that reports the Git version or its error and leaves the checkout unchanged, use the [worker check brief](../plugins/legion/skills/legion-personalisation/references/worker-check.md).
 4. To prepare or update the worker later, settle its runs, then run `legion remote deploy build-box` and approve the plan. See [Update or retry](#update-or-retry).

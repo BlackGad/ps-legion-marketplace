@@ -80,7 +80,6 @@ WAITING = "Waiting for running Legion sessions to exit..."
 REMOVAL = "legion command removal scheduled." if sys.platform == "win32" else "legion command removed."
 PURGE = "legion command removal scheduled, followed by Legion data removal." if sys.platform == "win32" else "legion command removed and Legion data purged."
 FIRST_ACCOUNT = "No accounts yet.\nNext: add your first account"
-ADD_FORM = "legion account add <tool> <name>"
 INSTALL_DONE = "Install completed."
 INSTALL_CURRENT = "Nothing to do. Legion is already installed for the available targets."
 QUESTION = "Apply? [y/N]"
@@ -115,6 +114,14 @@ class Lifecycle:
     @property
     def settings(self) -> Path:
         return self.home / ".legion/configuration/personalisation.json"
+
+    @property
+    def legion(self) -> str:
+        return f"legion --home '{self.home}'"
+
+    @property
+    def add_form(self) -> str:
+        return f"{self.legion} account add <tool> <name>"
 
     def enable(self, *tools: str) -> None:
         for tool in tools:
@@ -245,9 +252,11 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("found", [False, True])
 def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, found: bool) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
+    lifecycle.enable("bash")
     if found:
         lifecycle.enable("codex")
     start = lifecycle.invoke(code=1)
+    legion = lifecycle.legion
     guidance = (
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
@@ -255,8 +264,8 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         "    claude   Claude Code  Legion can install it\n"
         f"    codex    Codex        {'Found on this computer' if found else 'Legion can install it'}\n"
         "    copilot  Copilot CLI  Legion can install it\n\n"
-        "  legion account add <tool> <name>\n"
-        f"  Example: legion account add {'codex codex' if found else 'claude claude'}-personal\n\n"
+        f"  {legion} account add <tool> <name>\n"
+        f"  Example: {legion} account add {'codex codex' if found else 'claude claude'}-personal\n\n"
         "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens.\n"
     )
     installed = lifecycle.install()
@@ -268,15 +277,38 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         assert start.stderr == "No accounts yet.\n" + guidance
         assert lifecycle.invoke(code=1).stderr == "No accounts yet.\n" + guidance
         assert lifecycle.invoke("account", "add", code=2).stderr == guidance
-        assert lifecycle.invoke("account", "add", "codex-personal", code=1).stderr == ("Error: 'codex-personal' is not a tool.\n" + guidance + "Try: legion account add codex codex-personal\n")
+        assert lifecycle.invoke("account", "add", "codex-personal", code=1).stderr == ("Error: 'codex-personal' is not a tool.\n" + guidance + f"Try: {legion} account add codex codex-personal\n")
         assert lifecycle.invoke("account", "add", "unknown", code=1).stderr == "Error: 'unknown' is not a tool.\n" + guidance
-        assert lifecycle.invoke("account", "add", "codex_personal", code=1).stderr.endswith("Try: legion account add codex codex-personal\n")
+        assert lifecycle.invoke("account", "add", "codex_personal", code=1).stderr.endswith(f"Try: {legion} account add codex codex-personal\n")
         no_probe.assert_not_called()
+    default = CliRunner().invoke(main, ["account", "add"])
+    assert default.exit_code == 2
+    assert default.stderr == guidance.replace(legion, "legion")
     if found:
         assert lifecycle.outlander("codex").is_dir()
         added = lifecycle.invoke("account", "add", "codex", "codex-personal", "--source", str(lifecycle.source), "--yes")
         assert "account signin codex-personal" in added.output
         assert FIRST_ACCOUNT not in lifecycle.install().output
+
+
+@pytest.mark.parametrize("platform", ["linux", "macos"])
+def test_account_guidance_requires_the_first_recipe_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
+    lifecycle.enable("curl")
+    guidance = lifecycle.invoke("account", "add", code=2).stderr
+    assert lifecycle.add_form in guidance
+    assert "Install bash first" in guidance
+    assert "Legion can install it" not in guidance
+    assert "Example:" not in guidance
+
+
+def test_windows_account_guidance_requires_the_npm_recipe_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "windows")
+    monkeypatch.setattr(shutil, "which", lambda command, *, path=None: "node" if command == "node" and path is None else None)
+    guidance = lifecycle.invoke("account", "add", code=2).stderr
+    assert "Install npm first" in guidance
+    assert "Legion can install it" not in guidance
+    assert "Example:" not in guidance
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -301,7 +333,9 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
         assert result.exit_code == 0, (result.output, result.exception)
         return result
 
-    guidance = lifecycle.invoke("account", "add", code=2).stderr
+    add = CliRunner().invoke(main, ["account", "add"])
+    assert add.exit_code == 2
+    guidance = add.stderr
     assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
     assert out.endswith("\n\n" + guidance)
@@ -333,6 +367,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     data = json.loads(invoke("status", "--json").output)["data"]
     assert data["accounts"][0]["login_file_present"] is None
     assert "local_login_file_present" not in data["accounts"][0]
+    assert "can_lead" not in data["accounts"][0]
 
     lifecycle.enable("claude")
     invoke("account", "add", "claude", "claude-personal", "--source", str(lifecycle.source), "--yes")
@@ -987,9 +1022,9 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if with_codex:
         lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
-        ordered(output, FIRST_ACCOUNT, "codex    Codex        Found on this computer", "Example: legion account add codex codex-personal")
+        ordered(output, FIRST_ACCOUNT, "codex    Codex        Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
     else:
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", ADD_FORM, INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
     assert output.splitlines()[-1] == INSTALL_DONE
 
 
@@ -997,17 +1032,17 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
 @pytest.mark.parametrize("rejected", [("claude",), tuple(CONFIG)])
 def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, rejected: tuple[str, ...]) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
-    lifecycle.enable(*rejected)
+    lifecycle.enable("bash", *rejected)
     for tool in rejected:
         monkeypatch.setitem(fake_cli.BANNERS, tool, "Other CLI 2.1.0")
 
     output = lifecycle.install().output
 
-    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code  Install a supported version first.", ADD_FORM)
+    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code  Install a supported version first.", lifecycle.add_form)
     if len(rejected) == 1:
-        assert "Example: legion account add codex codex-personal" in output
+        assert f"Example: {lifecycle.legion} account add codex codex-personal" in output
     else:
-        assert "Example: legion account add" not in output
+        assert "Example:" not in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1046,7 +1081,14 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     if scenario == "recipe":
-        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", "Example: legion account add claude claude-personal", INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", f"Example: {lifecycle.legion} account add claude claude-personal", INSTALL_DONE)
+        settings = read_json(lifecycle.settings)
+        settings["agents"] = [{"id": "member-a", "tool": "claude", "configDir": str(lifecycle.account("claude"))}]
+        lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
+        lines = lifecycle.invoke("status").stdout.splitlines()
+        assert "Next: add a local account" in lines
+        assert not any("account signin member-a" in line for line in lines)
+        assert not any("Example:" in line and "account add claude" in line for line in lines)
     elif scenario == "hints":
         ordered(output, FIRST_ACCOUNT, "Install it first using Linux instructions for codex.", "Install it first using Linux instructions for copilot.", INSTALL_DONE)
         assert "install.ps1" not in output
@@ -1139,7 +1181,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
         if attempt:
             assert "Nothing to do." in output
         ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})", hint)
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", ADD_FORM, INSTALL_CURRENT if attempt else INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
 
@@ -3454,7 +3496,7 @@ def test_install_records_version_and_repairs_only_the_original_shell_path(lifecy
     assert lifecycle.uv.with_suffix(".path").read_text(encoding="utf-8") == original_path
 
     monkeypatch.setenv("LEGION_BOOTSTRAP_PATH", str(lifecycle.bin_dir))
-    ordered(lifecycle.install().output, FIRST_ACCOUNT, ADD_FORM, INSTALL_CURRENT)
+    ordered(lifecycle.install().output, FIRST_ACCOUNT, lifecycle.add_form, INSTALL_CURRENT)
     assert calls(log).count(["tool", "update-shell"]) == 1
     assert all(command[:2] != ["tool", "install"] for command in calls(log))
 
@@ -3475,7 +3517,7 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     if location == "missing":
         instruction = f"Open a new terminal. If legion is still unavailable, add {folder} to your PATH."
         ordered(result.output, "not on PATH in this terminal.", instruction, INSTALL_DONE)
-        ordered(result.output, FIRST_ACCOUNT, ADD_FORM, INSTALL_DONE)
+        ordered(result.output, FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
         args = ("install", "--source", str(lifecycle.source))
         for on_path in (False, False, True):
             if on_path:
@@ -3494,7 +3536,7 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
         assert [args[:2] for args in commands].count(["tool", "install"]) == 1
         assert commands.count(["tool", "update-shell"]) == 1
     else:
-        ordered(result.output, f"installed ({lifecycle.version})", FIRST_ACCOUNT, ADD_FORM, INSTALL_DONE)
+        ordered(result.output, f"installed ({lifecycle.version})", FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -3548,7 +3590,7 @@ def test_add_declines_without_editing(lifecycle: Lifecycle, answer: str) -> None
 @pytest.mark.integration
 def test_status_after_install_names_add(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    ordered(lifecycle.invoke("status").output, "No accounts yet.", "Next: add your first account", f"legion --home '{lifecycle.home}' account add <tool> <name>")
+    ordered(lifecycle.invoke("status").output, "No accounts yet.", "Next: add your first account", lifecycle.add_form)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")

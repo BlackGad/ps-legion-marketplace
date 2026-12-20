@@ -79,6 +79,7 @@ class AccountStatus(BaseModel):
     placement: Placement = "local"
     login_file_present: bool | None = None
     local_login_file_present: bool | None = Field(default=None, exclude=True)
+    can_lead: bool = Field(default=False, exclude=True)
 
 
 class OutlanderStatus(BaseModel):
@@ -325,7 +326,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
                 login = login_file_present(config, filename)
                 if login is False and platform not in tool.local_login_file_only_on:
                     login = None
-            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version, local_login_file_present=login))
+            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version, local_login_file_present=login, can_lead=tool.can_lead(kind)))
         else:
             accounts.append(AccountStatus(id=agent.id, tool=name))
     return accounts, missing_wiki
