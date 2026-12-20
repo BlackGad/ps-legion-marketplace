@@ -56,7 +56,7 @@ def test_remote_refusal_returns_to_the_calling_shell(runtime: str, fence: Fence)
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "scenario",
-    ["menu", "key", "authorized_keys", "profile", "user", "firewall", "openssh", "uninstall", pytest.param("key_permissions", marks=WINDOWS_ONLY)],
+    ["menu", "key", "authorized_keys", "public_key", "profile", "user", "firewall", "openssh", "uninstall", pytest.param("key_permissions", marks=WINDOWS_ONLY)],
 )
 def test_remote_decisions(scenario: str, runtime: str, fence: Fence) -> None:
     decisions = fence.home / "remote_script_harness.ps1"

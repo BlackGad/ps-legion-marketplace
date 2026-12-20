@@ -103,25 +103,11 @@ Add more subscriptions by asking the overseer, for example, "Add a Codex account
 
 ### Optional: another computer as a worker
 
-1. Copy your SSH public key on the computer running Legion (HOST). If you need a key, run `ssh-keygen -t ed25519` first.
+Run this on the computer running Legion and follow the prompts.
 
-   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
-   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
-   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
-
-2. Run the setup command as administrator on the worker computer (REMOTE). Choose **Set up this computer as a Legion worker**, enter a worker user name and paste the public key when asked.
-
-   On Windows, open PowerShell as administrator.
-
-   ```powershell
-   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
-   ```
-
-   On Linux and macOS, use the terminal.
-
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
-   ```
+```sh
+legion remote setup build-box
+```
 
 Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).
 

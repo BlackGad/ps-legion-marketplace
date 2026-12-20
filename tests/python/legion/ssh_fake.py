@@ -92,6 +92,18 @@ else:
 """
 REJECTED = 2
 FAILURE_LOG = "failure.txt"
+PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+CONTACT_OPTIONS = [
+    "BatchMode=no",
+    "StrictHostKeyChecking=ask",
+    "VerifyHostKeyDNS=no",
+    "CheckHostIP=no",
+    "NoHostAuthenticationForLocalhost=no",
+    "PreferredAuthentications=publickey",
+    "PasswordAuthentication=no",
+    "KbdInteractiveAuthentication=no",
+    "NumberOfPasswordPrompts=0",
+]
 
 
 def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
@@ -173,6 +185,67 @@ def effective_config(state: Path, alias: str, options: list[str]) -> list[str]:
     return lines
 
 
+def setup_config(home: Path, alias: str) -> list[str]:
+    file = home / ".ssh/config"
+    values: dict[str, str] = {}
+    active = True
+    for line in file.read_text().splitlines() if file.exists() else []:
+        fields = shlex.split(line, comments=True)
+        if len(fields) < 2:
+            continue
+        name, value, *_ = fields
+        if name.lower() == "host":
+            active = value in (alias, "*")
+        elif active:
+            values.setdefault(name.lower(), value)
+    return [f"{name} {value}" for name, value in values.items()]
+
+
+def keygen(args: list[str]) -> int:
+    path = Path(args[args.index("-f") + 1])
+    assert path.parent == Path.home() / ".ssh"
+    if args[:3] == ["-y", "-P", ""]:
+        if path.read_text() != "fixture private key":
+            return 255
+        print(PUBLIC_KEY)
+        return 0
+    assert args[:5] == ["-q", "-t", "ed25519", "-N", ""]
+    with path.open("x") as file:
+        file.write("fixture private key")
+    Path(f"{path}.pub").write_text(f"{PUBLIC_KEY} fixture key comment\n")
+    return 0
+
+
+def setup_connection(home: Path, words: list[str], *, ask: bool) -> int:
+    outcome_file = home / "outcome"
+    outcome = outcome_file.read_text() if outcome_file.exists() else "linux"
+    contacted = home / "fixture-contact"
+    if words == ["exit"]:
+        if outcome == "failed":
+            return 1
+        if ask and outcome == "declined":
+            print("Are you sure you want to continue connecting (yes/no/[fingerprint])?", file=sys.stderr)
+        errors = {
+            "timeout": "ssh: connect to host build-box port 22: Connection timed out",
+            "rejected": "legion@build-box: Permission denied (publickey).",
+            "declined": "Host key verification failed.",
+            "changed": "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+        }
+        if outcome in errors:
+            print(errors[outcome], file=sys.stderr)
+            return 255
+        if ask:
+            contacted.touch()
+        return 0
+    if not contacted.exists():
+        print("Host key verification failed.", file=sys.stderr)
+        return 255
+    assert words == [r"""printf 'legion-os %s\n' "$(uname -s)"; git --version"""]
+    print("legion-os Darwin" if outcome == "macos" else "legion-os Linux")
+    print("git version 2.43.0")
+    return 0
+
+
 def reject(state: Path, message: str) -> int:
     print(message, file=sys.stderr)
     if sys.platform == "win32":
@@ -180,8 +253,40 @@ def reject(state: Path, message: str) -> int:
     return REJECTED
 
 
+def setup_call(state: Path, args: list[str]) -> int:
+    if args[0] == "keygen":
+        return keygen(args[1:])
+    separator = args.index("--")
+    alias, *words = args[separator + 1 :]
+    options = expected_options(False)
+    if args[0] == "-G":
+        if args[1:separator] != options:
+            return reject(state, "fake ssh: -G without the fixed options")
+        values = setup_config(Path.home(), alias)
+        external = state / "config" / f"{alias}.txt"
+        if external.exists():
+            values = external.read_text(encoding="utf-8").splitlines() + values
+        if not any(line.startswith("hostname ") for line in values):
+            values.append(f"hostname {alias}")
+        print("\n".join(values))
+        return 0
+    ask = "StrictHostKeyChecking=ask" in args[:separator]
+    if words == ["exit"]:
+        contact_options = CONTACT_OPTIONS if ask else [*FIXED[:2], *CONTACT_OPTIONS[2:]]
+        options[1:5] = [item for option in contact_options for item in ("-o", option)]
+    if args[:separator] != options:
+        return reject(state, "fake ssh: unexpected setup options")
+    return setup_connection(Path.home(), words, ask=ask)
+
+
 def main(state: Path, args: list[str]) -> int:
     append_json_line(state / "calls.jsonl", {"argv": args, "env": dict(os.environ)})
+    if (state / "setup-host").exists():
+        return setup_call(state, args)
+    return worker_call(state, args)
+
+
+def worker_call(state: Path, args: list[str]) -> int:
     separator = args.index("--")
     if args[0] == "-G":
         if args[1:separator] != expected_options(False):
@@ -291,6 +396,18 @@ except Exception:
 
     def configure(self, alias: str, *lines: str) -> None:
         (self.state / "config" / f"{alias}.txt").write_text("\n".join(lines), encoding="utf-8")
+
+    def setup_host(self) -> None:
+        self.mark("setup-host")
+        if sys.platform == "win32":
+            script = (self.state / "ssh.py").read_text(encoding="utf-8")
+            (self.state / "ssh-keygen.py").write_text(script.replace("    sys.path.insert", '    sys.argv.insert(2, "keygen")\n    sys.path.insert'), encoding="utf-8")
+            ScriptMaker(str(self.state), str(self.bin)).make("ssh-keygen.py")
+        else:
+            shim = self.bin / "ssh-keygen"
+            command = [sys.executable, str(Path(__file__)), str(self.state), "keygen"]
+            shim.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
+            shim.chmod(0o755)
 
     def mark(self, name: str, text: str = "") -> None:
         (self.state / name).write_text(text, encoding="utf-8")

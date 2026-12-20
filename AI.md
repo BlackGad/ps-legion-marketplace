@@ -88,6 +88,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 | `legion wait <id> [--timeout <seconds>]` | Reads the journaled result of a dispatch by ID, including after an overseer restart or closure. Reports its state, any recorded failure reason, evidence paths, and session ID when known. Use `--timeout 0` to poll. Exit codes are 0 done, 1 failed, 2 unknown ID or bad usage, 3 stopped, 4 lost, and 5 pending or overdue. |
 | `legion account remove <id> [--forget]` | Removes the account record and keeps the profile. On an unreachable worker it keeps the record unless `--forget` is given. |
 | `legion account rename <id> <new-id>` | Renames an eligible account and keeps the profile. |
+| `legion remote setup <alias>` | Give this command to the owner to run in their own terminal. It guides them through connecting an SSH worker. |
 | `legion remote deploy <alias> [--tool claude\|codex\|copilot]... [--ref main] [--yes]` | Previews worker preparation or update and applies it after owner approval. For an enrolled worker on the same protocol, deploy stops if the account lists differ and tells the owner how to reconcile them. Pass `--tool` once per tool in any order. The Copilot option prepares the CLI. Copilot account add and dispatch over SSH support Windows, Linux and macOS workers. |
 | `legion remote remove <alias>` | Removes the local enrollment once its accounts are removed. |
 | `legion account signin <id>` | Opens interactive sign-in using the saved placement. |
@@ -283,7 +284,7 @@ Every write must send `tags`. Copy the whole tag map from the latest reads, incl
 
 ### SSH worker setup
 
-SSH workers require a standard local login with SSH access before Legion enrolls them. The REMOTE administrator runs `remote.ps1` on Windows or `remote.sh` on Linux and macOS. [Set up a worker](docs/reference.md#set-up-a-worker)
+Give the owner `legion remote setup <alias>` to run in their own terminal before enrollment. They run the printed command as the REMOTE administrator and compare the host key fingerprint at OpenSSH's prompt. Wait for them to confirm that the connection works. [Set up a worker](docs/reference.md#set-up-a-worker)
 
 Preview remote add or deploy with closed input. Both check the worker's identity before showing a plan, including for a login with an older or missing Legion launcher. If deploy reports different account lists, give the owner the recovery commands it prints for each side. Show the owner the read-only plan and ask for approval. After approval, run the printed `Apply with:` command exactly. If Legion prints a changed plan, get fresh approval. An already-current add can report a skip. Give the owner the command under `Next: sign in to your account` when an add prints it. [Host checklist](docs/reference.md#host-checklist)
 
