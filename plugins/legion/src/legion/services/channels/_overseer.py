@@ -91,6 +91,7 @@ class Launch(BaseModel):
     arguments: list[str]
     guardian: str
     tool: str = ""
+    opens_in_app: bool = False
     selection: GuardianSelection = "assigned"
     setup_project: bool = False
     had_scaffold: bool = False
@@ -222,7 +223,7 @@ def _launch(
     if getattr(plan, "open_session", None):
         if channels or pairing or arguments:
             raise OverseerError("This account opens in the app. Run legion pick without channels, pairing or extra arguments.")
-        return Launch(account=agent.id, tool=agent.tool, home=str(_home.full_path(home)), arguments=[], guardian=guardian), "", False
+        return Launch(account=agent.id, tool=agent.tool, home=str(_home.full_path(home)), arguments=[], guardian=guardian, opens_in_app=True), "", False
     session_plan = getattr(plan, "overseer_session", None)
     session, session_args = session_plan(saved_session, _home.home_path(agent.config_dir, home), tool) if session_plan else ("", [])
     resume = bool(session_args and saved_session and session == saved_session)
@@ -513,21 +514,15 @@ def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path
     return result
 
 
-def _app_opener(tool: str) -> Callable[[Path, str], None] | None:
-    return getattr(load_skill(tool, "plan.py"), "open_session", None)
-
-
 def _checked_opener(home: Path, tool: str, launch: Launch) -> Callable[[Path, str], None] | None:
-    opener = _app_opener(tool)
-    if opener is None:
+    if not launch.opens_in_app:
         return None
-    if launch.channels or launch.pairing or launch.arguments:
-        raise OverseerError("Run legion pick without channels, pairing or extra arguments for this account.")
-    if not _home.same_path(_home.resolve_directory(home), _home.resolve_directory(Path.home())):
+    if not _home.is_default_home(home):
         raise OverseerError("This app uses Legion's default home. Run legion pick without --home.")
-    if problem := load_skill(tool, "plan.py").check_install():
+    plan = load_skill(tool, "plan.py")
+    if problem := plan.check_install():
         raise OverseerError(problem)
-    return opener
+    return plan.open_session
 
 
 def _terminal_command(repo: Path, launch: Launch) -> list[str] | None:
@@ -540,7 +535,7 @@ def _terminal_command(repo: Path, launch: Launch) -> list[str] | None:
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
-    if WINDOWS and not in_place and (command := _terminal_command(repo, launch)):
+    if WINDOWS and not in_place and not launch.opens_in_app and (command := _terminal_command(repo, launch)):
         return subprocess.run(command, check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
@@ -827,7 +822,7 @@ def run(
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
-    if _app_opener(launch.tool) is None:
+    if not launch.opens_in_app:
         _report_launch_result(code, home, repo, launch, connection)
     return code
 

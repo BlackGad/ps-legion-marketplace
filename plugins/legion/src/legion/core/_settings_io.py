@@ -59,7 +59,7 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
         text = _validate.read_text(path)
     except (OSError, ValueError) as error:
         raise SettingsError(" ".join(str(error).split())) from None
-    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references)
+    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references, home=home)
     if problems and problems[0]["fix"] == _validate.OLD_CHANNEL_FIX:
         raise OldChannelRowsError(_validate.OLD_CHANNEL_ROWS)
     if problems or settings is None:
@@ -78,7 +78,7 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
 def save_locked(home: Path, settings: PersonalisationSettings, *, verify: Callable[[], bool] | None = None) -> None:
     if settings.schema_uri is not None:
         settings = settings.model_copy(update={"schema_uri": SCHEMA_URL})
-    issues = _validate.settings_issues(settings)
+    issues = _validate.settings_issues(settings, home=home)
     if issues:
         raise SettingsError("; ".join(issues))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"

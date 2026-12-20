@@ -62,8 +62,6 @@ def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | Non
 
 
 def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str] | None:
-    if tool.plugin_from:
-        return None
     folder = default_folder(home, tool)
     command = account_command(home, tool, None) if folder is not None else None
     return (folder, command) if folder is not None and command is not None else None

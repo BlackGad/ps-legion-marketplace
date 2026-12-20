@@ -55,4 +55,4 @@ def open_session(repo: Path, code: str) -> None:
         else:
             _system_call(["open", "-b", BUNDLE, uri] if sys.platform == "darwin" else ["gio", "open", uri])
     except (OSError, subprocess.TimeoutExpired):
-        raise OSError("Claude Desktop did not open. Check the app and run Legion again.") from None
+        raise OSError("the Claude link handler failed") from None

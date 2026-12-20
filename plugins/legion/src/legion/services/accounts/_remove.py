@@ -54,7 +54,7 @@ def _remove_on_worker(home: Path, agent: Agent, name: str, worker: ResolvedWorke
 
 def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
     # Dispatch reservation uses the same writer lock, so it cannot race the unsettled check and deletion.
-    guardian_lock = FileLock(guardians_lock(home)) if settings_path(home).is_file() else nullcontext()
+    guardian_lock = FileLock(guardians_lock(home), timeout=10) if settings_path(home).is_file() else nullcontext()
     with guardian_lock, _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
         agent = _find(settings, account)

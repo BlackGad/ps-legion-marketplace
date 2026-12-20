@@ -34,6 +34,7 @@ from legion.core import (
 )
 from legion.core._home import (
     full_path,
+    is_default_home,
     is_reparse,
     owner_path_safe,
     path_contains,
@@ -72,6 +73,7 @@ from legion.services.lifecycle._catalog import (
     CatalogError,
     catalog_tool,
     load_catalog,
+    provisioning_tools,
 )
 from legion.services.repository._footprints import FootprintError
 from legion.services.dispatch._security import SecurityError, container_folder
@@ -118,9 +120,9 @@ def saved_path(*first: Path, worker_home: Path | None = None) -> Iterator[None]:
     before = os.environ.get("PATH")
     try:
         if worker_home is not None and sys.platform == "win32":
-            for tool in _tool_install.load_tools():
+            for tool in provisioning_tools(_tool_install.load_tools()):
                 windows = tool.install.windows
-                if tool.plugin_from or windows is None or windows.download.zip.kind != "zip":
+                if windows is None or windows.download.zip.kind != "zip":
                     continue
                 root = worker_home / ".legion" / "tools" / tool.id
                 program = _tool_install.portable_command(tool.install, root)
@@ -236,14 +238,12 @@ PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Hom
 def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
     if rejected:
         return "Install a supported version first.", 2
-    if tool.fixed_profile and (check := getattr(load_skill(tool.id, "plan.py"), "check_install", None)):
-        if problem := check():
-            return problem, 2
-        if _targets.account_command(Path.home(), tool, None) is None:
-            return f"Install {tool.command} for the shared plugin first.", 2
-        return "Found on this computer", 0
+    if tool.fixed_profile and (check := getattr(load_skill(tool.id, "plan.py"), "check_install", None)) and (problem := check()):
+        return problem, 2
     if _tool_install.command_available(tool.command) or _launchers.local_bin_command(tool.command):
         return "Found on this computer", 0
+    if tool.plugin_from:
+        return f"Install {tool.command} for the shared plugin first.", 2
     recipe = tool.install
     if platform == "windows":
         windows = recipe.windows
@@ -280,7 +280,7 @@ def account_guidance(
     rejected_tools = rejected_tools or set()
     example = None
     best_rank = 2
-    default_home = home is None or same_path(resolve_directory(home), resolve_directory(Path.home()))
+    default_home = home is None or is_default_home(home)
     for tool in tools:
         if tool.fixed_profile and not (allow_fixed and default_home and tool.can_lead("local")):
             continue
@@ -306,7 +306,7 @@ def _installation_steps(
     has_targets = False
     skipped: list[str] = []
     knowledge_agents = settings.agents
-    for entry in (tool for tool in catalog.tools if not tool.plugin_from):
+    for entry in provisioning_tools(catalog.tools):
         account_folders: dict[str, bool] = {}
         profile_folders: set[str] = set()
         if not updating:
@@ -564,7 +564,7 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
         for agent in settings.agents:
             if placement(agent) == "local":
                 wiki_accounts.setdefault((agent.tool, _targets.folder_key(_targets.account_folder(home, agent))), agent.id)
-    for entry in (tool for tool in catalog.tools if not tool.plugin_from):
+    for entry in provisioning_tools(catalog.tools):
         for folder, command in _targets.folders(home, entry, settings):
             account = wiki_accounts.get((entry.id, _targets.folder_key(folder)))
             wiki_account = account if account is not None and not _targets.is_default_folder(home, entry, folder) else None
@@ -771,9 +771,10 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             binding.append(agent.model_dump_json())
             if tool.fixed_profile:
                 _fixed_profile_steps(changes, home, settings, tool, agent, source)
+                changes.summary = f"\nOpen {tool.title} and sign in there."
             else:
                 _profile_add_steps(changes, home, settings, tool, agent, source)
-            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
+                changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -880,19 +881,22 @@ def _fixed_profile_steps(changes: Plan, home: Path, settings: PersonalisationSet
     if any(row.id == agent.id for row in settings.agents):
         changes.notices.append(f"skip: account {agent.id} (already done)")
         return
+    plugin = "the shared plugin" if tool.plugin_from else "the plugin"
     if source:
-        raise LifecycleError("Add this account without --source. Use legion install to set up the shared plugin.")
+        raise LifecycleError(f"Add this account without --source. Use legion install to set up {plugin}.")
     if (check := getattr(load_skill(tool.id, "plan.py"), "check_install", None)) and (problem := check()):
         raise LifecycleError(problem)
     if _targets.account_command(home, tool, None) is None:
-        raise LifecycleError(f"The plugin needs {tool.command}. Run legion tool install --tool {tool.plugin_from or tool.id}, then add the account again.")
+        if tool.plugin_from:
+            raise LifecycleError(f"The shared plugin needs {tool.command}. Run legion tool install --tool {tool.plugin_from}, then add the account again.")
+        raise LifecycleError(f"Run legion tool install --tool {tool.id}, then add the account again.")
 
     def record(_say: Say) -> str:
         _accounts.record_profile(home, agent, None, lambda: None)
         return "created"
 
     changes.steps.append(Step(f"Record {tool.title} account {agent.id}.", agent.id, home, record))
-    changes.notices.append("Run legion install for the shared plugin before launching this account.")
+    changes.notices.append(f"Run legion install for {plugin} before launching this account.")
 
 
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:

@@ -37,6 +37,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.installation import _user_path
+from legion.services.lifecycle._catalog import provisioning_tools
 
 HELPERS_PATH = PLUGIN_ROOT / "helpers.json"
 CHOICE_MESSAGE = "choose --method msi (official installer, may need admin) or --method zip (user folder, no admin)"
@@ -92,7 +93,7 @@ def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> 
     try:
         with ExitStack() as scope:
             environment = None
-            tool = next((tool for tool in load_tools() if not tool.plugin_from and tool.command == name), None)
+            tool = next((tool for tool in provisioning_tools(load_tools()) if tool.command == name), None)
             if tool is not None:
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
                 environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}

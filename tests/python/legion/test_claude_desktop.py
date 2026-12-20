@@ -6,7 +6,8 @@ from click.testing import CliRunner
 from launcher_fakes import fake_cli, only_on_path
 
 from legion.cli import main
-from legion.core._settings_io import load
+from legion.core._home import settings_path
+from legion.core._settings_io import SettingsError, load
 from legion.core._settings_models import PersonalisationSettings
 from legion.core._skill_limits import load_skill
 from legion.core._validate import settings_issues
@@ -32,7 +33,7 @@ def test_desktop_account_keeps_the_stock_profile(tmp_path: Path, monkeypatch: py
     assert first.exit_code == 0, first.output
     [account] = load(tmp_path).agents
     assert (account.tool, account.config_dir) == ("claude-desktop", "~/.claude")
-    assert f"legion account signin {account.id}" in first.output
+    assert "Open Claude Desktop and sign in there." in first.output
     assert not (tmp_path / ".legion" / "agents" / account.id).exists()
     assert "already done" in runner.invoke(main, args).output
     listing = runner.invoke(main, ["account", "list"])
@@ -79,3 +80,13 @@ def test_desktop_settings_refuse_a_second_profile_or_placement(tmp_path: Path, m
     rows = [row, row | extra] if "id" in extra else [row | extra]
     settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": rows})
     assert any(problem in issue for issue in settings_issues(settings))
+
+
+def test_desktop_settings_refuse_a_non_default_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    other = tmp_path / "other"
+    path = settings_path(other)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"schemaVersion":1,"channels":[],"agents":[{"id":"desktop","tool":"claude-desktop","configDir":"~/.claude"}]}', encoding="utf-8")
+    with pytest.raises(SettingsError, match="requires Legion's default home"):
+        load(other)

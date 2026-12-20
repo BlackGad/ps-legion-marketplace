@@ -12,8 +12,7 @@ from legion.services.accounts import _launchers
 from legion.core._home import (
     full_path,
     owner_path_safe,
-    resolve_directory,
-    same_path,
+    is_default_home,
     settings_path,
 )
 from legion.core._settings_models import (
@@ -129,7 +128,7 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     wanted = resolve_worker(settings, worker)
     descriptor = get_tool(tool)
     if descriptor.fixed_profile:
-        if not same_path(resolve_directory(home), resolve_directory(Path.home())):
+        if not is_default_home(home):
             raise AccountError("This account uses the tool's default profile. Add it locally in Legion's default home.")
         if other := next((row for row in settings.agents if row.tool == tool and row.id != account), None):
             raise AccountError(f"Use the existing account {other.id} and switch login in the tool.")
@@ -343,7 +342,7 @@ def prepare_foundry(
 
 
 def _save_foundry_locked(home: Path, settings: PersonalisationSettings, agent: Agent, foundry: FoundryRecipe) -> None:
-    issues = settings_issues(settings)
+    issues = settings_issues(settings, home=home)
     if issues:
         raise _settings_io.SettingsError("; ".join(issues))
     configure(agent, home, foundry)

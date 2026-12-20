@@ -30,6 +30,7 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._process import process_started_at
+from legion.core._plugin import packaged_skills
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
 from legion.core._skill_limits import load_limits
@@ -68,8 +69,8 @@ FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices
 
 
 def limits_footer() -> str:
-    entries = [load_limits(tool, "ICON", "LABEL") for tool in ("claude", "codex", "copilot")]
-    return " · ".join(f"{entry.ICON} {entry.LABEL}" for entry in entries)
+    entries = [load_limits(tool, "ICON", "LABEL") for tool in packaged_skills()]
+    return " · ".join(f"{entry.ICON} {entry.LABEL}" for entry in entries if hasattr(entry, "read_pipe"))
 
 
 class Bench:

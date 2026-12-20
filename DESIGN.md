@@ -212,7 +212,7 @@ Public methods and lessons are written under `docs/knowledge-sources/legion-base
 
 `pluginFrom` gives the descriptor a direct provisioning provider. The loader and generator borrow its command, configuration variable, plugin recipe and install recipe. Lifecycle targets use the provider's command and deduplicate by resolved profile folder.
 
-Claude Desktop's tool plan opens the Code composer after the launcher registers. The owner checks the folder and presses Send. Native MCP binds to the live Code engine through the one-time handoff. The terminal waits on that engine, and both the launcher and engine must stay alive for protected calls. Legion reports unknown sign-in and quota. [Desktop run guide](plugins/legion/skills/legion-claude-desktop/references/desktop.md)
+Claude Desktop's tool plan opens the Code composer after the launcher registers. The owner checks the folder and presses Send. Native MCP binds to the live Code engine through the one-time handoff. The launcher waits on that engine in the starting terminal, and both the launcher and engine must stay alive for protected calls. Legion reports unknown sign-in and quota. [Desktop run guide](plugins/legion/skills/legion-claude-desktop/references/desktop.md)
 
 The lifecycle reads plugin state from JSON using each tool's listing declaration. A plugin list command can use `{marketplace}` from the plugin ID. Codex returns installed plugins for that marketplace under `installed`. Claude and Copilot return arrays, and Copilot reports the name and marketplace in separate fields.
 

@@ -13,7 +13,12 @@ from pydantic_core import ErrorDetails
 
 from legion.core._skill_limits import load_limits
 from legion.core._exchange_archive import EXCHANGE_TOOLS
-from legion.core._home import home_path, resolve_directory, same_path
+from legion.core._home import (
+    home_path,
+    is_default_home,
+    resolve_directory,
+    same_path,
+)
 from legion.core._plugin import (
     NAME_PATTERN,
     PLUGIN_ROOT,
@@ -231,7 +236,7 @@ def _first_use[Key](seen: dict[Key, int], key: Key, index: int) -> int | None:
     return first if first != index else None
 
 
-def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None) -> list[Problem]:
+def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None, home: Path | None) -> list[Problem]:
     problems: list[Problem] = []
     workers: dict[str, int] = {}
     for index, worker in enumerate(settings.workers or []):
@@ -254,9 +259,12 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
         if tool and tool.fixed_profile:
             if (first := _first_use(fixed_profiles, tool.id, index)) is not None:
                 problems.append(finding(f"{label} duplicates the fixed account in agents[{first}]", "Keep one account for this tool and switch login in the tool"))
-            if agent.config_dir and (stock := tool.plugin.default_config_dir):
-                home = Path.home()
-                if agent.command or agent.provider or not same_path(resolve_directory(home_path(agent.config_dir, home)), resolve_directory(home_path(stock, home))):
+            profile_home = home or Path.home()
+            if not is_default_home(profile_home):
+                problems.append(finding(f"{label} requires Legion's default home", "Remove this account from these settings and add it in Legion's default home"))
+            elif agent.config_dir and (stock := tool.plugin.default_config_dir):
+                profile = resolve_directory(home_path(agent.config_dir, profile_home))
+                if agent.command or agent.provider or not same_path(profile, resolve_directory(home_path(stock, profile_home))):
                     problems.append(finding(f"{label} must use its default profile", f"Set configDir to {stock} and remove command and provider"))
         try:
             worker = resolve_worker(settings, agent.worker)
@@ -370,20 +378,20 @@ def validation_descriptors() -> tuple[list[ToolDescriptor] | None, list[ChannelD
     return tools, channels
 
 
-def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, channels: list[ChannelDescriptor] | None) -> list[Problem]:
+def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, channels: list[ChannelDescriptor] | None, *, home: Path | None = None) -> list[Problem]:
     descriptors = {tool.id: tool for tool in tools} if tools is not None else None
-    return _account_problems(settings, descriptors) + _channel_problems(settings, channels) + _provider_problems(settings, descriptors)
+    return _account_problems(settings, descriptors, home) + _channel_problems(settings, channels) + _provider_problems(settings, descriptors)
 
 
-def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
+def _semantic_problems(settings: PersonalisationSettings, home: Path | None) -> list[Problem]:
     tools, channels = validation_descriptors()
     if tools is None or channels is None:
         return [DESCRIPTOR_PROBLEM]
-    return settings_reference_problems(settings, tools, channels)
+    return settings_reference_problems(settings, tools, channels, home=home)
 
 
 # Shape problems stop the reference and provider checks, which need a well-formed file.
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True, home: Path | None = None) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
         data = json.loads(text, object_pairs_hook=_unique_keys)
@@ -411,19 +419,19 @@ def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, ref
         return None, problems
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
-        for problem in _semantic_problems(settings):
+        for problem in _semantic_problems(settings, home):
             problems.append(problem if problem == DESCRIPTOR_PROBLEM else {**problem, "problem": f"{file}: {problem['problem']}"})
     return settings, problems
 
 
-def settings_issues(settings: PersonalisationSettings) -> list[str]:
+def settings_issues(settings: PersonalisationSettings, *, home: Path | None = None) -> list[str]:
     data = settings.model_dump(by_alias=True, exclude_none=True)
     try:
         settings = PersonalisationSettings.model_validate(data)
     except ValidationError as error:
         problems = [_schema_problem("personalisation.json", issue, data) for issue in error.errors(include_input=False)]
         return [problem["problem"].removeprefix("personalisation.json ").removeprefix("personalisation.json: ") + "." for problem in problems]
-    return [f"{problem['problem'].rstrip('.')}." for problem in _semantic_problems(settings)]
+    return [f"{problem['problem'].rstrip('.')}." for problem in _semantic_problems(settings, home)]
 
 
 def project_problems(path: Path) -> list[Problem]:

@@ -2,7 +2,7 @@
 
 1. The owner installs Claude Desktop, signs in inside it, and makes it the default app for Claude links. The stock Claude Code CLI on PATH manages the shared Legion plugin in `~/.claude`.
 2. Run `legion account add claude-desktop [id]` to register one local account in Legion's default home. Run `legion install` for the plugin and approve the preview. The account shares the stock profile. Switch login inside Claude Desktop. Legion shows sign-in and limits as unknown.
-3. Run `legion pick` in the repository and choose the Guardian and the Claude Desktop account. Confirm the folder in the Code pane and press Send within five minutes. Keep the terminal open. Windows is the pilot. The macOS and graphical Linux openers are untried. [Claude Desktop links](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link)
+3. Run `legion pick` in the repository and choose the Guardian and the Claude Desktop account. Confirm the folder in the Code pane and press Send within five minutes. Keep the starting terminal open while it waits for the session. Windows is the pilot. The macOS and graphical Linux openers are untried. [Claude Desktop links](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link)
 
 ## Work from the Code pane
 
