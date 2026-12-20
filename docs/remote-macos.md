@@ -2,6 +2,10 @@
 
 **HOST** runs Legion and the overseer. **REMOTE** is the Mac worker.
 
+On HOST, run `legion remote setup build-box` in your own terminal. Run the line it prints as an administrator on the Mac. Bring the address and fingerprint back to HOST and follow the prompts to check the connection. Then follow the [host checklist](reference.md#host-checklist).
+
+## Prepare REMOTE and connect from HOST by hand
+
 Run this command on the Mac (REMOTE) from an administrator's terminal.
 
 ```sh

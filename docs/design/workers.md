@@ -2,8 +2,8 @@
 
 **Status: partly built.** The REMOTE setup scripts (`remote.ps1`, `remote.sh`),
 `legion remote deploy`, `legion remote remove` and `legion account add --remote`
-are built. `legion remote setup` and the parts marked **Not built** below are
-designed and not built.
+are built. The HOST command `legion remote setup` and the enrollment hint are
+built. The REMOTE scripts' public-key parameters are marked **Not built** below.
 
 **HOST** is the machine that runs Legion and the overseer. **REMOTE** is the
 Windows, Linux or macOS machine that runs members for it under a dedicated
@@ -15,7 +15,7 @@ the owner's steps are in [Remote workers](../reference.md#remote-workers).
 
 | Stage | Command | Runs on | Leaves behind |
 | --- | --- | --- | --- |
-| Connect | `legion remote setup <alias>` (**Not built**) | HOST, guiding the owner on both machines | `ssh <alias>` signs in to the worker login with a key and no prompt |
+| Connect | `legion remote setup <alias>` | HOST, guiding the owner on both machines | `ssh <alias>` signs in to the worker login with a key and no prompt |
 | Prepare the login | `remote.ps1` or `remote.sh` as administrator | REMOTE | A standard worker login with SSH on and HOST's public key in its `authorized_keys` |
 | Enroll and prepare | `legion account add <tool> --remote <alias>`, `legion remote deploy <alias>` | HOST, over SSH | The worker record in Legion settings, Legion and the tool on the worker login |
 
@@ -28,15 +28,10 @@ already works.
 
 ## Connect a remote: `legion remote setup`
 
-**Not built.**
-
 ### Intent
 
-Today an owner preparing a remote finds their SSH public key, carries it to
-REMOTE and writes the SSH alias by hand. An owner who has never used SSH keys
-does not know where the key is. `legion remote setup <alias>` takes that
-owner from nothing to `ssh <alias>` working, on each of the three systems,
-with one flow:
+`legion remote setup <alias>` guides the owner from choosing an SSH key
+through testing the alias on Windows, Linux or macOS:
 
 - Legion finds or creates the key on HOST and prints the REMOTE command with
   the public key already inside it.
@@ -195,7 +190,7 @@ acts only where something is missing or broken:
   result line and the next step. It changes nothing.
 - When the entry exists, setup reuses its `HostName`, `User` and
   `IdentityFile`, asks nothing about them, and goes to the first failing step.
-- When the entry exists with values that differ from the owner's answers,
+- When a new entry appears during setup with values that differ from the owner's answers,
   setup names the differing setting and asks the owner to edit it by hand
   or choose another alias. It never rewrites the entry.
 - When REMOTE rejects the key, setup prints the REMOTE command again.
@@ -222,18 +217,10 @@ Each failure is one plain line that says what to do, followed by
 
 ### Enrollment points back to setup
 
-**Not built:** when `legion account add <tool> --remote <alias>` or
+When `legion account add <tool> --remote <alias>` or
 `legion remote deploy <alias>` cannot connect and `~/.ssh/config` has no
 `Host <alias>` entry, the failure line ends with
 `Run legion remote setup <alias> to connect this machine to the worker.`
 Its other connection messages stay as they are. A working alias that comes
 from elsewhere (a system-wide config, a DNS name) keeps working: the hint
 appears only on failure.
-
-### Docs that change with it
-
-When setup is built, the Windows, Linux and macOS guides lead with
-`legion remote setup <alias>` and keep the manual key and config steps as
-the path for using a script alone. The README's remote quick start becomes
-the one command. The [host checklist](../reference.md#host-checklist) starts
-after setup.

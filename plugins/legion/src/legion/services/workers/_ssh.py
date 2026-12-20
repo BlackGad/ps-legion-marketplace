@@ -52,6 +52,17 @@ _FIXED_OPTIONS = (
     "ServerAliveInterval=15",
     "ServerAliveCountMax=4",
 )
+_CONTACT_OPTIONS = (
+    "BatchMode=no",
+    "StrictHostKeyChecking=ask",
+    "VerifyHostKeyDNS=no",
+    "CheckHostIP=no",
+    "NoHostAuthenticationForLocalhost=no",
+    "PreferredAuthentications=publickey",
+    "PasswordAuthentication=no",
+    "KbdInteractiveAuthentication=no",
+    "NumberOfPasswordPrompts=0",
+)
 _CONNECTION_FAILED = 255
 _CONNECTION_TIMEOUT = re.compile(r"connection timed out|connect to host .+: operation timed out|connection to .+ port [0-9]+ timed out")
 _MISSING_PROGRAM = ("not found", "not recognized", "no such file or directory")
@@ -140,12 +151,19 @@ def setup_failure(worker: str, step: str, failure: Failure) -> str:
     return FAILURES[failure].format(w=worker)
 
 
-def _options(terminal: str) -> list[str]:
-    return [item for option in _FIXED_OPTIONS for item in ("-o", option.format(terminal))]
+def _options(terminal: str, *, first: bool = False) -> list[str]:
+    options = (*_CONTACT_OPTIONS, *_FIXED_OPTIONS[2:]) if first else _FIXED_OPTIONS
+    return [item for option in options for item in ("-o", option.format(terminal))]
 
 
 class WorkerError(Exception):
     pass
+
+
+class ProbeConnectionError(WorkerError):
+    def __init__(self, worker: str, failure: Failure) -> None:
+        self.failure = failure
+        super().__init__(setup_failure(worker, "checking the worker operating system", failure))
 
 
 @dataclass(frozen=True)
@@ -183,9 +201,13 @@ def environment() -> dict[str, str]:
     return {name: os.environ[name] for name in names if name in os.environ}
 
 
+def find_client(program: str, env: dict[str, str]) -> str | None:
+    # On Windows use the executable so a batch file cannot run through cmd.exe.
+    return shutil.which(f"{program}.exe" if sys.platform == "win32" else program, path=env.get("PATH"))
+
+
 def _program(env: dict[str, str]) -> str:
-    # On Windows only the OpenSSH `ssh.exe`; a batch file would run through cmd.exe.
-    program = shutil.which("ssh.exe" if sys.platform == "win32" else "ssh", path=env.get("PATH"))
+    program = find_client("ssh", env)
     if program is None:
         raise WorkerError("ssh is not installed; install the OpenSSH client first.")
     return program
@@ -240,6 +262,10 @@ def _run_process(call: Call, worker: str, *, timeout: float, deadline: float | N
 
 
 def check_config(worker: str, *, deadline: float | None = None) -> None:
+    effective_config(worker, deadline=deadline)
+
+
+def effective_config(worker: str, *, deadline: float | None = None) -> dict[str, list[str]]:
     # `ssh -G` reads the effective config locally and never connects. It gets Legion's own options, so overrides are reflected.
     _checked_worker(worker)
     env = environment()
@@ -250,17 +276,17 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.") from None
     if result.returncode:
         raise WorkerError(f"worker {worker}: ssh failed to read your SSH config.")
-    refused = set()
+    config: dict[str, list[str]] = {}
     for line in result.stdout.decode("utf-8", errors="replace").splitlines():
         key, _, value = line.partition(" ")
-        key = key.lower()
-        # The stock locale patterns match nothing in the environment Legion gives SSH.
-        if key in _REFUSED_WHEN_SET or (key == "sendenv" and set(value.split()) - {"LANG", "LC_*"}):
-            refused.add(key)
+        config.setdefault(key.lower(), []).append(value)
+    # The stock locale patterns match nothing in the environment Legion gives SSH.
     for key in (*_REFUSED_WHEN_SET, "sendenv"):
-        if key in refused:
+        values = config.get(key, [])
+        if values and (key != "sendenv" or any(set(value.split()) - {"LANG", "LC_*"} for value in values)):
             # Only the setting's name is printed.
             raise WorkerError(f"worker {worker}: your SSH config sets {_NAMES[key]} for this host; check the host and system SSH config and remove the setting.")
+    return config
 
 
 def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
@@ -275,11 +301,32 @@ def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str,
     return _call(worker, program, "_remote", *words, interactive=interactive)
 
 
-def _call(worker: str, *words: str, interactive: bool = False) -> Call:
+def _call(worker: str, *words: str, interactive: bool = False, first: bool = False) -> Call:
     env = environment()
     terminal = "force" if interactive else "no"
-    options = ["-t" if interactive else "-T", *_options(terminal)]
+    options = ["-t" if interactive else "-T", *_options(terminal, first=first)]
     return Call([_program(env), *options, "--", worker, *words], env)
+
+
+def first_contact(worker: str) -> str | None:
+    _checked_worker(worker)
+    check_config(worker)
+    call = _call(worker, "exit", first=True)
+    try:
+        # Inherit the terminal for OpenSSH's host-key question. Classify its diagnostics locally.
+        result = subprocess.run(call.command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=call.environment, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return "connection timeout"
+    except OSError:
+        return "ssh failed"
+    if result.returncode == 0:
+        return None
+    diagnostic = result.stderr.decode("utf-8", errors="replace").lower()
+    if "identification has changed" in diagnostic:
+        return "host key changed"
+    if "permission denied (" in diagnostic:
+        return "key rejected"
+    return classify(result.returncode, result.stderr) or "ssh failed"
 
 
 def run(worker: str, system: WorkerSystem | None, verb: str, *operands: str, stdin: bytes = b"", timeout: float, deadline: float | None = None) -> Reply:
@@ -341,7 +388,7 @@ def probe(worker: str) -> SystemProbe:
     check_config(worker)
     reply = _run(_call(worker, _POSIX_PROBE), worker, timeout=_PROBE_SECONDS)
     if reply.code == _CONNECTION_FAILED:
-        raise WorkerError(setup_failure(worker, "checking the worker operating system", reply.failure or "ssh failed"))
+        raise ProbeConnectionError(worker, reply.failure or "ssh failed")
     lines = reply.out.splitlines()
     if any(not _SYSTEM_MARKER.fullmatch(line) and not _GIT_MARKER.fullmatch(line) for line in lines):
         raise WorkerError(_PROBE_NOISE.format(w=worker))
@@ -351,7 +398,7 @@ def probe(worker: str) -> SystemProbe:
             return SystemProbe(system, git)
     reply = _run(_call(worker, *_POWERSHELL, _ENCODED_WINDOWS_PROBE), worker, timeout=_PROBE_SECONDS)
     if reply.code == _CONNECTION_FAILED:
-        raise WorkerError(setup_failure(worker, "checking the worker operating system", reply.failure or "ssh failed"))
+        raise ProbeConnectionError(worker, reply.failure or "ssh failed")
     lines = reply.out.splitlines()
     if reply.code == 0 and len(lines) == 2 and lines[0] == b"legion-os Windows" and lines[1] in (b"legion-launcher present", b"legion-launcher absent"):
         return SystemProbe("windows", git, launcher_present=lines[1] == b"legion-launcher present")

@@ -830,6 +830,15 @@ def remote() -> None:
     pass
 
 
+@remote.command("setup", help="Connect this machine to an SSH worker")
+@click.argument("alias")
+@click.pass_context
+def remote_setup(context: click.Context, alias: str) -> None:
+    from legion.services.workers._connect import setup
+
+    context.exit(setup(alias))
+
+
 @remote.command("deploy", help="Prepare or update an SSH worker")
 @click.argument("alias")
 @click.option("--tool", type=click.Choice(EXCHANGE_TOOLS), multiple=True)

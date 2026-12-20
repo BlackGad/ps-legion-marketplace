@@ -25,7 +25,12 @@ from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatch
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
-from legion.services.workers import WorkerError, _setup, _ssh
+from legion.services.workers import (
+    WorkerError,
+    _connect,
+    _setup,
+    _ssh,
+)
 
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin"}
 _INSTALL_FAILURES = {
@@ -252,7 +257,12 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
     accounts = _accounts(settings, alias)
     if account_tool is None:
         _refuse_runs(home, alias, accounts, locked=locked)
-    probe = _ssh.probe(alias)
+    try:
+        probe = _ssh.probe(alias)
+    except _ssh.ProbeConnectionError as error:
+        if error.failure in ("cannot connect", "connection timeout") and (hint := _connect.missing_alias_hint(alias)):
+            raise WorkerError(f"{error}{hint}") from None
+        raise
     if record is not None and record.os is not None and record.os != probe.system:
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
     if tool is not None and system is None and (reason := placement_refusal(tool, "ssh", probe.system)):
