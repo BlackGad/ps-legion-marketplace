@@ -179,8 +179,8 @@ def test_deploy_refuses_unsettled_runs_before_ssh(home: Path, transport: Transpo
     assert not transport.calls
 
 
-@pytest.mark.parametrize(("worker_accounts", "named"), [(["claude-remote", "claude-lost"], "claude-lost"), ([], "claude-remote")])
-def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home: Path, transport: Transport, worker_accounts: list[str], named: str) -> None:
+@pytest.mark.parametrize("worker_accounts", [["claude-remote", "claude-lost"], [], ["claude-lost"]])
+def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home: Path, transport: Transport, worker_accounts: list[str]) -> None:
     record(home, account_ids=["claude-remote"])
     transport.reply(hello=hello(IDENTITY))
     # The worker lists claude accounts first, then codex accounts (none).
@@ -188,7 +188,10 @@ def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home:
     before = _home.settings_path(home).read_bytes()
     result = deploy(home, "--yes")
     assert result.exit_code == 1
-    assert result.stderr.splitlines()[-1] == "Error: " + f"worker build-box and this machine list different accounts: {named}; add or remove them so both agree, then run this again."
+    assert "Error: worker build-box and this machine list different accounts." in result.stderr
+    assert ("Only on this machine: claude-remote. Run 'legion account remove claude-remote --forget'." in result.stderr) == ("claude-remote" not in worker_accounts)
+    worker_recovery = "Only on worker build-box: claude-lost. Run 'legion account add claude claude-lost --remote build-box', then 'legion account remove claude-lost'."
+    assert (worker_recovery in result.stderr) == ("claude-lost" in worker_accounts)
     assert _home.settings_path(home).read_bytes() == before
 
 
@@ -1410,18 +1413,21 @@ def test_remote_add_reports_safe_ssh_diagnostics(home: Path, monkeypatch: pytest
 )
 def test_deploy_reports_bootstrap_transport_failures_and_keeps_pending_enrollment(home: Path, monkeypatch: pytest.MonkeyPatch, case: str, message: str) -> None:
     remote_calls = []
+    identity_probes = 0
     private = MARKER.encode()
     bootstrap_started = False
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        nonlocal identity_probes
         if "-G" in command:
-            if len(remote_calls) == 4:
+            if len(remote_calls) == 4 and identity_probes == 2:
                 if case == "config-refusal":
                     return subprocess.CompletedProcess(command, 0, b"setenv TOKEN=" + private, b"")
                 if case == "config-error":
                     raise OSError(MARKER)
             return subprocess.CompletedProcess(command, 0, b"", b"")
         if command[-1] == _ssh._POSIX_IDENTITY:
+            identity_probes += 1
             return subprocess.CompletedProcess(command, 0, b"legion-identity absent\n", b"")
         remote_calls.append(command)
         if len(remote_calls) in (1, 3):

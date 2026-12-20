@@ -11,7 +11,7 @@ from uuid import uuid4
 from legion.core import _settings_io
 from legion.core._apply import Say
 from legion.core._exchange_archive import EXCHANGE_TOOLS
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT
 from legion.core._run import display_command
 from legion.core._settings_models import (
     PersonalisationSettings,
@@ -198,17 +198,20 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
 
 def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
     # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
-    differing: set[str] = set()
+    recovery: list[str] = []
     for tool in EXCHANGE_TOOLS:
         if placement_refusal(get_tool(tool), "ssh", system):
             continue
         listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
-        if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
+        if not isinstance(listed, list) or not all(isinstance(name, str) and re.fullmatch(NAME_PATTERN, name) for name in listed):
             raise WorkerError(_setup.NOT_UNDERSTOOD.format(w=alias))
         known = {name for name, account_tool in accounts.items() if account_tool == tool}
-        differing |= known.symmetric_difference(listed)
-    if differing:
-        raise WorkerError(f"worker {alias} and this machine list different accounts: {', '.join(sorted(differing))}; add or remove them so both agree, then run this again.")
+        for name in sorted(known.difference(listed)):
+            recovery.append(f"Only on this machine: {name}. Run 'legion account remove {name} --forget'.")
+        for name in sorted(set(listed) - known):
+            recovery.append(f"Only on worker {alias}: {name}. Run 'legion account add {tool} {name} --remote {alias}', then 'legion account remove {name}'.")
+    if recovery:
+        raise WorkerError("\n".join([f"worker {alias} and this machine list different accounts.", *recovery, "Then run deploy again."]))
 
 
 def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bool) -> None:
