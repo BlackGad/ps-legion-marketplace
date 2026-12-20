@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import psutil
@@ -675,14 +675,14 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     data["agents"][0]["tool"] = "copilot"
     data["workers"][0]["os"] = system
     settings.write_text(json.dumps(data), encoding="utf-8")
-    run_root = r"C:\worker\remote"
-    if system == "windows":
+    run_root = PureWindowsPath(r"C:\worker\remote") if system == "windows" else PurePosixPath("/worker/remote")
+    if system != "macos":
         replies = {
             "hello": {
                 "protocol": 5,
                 "identity": IDENTITY,
                 "os": system,
-                "root": run_root,
+                "root": str(run_root),
                 "version": "1.0.0",
                 "programs": {"claude": False, "codex": False, "copilot": True, "git": True},
             },
@@ -693,13 +693,13 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    if system == "windows":
+    if system != "macos":
         assert not start(bench.home, request).skip
         assert bench.verbs() == ["hello", "versions", "account"]
         launch = json.loads(bench.row()["launch"])
-        assert f"--add-dir={run_root}\\{launch['run_token']}" in launch["args"]
+        assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
     else:
-        with pytest.raises(DispatchError, match="Copilot CLI does not support SSH workers; its skill lists: windows"):
+        with pytest.raises(DispatchError, match=r"Copilot CLI does not support SSH workers; its skill lists: windows, linux\."):
             start(bench.home, request)
         assert _journal.get(bench.home, ID) is None
         assert bench.verbs() == []
