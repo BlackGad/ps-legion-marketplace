@@ -29,7 +29,7 @@ that every new tool would otherwise need.
 
 | Input | Holds |
 | --- | --- |
-| Staged brief | The member's context pack (fixed boundaries, safety defaults and the member and tool skills, by installed name on local and SSH workers or by absolute image path in containers), the report destination, and the task with its plan and any owner rulings |
+| Staged brief | A request to read to the end, an explicit new-task notice on resume, the member's context pack (fixed boundaries, safety defaults and the member and tool skills, by installed name on local and SSH workers or by absolute image path in containers), the report destination, and the task with its plan and any owner rulings |
 | Attachments | Read-only copies of files the overseer names in the dispatch, in the folder that `LEGION_INBOX` points to |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
 

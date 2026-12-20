@@ -10,7 +10,7 @@ import pytest
 
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
-MEMBER = "legion: you are a legion member. Load the legion-member skill"
+MEMBER = "legion: you are a legion member. Read the current staged brief named by LEGION_TASK to the end"
 ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
 ASK_PLAINLY = "Ask the owner in plain messages; never use a blocking question dialog."
 NO_GUARDIAN = "No Guardian: this session was not started by legion here."

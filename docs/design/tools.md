@@ -710,6 +710,10 @@ only `SYSTEMROOT` in its environment and a 10 second limit. Standard input:
  "run": "/abs/run", "model": null, "resume": null}
 ```
 
+For a container, `member_skills` also lists the two absolute skill
+directories in the image. A plan can grant access to them if its tool
+requires it.
+
 Standard output:
 
 ```json

@@ -1061,6 +1061,7 @@ def test_contained_dispatch_checks_the_container_before_running_the_guest(dispat
     assert "guest fallback" in (dispatch.temp / "boxed.md.stdout.md").read_text(encoding="utf-8")
     assert f"session: {SESSION}" in result.stdout
     assert member["stdin"] == member["brief"]
+    assert member["stdin"].startswith("Read this staged brief to the end and follow its task.")
     assert "Read now: `/opt/legion/plugin/skills/legion-member/SKILL.md`, `/opt/legion/plugin/skills/legion-claude/SKILL.md`." in member["brief"]
     assert member["brief"].endswith(BRIEF_TEXT)
     assert str(dispatch.worktree) not in " ".join(member["argv"])
@@ -1763,6 +1764,7 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     assert member["container"] != container
     container = member["container"]
     assert member["stdin"] == member["brief"]
+    assert member["stdin"].startswith("This reopened session has a new task and a new staged brief. Read this staged brief to the end and follow its task.")
     assert member["brief"].endswith(second_brief.read_text(encoding="utf-8"))
     monkeypatch.setenv("LEGION_INBOX", member["inbox"])
     third_brief = dispatch.temp / "third-brief.md"

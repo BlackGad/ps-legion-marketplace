@@ -103,6 +103,7 @@ class Launch(TypedDict):
     commit: str
     ref: str | None
     fingerprint: list[str | None]
+    resume: NotRequired[str | None]
     session: NotRequired[str]
     attachment_directory: NotRequired[str]
     review_git_dir: NotRequired[str]
@@ -183,7 +184,11 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n---\n\n"
         )
-        staged_brief.write_bytes((build_member_pack(request["tool"], contained=contained) + "\n---\n\n").encode() + header.encode() + brief.read_bytes())
+        cue = "Read this staged brief to the end and follow its task."
+        if launch.get("resume"):
+            cue = "This reopened session has a new task and a new staged brief. " + cue
+        member_pack = build_member_pack(request["tool"], contained=contained)
+        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}".encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:

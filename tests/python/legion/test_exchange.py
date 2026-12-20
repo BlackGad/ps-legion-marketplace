@@ -447,7 +447,8 @@ def test_send_archive_renews_idle_and_allows_finish(tmp_path: Path, transfer: tu
     assert capsys.readouterr().err.startswith("Sending fixture input...\n")
 
 
-def test_staged_brief_starts_with_the_member_pack_and_no_owner_text(worktree: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("resumed", [False, True])
+def test_staged_brief_starts_with_the_task_cue_and_member_pack(worktree: Path, tmp_path: Path, resumed: bool) -> None:
     home = tmp_path / "home"
     notes = home / ".legion/configuration/notes.md"
     notes.parent.mkdir(parents=True)
@@ -468,6 +469,8 @@ def test_staged_brief_starts_with_the_member_pack_and_no_owner_text(worktree: Pa
     brief.write_text("# The task\n", encoding="utf-8")
     request = {"repo": str(worktree), "worktree": str(worktree), "brief": str(brief), "mode": "build", "tool": "claude"}
     launch: _exchange.Launch = {"launch_id": "x", "args": [], "stdin": False, "commit": capture(worktree).commit, "ref": None, "fingerprint": []}
+    if resumed:
+        launch["resume"] = "previous"
 
     with _exchange.input_archive(home, request, launch) as archive:
         with tarfile.open(fileobj=archive) as opened:
@@ -478,7 +481,10 @@ def test_staged_brief_starts_with_the_member_pack_and_no_owner_text(worktree: Pa
         _exchange_archive.unpack_input(received, archive, launch=True)
     text = (received / "brief.md").read_text(encoding="utf-8")
 
-    assert text.startswith(build_member_pack("claude"))
+    cue = "Read this staged brief to the end and follow its task."
+    if resumed:
+        cue = "This reopened session has a new task and a new staged brief. " + cue
+    assert text.startswith(cue + "\n\n" + build_member_pack("claude"))
     assert text.index("## Member report") < text.index("# The task")
     markers = ("Personal override marker", "Personal habit marker", "Global override marker", "Global habit marker", "Workflow marker", "Team rules")
     assert all(marker not in text for marker in markers)
