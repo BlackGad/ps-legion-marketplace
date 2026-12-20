@@ -1,5 +1,3 @@
-import base64
-import os
 import shutil
 import subprocess
 import sys
@@ -8,26 +6,9 @@ from pathlib import Path
 import pytest
 from conftest import REPO, Fence
 
-if sys.platform != "win32":
-    import pty
+from remote_shell_harness import KEY, KEY_BLOB, SH, run_remote
 
-SH = shutil.which("sh")
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="remote.sh targets Linux")]
-
-# SSH public wire format with synthetic key bytes. No private key is used.
-KEY_BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode("ascii")
-KEY = f"ssh-ed25519 {KEY_BLOB} host"
-
-# Give the shell a controlling terminal while its stdin is still the script pipe.
-START_SHELL = """
-import fcntl, os, sys, termios
-
-terminal = int(sys.argv[1])
-os.setsid()
-fcntl.ioctl(terminal, termios.TIOCSCTTY, 0)
-os.close(terminal)
-os.execv(sys.argv[2], sys.argv[2:])
-"""
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="requires Linux")]
 
 FAKE = """#!/bin/sh
 case ${0##*/} in
@@ -140,7 +121,7 @@ class Remote:
         fake.chmod(0o755)
         for tool in ("id", "getent", "passwd", "useradd", "userdel", "usermod", "ps", "su", "stat", "chmod", "systemctl", "ufw", "apt-get", "ssh-keygen", "ip", "sshd", "git", "curl"):
             (self.bin / tool).symlink_to(fake.name)
-        for tool in ("sh", "awk", "base64", "cat", "cut", "grep", "ln", "mkdir", "mktemp", "mv", "od", "rm", "sed", "tail", "touch", "tr", "wc"):
+        for tool in ("sh", "awk", "base64", "cat", "cut", "grep", "ln", "mkdir", "mktemp", "mv", "od", "rm", "sed", "tail", "touch", "tr", "uname", "wc"):
             installed = shutil.which(tool)
             assert installed, tool
             (self.bin / tool).symlink_to(fake.name if tool == "base64" and sys.platform == "darwin" else installed)
@@ -150,28 +131,8 @@ class Remote:
         (self.root / "account").write_text(f"legion:x:1200:1200:{comment}:{self.home}:/bin/bash\n", encoding="utf-8")
 
     def run(self, *options: str, answers: str = "", **settings: str) -> subprocess.CompletedProcess[str]:
-        if sys.platform == "win32":
-            pytest.skip("requires a POSIX terminal")
-        assert SH
         source = (REPO / "remote.sh").read_text(encoding="utf-8")
-        master, terminal = pty.openpty()
-        try:
-            # An explicit terminal EOF lets a mistaken extra prompt fail without hanging.
-            os.write(master, (answers + "\x04").encode("ascii"))
-            return subprocess.run(
-                [sys.executable, "-c", START_SHELL, str(terminal), SH, "-s", "--", *options],
-                pass_fds=(terminal,),
-                input=source,
-                cwd=self.root,
-                env={**os.environ, "PATH": str(self.bin), "FAKE_ROOT": str(self.root), "FAKE_BASE64": shutil.which("base64") or "", **settings},
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        finally:
-            os.close(terminal)
-            os.close(master)
+        return run_remote(self.root, source, *options, answers=answers, FAKE_BASE64=shutil.which("base64") or "", **settings)
 
 
 @pytest.fixture

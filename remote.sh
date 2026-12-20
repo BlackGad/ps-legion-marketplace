@@ -1,5 +1,5 @@
 #!/bin/sh
-# The REMOTE administrator runs this on Linux.
+# The REMOTE administrator runs this on Linux or macOS.
 export LC_ALL=C
 worker_mark='Legion worker'
 # An unusable password hash that also permits public-key login without PAM.
@@ -72,7 +72,7 @@ EOF
     [ "$((${#key_blob} % 4))" -eq 0 ] && printf '%s\n' "$key_blob" | grep -Eq '^[A-Za-z0-9+/]+={0,2}$' || fail "$bad_key"
     # An OpenSSH key starts with the length and name of its type, followed by key data.
     header=$(printf '\000\000\000%b%s' "$type_length" "$key_type" | od -An -tx1 | tr -d ' \n')
-    decoded=$(printf '%s' "$key_blob" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+    decoded=$(printf '%s' "$key_blob" | base64 "$base64_decode" 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
     case $decoded in "$header"*) ;; *) fail "$bad_key" ;; esac
     [ "${#decoded}" -gt "$((2 * (8 + ${#key_type})))" ] || fail "$bad_key"
     key="$key_type $key_blob${key_comment:+ $key_comment}"
@@ -80,17 +80,29 @@ EOF
 
 manage_authorized_keys() {
     # The worker owns these paths. Do the file work with the worker's rights.
-    su -s /bin/sh -c '
+    key_action=$1
+    if [ "$remote_system" = Darwin ]; then
+        set -- sudo -H -u "$name" -- /bin/sh -c
+    else
+        set -- su -s /bin/sh -c
+    fi
+    key_commands='
         home=$1
         action=$2
         type=$3
         blob=$4
         key=$5
+        system=$6
         ssh=$home/.ssh
         keys=$ssh/authorized_keys
         uid=$(id -u) || exit 1
+        if [ "$system" = Darwin ]; then
+            file_stat() { stat -f "$2" "$3"; }
+        else
+            file_stat() { stat -c "$1" "$3"; }
+        fi
         for path in "$home" "$ssh" "$keys"; do
-            if [ -L "$path" ] || { [ -f "$path" ] && [ "$(stat -c %h "$path")" != 1 ]; }; then
+            if [ -L "$path" ] || { [ -f "$path" ] && [ "$(file_stat %h %l "$path")" != 1 ]; }; then
                 printf "Use an ordinary folder or file in place of the link at %s.\n" "$path" >&2
                 exit 1
             fi
@@ -100,31 +112,37 @@ manage_authorized_keys() {
             exit 1
         fi
         for path in "$home" "$ssh" "$keys"; do
-            if [ -e "$path" ] && [ "$(stat -c %u "$path")" != "$uid" ]; then
+            if [ -e "$path" ] && [ "$(file_stat %u %u "$path")" != "$uid" ]; then
                 printf "Have the REMOTE administrator set the owner of %s to the worker user.\n" "$path" >&2
                 exit 1
             fi
         done
+        key_present() {
+            [ -f "$keys" ] && awk -v type="$type" -v blob="$blob" '\''
+                /^[[:space:]]*#/ {next}
+                # A key can have options ahead of its type. Keep its existing restrictions.
+                {for (i=1; i<NF; i++) if ($i == type && $(i+1) == blob) found=1}
+                END {exit !found}
+            '\'' "$keys"
+        }
+        if [ "$action" = plan ]; then
+            key_present && [ "$(file_stat %a %Lp "$ssh")" = 700 ] && [ "$(file_stat %a %Lp "$keys")" = 600 ] || exit 3
+        fi
         [ "$action" = save ] || exit 0
 
         umask 077
         if [ ! -d "$ssh" ]; then mkdir "$ssh" || exit 1; fi
         permissions_changed=no
-        if [ "$(stat -c %a "$ssh")" != 700 ]; then
+        if [ "$(file_stat %a %Lp "$ssh")" != 700 ]; then
             chmod 700 "$ssh" || exit 1
             permissions_changed=yes
         fi
-        if [ -f "$keys" ] && [ "$(stat -c %a "$keys")" != 600 ]; then
+        if [ -f "$keys" ] && [ "$(file_stat %a %Lp "$keys")" != 600 ]; then
             chmod 600 "$keys" || exit 1
             permissions_changed=yes
         fi
 
-        if [ -f "$keys" ] && awk -v type="$type" -v blob="$blob" '\''
-            /^[[:space:]]*#/ {next}
-            # A key can have options ahead of its type. Keep its existing restrictions.
-            {for (i=1; i<NF; i++) if ($i == type && $(i+1) == blob) found=1}
-            END {exit !found}
-        '\'' "$keys"; then
+        if key_present; then
             printf "skip: authorized_keys (already done)\n"
         else
             printf "Saving the HOST public key in authorized_keys.\n"
@@ -136,7 +154,16 @@ manage_authorized_keys() {
             permissions_changed=yes
         fi
         if [ "$permissions_changed" = no ]; then printf "skip: authorized_keys permissions (already done)\n"; fi
-    ' "$name" sh "$worker_home" "$1" "$key_type" "$key_blob" "$key" 3<&- || fail "Check the SSH files for $name, then run setup again."
+    '
+    if [ "$remote_system" = Linux ]; then
+        "$@" "$key_commands" "$name" sh "$worker_home" "$key_action" "$key_type" "$key_blob" "$key" Linux 3<&- ||
+            fail "Check the SSH files for $name, then run setup again."
+    else
+        "$@" "$key_commands" sh "$worker_home" "$key_action" "$key_type" "$key_blob" "$key" Darwin 3<&- 2>/dev/null || {
+            [ "$key_action:$?" != plan:3 ] || return 3
+            fail "Check the SSH files for $name. If macOS blocks terminal access, use System Settings > Privacy & Security > Full Disk Access, then run setup again."
+        }
+    fi
 }
 
 plan_packages() {
@@ -234,13 +261,15 @@ enable_ssh() {
 show_host_steps() {
     say 'REMOTE IPv4 addresses'
     addresses=
-    if interfaces=$(ip -4 addr show scope global 2>/dev/null); then
+    if [ "$remote_system" = Darwin ]; then
+        addresses=$(ifconfig -a 2>/dev/null | awk '$1 == "inet" && $2 !~ /^127\./ {print "  " $2}')
+    elif interfaces=$(ip -4 addr show scope global 2>/dev/null); then
         addresses=$(printf '%s\n' "$interfaces" | awk '$1 == "inet" {sub(/\/.*/, "", $2); print "  " $2}')
     elif interfaces=$(hostname -I 2>/dev/null); then
         addresses=$(printf '%s\n' "$interfaces" | awk '{for (i=1; i<=NF; i++) if ($i ~ /^[0-9.]+$/) print "  " $i}')
     fi
     say "${addresses:-  Connect REMOTE to a network to get an IPv4 address.}"
-    if ! fingerprint=$(ssh-keygen -lf "$host_key" 2>/dev/null); then
+    if [ "$remote_system" = Linux ] && ! fingerprint=$(ssh-keygen -lf "$host_key" 2>/dev/null); then
         say 'Generating missing SSH host keys on REMOTE.'
         ssh-keygen -A || fail 'Check the OpenSSH host keys on REMOTE, then run setup again.'
         fingerprint=$(ssh-keygen -lf "$host_key") || fail 'Check the OpenSSH ed25519 host key on REMOTE, then run setup again.'
@@ -322,10 +351,14 @@ EOF
     say 'REMOTE setup complete.'
 }
 
-uninstall_worker() {
+show_retire_steps() {
     say 'On HOST, settle the worker runs and remove each Legion account that uses this worker. Then forget the enrollment.'
     say '  legion account remove <id>'
     say '  legion remote remove <alias>'
+}
+
+uninstall_worker() {
+    show_retire_steps
     if [ -n "$account" ]; then
         have userdel || fail 'Install the system user management tools, then run uninstall again.'
         [ ! -L "$worker_home" ] || fail "Use an ordinary folder in place of the link at $worker_home."
@@ -343,6 +376,221 @@ uninstall_worker() {
         skip "local user and home for $name"
     fi
     say 'OpenSSH Server and installed packages stay available on REMOTE.'
+    say 'REMOTE uninstall complete.'
+}
+
+# macOS uses local Directory Services records and the system Remote Login service.
+mac_home_base=/Users
+mac_receipts=/var/db/legion-workers
+mac_ssh_group=com.apple.access_ssh
+mac_privacy='If macOS blocks terminal access, use System Settings > Privacy & Security > Full Disk Access, then try again.'
+
+mac_lookup_worker() {
+    account=
+    worker_home=$mac_home_base/$name
+    mac_receipt=$mac_receipts/$name
+    mac_uuid=
+    if [ -e "$mac_receipts" ] || [ -L "$mac_receipts" ]; then
+        [ -d "$mac_receipts" ] && [ ! -L "$mac_receipts" ] &&
+            [ "$(stat -f '%u:%Lp' "$mac_receipts" 2>/dev/null)" = 0:700 ] ||
+            fail "Use a root-owned folder with mode 700 at $mac_receipts."
+        if [ -e "$mac_receipt" ] || [ -L "$mac_receipt" ]; then
+            [ -f "$mac_receipt" ] && [ ! -L "$mac_receipt" ] ||
+                fail "Check the setup record for $name in $mac_receipts."
+            mac_uuid=$(cat "$mac_receipt" 2>/dev/null) || fail "Check the setup record for $name in $mac_receipts."
+            printf '%s\n' "$mac_uuid" | grep -Eiq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' ||
+                fail "Check the setup record for $name in $mac_receipts."
+        fi
+    fi
+    mac_users=$(dscl . -list /Users UniqueID 2>/dev/null) || fail "Check the local user database. $mac_privacy"
+    mac_local_uid=$(printf '%s\n' "$mac_users" | awk -v name="$name" 'tolower($1) == name {print $2}')
+    if [ -n "$mac_local_uid" ] || id -u "$name" >/dev/null 2>&1; then
+        account=$(dscl . -read "/Users/$name" GeneratedUID 2>/dev/null)
+        [ -n "$mac_uuid" ] && [ "$account" = "GeneratedUID: $mac_uuid" ] ||
+            fail "The user $name was not created by this setup. Choose a different worker user name."
+        worker_uid=$(id -u "$name" 2>/dev/null) || fail "Check the local user $name."
+        [ "$worker_uid" = "$mac_local_uid" ] && [ "$worker_uid" -ge 501 ] || fail 'Choose a standard local worker user.'
+        groups=$(id -Gn "$name" 2>/dev/null) || fail "Check the group memberships for $name."
+        case " $groups " in
+            *' admin '*|*' wheel '*|*' sudo '*) fail "The user $name has administrator privileges. Choose a standard Legion worker user." ;;
+        esac
+        details=$(dscl . -read "/Users/$name" NFSHomeDirectory UserShell 2>/dev/null) ||
+            fail "Check the local user $name. $mac_privacy"
+        [ "$(printf '%s\n' "$details" | awk '/^NFSHomeDirectory: / {sub(/^NFSHomeDirectory: /, ""); print}')" = "$worker_home" ] ||
+            fail "Set the home for $name to $worker_home, then run setup again."
+        if [ "$action" = install ]; then
+            printf '%s\n' "$details" | grep -Fxq 'UserShell: /bin/zsh' ||
+                fail "Set the login shell for $name to /bin/zsh, then run setup again."
+        fi
+    fi
+    [ ! -L "$worker_home" ] || fail "Use an ordinary folder in place of the link at $worker_home."
+    if [ -z "$account" ] && [ -e "$worker_home" ]; then
+        fail "There is no worker account for $worker_home. Move the existing folder or choose a different user name."
+    fi
+}
+
+mac_plan_groups() {
+    mac_groups=$(dscl . -list /Groups 2>/dev/null) || fail "Check the local group database. $mac_privacy"
+    mac_restricted=no
+    if printf '%s\n' "$mac_groups" | grep -Fxq "$mac_ssh_group"; then mac_restricted=yes; fi
+    [ "$action" = install ] && [ -z "$account" ] || return 0
+    for group in admin wheel sudo; do
+        printf '%s\n' "$mac_groups" | grep -Fxq "$group" || continue
+        members=$(dscl . -read "/Groups/$group" 2>/dev/null) || fail "Check the local group $group. $mac_privacy"
+        if printf '%s\n' "$members" | awk -v name="$name" '$1 == "GroupMembership:" {for (i=2; i<=NF; i++) if (tolower($i) == name) found=1} END {exit !found}'; then
+            fail "The user $name is listed in $group. Choose a standard worker user name."
+        fi
+    done
+}
+
+mac_create_worker() {
+    if [ ! -d "$mac_receipts" ]; then
+        mkdir -m 700 "$mac_receipts" 2>/dev/null || fail "Create the setup folder $mac_receipts. $mac_privacy"
+    fi
+    if [ -z "$mac_uuid" ]; then
+        mac_uuid=$(uuidgen 2>/dev/null) || fail "Generate a directory identity for $name, then run setup again."
+        # Record the identity before import so an interrupted run can resume safely.
+        (umask 077; set -C; printf '%s\n' "$mac_uuid" >"$mac_receipt") 2>/dev/null ||
+            fail "Check the setup record for $name in $mac_receipts. $mac_privacy"
+    fi
+    say "Creating the local user $name."
+    (
+        umask 077
+        import=$(mktemp "$mac_receipts/.import.XXXXXX") || exit 1
+        trap 'rm -f "$import"' 0
+        # Import one complete record, ignoring any existing account. * is an unusable password field.
+        cat >"$import" <<EOF
+0x0A 0x5C 0x3A 0x2C dsRecTypeStandard:Users 8 dsAttrTypeStandard:RecordName dsAttrTypeStandard:RealName dsAttrTypeStandard:UniqueID dsAttrTypeStandard:PrimaryGroupID dsAttrTypeStandard:NFSHomeDirectory dsAttrTypeStandard:UserShell dsAttrTypeStandard:GeneratedUID dsAttrTypeStandard:Password
+$name:$worker_mark:$worker_uid:20:$worker_home:/bin/zsh:$mac_uuid:*
+EOF
+        dsimport "$import" /Local/Default I
+    ) >/dev/null 2>&1 || fail "Create the standard local user $name, then run setup again. $mac_privacy"
+    mac_lookup_worker
+    [ -n "$account" ] || fail "Check the local user $name in System Settings > Users & Groups, then run setup again."
+}
+
+mac_remote_login() {
+    case $(systemsetup -getremotelogin 2>/dev/null) in
+        'Remote Login: On') mac_ssh_on=yes ;;
+        'Remote Login: Off') mac_ssh_on=no ;;
+        *) fail 'Check Remote Login in System Settings > General > Sharing, then run setup again.' ;;
+    esac
+}
+
+mac_install_worker() {
+    if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find git >/dev/null 2>&1; then
+        fail 'Git is required on REMOTE. Run xcode-select --install, approve the Command Line Tools installation, then run setup again.'
+    fi
+    skip Git
+    read_public_key
+    mac_remote_login
+    mac_plan_groups
+    mac_add_ssh=no
+    if [ "$mac_restricted" = yes ]; then
+        mac_add_ssh=yes
+        if [ -n "$account" ]; then
+            membership=$(dseditgroup -o checkmember -n /Local/Default -m "$name" "$mac_ssh_group" 2>/dev/null)
+            case "$membership" in
+                yes\ *) mac_add_ssh=no ;;
+                no\ *) ;;
+                *) fail 'Check who can use Remote Login in System Settings > General > Sharing, then run setup again.' ;;
+            esac
+        fi
+    fi
+    mac_save_key=yes
+    if [ -e "$worker_home" ] && manage_authorized_keys plan; then mac_save_key=no; fi
+    fingerprint=$(ssh-keygen -lf "$host_key" 2>/dev/null)
+    if [ -z "$account" ]; then
+        worker_uid=$(printf '%s\n' "$mac_users" | awk '
+            {used[$2]=1}
+            END {for (uid=501; uid<60000; uid++) if (!(uid in used)) {print uid; break}}
+        ')
+        [ -n "$worker_uid" ] && ! id -u "$worker_uid" >/dev/null 2>&1 ||
+            fail 'Check which user IDs are available on REMOTE, then run setup again.'
+    fi
+    if [ -z "$account" ] || [ "$mac_save_key:$mac_ssh_on:$mac_add_ssh" != no:yes:no ] || [ -z "$fingerprint" ]; then
+        say 'REMOTE setup plan'
+        if [ -z "$account" ]; then say "  Create the local user $name with no usable password."; fi
+        if [ ! -e "$worker_home" ]; then say "  Create the home at $worker_home."; fi
+        if [ "$mac_save_key" = yes ]; then say "  Set up authorized_keys for $name."; fi
+        if [ "$mac_ssh_on" = no ]; then say '  Turn on Remote Login.'; fi
+        if [ "$mac_add_ssh" = yes ]; then say "  Add $name to the existing Remote Login list."; fi
+        if [ -z "$fingerprint" ]; then say '  Generate missing SSH host keys.'; fi
+        confirm 'Apply this setup on REMOTE?'
+    fi
+    if [ "$mac_ssh_on" = no ]; then
+        say 'Turning on Remote Login on REMOTE.'
+        systemsetup -setremotelogin on >/dev/null 2>&1
+        [ "$(systemsetup -getremotelogin 2>/dev/null)" = 'Remote Login: On' ] ||
+            fail "Turn on Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
+    else
+        skip 'Remote Login'
+    fi
+    if [ -z "$account" ]; then mac_create_worker; else skip "local user $name"; fi
+    if [ ! -e "$worker_home" ]; then
+        say "Creating the home for $name."
+        createhomedir -c -u "$name" >/dev/null 2>&1 && [ -d "$worker_home" ] ||
+            fail "Check the home for $name in System Settings > Users & Groups. $mac_privacy"
+    else
+        skip "home for $name"
+    fi
+    manage_authorized_keys save
+    if [ "$mac_add_ssh" = yes ]; then
+        say "Adding $name to the Remote Login list."
+        dseditgroup -o edit -n /Local/Default -a "$name" -t user "$mac_ssh_group" >/dev/null 2>&1 ||
+            fail "Add $name to Remote Login in System Settings > General > Sharing, then run setup again. $mac_privacy"
+    else
+        skip 'worker access to Remote Login'
+    fi
+    if [ -z "$fingerprint" ]; then
+        say 'Generating missing SSH host keys on REMOTE.'
+        ssh-keygen -A >/dev/null 2>&1 && fingerprint=$(ssh-keygen -lf "$host_key" 2>/dev/null) ||
+            fail "Check the OpenSSH ed25519 host key on REMOTE. $mac_privacy"
+    fi
+    show_host_steps
+    say 'REMOTE setup complete.'
+}
+
+mac_uninstall_worker() {
+    show_retire_steps
+    if [ -n "$account" ]; then
+        processes=$(ps -ax -o uid=UID -o ruid=RUID -o state=STAT 2>/dev/null) ||
+            fail "Check the running processes for $name, then run uninstall again."
+        if printf '%s\n' "$processes" | awk -v uid="$worker_uid" 'NR > 1 && $3 !~ /^Z/ && ($1 == uid || $2 == uid) {found=1} END {exit !found}'; then
+            fail "Sign out $name and stop its sessions on REMOTE before running uninstall again."
+        fi
+        mac_plan_groups
+        mac_remove_ssh=no
+        if [ "$mac_restricted" = yes ]; then
+            members=$(dscl . -read "/Groups/$mac_ssh_group" 2>/dev/null) ||
+                fail "Check who can use Remote Login in System Settings > General > Sharing. $mac_privacy"
+            if printf '%s\n' "$members" | awk -v name="$name" -v uuid="$mac_uuid" '
+                $1 == "GroupMembership:" || $1 == "GroupMembers:" {
+                    for (i=2; i<=NF; i++) if ($i == name || $i == uuid) found=1
+                }
+                END {exit !found}
+            '; then mac_remove_ssh=yes; fi
+        fi
+        say "Uninstall will remove the local user $name and all its files in $worker_home."
+        if [ "$mac_remove_ssh" = yes ]; then say "Uninstall will remove $name from the Remote Login list."; fi
+        confirm 'Remove the worker user and its home?'
+        mac_lookup_worker
+        [ -n "$account" ] || fail "Check the local user $name in System Settings > Users & Groups, then run uninstall again."
+        if [ "$mac_remove_ssh" = yes ]; then
+            say "Removing $name from the Remote Login list."
+            dseditgroup -o edit -n /Local/Default -d "$name" -t user "$mac_ssh_group" >/dev/null 2>&1 ||
+                fail "Remove $name from Remote Login in System Settings > General > Sharing. $mac_privacy"
+        fi
+        say "Removing the local user $name and its home."
+        sysadminctl -deleteUser "$name" >/dev/null 2>&1
+        if id -u "$name" >/dev/null 2>&1 || [ -e "$worker_home" ] || [ -L "$worker_home" ]; then
+            fail "Check removal of $name and its home in System Settings > Users & Groups. $mac_privacy"
+        fi
+        rm -f "$mac_receipt" 2>/dev/null || fail "Check the setup record for $name in $mac_receipts. $mac_privacy"
+    else
+        skip "local user and home for $name"
+    fi
+    say 'Remote Login and installed tools stay available on REMOTE.'
     say 'REMOTE uninstall complete.'
 }
 
@@ -387,9 +635,19 @@ main() {
     account=
     groups=
     worker_gid=
-    lookup_worker
-    check_admin_groups
-    case $action in install) install_worker ;; uninstall) uninstall_worker ;; esac
+    remote_system=$(uname -s)
+    case $remote_system in
+        Linux)
+            base64_decode=-d
+            lookup_worker
+            check_admin_groups
+            case $action in install) install_worker ;; uninstall) uninstall_worker ;; esac ;;
+        Darwin)
+            base64_decode=-D
+            mac_lookup_worker
+            case $action in install) mac_install_worker ;; uninstall) mac_uninstall_worker ;; esac ;;
+        *) fail 'Run remote.sh on Linux or macOS.' ;;
+    esac
 }
 
 main "$@" </dev/null

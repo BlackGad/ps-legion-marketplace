@@ -101,9 +101,9 @@ From then on, `legion` is all you need. In a new repository it starts the overse
 
 Add more subscriptions the same way whenever you like. `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
-### Optional: another PC as a worker
+### Optional: another computer as a worker
 
-To run members on a second Windows or Linux PC, prepare it once as its administrator; the script asks for a worker name and your public key, and prints what to check next.
+To run members on a second Windows, Linux or macOS computer, prepare it once as its administrator. The script asks for a worker name and your public key, and prints what to check next.
 
 Windows (PowerShell as administrator):
 
@@ -111,7 +111,7 @@ Windows (PowerShell as administrator):
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
 ```
 
-Linux:
+On Linux and macOS, use the terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
