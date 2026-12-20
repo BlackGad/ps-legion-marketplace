@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.52.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.51.0...v0.52.0) (2026-12-20)
+
+
+### Features
+
+* **remote:** accept the host public key as a script parameter ([#479](https://github.com/BlackGad/ps-legion-marketplace/issues/479)) ([38fbff0](https://github.com/BlackGad/ps-legion-marketplace/commit/38fbff0ddb1c004ff5bba3132fb0956d5c768dbc))
+* **remote:** add legion remote setup ([#478](https://github.com/BlackGad/ps-legion-marketplace/issues/478)) ([d27c0e5](https://github.com/BlackGad/ps-legion-marketplace/commit/d27c0e5228fed25d3017748ac6fc54bc0b5fbf11))
+
 ## [0.51.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.50.0...v0.51.0) (2026-12-20)
 
 
