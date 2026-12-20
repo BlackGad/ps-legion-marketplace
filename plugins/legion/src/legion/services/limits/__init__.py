@@ -225,6 +225,15 @@ def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscrip
     )
 
 
+def _probe_local(home: Path, agent: Agent, deadline: float) -> Measurement:
+    if not hasattr(load_limits(agent.tool), "read_pipe"):
+        raise ProbeError("no limit readout")
+    command = account_command(agent, home)
+    # A sharing violation during cleanup must not replace the result of the probe.
+    with tempfile.TemporaryDirectory(prefix="legion-limits-", ignore_cleanup_errors=True) as folder:
+        return probe(agent.tool, command, Path(folder), deadline)
+
+
 # Each check reports quota independently of the remembered subscription metadata.
 def check_account(
     home: Path,
@@ -261,13 +270,7 @@ def check_account(
         return _unknown("check throttled")
     deadline = time.monotonic() + PROBE_SECONDS
     try:
-        if guest_probe is not None:
-            measurement = guest_probe(deadline)
-        else:
-            command = account_command(agent, home)
-            # A sharing violation during cleanup must not replace the result of the probe.
-            with tempfile.TemporaryDirectory(prefix="legion-limits-", ignore_cleanup_errors=True) as folder:
-                measurement = probe(agent.tool, command, Path(folder), deadline)
+        measurement = guest_probe(deadline) if guest_probe is not None else _probe_local(home, agent, deadline)
         bound = worker_identity is None or matches_account_binding(home, agent, worker_identity)
     except ThrottledError as error:
         if error.retry_at is not None:

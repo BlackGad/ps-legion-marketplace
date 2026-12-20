@@ -43,7 +43,8 @@ def _bar(row: LimitRow) -> str:
 
 
 def bars_lines(reports: list["AccountLimits"]) -> list[str]:
-    displays = {tool: load_limits(tool, "LABEL", "ICON", "BAR_WINDOWS", "BAR_SCOPES") for tool in packaged_skills()}
+    selected = {report.tool for report in reports}
+    displays = {tool: display for tool in packaged_skills() if hasattr(display := load_limits(tool, "LABEL", "ICON", "BAR_WINDOWS", "BAR_SCOPES"), "read_pipe") or tool in selected}
     pools: dict[str, dict[str, AccountLimits]] = {}
     for report in reports:
         pool_id = report.pool[0] if report.pool else report.account

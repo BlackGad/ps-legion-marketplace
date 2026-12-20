@@ -630,6 +630,14 @@
       "minLength": 1,
       "type": "string"
     },
+    "fixedProfile": {
+      "default": false,
+      "type": "boolean"
+    },
+    "pluginFrom": {
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "type": "string"
+    },
     "command": {
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"
@@ -759,16 +767,56 @@
   "required": [
     "schemaVersion",
     "id",
-    "command",
-    "configEnv",
     "signinArgs",
     "loginFiles",
     "foundry",
     "roles",
-    "plugin",
-    "hooks",
-    "install"
+    "hooks"
   ],
   "type": "object",
+  "if": {
+    "required": [
+      "pluginFrom"
+    ],
+    "properties": {
+      "pluginFrom": {
+        "type": "string"
+      }
+    }
+  },
+  "then": {
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "configEnv"
+          ]
+        },
+        {
+          "required": [
+            "plugin"
+          ]
+        },
+        {
+          "required": [
+            "install"
+          ]
+        }
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "command",
+      "configEnv",
+      "plugin",
+      "install"
+    ]
+  },
   "title": "legion tool descriptor"
 }

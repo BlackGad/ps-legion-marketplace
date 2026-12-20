@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.core._output import NO_ACCOUNTS, list_lines
-from legion.core._validate import DESCRIPTOR_PROBLEM, problem_line
+from legion.core._validate import DESCRIPTOR_PROBLEM, load_tool_descriptor, problem_line
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_guidance
 
@@ -47,7 +48,12 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
             if show_folder and agent.local_login_file_present is False:
                 detail += ", sign-in needed"
         folder = (agent.config_dir or "unknown") if show_folder and agent.placement == "local" else ""
-        rows.append([agent.id, agent.tool, agent.placement, detail, folder])
+        tool = load_tool_descriptor(agent.tool)
+        label = agent.tool
+        if tool and tool.fixed_profile:
+            label = tool.title
+            detail += ", sign-in unknown"
+        rows.append([agent.id, label, agent.placement, detail, folder])
     return report.accounts, list_lines("accounts", rows)
 
 
@@ -63,13 +69,13 @@ def problem_note(report: StatusReport) -> str | None:
     return f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else None
 
 
-def _next_step(report: StatusReport, legion: str) -> list[str]:
+def _next_step(report: StatusReport, legion: str, home: Path | None) -> list[str]:
     if report.guardians or report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
         return []
     eligible = [agent for agent in report.accounts if agent.can_lead]
     if not eligible:
         tools = [tool for tool in load_tools() if tool.can_lead("local")]
-        return account_guidance(tools, legion=legion, adding_local=bool(report.accounts))
+        return account_guidance(tools, home=home, legion=legion, adding_local=bool(report.accounts))
     lines = ["Next: set up your Guardian"]
     if not any(agent.local_login_file_present for agent in eligible):
         lines.extend(["  If you haven't signed in yet, run:", "", f"  {legion} account signin {eligible[0].id}"])
@@ -99,7 +105,7 @@ def _knowledge_lines(knowledge: KnowledgeStatus) -> list[str]:
     return lines
 
 
-def status_lines(report: StatusReport, *, legion: str = "legion") -> list[str]:
+def status_lines(report: StatusReport, *, home: Path | None = None, legion: str = "legion") -> list[str]:
     if report.accounts:
         _, lines = account_list(report, show_folder=True)
     elif report.settings.state in ("ok", "missing"):
@@ -140,6 +146,6 @@ def status_lines(report: StatusReport, *, legion: str = "legion") -> list[str]:
         lines.extend(["problems", *(f"  {problem_line(problem)}" for problem in report.problems)])
         count = len(report.problems)
         lines.append(f"{count} {'problem' if count == 1 else 'problems'} found.")
-    if next_step := _next_step(report, legion):
+    if next_step := _next_step(report, legion, home):
         lines.extend(["", *next_step])
     return lines

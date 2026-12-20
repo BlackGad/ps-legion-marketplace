@@ -587,6 +587,8 @@ class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
     display_name: Text | None = None
+    fixed_profile: bool = False
+    plugin_from: Name | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
@@ -614,6 +616,8 @@ class ToolDescriptor(ToolModel):
             raise ValueError("a tool with the overseer role needs overseerArgs")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
+        if self.fixed_profile and not self.plugin.default_config_dir:
+            raise ValueError("fixedProfile needs a default profile")
         return self
 
     @property
@@ -630,6 +634,7 @@ class ToolDescriptor(ToolModel):
 
 class CatalogTool(ToolModel):
     id: Name
+    plugin_from: Name | None = None
     command: Executable
     config_env: EnvironmentName
     plugin: Plugin

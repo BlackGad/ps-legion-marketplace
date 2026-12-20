@@ -56,6 +56,7 @@ from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
+from legion.core._skill_limits import load_skill
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -181,6 +182,7 @@ class Lifecycle:
 
 @pytest.fixture
 def lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lifecycle:
+    monkeypatch.setattr(load_skill("claude-desktop", "plan.py"), "check_install", lambda: "Install Claude Desktop first.")
     home = tmp_path.resolve() / "home with spaces"
     home.mkdir()
     for name in ("HOME", "USERPROFILE"):
@@ -261,9 +263,10 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
         "  Tools you can use\n"
-        "    claude   Claude Code  Legion can install it\n"
-        f"    codex    Codex        {'Found on this computer' if found else 'Legion can install it'}\n"
-        "    copilot  Copilot CLI  Legion can install it\n\n"
+        "    claude          Claude Code     Legion can install it\n"
+        "    claude-desktop  Claude Desktop  Install Claude Desktop first.\n"
+        f"    codex           Codex           {'Found on this computer' if found else 'Legion can install it'}\n"
+        "    copilot         Copilot CLI     Legion can install it\n\n"
         f"  {legion} account add <tool> <name>\n"
         f"  Example: {legion} account add {'codex codex' if found else 'claude claude'}-personal\n\n"
         "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens.\n"
@@ -336,7 +339,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     add = CliRunner().invoke(main, ["account", "add"])
     assert add.exit_code == 2
     guidance = add.stderr
-    assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
+    assert "    fourth          Fourth CLI      Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
     assert out.endswith("\n\n" + guidance)
     assert "also on this computer, outside Legion\n" in out
@@ -1022,9 +1025,9 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if with_codex:
         lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
-        ordered(output, FIRST_ACCOUNT, "codex    Codex        Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
+        ordered(output, FIRST_ACCOUNT, "codex           Codex           Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
     else:
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot         Copilot CLI     Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
     assert output.splitlines()[-1] == INSTALL_DONE
 
 
@@ -1038,7 +1041,7 @@ def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatc
 
     output = lifecycle.install().output
 
-    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code  Install a supported version first.", lifecycle.add_form)
+    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude          Claude Code     Install a supported version first.", lifecycle.add_form)
     if len(rejected) == 1:
         assert f"Example: {lifecycle.legion} account add codex codex-personal" in output
     else:
@@ -1067,6 +1070,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
             descriptor["install"][scenario]["commands"] = [] if tool == "codex" else [["prepare", "copilot"], ["install", "copilot"]]
             descriptor["install"][scenario]["docs"] = ""
         (plugin / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    desktop = Path("skills/legion-claude-desktop")
+    shutil.copytree(REPO / "plugins/legion" / desktop, plugin / desktop)
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     lifecycle.enable("claude")
 
@@ -1081,12 +1086,13 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     if scenario == "recipe":
-        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", f"Example: {lifecycle.legion} account add claude claude-personal", INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "claude          Claude Code     Found on this computer", f"Example: {lifecycle.legion} account add claude claude-personal", INSTALL_DONE)
         settings = read_json(lifecycle.settings)
         settings["agents"] = [{"id": "member-a", "tool": "claude", "configDir": str(lifecycle.account("claude"))}]
         lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
         lines = lifecycle.invoke("status").stdout.splitlines()
         assert "Next: add a local account" in lines
+        assert any("claude-desktop  Claude Desktop" in line for line in lines)
         assert not any("account signin member-a" in line for line in lines)
         assert not any("Example:" in line and "account add claude" in line for line in lines)
     elif scenario == "hints":
@@ -1181,7 +1187,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
         if attempt:
             assert "Nothing to do." in output
         ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})", hint)
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot         Copilot CLI     Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
 
@@ -2904,6 +2910,27 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
     for noise in ("Results:", "checked:", "CODEX_HOME=", "uv tool install"):
         assert noise not in result.output
     assert result.output.splitlines()[-1] == ("Nothing changed (dry run)." if dry_run else "Legion updated.")
+
+
+@pytest.mark.integration
+def test_desktop_shares_one_stock_plugin_install_and_update(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text('{"schemaVersion":1,"channels":[],"agents":[{"id":"desktop","tool":"claude-desktop","configDir":"~/.claude"}]}', encoding="utf-8")
+    profile = lifecycle.outlander("claude")
+    profile.mkdir()
+    settings = profile / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    lifecycle.install()
+    assert settings.read_text(encoding="utf-8") == "{}"
+    lifecycle.assert_plugin("claude", profile, lifecycle.version)
+    lifecycle.publish_update()
+    preview = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
+    assert preview.output.count("Checking Claude marketplaces") == 1
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
+    assert result.output.count("Updating the Claude plugin") == 1
+    lifecycle.assert_plugin("claude", profile, UPDATED)
+    assert settings.read_text(encoding="utf-8") == "{}"
 
 
 @pytest.mark.parametrize(

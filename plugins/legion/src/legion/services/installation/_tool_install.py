@@ -62,6 +62,8 @@ def load_tools() -> list[ToolDescriptor]:
 def find_recipe(tool: str) -> InstallRecipe:
     for descriptor in load_tools():
         if descriptor.id == tool:
+            if descriptor.plugin_from:
+                raise ToolInstallError(f"Install {tool} in the tool itself. For the shared plugin's CLI, run legion tool install --tool {descriptor.plugin_from}.")
             return descriptor.install
     helpers = HelpersCatalog.model_validate_json(HELPERS_PATH.read_bytes())
     recipe = helpers.root.get(tool)
@@ -90,7 +92,7 @@ def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> 
     try:
         with ExitStack() as scope:
             environment = None
-            tool = next((tool for tool in load_tools() if tool.command == name), None)
+            tool = next((tool for tool in load_tools() if not tool.plugin_from and tool.command == name), None)
             if tool is not None:
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
                 environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}

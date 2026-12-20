@@ -186,7 +186,9 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
     if not interactive():
         raise OverseerError("Choose an account: --account " + " | ".join(agent.id for agent in eligible))
     for number, agent in enumerate(eligible, 1):
-        line = f"{number}) {agent.id} ({agent.tool})"
+        descriptor = get_tool(agent.tool)
+        label = descriptor.title if descriptor.fixed_profile else agent.tool
+        line = f"{number}) {agent.id} ({label})"
         if agent.id == last:
             line += " (last)"
         click.echo(line)
@@ -216,7 +218,12 @@ def _launch(
     pairing: tuple[str, str] | None = None,
 ) -> tuple[Launch, str, bool]:
     tool = get_tool(agent.tool)
-    session_plan = getattr(load_skill(agent.tool, "plan.py"), "overseer_session", None)
+    plan = load_skill(agent.tool, "plan.py")
+    if getattr(plan, "open_session", None):
+        if channels or pairing or arguments:
+            raise OverseerError("This account opens in the app. Run legion pick without channels, pairing or extra arguments.")
+        return Launch(account=agent.id, tool=agent.tool, home=str(_home.full_path(home)), arguments=[], guardian=guardian), "", False
+    session_plan = getattr(plan, "overseer_session", None)
     session, session_args = session_plan(saved_session, _home.home_path(agent.config_dir, home), tool) if session_plan else ("", [])
     resume = bool(session_args and saved_session and session == saved_session)
     full_home = str(_home.full_path(home))
@@ -506,13 +513,35 @@ def run_handoff(home: Path, launch: GuardianLaunch, open_session: Callable[[Path
     return result
 
 
+def _app_opener(tool: str) -> Callable[[Path, str], None] | None:
+    return getattr(load_skill(tool, "plan.py"), "open_session", None)
+
+
+def _checked_opener(home: Path, tool: str, launch: Launch) -> Callable[[Path, str], None] | None:
+    opener = _app_opener(tool)
+    if opener is None:
+        return None
+    if launch.channels or launch.pairing or launch.arguments:
+        raise OverseerError("Run legion pick without channels, pairing or extra arguments for this account.")
+    if not _home.same_path(_home.resolve_directory(home), _home.resolve_directory(Path.home())):
+        raise OverseerError("This app uses Legion's default home. Run legion pick without --home.")
+    if problem := load_skill(tool, "plan.py").check_install():
+        raise OverseerError(problem)
+    return opener
+
+
+def _terminal_command(repo: Path, launch: Launch) -> list[str] | None:
+    # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
+    serialized = launch.model_dump_json()
+    if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
+        return [terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)]
+    return None
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
-    if WINDOWS and not in_place:
-        # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
-        serialized = launch.model_dump_json()
-        if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
+    if WINDOWS and not in_place and (command := _terminal_command(repo, launch)):
+        return subprocess.run(command, check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     with ExitStack() as registration:
@@ -528,6 +557,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
                 _require_overseer(agent.tool)
+                opener = _checked_opener(home, agent.tool, launch)
                 folders = _admit_channels(settings, agent, launch, home)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
@@ -548,6 +578,9 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
         _announce_context_size(home, context)
         if launch.saved is not None:
             save_last(repo, home, launch.saved)
+        if opener:
+            click.echo(f"Check the folder {context.repo} in the app, then press Send within five minutes.")
+            return run_handoff(home, context, opener)
         with ExitStack() as receivers:
 
             def prepare_session(environment: dict[str, str]) -> None:
@@ -794,7 +827,8 @@ def run(
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
-    _report_launch_result(code, home, repo, launch, connection)
+    if _app_opener(launch.tool) is None:
+        _report_launch_result(code, home, repo, launch, connection)
     return code
 
 
