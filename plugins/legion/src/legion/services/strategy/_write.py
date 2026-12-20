@@ -20,15 +20,14 @@ from typing import (
     Any,
     Literal,
     Optional,
+    cast,
 )
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     TypeAdapter,
     ValidationError,
 )
-from pydantic.alias_generators import to_camel
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
@@ -42,50 +41,25 @@ from legion.core._strategy_models import (
     BacklogItem,
     Goal,
     Milestone,
-    Revision,
     TaskNumber,
     TimestampId,
     Task,
 )
 from legion.services.strategy import _activity
 from legion.services.strategy._read import StrategyError, _task_key
+from legion.services.strategy._write_inputs import (
+    CLOSABLE,
+    DERIVED,
+    FIXED,
+    MOVES,
+    Group,
+    Target,
+    validate_write,
+)
 
 GIT_SECONDS = 20
-GoalAction = Literal["add", "set", "move", "reorder", "close"]
-BacklogAction = Literal[GoalAction, "pick_up"]
 STALE = "changed since you read it; read it again"
 MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
-# Filled in on read, never stored.
-DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "queue"}
-# These come from the service when an item is created; the caller never supplies them.
-ASSIGNED = {"id", "status", "revision", "goalId", "milestoneId", "fromBacklog", "waitingOn"}
-# Never changed by `set`.
-FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
-WORK_MOVES = {
-    "planned": ("active", "done", "dropped"),
-    "active": ("waiting", "paused", "done", "dropped"),
-    "waiting": ("active", "dropped"),
-    "paused": ("active", "dropped"),
-}
-MOVES = {
-    "goal": WORK_MOVES,
-    "milestone": WORK_MOVES,
-    "task": {"planned": ("active", "done", "dropped"), "active": ("waiting", "done", "dropped"), "waiting": ("active", "dropped")},
-    "backlog": {"open": ("planned",), "planned": ("open",)},
-}
-PARENTS = {"goal": set(), "milestone": {"goal_id"}, "task": {"goal_id", "milestone_id"}}
-
-
-class Target(BaseModel):
-    model_config = ConfigDict(extra="forbid", alias_generator=to_camel, populate_by_name=True)
-
-    kind: Optional[Literal["goal", "milestone", "task"]] = None
-    goal_id: Optional[str] = None
-    milestone_id: Optional[str] = None
-    number: Optional[str] = None
-    title: Optional[str] = None
-    order: Optional[list[str]] = None
-    history_file: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -156,12 +130,12 @@ class Outcome:
 
 
 def _invalid(error: ValidationError) -> str:
-    found = error.errors()[0]
-    place = ".".join(str(part) for part in found["loc"])
-    if place == "title":
-        return "title must be 1 to 60 characters"
-    message = found["msg"].removeprefix("Value error, ")
-    return f"{place}: {message}" if place else message
+    problems = []
+    for found in error.errors(include_url=False, include_input=False):
+        place = ".".join(str(part) for part in found["loc"])
+        message = found["msg"].removeprefix("Value error, ")
+        problems.append(f"{place}: {message}" if place else message)
+    return "\n".join(problems)
 
 
 def _check_id(adapter_type: Any, value: Optional[str], name: str) -> str:
@@ -189,10 +163,10 @@ def _no_links(state: Path, path: Path) -> None:
         current = current.parent
 
 
-def _stored(place: Place, missing: str = STALE) -> Any:
+def _stored(place: Place, missing: str | StrategyError = STALE) -> Any:
     _no_links(place.state, place.file)
     if not place.file.is_file():
-        raise StrategyError(missing)
+        raise StrategyError(missing) if isinstance(missing, str) else missing
     try:
         return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
     except ValidationError as error:
@@ -325,16 +299,9 @@ def _create(state: Path, kind: str, fields: dict[str, object], target: Target, c
     return place, created
 
 
-def _clean(raw: dict[str, object]) -> dict[str, object]:
-    found = ASSIGNED & set(raw)
-    if found:
-        raise StrategyError(f"{min(found)} is set by the service")
-    return raw
-
-
 def _add(state: Path, group: str, kind: str, raw: dict[str, object], target: Target, intent: str, why: Optional[str]) -> Outcome:
     change = Change()
-    place, created = _create(state, kind, _clean(raw), target, change)
+    place, created = _create(state, kind, raw, target, change)
     if (companion := place.companion) is not None:
         quote = "\n".join(f"> {line}" if line else ">" for line in intent.splitlines())
         reason = _text(created.get("reason")) if kind == "backlog" else why
@@ -343,16 +310,16 @@ def _add(state: Path, group: str, kind: str, raw: dict[str, object], target: Tar
     return Outcome({"item": created}, f'{group}: add "{created["title"]}"', change=change)
 
 
-def _set(state: Path, group: str, kind: str, raw: dict[str, object]) -> Outcome:
-    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
-    old = _stored(place)
-    new = _parse(kind, raw)
-    if new.revision != old.revision:
-        raise StrategyError(STALE)
-    before, after = _dict(old), _dict(new)
-    for name in sorted(FIXED):
-        if before.get(name) != after.get(name):
-            raise StrategyError(f"{name} cannot be changed")
+def _set(place: Place, group: str, raw: dict[str, object], old: Any) -> Outcome:
+    before = _dict(old)
+    problems = _echo_problems(raw, before, raw.keys() & FIXED, "set")
+    after = before
+    try:
+        after = _dict(_parse(place.kind, {**before, **{key: value for key, value in raw.items() if key not in FIXED}}))
+    except StrategyError as error:
+        problems.append(str(error))
+    if problems:
+        raise StrategyError("\n".join(problems))
     if {**before, "revision": 0} == {**after, "revision": 0}:
         return Outcome({"skip": "already done", "item": before})
     after["revision"] = old.revision + 1
@@ -484,7 +451,7 @@ def _move_milestone(place: Place, goal_id: str, change: Change) -> Place:
     return destination
 
 
-def _move_candidates(state: Path, kind: str, ident: str) -> Iterator[Place]:
+def _source_candidates(state: Path, kind: str, ident: str) -> Iterator[Place]:
     goals = Place(state, "goal")
     _no_links(state, goals.collection)
     for goal in _open_ids(goals):
@@ -497,71 +464,69 @@ def _move_candidates(state: Path, kind: str, ident: str) -> Iterator[Place]:
             yield Place(state, kind, goal, milestone, ident)
 
 
-def _move_place(state: Path, kind: str, raw: dict[str, object]) -> Place:
+def _source_place(state: Path, kind: str | None, raw: dict[str, object], target: Target, action: str) -> Place:
     ident = _text(raw.get("id"))
-    if kind == "goal" or "goalId" in raw or "milestoneId" in raw:
-        return _place(state, kind, ident, _text(raw.get("goalId")), _text(raw.get("milestoneId")))
+    goal = _text(raw.get("goalId"))
+    milestone = _text(raw.get("milestoneId"))
+    target_goal = None if action == "move" else target.goal_id
+    problems = []
+    if target_goal is not None and (goal or (ident if kind == "goal" else None)) not in (None, target_goal):
+        problems.append("item not found under target.goalId; it contradicts the item's goal")
+    if target.milestone_id is not None and milestone not in (None, target.milestone_id):
+        problems.append("item not found under target.milestoneId; it contradicts item.milestoneId")
+    if target.milestone_id is not None and (kind == "goal" or (kind == "milestone" and target.milestone_id != ident)):
+        problems.append("item not found under target.milestoneId; check the milestone ID")
+    if problems:
+        raise StrategyError("\n".join(problems))
+    goal = goal or target_goal
+    milestone = milestone or (None if kind == "milestone" else target.milestone_id)
+    if kind in ("goal", "backlog") or (kind == "milestone" and goal) or (kind == "task" and goal and milestone):
+        return _place(state, kind, ident, goal, milestone)
     identifier = _check_id(TaskNumber if kind == "task" else TimestampId, ident, "id")
+    candidates = iter([Place(state, "goal", id=identifier), *_source_candidates(state, "milestone", identifier)]) if kind is None else _source_candidates(state, kind, identifier)
     match = None
-    for candidate in _move_candidates(state, kind, identifier):
+    for candidate in candidates:
+        candidate_goal = candidate.id if candidate.kind == "goal" else candidate.goal
+        if (goal and candidate_goal != goal) or (milestone and candidate.milestone != milestone):
+            continue
         _no_links(state, candidate.file)
         if candidate.file.is_file():
             if match is not None:
-                raise StrategyError(f"item {identifier} is ambiguous; supply its source parent IDs")
+                raise StrategyError(f"item {identifier} is ambiguous; send item.goalId and item.milestoneId or target.kind as needed")
             match = candidate
     if match is None:
         raise StrategyError(f"item {identifier} not found")
-    return _place(state, kind, identifier, match.goal, match.milestone)
+    return _place(state, match.kind, identifier, match.goal, match.milestone)
 
 
-def _goals_move_source(state: Path, kind: str, raw: dict[str, object]) -> tuple[Place, Any]:
-    allowed = {"id", "revision", "status"} | {to_camel(parent) for parent in PARENTS[kind]}
-    if raw.get("status") == "waiting":
-        allowed.add("waitingOn")
-    if extra := raw.keys() - allowed:
-        raise StrategyError(f"item.{min(extra)} is not used by move")
-    place = _move_place(state, kind, raw)
-    old = _stored(place, missing=f"item {place.id} not found")
-    try:
-        revision = TypeAdapter(Revision).validate_python(raw.get("revision"), strict=True)
-    except ValidationError:
-        raise StrategyError("item.revision must be a positive integer") from None
-    if revision != old.revision:
-        raise StrategyError(STALE)
-    return place, old
+def _echo_problems(raw: dict[str, object], before: dict[str, object], fields: set[str], action: str) -> list[str]:
+    return [f"item.{name} cannot be changed by {action}; send its read value or omit it" for name in sorted(fields) if raw[name] != before.get(name)]
 
 
-def _check_move_status(kind: str, old_status: str, desired: object) -> None:
-    if desired not in MOVES[kind].get(old_status, ()):
-        raise StrategyError(f"cannot move {kind} from {old_status} to {desired}")
+def _move_status_problem(kind: str, old_status: str, desired: object) -> str | None:
+    allowed = MOVES[kind].get(old_status, [])
+    if desired in allowed:
+        return None
+    hint = f"send item.status as {', '.join(allowed)}" if allowed else "close this item if it is ready to archive"
+    return f"cannot move {kind} from {old_status} to {desired}; {hint}"
 
 
-def _backlog_move_source(state: Path, raw: dict[str, object]) -> tuple[Place, Any]:
-    place = _place(state, "backlog", _text(raw.get("id")))
-    old = _stored(place)
-    parsed = _parse("backlog", raw, status=old.status, waitingOn=None)
-    if parsed.revision != old.revision:
-        raise StrategyError(STALE)
-    _check_move_status("backlog", old.status, raw.get("status"))
-    if {**_dict(parsed), "revision": 0} != {**_dict(old), "revision": 0}:
-        raise StrategyError("only the status can change with move; use set for other fields")
-    return place, old
-
-
-def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
-    desired = raw.get("status")
+def _move(place: Place, group: str, raw: dict[str, object], why: Optional[str], target: Target, old: Any) -> Outcome:
+    state, kind = place.state, place.kind
+    desired = raw.get("status", old.status)
     update_waiting = desired == "waiting" and "waitingOn" in raw
-    goal_id = None
-    if kind == "backlog":
-        place, old = _backlog_move_source(state, raw)
-    else:
-        place, old = _goals_move_source(state, kind, raw)
-        if "goal_id" in target.model_fields_set:
-            goal_id = _check_id(TimestampId, target.goal_id, "target.goalId")
-        if desired != old.status or (goal_id is None and not update_waiting):
-            _check_move_status(kind, old.status, desired)
-    if desired == "dropped" and not (why and why.strip()):
-        raise StrategyError("a reason is required")
+    changing = {"status", "waitingOn"} if update_waiting else {"status"}
+    problems = _echo_problems(raw, _dict(old), raw.keys() - changing, "move")
+    goal_id = target.goal_id if kind == "milestone" and target.goal_id != place.goal else None
+    keeping_status = desired == old.status and ((kind == "milestone" and target.goal_id is not None) or update_waiting)
+    if not keeping_status and (problem := _move_status_problem(kind, old.status, desired)):
+        problems.append(problem)
+    if desired == "waiting" and (desired != old.status or update_waiting):
+        reason = _text(raw.get("waitingOn"))
+        if not (reason and reason.strip()):
+            problems.append("waitingOn is required while waiting; send the reason in item.waitingOn")
+    if problems:
+        raise StrategyError("\n".join(problems))
     if kind != "backlog" and old.status == "planned" and desired == "done":
         if goal_id not in (None, place.goal):
             raise StrategyError("a milestone cannot move to another goal and finish in the same write")
@@ -593,16 +558,18 @@ def _move(state: Path, group: str, kind: str, raw: dict[str, object], why: Optio
     return Outcome({"item": updated}, f'{group}: {verb} "{old.title}"', why=why or "" if desired == "dropped" else "", change=change)
 
 
-def _close(state: Path, group: str, kind: str, raw: dict[str, object], why: Optional[str], history_file: Optional[str]) -> Outcome:
-    place = _place(state, kind, _text(raw.get("id")), _text(raw.get("goalId")), _text(raw.get("milestoneId")))
-    old = _stored(place)
-    if _parse(kind, raw, status=old.status, waitingOn=getattr(old, "waiting_on", None)).revision != old.revision:
-        raise StrategyError(STALE)
-    if kind != "backlog" and old.status not in ("done", "dropped"):
-        raise StrategyError(f"cannot move {kind} from {old.status} to closed")
-    if not (why and why.strip()):
-        raise StrategyError("a reason is required")
-    link = _history_link(state, history_file) if kind in ("goal", "milestone") else "-"
+def _close(place: Place, group: str, why: str, history_file: Optional[str], old: Any, problems: list[str]) -> Outcome:
+    state, kind = place.state, place.kind
+    if kind != "backlog" and old.status not in CLOSABLE:
+        problems.append(f"cannot move {kind} from {old.status} to closed; finish or drop it first")
+    link = "-"
+    if kind in ("goal", "milestone"):
+        try:
+            link = _history_link(state, history_file)
+        except StrategyError as error:
+            problems.append(str(error))
+    if problems:
+        raise StrategyError("\n".join(problems))
     _check_children(place, old)
     change = Change()
     outcome = "removed" if kind == "backlog" else old.status
@@ -630,11 +597,8 @@ def _reorder(state: Path, group: str, kind: str, target: Target) -> Outcome:
     return Outcome({"order": order}, f'{group}: reorder "{title}"', change=Change(writes={place.order: _bytes_list(order)}, created=created))
 
 
-def _pick_up(state: Path, raw: dict[str, object], why: Optional[str], target: Target) -> Outcome:
-    place = _place(state, "backlog", _text(raw.get("id")))
-    old = _stored(place)
-    if _parse("backlog", raw).revision != old.revision:
-        raise StrategyError(STALE)
+def _pick_up(place: Place, why: Optional[str], target: Target, old: Any) -> Outcome:
+    state = place.state
     assert target.kind is not None
     fields: dict[str, object] = {"title": target.title or old.title}
     if target.kind != "task" and old.external is not None:
@@ -653,43 +617,6 @@ def _pick_up(state: Path, raw: dict[str, object], why: Optional[str], target: Ta
             raise StrategyError(f"could not read {source.name}: {error}") from None
     _archive(state, place, old, f"taken into {created['title']}", why or old.reason, "-", change)
     return Outcome({"item": created, "taken": old.id}, f'backlog: pick up "{old.title}"', change=change)
-
-
-def _check_arguments(group: str, action: str, item: Optional[dict[str, object]], why: Optional[str], target: Target) -> None:
-    if (item is None) == (action != "reorder"):
-        raise StrategyError("item is not used by reorder" if action == "reorder" else "item is required")
-    kind = target.kind
-    needed: set[str] = set()
-    optional: set[str] = set()
-    if group == "goals":
-        if kind is None:
-            raise StrategyError("target.kind is required")
-        needed = {"kind"}
-        if action in ("add", "reorder"):
-            needed |= PARENTS[kind]
-        if action == "add" and kind == "task":
-            needed.add("number")
-        if action == "reorder":
-            needed.add("order")
-        if action == "close" and kind in ("goal", "milestone"):
-            needed.add("history_file")
-        if action == "move" and kind == "milestone":
-            optional.add("goal_id")
-    elif action == "reorder":
-        needed = {"order"}
-    elif action == "pick_up":
-        if kind is None:
-            raise StrategyError("target.kind is required")
-        needed = {"kind"} | PARENTS[kind] | ({"number"} if kind == "task" else set())
-        optional = {"title"}
-    names = {name: to_camel(name) for name in Target.model_fields}
-    given = set(target.model_fields_set)
-    for name in sorted(needed - given):
-        raise StrategyError(f"target.{names[name]} is required")
-    for name in sorted(given - needed - optional):
-        raise StrategyError(f"target.{names[name]} is not used by {action}")
-    if why is not None and action not in ("move", "close", "pick_up") and not (action == "add" and kind in ("goal", "milestone")):
-        raise StrategyError(f"why is not used by {action}")
 
 
 @dataclass
@@ -907,50 +834,63 @@ def _publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
+def _write_arguments(action: str, item: dict[str, object] | None, why: str | None, target: Target | None, intent: str | None, tags: dict[str, str]) -> dict[str, object]:
+    arguments = {"action": action, "item": item, "target": target.model_dump(by_alias=True, exclude_unset=True) if target else None, "why": why, "intent": intent, "tags": tags}
+    return {name: value for name, value in arguments.items() if value is not None}
+
+
 def plan_write(
     state: Path,
-    group: Literal["goals", "backlog"],
-    action: BacklogAction,
+    group: Group,
+    action: str,
     item: Optional[dict[str, object]] = None,
     why: Optional[str] = None,
     target: Optional[Target] = None,
     intent: Optional[str] = None,
 ) -> Outcome:
-    # Decides one change from the stored state and the request, without writing or committing it.
-    target = target or Target()
-    _check_arguments(group, action, item, why, target)
-    kind = target.kind if group == "goals" else "backlog"
-    assert kind is not None or action == "pick_up"
-    shaped = (intent or "").strip()
-    if action == "add" and kind != "task":
-        if not shaped:
-            raise StrategyError("pass the owner's shaped words in intent")
-    elif intent is not None:
-        raise StrategyError("intent is only used when adding a backlog item, goal or milestone")
-    raw = item or {}
+    # Decide one change without touching the files.
+    arguments = _write_arguments(action, item, why, target, intent, {})
+    kind, raw, scope = validate_write(group, arguments)
+    return _plan(state, group, action, kind, raw, scope, why, intent)
+
+
+class _RevisionChangedError(StrategyError):
+    def __init__(self, place: Place, message: str = STALE) -> None:
+        super().__init__(message)
+        self.file = place.file.relative_to(place.state).as_posix()
+
+
+def _plan(state: Path, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
     if action == "add":
         assert kind is not None
-        return _add(state, group, kind, raw, target, shaped, why)
-    if action == "set":
-        assert kind is not None
-        return _set(state, group, kind, raw)
-    if action == "move":
-        assert kind is not None
-        return _move(state, group, kind, raw, why, target)
-    if action == "close":
-        assert kind is not None
-        return _close(state, group, kind, raw, why, target.history_file)
+        return _add(state, group, kind, raw, target, (intent or "").strip(), why)
     if action == "reorder":
         assert kind is not None
         return _reorder(state, group, kind, target)
-    return _pick_up(state, raw, why, target)
+    place = _source_place(state, kind, raw, target, action) if group == "goals" else _place(state, "backlog", _text(raw.get("id")))
+    old = _stored(place, missing=_RevisionChangedError(place, f"item {place.id} not found"))
+    if raw["revision"] != old.revision:
+        raise _RevisionChangedError(place)
+    if (place.kind in ("task", "milestone") and old.goal_id != place.goal) or (place.kind == "task" and old.milestone_id != place.milestone):
+        raise StrategyError("the stored item's parent IDs do not match its location; read it again and check its state")
+    if action == "set":
+        return _set(place, group, raw, old)
+    if action == "move":
+        return _move(place, group, raw, why, target, old)
+    problems = _echo_problems(raw, _dict(old), set(raw), action)
+    if action == "close":
+        assert why is not None
+        return _close(place, group, why, target.history_file, old, problems)
+    if problems:
+        raise StrategyError("\n".join(problems))
+    return _pick_up(place, why, target, old)
 
 
-def _tag_refusal(conflicts: dict[str, str | None]) -> StrategyError:
+def _tag_refusal(conflicts: dict[str, str | None], missing: list[str] | None = None) -> StrategyError:
     oldest = min((tag for tag in conflicts.values() if tag is not None and _activity.TAG_PATTERN.fullmatch(tag)), default=None)
     lines = [f"{path} (you saw {tag if tag is not None else 'no tag'})" for path, tag in sorted(conflicts.items())]
     hint = f"read the log from {oldest}" if oldest else "read fresh"
-    return StrategyError("\n".join(["changed since you read it:", *lines, hint]))
+    return StrategyError("\n".join(["changed since you read it:", *lines, hint, *(missing or [])]))
 
 
 def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: Change, tags: dict[str, str]) -> None:
@@ -970,22 +910,22 @@ def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: 
             if any(root != absolute and absolute.is_relative_to(root) for root in roots):
                 conflicts[name] = None
             else:
-                missing.append(name)
+                missing.append(f"read {name} first")
         elif path in existing:
             if seen == "none" or seen != current_tags[name]:
                 conflicts[name] = seen
         elif seen != "none":
             conflicts[name] = seen
     if conflicts:
-        raise _tag_refusal(conflicts)
+        raise _tag_refusal(conflicts, missing)
     if missing:
-        raise StrategyError(f"read {missing[0]} first")
+        raise StrategyError("\n".join(missing))
 
 
 def write(
     repo: Path,
     group: Literal["goals", "backlog"],
-    action: BacklogAction,
+    action: str,
     item: Optional[dict[str, object]] = None,
     why: Optional[str] = None,
     target: Optional[Target] = None,
@@ -994,20 +934,24 @@ def write(
     tags: dict[str, str],
     home: Path | None = None,
 ) -> dict[str, object]:
+    return write_request(group, {**_write_arguments(action, item, why, target, intent, tags), "repo": str(repo)}, home)
+
+
+def write_request(group: Group, arguments: dict[str, object], home: Path | None) -> dict[str, object]:
+    kind, raw, target = validate_write(group, arguments)
+    action = cast(str, arguments["action"])
+    tags = cast(dict[str, str], arguments["tags"])
+    repo = Path(path) if (path := _text(arguments.get("repo"))) is not None else Path.cwd()
+    why, intent = _text(arguments.get("why")), _text(arguments.get("intent"))
     home = legion_home(selected_home(home))
     with _activity.session(repo, home, operation="write") as current:
-        if group == "goals" and action == "pick_up":
-            raise StrategyError("pick_up is only used for backlog items")
         state = current.state
         try:
-            outcome = plan_write(state, group, action, item, why, target, intent)
-        except StrategyError as error:
-            if tags and str(error) == STALE:
-                # Planning stopped before there was a file list. Compare only supplied real tags.
-                latest = current.tags_for(tags)
-                conflicts: dict[str, str | None] = {path: tag for path, tag in tags.items() if _activity.TAG_PATTERN.fullmatch(tag) and tag != latest[path]}
-                if conflicts:
-                    raise _tag_refusal(conflicts) from None
+            outcome = _plan(state, group, action, kind, raw, target, why, intent)
+        except _RevisionChangedError as error:
+            seen = tags.get(error.file)
+            if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:
+                raise _tag_refusal({error.file: seen}) from None
             raise
         change = outcome.change
         if outcome.subject:

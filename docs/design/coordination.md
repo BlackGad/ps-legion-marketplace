@@ -66,11 +66,11 @@ Read `activity` through MCP or `legion mcp activity -p since <tag>`. It returns 
 `goals_write` and `backlog_write` require `tags`, copied from the read the change was built from. Inside the guard, after the outside-edit scan, Legion lists every file the write will create, change or remove: files under a folder it removes or moves, order files, companions and history files. Rules 1 to 4 apply to every write, and an empty map is valid only when the write touches no existing file and no order file.
 
 1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
-2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Once the write has been planned, extra tags for untouched files are ignored.
+2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Extra tags for untouched files are ignored.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
 4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
 
-Legion checks the item's `revision` as well as file tags. If planning reports a stale revision, any supplied real tags that differ from the file table give the tag refusal. Otherwise the stale revision message applies.
+Legion checks the item's `revision` as well as file tags. If the revision is stale and the item's supplied tag has changed, Legion gives the tag refusal for that file. Otherwise it gives the stale revision message.
 
 | Write | Tags needed |
 | --- | --- |

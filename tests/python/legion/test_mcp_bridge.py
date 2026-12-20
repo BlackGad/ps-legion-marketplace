@@ -472,6 +472,12 @@ def test_a_write_with_a_launch_changes_state(tmp_path: Path, monkeypatch: pytest
     code, result = mcp_call(capsys, "backlog_write", *words, home=tmp_path)
     assert code == 0, result
     assert result["data"]["item"]["title"] == "Idea"
+    item = result["data"]["item"]
+    tags = json.dumps(result["data"]["tags"])
+    words = ["-p", "action", "set", "-p", "item.id", item["id"], "-p", "item.revision", str(item["revision"]), "-p", "item.reason", "Sooner", "-p", "tags", tags, "-p", "repo", str(repo)]
+    code, result = mcp_call(capsys, "backlog_write", *words, home=tmp_path)
+    assert code == 0, result
+    assert result["data"]["item"]["reason"] == "Sooner"
 
 
 @pytest.mark.parametrize("marker", [("LEGION_ROLE", "member"), ("LEGION_TASK", "task.md")])
