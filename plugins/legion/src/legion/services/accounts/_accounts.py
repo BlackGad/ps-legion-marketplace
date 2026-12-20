@@ -12,6 +12,8 @@ from legion.services.accounts import _launchers
 from legion.core._home import (
     full_path,
     owner_path_safe,
+    resolve_directory,
+    same_path,
     settings_path,
 )
 from legion.core._settings_models import (
@@ -79,6 +81,8 @@ def check_new_id(settings: PersonalisationSettings, account: str) -> None:
 
 
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
+    if get_tool(tool).plugin_from and (existing := next((row for row in settings.agents if row.tool == tool), None)):
+        return existing.id
     number = 1
     while True:
         account = f"{tool}{number}"
@@ -124,12 +128,20 @@ def finish_worker_subscription(home: Path, agent: Agent) -> None:
 def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
     _check_id(account)
     wanted = resolve_worker(settings, worker)
+    descriptor = get_tool(tool)
+    if descriptor.plugin_from:
+        if wanted.kind != "local" or not same_path(resolve_directory(home), resolve_directory(Path.home())):
+            raise AccountError("This account uses the tool's default profile. Add it locally in Legion's default home.")
+        if other := next((row for row in settings.agents if row.tool == tool and row.id != account), None):
+            raise AccountError(f"Use the existing account {other.id} and switch login in the tool.")
     existing = _find(settings, account)
     if existing is not None:
         if existing.tool != tool or resolve_worker(settings, existing.worker) != wanted or existing.provider is not None:
             raise AccountError(f"account '{account}' already exists with other values")
         return existing
     check_new_id(settings, account)
+    if descriptor.plugin_from:
+        return Agent.model_validate({"id": account, "tool": tool, "configDir": descriptor.plugin.default_config_dir})
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
@@ -377,6 +389,8 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
+        if get_tool(old.tool).plugin_from:
+            raise AccountError("To change this account's ID, end its launch, remove the account and add it with the new ID.")
         if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id

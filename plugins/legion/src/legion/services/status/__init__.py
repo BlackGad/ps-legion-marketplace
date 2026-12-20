@@ -1,5 +1,6 @@
 import shutil
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -35,8 +36,9 @@ from legion.core._home import (
     scan_guardians,
     settings_path,
 )
-from legion.core._launch_record import read_registered_guardian_launch
-from legion.core._stop_event import awake_launches
+from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
+from legion.core._process import live_process
+from legion.core._stop_event import awake_launches, lookup_handoff
 from legion.core._settings_models import (
     Agent,
     ChannelDescriptor,
@@ -365,6 +367,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     for guardian in guardians:
         key, launch_id = awake.get(guardian, ("", ""))
         receipt = read_registered_guardian_launch(home, launch_id, guardian, key) if launch_id else None
+        if receipt is None and launch_id and (candidate := read_guardian_launch(home, launch_id, include_handoff=True)):
+            state = candidate.handoff
+            if state and "enginePid" in state and (engine := live_process(int(state["enginePid"]), datetime.fromisoformat(str(state["engineStartedAt"])))):
+                bound = lookup_handoff(home, candidate.repo, engine)
+                if bound and bound.launch_id == launch_id and bound.guardian == guardian:
+                    receipt = bound
         guardian_status.append(GuardianStatus(id=guardian, awake_in=str(receipt.repo) if receipt else None, channel=receipt.channel if receipt else None))
     dispatch_repo = repo
     if shutil.which("git") is not None:

@@ -1,8 +1,9 @@
 import json
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -11,6 +12,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails
 
 from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._home import home_path, resolve_directory, same_path
 from legion.core._plugin import (
     NAME_PATTERN,
     PLUGIN_ROOT,
@@ -159,11 +161,34 @@ def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: 
     return [model.model_validate(read_channel(path)) for path in paths]
 
 
+SHARED_PLUGIN_FIELDS = ("command", "configEnv", "plugin", "install")
+
+
+def resolve_tool_descriptor(source: Any, lookup: Callable[[str], Any]) -> ToolDescriptor:
+    if isinstance(source, dict) and (provider_id := source.get("pluginFrom")) is not None:
+        provider = lookup(provider_id) if isinstance(provider_id, str) else None
+        if not isinstance(provider, dict) or provider.get("id") != provider_id or provider.get("pluginFrom"):
+            raise ValueError("pluginFrom must name a provisioning tool directly")
+        if any(field in source for field in SHARED_PLUGIN_FIELDS):
+            raise ValueError("pluginFrom cannot override provisioning fields")
+        stock = provider.get("plugin", {})
+        if not isinstance(stock, dict) or not stock.get("defaultConfigDir"):
+            raise ValueError("pluginFrom needs a provider with a default profile")
+        source = source | {field: provider[field] for field in SHARED_PLUGIN_FIELDS if field in provider}
+        if isinstance(source.get("install"), dict):
+            source["install"] = source["install"] | {"container": False, "sshSystems": []}
+    return ToolDescriptor.model_validate(source)
+
+
 def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
-    folder = packaged_skills(PLUGIN_ROOT).get(tool_id)
-    if folder is None:
+    skills = packaged_skills(PLUGIN_ROOT)
+    if tool_id not in skills:
         return None
-    tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())
+
+    def read(name: str) -> Any:
+        return json.loads(skill_file(skills[name], "tool.json").read_bytes()) if name in skills else None
+
+    tool = resolve_tool_descriptor(read(tool_id), read)
     if tool.id != tool_id:
         raise PackagedToolsError(UPDATE_PLUGIN)
     return tool
@@ -187,6 +212,8 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
 
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None, *, show_system: bool = True) -> str | None:
+    if tool.plugin_from and placement != "local":
+        return f"{tool_label(tool.id, full=True)} uses one local account. Add it without worker options."
     if placement == "container" and not tool.install.container:
         return f"{tool_label(tool.id, full=True)} does not run in a container"
     if placement == "ssh":
@@ -216,6 +243,7 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
     accounts: dict[str, int] = {}
+    fixed_profiles: dict[str, int] = {}
     for index, agent in enumerate(settings.agents):
         label = f"Account {agent.id} (agents[{index}])"
         if (first := _first_use(accounts, agent.id, index)) is not None:
@@ -223,6 +251,16 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
         tool = tools.get(agent.tool) if tools is not None else None
         if tools is not None and tool is None:
             problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
+        if tool and tool.plugin_from:
+            stock = tool.plugin.default_config_dir
+            if (first := _first_use(fixed_profiles, tool.id, index)) is not None:
+                problems.append(finding(f"{label} duplicates the fixed account in agents[{first}]", "Keep one account for this tool and switch login in the tool"))
+            if (
+                agent.command
+                or agent.provider
+                or (stock and agent.config_dir and not same_path(resolve_directory(home_path(agent.config_dir, Path.home())), resolve_directory(home_path(stock, Path.home()))))
+            ):
+                problems.append(finding(f"{label} must use its default profile", f"Set configDir to {stock} and remove command and provider"))
         try:
             worker = resolve_worker(settings, agent.worker)
         except UnknownWorkerError:

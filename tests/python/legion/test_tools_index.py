@@ -331,6 +331,7 @@ def test_rejects_malformed_or_incomplete_tool_descriptor(generator: ModuleType, 
 def test_reports_invalid_neighbors_in_folder_order(generator: ModuleType, plugin: Path) -> None:
     edit_json(plugin / "skills" / "legion-codex" / "tool.json", "id", "aaa")
     edit_json(plugin / "skills" / "legion-claude" / "tool.json", "id", "zzz")
+    edit_json(plugin / "skills" / "legion-claude-desktop" / "tool.json", "pluginFrom", "zzz")
     with pytest.raises(ValueError, match="tool id 'zzz' does not match"):
         generator.render_tools_index(plugin / "skills")
 
@@ -339,6 +340,20 @@ def test_duplicate_tool_id_takes_precedence_over_a_skill_error(generator: Module
     edit_json(plugin / "skills" / "legion-claude" / "tool.json", "id", "zzz")
     edit_json(plugin / "skills" / "legion-codex" / "tool.json", "id", "zzz")
     with pytest.raises(ValueError, match="duplicate tool id 'zzz'"):
+        generator.render_tools_index(plugin / "skills")
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("pluginFrom", "missing", "must name a provisioning tool"),
+        ("pluginFrom", "claude-desktop", "must name a provisioning tool"),
+        ("command", "different", "cannot override provisioning fields"),
+    ],
+)
+def test_shared_plugin_provider_is_direct_and_owns_its_recipe(generator: ModuleType, plugin: Path, key: str, value: str, message: str) -> None:
+    edit_json(plugin / "skills" / "legion-claude-desktop" / "tool.json", key, value)
+    with pytest.raises(ValueError, match=message):
         generator.render_tools_index(plugin / "skills")
 
 

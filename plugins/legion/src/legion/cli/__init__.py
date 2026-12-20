@@ -823,7 +823,8 @@ def remote_remove(context: click.Context, alias: str) -> None:
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
     from legion.core._settings_models import resolve_worker
-    from legion.services.accounts._accounts import AccountError
+    from legion.core._skill_limits import tool_label
+    from legion.services.accounts._accounts import AccountError, get_tool
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
     from legion.services.limits import _pool
@@ -836,6 +837,9 @@ def account_signin(context: click.Context, account_id: str) -> None:
         agent = next((row for row in settings.agents if row.id == account_id), None)
         if agent is None:
             raise AccountError(f"unknown account '{account_id}'")
+        if get_tool(agent.tool).plugin_from:
+            click.echo(f"Open {tool_label(agent.tool, full=True)} and sign in there.")
+            return
         worker = resolve_worker(settings, agent.worker)
         try:
             if worker.kind == "container":

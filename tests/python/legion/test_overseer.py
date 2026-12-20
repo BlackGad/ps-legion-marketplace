@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 
 import dispatch_fakes
 import psutil
@@ -48,6 +49,10 @@ from legion.core import (
     _validate,
 )
 from legion.core._settings_models import Agent, PersonalisationSettings
+from legion.core._skill_limits import load_skill
+from legion.services.accounts._remove import remove
+from legion.services.accounts._accounts import AccountError
+from legion.core._process import process_info
 from legion.hook._hook import mode_text
 from waiting import eventually
 
@@ -159,6 +164,67 @@ def use_python_account(home: Path) -> None:
         home,
         PersonalisationSettings.model_validate({"schemaVersion": 1, "channels": [], "agents": [{"id": "copilot-a", "tool": "copilot", "configDir": "~/copilot", "command": sys.executable}]}),
     )
+
+
+def test_desktop_picker_reaches_the_bound_code_pane(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    plan = load_skill("claude-desktop", "plan.py")
+    monkeypatch.setattr(plan, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(plan, "check_install", lambda: None)
+    monkeypatch.setattr(_overseer, "secrets", SimpleNamespace(token_hex=lambda _size: "b" * 32))
+    engine = process_info(os.getpid())
+    assert engine is not None
+    references = []
+
+    def open_link(words: list[str]) -> str:
+        program, verb, uri = words
+        assert (program, verb) == ("gio", "open")
+        link = urlsplit(uri)
+        assert (link.scheme, link.netloc, link.path) == ("claude", "code", "/new")
+        assert "%20" in link.query
+        fields = parse_qs(link.query)
+        assert fields["folder"] == [str(_home.resolve_directory(repo))]
+        [prompt] = fields["q"]
+        code = prompt.split("with code ")[1].split(",")[0]
+        references.append(code)
+        assert prompt == (
+            f"Continue as the overseer. Load legion-claude-desktop. Call Legion bind_overseer with code {code}, "
+            "then read context and the takeover brief. If binding is refused, stop and tell me to run Legion again."
+        )
+        bound = _stop_event.claim_handoff(home, repo, engine, code)
+        assert bound is not None
+        assert (bound.account, bound.channel, bound.pairing) == ("desktop", "", None)
+        [guardian] = status(repo, home).guardians
+        assert guardian.awake_in == str(_home.resolve_directory(repo))
+        with pytest.raises(AccountError, match="End the account's Guardian launch"):
+            remove(home, "desktop")
+        _stop_event.raise_stop(home)
+        return ""
+
+    monkeypatch.setattr(plan, "_system_call", open_link)
+    scripted_input(monkeypatch, "4\n")
+    assert _overseer.run(repo, home, pick=True) == 0
+    assert saved_launch(repo, home).account == "desktop"
+    captured = capsys.readouterr()
+    assert "desktop (Claude Desktop)" in captured.out
+    assert "press Send" in captured.out
+    assert "launch ended" in captured.out
+    [reference] = references
+    assert reference not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("flags", [{"channels": ("main",)}, {"arguments": ("--verbose",)}, {"pair": "new"}])
+def test_desktop_refuses_cli_launch_options(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]) -> None:
+    monkeypatch.setattr(Path, "home", lambda: home)
+    settings = _settings_io.load(home)
+    settings.agents.append(Agent.model_validate({"id": "desktop", "tool": "claude-desktop", "configDir": "~/.claude"}))
+    save_settings(home, settings)
+    scripted_input(monkeypatch, "")
+    with pytest.raises(_overseer.OverseerError, match="legion pick"):
+        _overseer.run(repo, home, account="desktop", **flags)
 
 
 def scripted_input(monkeypatch: pytest.MonkeyPatch, answers: str, *, terminal: bool = True) -> None:

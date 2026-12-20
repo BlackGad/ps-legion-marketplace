@@ -7,6 +7,7 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
 from ._settings_models import PersonalisationSettings, ProjectSettings, ToolDescriptor
+from ._validate import SHARED_PLUGIN_FIELDS
 from ._strategy_models import (
     ActivityLog,
     BacklogItem,
@@ -53,6 +54,11 @@ def generated_schemas() -> dict[str, str]:
         ("activity", ActivityLog, "legion activity log"),
     ):
         schema = model.model_json_schema(schema_generator=_Draft7Schema, ref_template="#/$defs/{model}")
+        if model is ToolDescriptor:
+            schema["required"] = [field for field in schema["required"] if field not in SHARED_PLUGIN_FIELDS]
+            schema["if"] = {"required": ["pluginFrom"], "properties": {"pluginFrom": {"type": "string"}}}
+            schema["then"] = {"not": {"anyOf": [{"required": [field]} for field in SHARED_PLUGIN_FIELDS]}}
+            schema["else"] = {"required": list(SHARED_PLUGIN_FIELDS)}
         if title is not None:
             schema["title"] = title
         published = {"$schema": "http://json-schema.org/draft-07/schema#", **schema}

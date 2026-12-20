@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
@@ -55,7 +56,7 @@ from legion.core._settings_models import (
     placement,
     resolve_worker,
 )
-from legion.core._skill_limits import tool_label
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
@@ -193,7 +194,11 @@ def _source_label(source: _plugins.Source) -> str:
 
 def _update_target(home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> _plugins.UpdateTarget:
     account = next(
-        (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(_targets.account_folder(home, agent), folder)),
+        (
+            agent.id
+            for agent in settings.agents
+            if placement(agent) == "local" and _targets.provisioning_tool(agent) == entry.id and same_path(resolve_directory(_targets.account_folder(home, agent)), resolve_directory(folder))
+        ),
         None,
     )
     name = f"{account} ({folder})" if account else str(folder)
@@ -223,7 +228,7 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
 
 
 def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
-    tools = [tool for tool in tools if "overseer" in tool.roles]
+    tools = [tool for tool in tools if "overseer" in tool.roles and not tool.plugin_from]
     if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools) or not _uv_tool.reachable():
         return []
     message = "No coding CLI that can host a Legion Guardian was found."
@@ -252,7 +257,7 @@ def _installation_steps(
     has_targets = False
     skipped: list[str] = []
     knowledge_agents = settings.agents
-    for entry in catalog.tools:
+    for entry in (tool for tool in catalog.tools if not tool.plugin_from):
         account_folders: dict[str, bool] = {}
         if not updating:
             for agent in settings.agents:
@@ -465,7 +470,7 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
     wiki_folders = set()
     if settings.knowledge_enabled:
         wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
-    for entry in catalog.tools:
+    for entry in (tool for tool in catalog.tools if not tool.plugin_from):
         for folder, command in _targets.folders(home, entry, settings):
             with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
             yield entry, folder, command, catalog.wiki if with_wiki else None
@@ -648,7 +653,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     try:
         with saved_path():
             tool = _accounts.get_tool(tool_id)
-            if alias is None and (reason := placement_refusal(tool, destination)):
+            if (alias is None or tool.plugin_from) and (reason := placement_refusal(tool, destination)):
                 raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
             if alias is not None:
@@ -665,7 +670,8 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
-            _profile_add_steps(changes, home, settings, tool, agent, source)
+            prepare = _fixed_profile_steps if tool.plugin_from else _profile_add_steps
+            prepare(changes, home, settings, tool, agent, source)
             if (summary := changes.summary or "").startswith("Sign in: legion "):
                 changes.summary = summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
             _notes_step(changes, home)
@@ -768,6 +774,27 @@ def _provision_container(prerequisites: list[_container.Prerequisite], _say: Say
             raise SecurityError(prerequisite.hint)
     _container.apply_prerequisites(prerequisites)
     return "verified"
+
+
+def _fixed_profile_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
+    account = agent.id
+    if any(row.id == account for row in settings.agents):
+        changes.summary = f"skip: account {account} (already done)"
+        return
+    if source:
+        raise LifecycleError("Add this account without --source. Use legion install to set up the shared plugin.")
+    check = getattr(load_skill(tool.id, "plan.py"), "check_install", None)
+    if check and (problem := check()):
+        raise LifecycleError(problem)
+    if not shutil.which(tool.command):
+        raise LifecycleError(f"The shared plugin needs {tool.command} on PATH. Run legion tool install --tool {tool.plugin_from}, then add the account again.")
+
+    def record(_say: Say) -> str:
+        _accounts.record_profile(home, agent, None, lambda: None)
+        return "created"
+
+    changes.steps.append(Step(f"Record {tool_label(tool.id, full=True)} account {account}.", account, home, record))
+    changes.summary = "Run legion install for the shared plugin, then choose the account in legion pick."
 
 
 def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, agent: Agent, source: str | None) -> None:
@@ -1057,6 +1084,8 @@ def _knowledge_steps(
     by_tool = {entry.id: entry for entry in entries}
     seen: set[tuple[str, str]] = set()
     for agent in (agent for agent in agents if placement(agent) == "local"):
+        if _targets.provisioning_tool(agent) != agent.tool:
+            continue
         entry = by_tool.get(agent.tool)
         if entry is None:
             if updating:

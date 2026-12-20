@@ -613,6 +613,7 @@ class IdentityEnvironment(ToolModel):
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
+    plugin_from: Name | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
@@ -646,6 +647,7 @@ class ToolDescriptor(ToolModel):
 
 class CatalogTool(ToolModel):
     id: Name
+    plugin_from: Name | None = None
     command: Executable
     config_env: EnvironmentName
     plugin: Plugin

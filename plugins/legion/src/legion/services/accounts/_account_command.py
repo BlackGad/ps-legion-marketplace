@@ -64,6 +64,8 @@ class AccountCommand:
 # The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
 def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | None = None, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
     tool = get_tool(agent.tool)
+    if tool.plugin_from:
+        raise LauncherError("Open this account with legion pick. Sign in inside the tool.")
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}
     clear = [PAIRING, PAIRING_KIND]

@@ -838,6 +838,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
             descriptor["install"][scenario]["commands"] = [] if tool == "codex" else [["prepare", "copilot"], ["install", "copilot"]]
             descriptor["install"][scenario]["docs"] = ""
         (plugin / skill / "tool.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    desktop = Path("skills/legion-claude-desktop")
+    shutil.copytree(REPO / "plugins/legion" / desktop, plugin / desktop)
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     lifecycle.enable("claude")
 
@@ -2662,6 +2664,22 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
     for noise in ("Results:", "checked:", "CODEX_HOME=", "uv tool install"):
         assert noise not in result.output
     assert result.output.splitlines()[-1] == ("Preview complete. Nothing changed." if dry_run else "Legion updated.")
+
+
+@pytest.mark.integration
+def test_desktop_shares_one_stock_plugin_install_and_update(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    lifecycle.settings.parent.mkdir(parents=True)
+    lifecycle.settings.write_text('{"schemaVersion":1,"channels":[],"agents":[{"id":"desktop","tool":"claude-desktop","configDir":"~/.claude"}]}', encoding="utf-8")
+    lifecycle.install()
+    profile = lifecycle.outlander("claude")
+    lifecycle.assert_plugin("claude", profile, lifecycle.version)
+    lifecycle.publish_update()
+    preview = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
+    assert preview.output.count("Checking Claude marketplaces") == 1
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--yes")
+    assert result.output.count("Updating the Claude plugin") == 1
+    lifecycle.assert_plugin("claude", profile, UPDATED)
 
 
 @pytest.mark.parametrize(

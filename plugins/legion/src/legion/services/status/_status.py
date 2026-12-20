@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from legion.core._output import NO_ACCOUNTS, list_lines
-from legion.core._validate import problem_line
+from legion.core._skill_limits import tool_label
+from legion.core._validate import load_tool_descriptor, problem_line
 
 if TYPE_CHECKING:
     from legion.services.status import (
@@ -42,7 +43,12 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
         folder = (agent.config_dir or "unknown") if show_folder and agent.placement == "local" else ""
-        rows.append([agent.id, agent.tool, agent.placement, detail, folder])
+        descriptor = load_tool_descriptor(agent.tool)
+        label = agent.tool
+        if descriptor and descriptor.plugin_from:
+            label = tool_label(agent.tool, full=True)
+            detail += " · sign-in unknown"
+        rows.append([agent.id, label, agent.placement, detail, folder])
     return report.accounts, list_lines("accounts", rows)
 
 

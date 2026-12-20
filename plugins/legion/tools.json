@@ -85,6 +85,83 @@
       "installHint": "irm https://claude.ai/install.ps1 | iex"
     },
     {
+      "id": "claude-desktop",
+      "command": "claude",
+      "configEnv": "CLAUDE_CONFIG_DIR",
+      "plugin": {
+        "defaultConfigDir": "~/.claude",
+        "rootEnv": "CLAUDE_PLUGIN_ROOT",
+        "installedRoot": "plugins/cache/ps-legion-marketplace/legion",
+        "marketplaceAddRef": [
+          "plugin",
+          "marketplace",
+          "add",
+          "{source}#{ref}"
+        ],
+        "marketplaceAdd": [
+          "plugin",
+          "marketplace",
+          "add",
+          "{source}"
+        ],
+        "uninstall": [
+          "plugin",
+          "uninstall",
+          "legion@ps-legion-marketplace"
+        ],
+        "marketplaceRemove": [
+          "plugin",
+          "marketplace",
+          "remove",
+          "ps-legion-marketplace"
+        ],
+        "install": [
+          "plugin",
+          "install",
+          "legion@ps-legion-marketplace"
+        ],
+        "marketplaceUpdate": [
+          "plugin",
+          "marketplace",
+          "update",
+          "ps-legion-marketplace"
+        ],
+        "update": [
+          "plugin",
+          "update",
+          "legion@ps-legion-marketplace"
+        ],
+        "marketplaceList": [
+          "plugin",
+          "marketplace",
+          "list",
+          "--json"
+        ],
+        "listingEnv": {
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+        },
+        "marketplaceListing": {
+          "format": "json",
+          "nameField": "name"
+        },
+        "list": [
+          "plugin",
+          "list",
+          "--json"
+        ],
+        "listing": {
+          "format": "json",
+          "idField": "id",
+          "enabledField": "enabled"
+        }
+      },
+      "hooks": {
+        "hint": ""
+      },
+      "installHint": "irm https://claude.ai/install.ps1 | iex",
+      "pluginFrom": "claude"
+    },
+    {
       "id": "codex",
       "command": "codex",
       "configEnv": "CODEX_HOME",

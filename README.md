@@ -30,6 +30,8 @@ I did not want a machine that writes software instead of me. I wanted my experie
 
 ![The owner directs the overseer, which leads Claude Code, Codex and Copilot members and saves a handoff for the next session.](docs/images/d1-hero.png)
 
+On Windows, you can also choose Claude Desktop to lead the team from its Code pane. [Claude Desktop setup](plugins/legion/skills/legion-claude-desktop/references/desktop.md)
+
 ### Work keeps moving across subscriptions
 
 Bring every subscription you have, from any supported tool: today Claude Code, Codex CLI and Copilot CLI, with more on the way. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.

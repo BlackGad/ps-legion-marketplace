@@ -103,7 +103,7 @@ With knowledge enabled, update reports accounts whose tools are absent from the 
 
 Contributors can follow [Tools, roles and accounts](design/tools.md) to add and verify a tool skill.
 
-- `plugins/legion/tools.json` lists the supported coding CLIs (claude, codex, copilot): how to find each one, its account folder variable and its plugin and hook commands. It is generated from each tool skill's `tool.json`, never edited by hand.
+- `plugins/legion/tools.json` lists the supported agent tools and their plugin provisioning and hooks. Generate it from the tool skills' `tool.json` files with `tools/generate.py`.
 - `plugins/legion/helpers.json` lists the helper programs `legion tool install --tool <id>` can install, such as git or node, with their checks and download steps. Skills call it after the owner agrees; it is hidden from `legion --help`.
 - `tools/generate.py` refreshes the tools index, repository tools index, editor schemas, bootstrap copies and native hook JSON. Edit the native hook templates in the tool skills and regenerate.
 - Run `uv run --no-project python tools/flaky.py` with an authenticated GitHub CLI to find failures across the latest 100 completed runs per workflow. Use `--integration-only` for integration results or `--json` for machine-readable output. `--workflow stress.yml` reads only the stress runs and `--since <sha or YYYY-MM-DD>` counts only runs from that commit or date on; a clean scan says "zero failures".
@@ -114,6 +114,7 @@ Contributors can follow [Tools, roles and accounts](design/tools.md) to add and 
 For a missing helper such as Git or the Azure CLI, open `legion` and ask to install it; the skill previews `legion tool install --tool <helper-id>` and adds `--yes` only after your yes. See [repository helper sources and approval policy](../plugins/legion/skills/legion-overseer/references/tools.md).
 
 - Claude Code: [installation](../plugins/legion/skills/legion-claude/references/install.md), [accounts](../plugins/legion/skills/legion-claude/references/accounts.md), [plugins and hooks](../plugins/legion/skills/legion-claude/references/plugins.md).
+- Claude Desktop for Guardians: [account, launch and recovery](../plugins/legion/skills/legion-claude-desktop/references/desktop.md).
 - Codex CLI: [installation](../plugins/legion/skills/legion-codex/references/install.md), [accounts](../plugins/legion/skills/legion-codex/references/accounts.md), [plugins and hook trust](../plugins/legion/skills/legion-codex/references/plugins.md).
 - Copilot CLI: [installation and plugin commands](../plugins/legion/skills/legion-copilot/references/install.md), [accounts](../plugins/legion/skills/legion-copilot/references/accounts.md).
 
@@ -343,6 +344,8 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
+
+Register Claude Desktop with `legion account add claude-desktop [id]` and choose it with `legion pick`. It opens a new Code pane. Check the folder, then press Send within five minutes. The one local account shares the stock Claude profile and plugin. Sign in inside the app. Sign-in and quota are unknown in Legion. The app uses the console and Guardian inbox. Choose a CLI account for channels, pairing, extra arguments or members. Fully quit Desktop before upgrading the shared plugin. Removing the account leaves the profile and plugin in place. [Desktop run guide](../plugins/legion/skills/legion-claude-desktop/references/desktop.md)
 
 Each repository and Guardian has its own saved launch. `legion` and `legion --guardian <id>` can reopen the selected Guardian's conversation when the account matches and the tool can verify the session. Copilot needs the saved session folder. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
@@ -896,6 +899,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-claude`, `legion-codex`, `legion-copilot` | Run each CLI, check its limits, add or rename accounts |
+| `legion-claude-desktop` | Set up and launch a Claude Desktop Guardian |
 
 ## Works with method skills
 

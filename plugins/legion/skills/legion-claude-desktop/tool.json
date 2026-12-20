@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "claude-desktop",
+  "pluginFrom": "claude",
+  "roles": ["overseer"],
+  "overseerArgs": [],
+  "signinArgs": [],
+  "loginFiles": {},
+  "foundry": null,
+  "hooks": {"hint": ""}
+}

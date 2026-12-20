@@ -61,6 +61,8 @@ def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | Non
 
 
 def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str] | None:
+    if tool.plugin_from:
+        return None
     folder = default_folder(home, tool)
     return (folder, tool.command) if folder is not None and shutil.which(tool.command) else None
 
@@ -90,8 +92,16 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
     return None
 
 
+def provisioning_tool(agent: Agent) -> str:
+    descriptor = load_tool_descriptor(agent.tool)
+    return (descriptor.plugin_from or descriptor.id) if descriptor else agent.tool
+
+
 def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_stock: bool = True) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and placement(agent) == "local"]
+    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if placement(agent) == "local" and agent.tool == tool.id]
+    default = default_folder(home, tool)
+    if default and any(placement(agent) == "local" and agent.tool != tool.id and provisioning_tool(agent) == tool.id for agent in settings.agents):
+        accounts.append((default, account_command(home, tool, None)))
     targets: dict[str, tuple[Path, str | None]] = {}
     stock = outlander(home, tool) if include_stock else None
     for folder, command in ([stock] if stock else []) + accounts:
@@ -120,7 +130,8 @@ def plugin_copy(
     cache = folder.joinpath(*(names.get(part, part) for part in installed_root.split("/"))) if installed_root else None
     if cache is not None and (is_reparse(folder) or not owner_path_safe(cache, folder)):
         raise PluginError("installed plugin root contains a link")
-    plan = load_skill(tool.id, "plan.py") if not pin and tool.id in packaged_skills() else None
+    provider = tool.plugin_from or tool.id
+    plan = load_skill(provider, "plan.py") if not pin and provider in packaged_skills() else None
     discover = getattr(plan, "installed_manifests", None)
     candidates = discover(folder, cache, LEGION_PLUGIN, manifest_path) if discover else None
     if candidates is None:

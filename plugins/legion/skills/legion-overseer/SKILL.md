@@ -54,7 +54,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 
 Follow the [Guardian inbox](references/inbox.md) and the [channel adapter](references/communication.md#read-owner-messages). Follow the [account warning check](references/read-tools.md#overseer-account-warnings) at takeover and after each finished task.
 
-For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
+For an update request, let running members finish first. They keep their current plugin until they exit. If the owner uses Claude Desktop, ask them to end its Guardian launch and fully quit the app before updating. Give the owner the [terminal update steps](references/setup.md#update-legion).
 
 ## Terms and work size
 
