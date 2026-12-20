@@ -1,5 +1,6 @@
 # Read project settings safely and protect container profile mounts.
 
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -96,9 +97,16 @@ def container_folder(home: Path, agent: Agent, settings: PersonalisationSettings
     return folder
 
 
-def login_file_present(folder: Path, filename: str) -> bool:
-    login = folder / filename
-    return not _home.is_reparse(login) and login.is_file()
+def login_file_present(folder: Path, filename: str) -> bool | None:
+    if not _home.owner_path_safe(folder, Path(folder.anchor)):
+        return None
+    try:
+        info = (folder / filename).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    return None if _home.is_reparse_stat(info) else stat.S_ISREG(info.st_mode)
 
 
 def require_unlinked_login_config(folder: Path, tool: ToolDescriptor, *, include_ready: bool = True) -> None:

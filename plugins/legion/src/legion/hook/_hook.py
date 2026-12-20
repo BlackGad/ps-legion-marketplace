@@ -25,7 +25,8 @@ from legion.core._launch_record import (
 from legion.core._plugin import PackagedToolsError
 
 MEMBER = (
-    "legion: you are a legion member. Load the legion-member skill to read your task from LEGION_TASK and follow it. "
+    "legion: you are a legion member. Read the current staged brief named by LEGION_TASK to the end and follow its instructions. "
+    "A reopened session gets a new task and a new brief. If LEGION_TASK is unset, load the legion-member skill. "
     "Do not load legion-overseer. A summoned unit cannot summon: never start other agents. "
     "Read installed skills and plugin files in place. Keep interactive programs, real agent CLIs, credentials, session history, and other accounts' folders off-limits."
 )

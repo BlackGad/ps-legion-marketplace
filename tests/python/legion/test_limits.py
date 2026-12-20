@@ -36,6 +36,7 @@ from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.services.channels import _overseer
 from legion.services import limits as limit_service
+from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.accounts._account_command import account_command
 from legion.services.limits.limit_probes import (
     LimitsError,
@@ -1230,7 +1231,7 @@ def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.Ca
     if as_json:
         assert json.loads(output.out) == {"ok": True, "data": [], "warnings": [], "error": None}
     else:
-        assert output.out == "No accounts yet. Add one: legion account add <tool>\n"
+        assert output.out == "No accounts yet. Run legion account add to see the tools.\n"
 
 
 @pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])
@@ -1243,10 +1244,13 @@ def test_limits_takes_at_most_one_named_account_and_no_other_flags(bench: Bench,
 REMOTE_ACCOUNTS = [{"id": "claude-remote", "tool": "claude", "worker": "build-box"}, {"id": "claude-second", "tool": "claude", "worker": "build-box"}]
 
 
-def write_remote_settings(home: Path, identity: str, agents: list[dict[str, Any]] = REMOTE_ACCOUNTS) -> None:
+def write_remote_settings(home: Path, identity: str, agents: list[dict[str, Any]] = REMOTE_ACCOUNTS, *, deployed: bool = True) -> None:
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": [], "workers": [{"id": "build-box", "identity": identity}]}), encoding="utf-8")
+    worker = {"id": "build-box", "identity": identity}
+    if deployed:
+        worker["os"] = "linux"
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": [], "workers": [worker]}), encoding="utf-8")
 
 
 def test_remote_backoff_belongs_to_the_worker_identity_the_account_and_the_tool(bench: Bench) -> None:
@@ -1482,6 +1486,31 @@ def test_local_and_ssh_accounts_share_a_pool(bench: Bench) -> None:
 
     results = limits(bench.home, ["codex-remote", "codex-a"], remote_probe=remote_probe)
     assert [report.pool for report in results] == [["codex-a", "codex-remote"]] * 2
+
+
+@pytest.mark.integration
+def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(bench: Bench) -> None:
+    remote = {"id": "codex-remote", "tool": "codex", "worker": "build-box"}
+    write_remote_settings(bench.home, "a" * 32, [ACCOUNTS[1], remote], deployed=False)
+    codex_pool_reply(bench)
+
+    results = limits(bench.home, ["codex-a", "codex-remote"], remote_probe=probe_worker_account)
+
+    local, worker = results
+    assert local.state == "current"
+    assert worker.state == "unknown"
+    assert worker.display_reason == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+
+
+def test_unrelated_limits_error_from_worker_probe_propagates(bench: Bench) -> None:
+    remote = {"id": "codex-remote", "tool": "codex", "worker": "build-box"}
+    write_remote_settings(bench.home, "a" * 32, [remote])
+
+    def remote_probe(_worker: ResolvedWorker, _agent: Agent, _deadline: float) -> Measurement:
+        raise LimitsError("worker settings are invalid")
+
+    with pytest.raises(LimitsError, match="worker settings are invalid"):
+        limits(bench.home, ["codex-remote"], remote_probe=remote_probe)
 
 
 @pytest.mark.integration

@@ -72,7 +72,7 @@ def list_plugins(tool: str, folder: Path, installed: list[str], disabled: list[s
             version = "0.0.0"
         enabled = plugin not in disabled
         if tool == "claude":
-            rows.append({"id": plugin, "version": version, "installPath": str(root), "enabled": enabled})
+            rows.append({"id": plugin, "version": version, "installPath": str(root), "enabled": enabled, "scope": "user"})
         elif tool == "codex":
             rows.append({"pluginId": plugin, "version": version, "installed": True, "enabled": enabled})
         else:
@@ -158,7 +158,8 @@ def plugin_command(tool: str, args: list[str]) -> int:
         # Codex refuses to upgrade a local marketplace by name; a bare upgrade skips it.
         assert (tool == "codex" and not operands) or (tool != "codex" and len(operands) == 1 and operands[0] in markets), args
     elif not marketplace and verb in (("add",) if tool == "codex" else ("install", "update")):
-        [plugin] = operands
+        plugin, *flags = operands
+        assert flags == (["--scope", "user"] if tool == "claude" and verb == "update" else []), args
         name, market = plugin.split("@")
         location = markets[market]
         if isinstance(location, dict):

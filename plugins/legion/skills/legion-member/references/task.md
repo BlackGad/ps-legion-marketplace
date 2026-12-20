@@ -1,6 +1,6 @@
 # Task inputs and checks
 
-Read the staged brief named by `LEGION_TASK`. It opens with the context pack, which gives the fixed boundaries, safety defaults and skills to load in every placement. The task and repository rules come from the brief and checkout. Follow the report destination in the brief's `## Member report` section.
+Read the staged brief named by `LEGION_TASK` all the way to the end. A reopened session gets a new brief and task. The brief includes the context pack, which gives the fixed boundaries, safety defaults and the member and tool skills. Load them by name on local and SSH workers, or read the named files and their references in a container. The task and repository rules come from the brief and checkout. Follow the report destination in the brief's `## Member report` section.
 
 Resolve checkout paths from the checkout root. Read named attachments by basename from the read-only inbox beside the checkout, given by `LEGION_INBOX`. On a resume, use the attachments supplied with the current brief. For strategy and other host records, use the attached whole JSON dumps. Leave MCP configuration unchanged. Your checkout is private: follow [Private checkout members](#private-checkout-members) for its history and commits.
 

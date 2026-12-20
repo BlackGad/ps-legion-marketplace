@@ -442,6 +442,7 @@ class JsonListing(ToolModel):
     id_field: Text
     marketplace_field: Optional[Text] = None
     enabled_field: Text
+    required_fields: dict[Text, Text] = Field(default_factory=dict)
 
 
 class Plugin(ToolModel):
@@ -488,11 +489,6 @@ class ScriptDownload(ToolModel):
     url: Text
 
 
-# Per resolver: the properties it needs, the ones it does not allow, and its verification.
-_RESOLVER_RULES = {
-    "release-assets": (["metadata_url", "asset_pattern"], ["asset_name", "url", "checksum_url"], "asset-digest"),
-    "lts-index": (["metadata_url", "asset_name", "url", "checksum_url"], ["asset_pattern"], "checksum-file"),
-}
 _ZIP_KIND = "zip"
 _PATH_FOLDER = "path_folder"
 
@@ -500,56 +496,33 @@ _PATH_FOLDER = "path_folder"
 def _binary_download_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     path_folder = to_camel(_PATH_FOLDER)
-    rules: list[JsonSchemaValue] = [
+    schema["allOf"] = [
         {
             "if": {"properties": {"kind": {"const": _ZIP_KIND}}},
             "then": {"required": [path_folder]},
             "else": {"properties": {path_folder: False}},
         }
     ]
-    for resolver, (needed, refused, verification) in _RESOLVER_RULES.items():
-        rules.append(
-            {
-                "if": {"properties": {"resolver": {"const": resolver}}},
-                "then": {
-                    "required": [to_camel(name) for name in needed],
-                    "properties": {"verification": {"const": verification}, **dict.fromkeys(map(to_camel, refused), False)},
-                },
-            }
-        )
-    schema["allOf"] = rules
 
 
 class BinaryDownload(ToolModel):
     model_config = ConfigDict(json_schema_extra=_binary_download_schema)
 
     kind: Literal["msi", "exe", "zip"]
-    resolver: Literal["release-assets", "lts-index"]
-    metadata_url: Optional[Text] = None
-    asset_pattern: Optional[Annotated[Regex, Field(min_length=1)]] = None
-    asset_name: Optional[Text] = None
-    url: Optional[Text] = None
-    checksum_url: Optional[Text] = None
-    verification: Literal["asset-digest", "checksum-file"]
+    resolver: Literal["release-assets"]
+    metadata_url: Text
+    asset_pattern: Annotated[Regex, Field(min_length=1)]
+    verification: Literal["asset-digest"]
     arguments: list[str]
     path_folder: Optional[RelativeFolder] = None
 
     @model_validator(mode="after")
-    def _kind_and_resolver_rules(self) -> Self:
+    def _path_folder_rule(self) -> Self:
         given = self.model_fields_set
         if self.kind == _ZIP_KIND and _PATH_FOLDER not in given:
             raise ValueError("a zip download needs pathFolder")
         if self.kind != _ZIP_KIND and _PATH_FOLDER in given:
             raise ValueError("only a zip download has pathFolder")
-        needed, refused, verification = _RESOLVER_RULES[self.resolver]
-        missing = [to_camel(name) for name in needed if name not in given]
-        if missing:
-            raise ValueError(f"resolver '{self.resolver}' needs {', '.join(missing)}")
-        extra = [to_camel(name) for name in refused if name in given]
-        if extra:
-            raise ValueError(f"resolver '{self.resolver}' does not allow {', '.join(extra)}")
-        if self.verification != verification:
-            raise ValueError(f"resolver '{self.resolver}' needs verification '{verification}'")
         return self
 
 
@@ -613,10 +586,12 @@ class IdentityEnvironment(ToolModel):
 class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
+    display_name: Text | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
+    local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
     foundry: Optional[Foundry]
     roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
     overseer_args: list[str] = Field(default_factory=list)
@@ -637,7 +612,16 @@ class ToolDescriptor(ToolModel):
     def _overseer_needs_arguments(self) -> Self:
         if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
             raise ValueError("a tool with the overseer role needs overseerArgs")
+        if self.local_login_file_only_on and "ready" not in self.login_files:
+            raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
+
+    @property
+    def title(self) -> str:
+        return self.display_name or self.id
+
+    def can_lead(self, placement: Placement) -> bool:
+        return placement == "local" and "overseer" in self.roles
 
     @property
     def presence_only(self) -> bool:

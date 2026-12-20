@@ -12,7 +12,12 @@ from typing import Literal, Optional
 
 import psutil
 
-from legion.core import _process, _settings_io, _stop_event
+from legion.core import (
+    _process,
+    _self_replacement,
+    _settings_io,
+    _stop_event,
+)
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -46,6 +51,7 @@ from legion.services.installation._constraints import export_constraints
 UV_MISSING = "uv is missing. Ask the owner before installing it, then run the legion installer again."
 TOOL = "legion"
 STOP_NOTICE = "stop     running legion sessions (mcp servers and runs) end first"
+STOP_PROGRESS = "Waiting for running Legion sessions to exit..."
 HANDOVER_LOG = Path(".legion/temp/uv-tool.log")
 SOURCE_RECEIPT = Path(".legion/uv-source")
 
@@ -165,7 +171,7 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
         raise UvToolError("The legion stop file path contains a link; resolve it before continuing")
     stopping = False
     try:
-        with dispatch_lock(home) if updating or removing else nullcontext():
+        with dispatch_lock(home, remove_new_file=removing) if updating or removing else nullcontext():
             if removing:
                 require_no_active_dispatches(home)
             if updating:
@@ -274,14 +280,18 @@ def path_repair_needed(uv: str) -> bool:
     return not reachable() and path_missing(uv)
 
 
-def _path_result(uv: str, *, update_shell: bool) -> str | None:
-    if update_shell and path_missing(uv):
-        env = launch_environment() | {"PATH": _saved_path()} if _has_bootstrap_path() else None
-        run_command(uv, ["tool", "update-shell"], env=env)
+def path_notice(uv: str, version: str) -> str | None:
     if reachable():
         return None
     folder = bin_directory(uv)
-    return f"Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
+    return f"legion command {version} is installed but not on PATH in this terminal. Open a new terminal. If legion is still unavailable, add {folder or "uv's tool folder"} to your PATH."
+
+
+def _path_result(uv: str, version: str, *, update_shell: bool) -> str | None:
+    if update_shell and path_missing(uv):
+        env = launch_environment() | {"PATH": _saved_path()} if _has_bootstrap_path() else None
+        run_command(uv, ["tool", "update-shell"], env=env)
+    return path_notice(uv, version)
 
 
 def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False) -> bool:
@@ -331,9 +341,9 @@ def install(
         if update_shell and path_repair_needed(uv):
             if dry_run:
                 return Result("previewed", (display_command([uv, "tool", "update-shell"]),))
-            instruction = _path_result(uv, update_shell=True)
+            instruction = _path_result(uv, version, update_shell=True)
             if instruction:
-                return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+                return Result("not on PATH", (instruction,))
             return Result("on PATH", (f"legion command {version} is on PATH.",))
         return Result("already done", (f"skip: legion command {version} (already done)",))
     spec = f"{plugin_root}[mcp]"
@@ -344,15 +354,16 @@ def install(
     if scheduled:
         return Result("scheduled", (scheduled,))
     outcome = f"legion command {version} installed"
-    instruction = _path_result(uv, update_shell=update_shell)
+    instruction = _path_result(uv, version, update_shell=update_shell)
     if instruction:
-        return Result("not on PATH", (f"legion command {version} is installed but not on PATH in this terminal. {instruction}",))
+        return Result("not on PATH", (instruction,))
     return Result("installed", (outcome,))
 
 
 def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None) -> str | None:
-    detached = sys.platform == "win32" and running_from_tool(uv)
-    progress("Waiting for running Legion sessions to exit...")
+    self_replacement = running_from_tool(uv)
+    detached = sys.platform == "win32" and self_replacement
+    progress(STOP_PROGRESS)
     stop_running(home, updating=updating)
     folder: Optional[Path] = None
     handed_over = False
@@ -375,6 +386,8 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
             return f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
         progress(f"Installing Legion {version}..." if updating else f"Installing legion {version} with uv...")
         source_file.unlink(missing_ok=True)
+        if self_replacement:
+            _self_replacement.tool_environment_retired = True
         exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
@@ -406,7 +419,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
     if not (command or purge):
         return None
     if dry_run:
-        return Result("previewed", (STOP_NOTICE, display_command(command))) if command else None
+        return Result("previewed", (display_command(command),)) if command else None
     if command and not stopped:
         stop_running(home)
         stopped = True
@@ -415,6 +428,8 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
             if command:
                 if progress:
                     progress("Removing the legion command with uv...")
+                if running_from_tool(command[0]):
+                    _self_replacement.tool_environment_retired = True
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:
                     raise UvToolError(f"uv tool uninstall exited {result.exit_code}")

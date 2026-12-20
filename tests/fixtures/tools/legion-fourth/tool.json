@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "fourth",
+  "displayName": "Fourth CLI",
   "command": "fourth-cli",
   "configEnv": "FOURTH_HOME",
   "signinArgs": [],

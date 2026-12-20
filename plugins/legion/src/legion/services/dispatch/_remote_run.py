@@ -47,7 +47,7 @@ def probe_worker_account(worker: ResolvedWorker, agent: Agent, deadline: float) 
     assert worker.alias is not None
     try:
         system = _ssh.require_system(worker.alias, worker.system)
-    except _ssh.WorkerError as error:
+    except _ssh.WorkerNeedsDeployError as error:
         raise LimitsError(str(error)) from None
     with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
         return probe_account(worker.selector, system, worker.identity, agent, Path(folder), deadline)

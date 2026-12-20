@@ -9,7 +9,7 @@ import sys
 import tarfile
 import time
 from collections.abc import Mapping, Sequence
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +20,7 @@ from launcher_fakes import only_on_path, write_executable
 from ssh_fake import (
     SYSTEM,
     Workers,
+    proven_copilot_plugin,
     seed_worker_identity,
     windows_executable,
 )
@@ -128,7 +129,20 @@ def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkey
     assert "versions" not in hello
 
 
-def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_hello_finds_copilot_with_the_default_macos_ssh_path(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    binaries = worker_home / ".local/bin"
+    binaries.mkdir(parents=True)
+    suffix = ".exe" if sys.platform == "win32" else ""
+    monkeypatch.setattr(sys, "argv", [str(binaries / f"legion{suffix}")])
+    (binaries / f"copilot{suffix}").touch(mode=0o700)
+
+    result = remote(worker_home, "hello")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["programs"]["copilot"] is True
+
+
+def test_copilot_inventory_and_placement(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
     binaries = worker_home / "bin"
     binaries.mkdir()
     only_on_path(monkeypatch, binaries)
@@ -139,6 +153,11 @@ def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path,
     configured = json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []})
     settings.write_text(configured, encoding="utf-8")
 
+    account = remote(worker_home, "account", identity, ACCOUNT)
+    assert account.exit_code == 0, account.output
+    assert json.loads(account.stdout) == {"state": "absent", "tool": "copilot"}
+
+    proven_copilot_plugin(worker_home, monkeypatch, systems=())
     versions = remote(worker_home, "versions", identity)
     assert versions.exit_code == 0, versions.output
     assert json.loads(versions.stdout) == {"copilot": "1.0.125"}
@@ -146,14 +165,63 @@ def test_copilot_versions_and_account_inventory_are_read_only(worker_home: Path,
     assert accounts.exit_code == 0, accounts.output
     assert json.loads(accounts.stdout) == {"accounts": [ACCOUNT]}
 
-    added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
     reason = f"Copilot CLI does not support SSH workers running {SYSTEM}; its skill lists: none."
+    added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
     assert (added.exit_code, added.stdout.strip()) == (2, reason)
     for verb in ("account", "account-remove", "signin", "probe"):
         refused = remote(worker_home, verb, identity, ACCOUNT)
         assert (refused.exit_code, refused.stdout.strip()) == (2, reason)
     assert settings.read_text(encoding="utf-8") == configured
     assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
+
+
+def test_copilot_signin_and_probe_keep_ssh_variables(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(_remote._OS, sys.platform, "macos")
+    binaries = worker_home / ".local/bin"
+    binaries.mkdir(parents=True)
+    only_on_path(monkeypatch, worker_home)
+    write_executable(binaries, "copilot", {})
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(_plugin.PLUGIN_ROOT.parents[1]))
+    ssh = {"SSH_CONNECTION": "192.0.2.1 2222 192.0.2.2 22", "SSH_CLIENT": "192.0.2.1 2222 22", "SSH_TTY": "/dev/pts/1"}
+    for name, value in ssh.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture")
+
+    def plugin_command(_command: str, args: Sequence[str], *, env: Mapping[str, str], **_options: object) -> RunResult:
+        output = io.StringIO()
+        with monkeypatch.context() as invocation, redirect_stdout(output):
+            invocation.setenv("COPILOT_HOME", env["COPILOT_HOME"])
+            code = fake_cli.main("copilot", list(args))
+        return RunResult(exit_code=code, output=output.getvalue(), error="", timed_out=False)
+
+    monkeypatch.setattr(_plugins, "run_command", plugin_command)
+    added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
+    assert added.exit_code == 0, added.output
+    folder = worker_home / ".legion/agents" / ACCOUNT
+    seen: list[tuple[object, Mapping[str, str]]] = []
+
+    def signin(command: object, *, env: Mapping[str, str], check: bool) -> subprocess.CompletedProcess[bytes]:
+        assert not check
+        seen.append((command, env))
+        return subprocess.CompletedProcess([], 0)
+
+    def probe(command: object, *, env: Mapping[str, str], **_options: object) -> object:
+        seen.append((command, env))
+        return nullcontext()
+
+    monkeypatch.setattr(_remote, "subprocess", SimpleNamespace(run=signin))
+    monkeypatch.setattr(_lifetime, "own", probe)
+    monkeypatch.setattr(_lifetime, "wait_bounded", lambda *_args, **_kwargs: 0)
+    for verb in ("signin", "probe"):
+        result = remote(worker_home, verb, identity, ACCOUNT)
+        assert result.exit_code == 0, result.output
+    assert len(seen) == 2
+    for (command, environment), arguments in zip(seen, (("login", "--device-code"), ("--headless", "--no-auto-update", "--stdio")), strict=True):
+        assert str(binaries) in str(command)
+        assert all(word in str(command) for word in arguments)
+        assert {name: environment[name] for name in ssh} == ssh
+        assert Path(environment["COPILOT_HOME"]) == folder
+        assert "GITHUB_TOKEN" not in environment
 
 
 @pytest.mark.parametrize("verb", OPERANDS)
@@ -497,6 +565,7 @@ def test_shell_pipe_runs_the_real_entry_and_the_stock_account_tool(worker_home: 
 def test_start_and_supervisor_recheck_the_stock_account(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch, stopped: bool, copilot: bool) -> None:
     reason = "account is not a stock worker account in its own folder"
     if copilot:
+        proven_copilot_plugin(worker_home, monkeypatch, systems=())
         settings = _home.settings_path(worker_home)
         settings.parent.mkdir(parents=True, exist_ok=True)
         agent = {"id": ACCOUNT, "tool": "copilot", "configDir": f"~/.legion/agents/{ACCOUNT}"}

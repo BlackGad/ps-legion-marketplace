@@ -53,7 +53,9 @@
         "update": [
           "plugin",
           "update",
-          "legion@ps-legion-marketplace"
+          "legion@ps-legion-marketplace",
+          "--scope",
+          "user"
         ],
         "marketplaceList": [
           "plugin",
@@ -76,7 +78,10 @@
         "listing": {
           "format": "json",
           "idField": "id",
-          "enabledField": "enabled"
+          "enabledField": "enabled",
+          "requiredFields": {
+            "scope": "user"
+          }
         }
       },
       "hooks": {
@@ -236,7 +241,7 @@
       "hooks": {
         "hint": ""
       },
-      "installHint": "npm install -g @github/copilot"
+      "installHint": "See the Copilot CLI installation guide at https://gh.io/install-copilot-readme"
     }
   ]
 }

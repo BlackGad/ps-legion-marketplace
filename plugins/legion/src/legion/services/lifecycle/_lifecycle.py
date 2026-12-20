@@ -7,13 +7,14 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass
 from functools import cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
 
 import click
 
-from legion.core._output import error_line
+from legion.core._output import error_line, list_lines, sign_in_lines
 from legion.core._apply import (
     Failure,
     Plan,
@@ -113,9 +114,18 @@ INSTALL_ERRORS = (*ERRORS, PackagedToolsError, SecurityError)
 
 
 @contextmanager
-def saved_path(*first: Path) -> Iterator[None]:
+def saved_path(*first: Path, worker_home: Path | None = None) -> Iterator[None]:
     before = os.environ.get("PATH")
     try:
+        if worker_home is not None and sys.platform == "win32":
+            for tool in _tool_install.load_tools():
+                windows = tool.install.windows
+                if windows is None or windows.download.zip.kind != "zip":
+                    continue
+                root = worker_home / ".legion" / "tools" / tool.id
+                program = _tool_install.portable_command(tool.install, root)
+                if program is not None and program.is_file() and owner_path_safe(program, worker_home):
+                    first = (program.parent, *first)
         if first:
             os.environ["PATH"] = os.pathsep.join([*(str(folder) for folder in first), *filter(None, (before or "").split(os.pathsep))])
         _add_saved_folders()
@@ -206,14 +216,11 @@ def _failed_check(changes: Plan, target: _plugins.UpdateTarget, error: Exception
     changes.failures.append(Failure(target.label, reason))
 
 
-def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
-    if isinstance(entry, CatalogTool):
-        tool, fallback = load_tool_descriptor(entry.id), entry.install_hint
-    else:
-        tool, fallback = entry, entry.install.hint
+def _install_hint(entry: CatalogTool) -> str:
+    tool = load_tool_descriptor(entry.id)
     platform = _tool_install.current_platform()
     if platform == "windows":
-        return fallback
+        return entry.install_hint
     if tool is None:
         return ""
     recipe = tool.install.macos if platform == "macos" else tool.install.linux
@@ -222,25 +229,61 @@ def _install_hint(entry: CatalogTool | ToolDescriptor) -> str:
     return recipe.docs
 
 
-def guardian_hint(tools: list[ToolDescriptor], ready_targets: set[str], rejected_tools: set[str]) -> list[str]:
-    tools = [tool for tool in tools if "overseer" in tool.roles]
-    if COMMAND_TARGET not in ready_targets or any(tool.id in ready_targets for tool in tools) or not _uv_tool.reachable():
-        return []
-    message = "No coding CLI that can host a Legion Guardian was found."
-    candidates = [tool for tool in tools if tool.id not in rejected_tools]
-    if tools and not candidates:
-        return [message, "The command on PATH is not the real CLI or needs an update. Put a supported CLI first on PATH and run `legion install` again."]
-    retry = "Then run `legion install` again to install the plugin."
+PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Homebrew"}
+
+
+# Prefer an existing CLI, then one Legion can install.
+def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -> tuple[str, int]:
+    if rejected:
+        return "Install a supported version first.", 2
+    if _tool_install.command_available(tool.command) or _launchers.local_bin_command(tool.command):
+        return "Found on this computer", 0
+    recipe = tool.install
+    if platform == "windows":
+        windows = recipe.windows
+        if windows is None:
+            return "No install recipe for this system.", 2
+        npm = windows.npm_when_available
+        executable = npm.command[0] if npm and _tool_install.command_available(npm.check) else "winget"
+        if not _tool_install.command_available(executable):
+            return f"Install {PREREQUISITE_NAMES.get(executable, executable)} first", 2
+    else:
+        unix = recipe.macos if platform == "macos" else recipe.linux
+        if not unix.commands:
+            return (f"Install it first using {unix.docs}." if unix.docs else "No install recipe for this system."), 2
+        missing = [need for need in unix.needs if not _tool_install.command_available(_tool_install.find_recipe(need).check[0])]
+        executable = unix.commands[0][0]
+        if executable not in missing and not _tool_install.command_available(executable):
+            missing.append(executable)
+        if missing:
+            names = ", ".join(PREREQUISITE_NAMES.get(need, need) for need in missing)
+            return f"Install {names} first", 2
+    return "Legion can install it", 1
+
+
+def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False) -> list[str]:
+    lines = [
+        "Next: add a local account" if adding_local else "Next: add your first account",
+        "  An account lets Legion use one AI subscription that you sign in to yourself.",
+        "",
+    ]
+    rows = []
     platform = _tool_install.current_platform()
-    for tool in candidates:
-        if platform == "windows" and tool.install.windows is None:
-            continue
-        if _tool_install.install_commands(tool.install, platform):
-            return [message, f"Next: open a new terminal and run `legion account add {tool.id}`, which offers to install the CLI.", retry]
-    hints = [hint for tool in candidates if (hint := _install_hint(tool))]
-    if not hints:
-        return [message]
-    return [message, "Next: follow the CLI install hints.", *hints, retry]
+    rejected_tools = rejected_tools or set()
+    example = None
+    best_rank = 2
+    for tool in tools:
+        description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
+        rows.append((tool.id, tool.title, description))
+        if rank < best_rank:
+            example, best_rank = tool.id, rank
+    if rows:
+        lines.extend("  " + line for line in list_lines("Tools you can use", rows))
+    lines.extend(["", f"  {legion} account add <tool> <name>"])
+    if example is not None:
+        lines.append(f"  Example: {legion} account add {example} {example}-personal")
+    lines.extend(["", "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens."])
+    return lines
 
 
 def _installation_steps(
@@ -261,14 +304,15 @@ def _installation_steps(
                     account_folders[key] = account_folders.get(key, False) or agent.command is None
         folders = _targets.folders(home, entry, settings, include_stock=not finishing)
         show_probe = updating or any(command and _targets.installed_version(folder, entry) is None for folder, command in folders)
-        problem = _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
+        problem = None if finishing else _targets.stock_problem(entry, partial(click.echo, err=True) if show_probe else None)
+        stock_command = _targets.account_command(home, entry, None)
         if problem:
             changes.rejected_tools.add(entry.id)
             skipped.extend(filter(None, (f"skip: {entry.id} ({problem})", _install_hint(entry))))
             knowledge_agents = [agent for agent in knowledge_agents if agent.tool != entry.id or agent.command is not None]
             folders = _targets.folders(home, entry, settings, include_stock=False)
         offered_folders: set[str] = set()
-        if not problem and any(account_folders.values()) and _targets.account_command(home, entry, None) is None:
+        if not problem and any(account_folders.values()) and stock_command is None:
             offered_folders = {key for key, uses_stock in account_folders.items() if uses_stock}
             changes.steps.append(_cli_step(home, entry))
             stock = _targets.default_folder(home, entry)
@@ -281,7 +325,7 @@ def _installation_steps(
         for folder, command in folders:
             key = _targets.folder_key(folder)
             target = _update_target(home, entry, folder, settings) if updating else None
-            reason = problem if command == entry.command else None
+            reason = problem if command == stock_command else None
             if command is None and key not in offered_folders:
                 retry = ". Check this account's command and retry" if updating else ". Check the configured command"
                 reason = f"{entry.id} command is missing{retry}"
@@ -369,10 +413,39 @@ def _plan_update_plugin(changes: Plan, tool: CatalogTool, folder: Path, source: 
 
 def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationSettings, catalog: ToolsCatalog, choice: bool) -> None:
     if choice == settings.knowledge_enabled:
-        changes.notices.append(f"skip: knowledge {'enabled' if choice else 'declined'} (already done)")
+        changes.notices.append(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
         return
+    if not choice:
+        _plan_knowledge_removals(changes, home, catalog, settings)
     line = f"Turn knowledge {'on' if choice else 'off'}"
-    changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, choice)))
+    changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, choice)))
+
+
+def _plan_knowledge_removals(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> None:
+    pin = catalog.wiki
+    if pin is None:
+        return
+    for removal in _removal_targets(home, catalog, settings):
+        if (account := removal.wiki_account) is None:
+            continue
+        folder = removal.folder
+        if removal.command is None:
+            changes.notices.append(f"skip: {account} knowledge in {folder} (no command for this folder)")
+            continue
+        target = removal.tool.model_copy(update={"command": removal.command})
+        line = f"Remove llm-wiki for {account} in {folder}"
+        action: Callable[[Say], str]
+        try:
+            arguments = _plugins.removal_steps(target, folder, pin)
+        except ERRORS as error:
+            action = partial(_removal_error, _wiki_removal_error(error))
+        else:
+            if not arguments:
+                changes.notices.append(f"skip: llm-wiki for {account} in {folder} (already done)")
+                continue
+            line += "\n  " + "\n  ".join(_plugins.command_line(target, args, folder) for args in arguments)
+            action = partial(_remove_wiki, home, target, folder, arguments)
+        changes.steps.append(Step(line, f"{account} knowledge", folder, action, stop_on_failure=True, progress=f"Removing llm-wiki for {account} in {folder}..."))
 
 
 def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool) -> None:
@@ -389,7 +462,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating) or (not updating and _uv_tool.path_repair_needed(uv))
+        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
@@ -411,9 +484,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
             click.echo(MEMBERS_KEEP_PLUGIN, err=True)
         return
 
-    _plan_install_command(
-        changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, refresh=command_needed or plugins_may_change, pending_plugins=plugins_may_change, finishing=finishing
-    )
+    _plan_install_command(changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, replace=command_needed, pending_plugins=plugins_may_change, finishing=finishing)
 
 
 def _plan_install_command(
@@ -426,7 +497,7 @@ def _plan_install_command(
     uv: str | None,
     *,
     fallback: bool,
-    refresh: bool,
+    replace: bool,
     pending_plugins: bool,
     finishing: bool,
 ) -> None:
@@ -438,37 +509,52 @@ def _plan_install_command(
         return
     version = _uv_tool.plugin_version(expected_root)
     stamp_needed = not finishing and not _version_recorded(home, version) and not changes.failures
-    if not refresh and not _uv_tool.reachable():
-        changes.failures.append(Failure(COMMAND_TARGET, "Legion is not on PATH. Check that the command is available in a new terminal", home))
-        return
-    if refresh or stamp_needed:
+    if replace or pending_plugins or stamp_needed:
         step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
-        if not finishing:
-            if not refresh:
-                step.line = "Record the installed Legion version"
-            elif not changes.failures:
-                step.line += " and record the installed version"
-            if changes.dry_run:
-                outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+        repair_path = not (replace or pending_plugins) and _uv_tool.path_repair_needed(uv)
+        if not replace and pending_plugins:
+            step.line = "Refresh the legion command with uv if the resulting plugin copy requires it and put uv's tool folder on your PATH if needed"
+        elif repair_path:
+            step.line = "Put uv's tool folder on your PATH if needed"
+        if not (replace or pending_plugins or repair_path):
+            step.line = "Record the installed Legion version"
+        elif not finishing and not changes.failures:
+            step.line += " and record the installed version"
+        if not finishing and changes.dry_run:
+            outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+            if outcome.state == "previewed":
                 step.line += "\n  " + "\n  ".join(outcome.lines)
         changes.steps.append(step)
     else:
         changes.current_targets.add(COMMAND_TARGET)
         changes.notices.append(f"skip: legion command {version} (already done)")
+        if not finishing and (notice := _uv_tool.path_notice(uv, version)):
+            changes.notices.append(notice)
         if not changes.failures:
             changes.notices.append("skip: version record (already done)")
     if not (changes.steps or changes.failures):
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
 
 
-def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
-    wiki_folders = set()
+@dataclass(frozen=True)
+class _RemovalTarget:
+    tool: CatalogTool
+    folder: Path
+    command: str | None
+    wiki_account: str | None
+
+
+def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[_RemovalTarget]:
+    wiki_accounts: dict[tuple[str, str], str] = {}
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
+        for agent in settings.agents:
+            if placement(agent) == "local":
+                wiki_accounts.setdefault((agent.tool, _targets.folder_key(_targets.account_folder(home, agent))), agent.id)
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
-            with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
-            yield entry, folder, command, catalog.wiki if with_wiki else None
+            account = wiki_accounts.get((entry.id, _targets.folder_key(folder)))
+            wiki_account = account if account is not None and not _targets.is_default_folder(home, entry, folder) else None
+            yield _RemovalTarget(entry, folder, command, wiki_account)
 
 
 def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
@@ -482,15 +568,18 @@ def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
 
 
 def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, stop_cleanup: ExitStack, *, purge: bool) -> None:
-    for entry, folder, command, pin in _removal_targets(home, catalog, settings):
-        if command is None:
+    for removal in _removal_targets(home, catalog, settings):
+        entry = removal.tool
+        folder = removal.folder
+        if removal.command is None:
             changes.notices.append(f"skip: {entry.id} in {folder} (no command for this folder)")
             continue
-        target = entry.model_copy(update={"command": command})
+        target = entry.model_copy(update={"command": removal.command})
+        pin = catalog.wiki if removal.wiki_account is not None else None
         for recipe in (None, pin) if pin else (None,):
             plugin = "llm-wiki" if recipe else "legion"
             line = f"Remove {plugin} for {entry.id} in {folder}"
-            label = f"{entry.id} knowledge" if recipe else entry.id
+            label = f"{entry.id} {'llm-wiki' if recipe else 'Legion'} plugin setup"
             action: Callable[[Say], str]
             try:
                 arguments = _plugins.removal_steps(target, folder, recipe)
@@ -522,9 +611,9 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
             stop_cleanup.callback(_stop_event.clear_stop, home)
             return "stopped"
 
-        changes.steps.insert(0, Step("Waiting for running Legion sessions to exit...", "sessions", home, stop, stop_on_failure=True))
+        changes.steps.insert(0, Step("Stop running Legion sessions before removal", "sessions", home, stop, stop_on_failure=True, progress=_uv_tool.STOP_PROGRESS))
 
-    preview = [*path_lines, *uv_preview.lines[1:]] if uv_preview else path_lines
+    preview = [*path_lines, *uv_preview.lines] if uv_preview else path_lines
     if folders or hub:
         preview.append(f"Remove folder: {legion}")
     if hub:
@@ -611,15 +700,16 @@ def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_roo
             if not updating:
                 for line in outcome.lines:
                     say(line)
-            return StepResult(outcome.state, ready=updating or _uv_tool.reachable())
+            return outcome.state
         result = outcome.state
-        if updating and result == "not on PATH":
+        if result == "not on PATH":
             say(outcome.lines[-1])
         if result == "scheduled" and not updating:
             result = f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
         elif result == "installed":
             result = f"installed ({version})"
-        return StepResult(result, outcome.lines[-1], ready=outcome.state not in ("scheduled", "not on PATH"))
+        summary = outcome.lines[-1] if updating or outcome.state == "scheduled" else None
+        return StepResult(result, summary, ready=outcome.state != "scheduled")
 
     return Step(line, COMMAND_TARGET, home, run)
 
@@ -659,15 +749,14 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 target = _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
                 if changes.steps:
-                    changes.summary = f"Ready to sign in: {legion} account signin {account}"
+                    changes.summary = "\n".join(sign_in_lines(legion, account))
                 retry = add_command(account)
                 return _apply_account_plan(changes, retry, binding, yes=yes, approval=approval, errors=errors, remote=True)
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
             _profile_add_steps(changes, home, settings, tool, agent, source)
-            if (summary := changes.summary or "").startswith("Sign in: legion "):
-                changes.summary = summary.replace("Sign in: legion ", f"Sign in: {legion} ", 1)
+            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             _notes_step(changes, home)
             code = _apply_account_plan(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
@@ -781,7 +870,6 @@ def _profile_add_steps(changes: Plan, home: Path, settings: PersonalisationSetti
     changes.notices.append(f"Add {tool.id.capitalize()} account {account} {where}.")
     file = settings_path(home)
     location = where if file.is_file() else f"{where} in {file}"
-    changes.summary = f"Sign in: legion account signin {account}"
 
     def record_account(before_record: Callable[[], None], _say: Say, *, after_record: Callable[[], None] | None = None) -> str:
         _accounts.record_profile(home, agent, existing, before_record, after_record=after_record)
@@ -879,9 +967,9 @@ def _install_cli(home: Path, entry: CatalogTool, say: Say) -> str:
     return "available"
 
 
-def _cli_step(home: Path, entry: CatalogTool) -> Step:
+def _cli_step(home: Path, entry: CatalogTool, *, show_result: bool = True) -> Step:
     hints = ", ".join(_tool_install.install_hints(entry.id, _tool_install.current_platform()))
-    return Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry))
+    return Step(f"Install {entry.id} ({hints})", entry.id, home, partial(_install_cli, home, entry), show_result=show_result)
 
 
 def _home_steps(changes: Plan, home: Path) -> None:
@@ -906,7 +994,8 @@ def _install_target(
     *,
     prepared: _plugins.Installation | None = None,
 ) -> str:
-    if _targets.account_command(home, entry, None) is None:
+    command = _targets.account_command(home, entry, None)
+    if command is None:
         raise LifecycleError(f"{entry.id} command is missing; install it or repair the configured command.")
     if profile:
         _, notices = profile.changes("apply")
@@ -914,7 +1003,7 @@ def _install_target(
             say(f"skip: {notice} (already done)")
     if prepared is not None and not prepared.commands:
         return "ready"
-    return _install_plugin(entry, folder, source, roots, say, prepared=prepared)
+    return _install_plugin(entry.model_copy(update={"command": command}), folder, source, roots, say, prepared=prepared)
 
 
 def _profile_plugin_copy(home: Path, agent: Agent, entry: CatalogTool, source: _plugins.Source) -> Copy | None:
@@ -941,7 +1030,7 @@ def _profile_steps(
     command = _targets.account_command(home, entry, agent.command)
     steps: list[Step] = []
     if command is None and agent.command is None:
-        steps.append(_cli_step(home, entry))
+        steps.append(_cli_step(home, entry, show_result=False))
     if prepare is not None:
         steps.append(prepare)
     tool = _accounts.get_tool(agent.tool)
@@ -985,24 +1074,15 @@ def _setup_account(
     return _install_plugin(entry, folder, source, roots, say)
 
 
-def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) -> str:
+def _set_knowledge(home: Path, choice: bool, say: Say) -> str:
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         if settings.knowledge_enabled == choice:
-            say(f"skip: knowledge {'enabled' if choice else 'declined'} (already done)")
+            say(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
             return "already done"
-        if not choice and settings.knowledge_enabled:
-            for entry, folder, command, pin in _removal_targets(home, catalog, settings):
-                if pin is None:
-                    continue
-                if command is None:
-                    say(f"skip: knowledge: {entry.id} in {folder} (no command for this folder)")
-                    continue
-                target = entry.model_copy(update={"command": command})
-                _remove_from(target, folder, _plugins.removal_steps(target, folder, pin), False, say)
         settings.knowledge_enabled = choice
         _settings_io.save_locked(home, settings)
-    return "enabled" if choice else "declined"
+    return "enabled" if choice else "off"
 
 
 def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
@@ -1011,6 +1091,17 @@ def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
             say("skip: knowledge (off)")
             return "off"
         return run()
+
+
+def _wiki_removal_error(error: Exception) -> LifecycleError:
+    return LifecycleError(f"{str(error).rstrip('. ')}. Fix or remove this account, then run legion install --no-knowledge again.")
+
+
+def _remove_wiki(home: Path, entry: CatalogTool, folder: Path, arguments: list[list[str]], say: Say) -> str:
+    try:
+        return _with_knowledge(home, partial(_remove_from, entry, folder, arguments, False, say), say)
+    except ERRORS as error:
+        raise _wiki_removal_error(error) from None
 
 
 def _initialize_hub(home: Path, updating: bool, say: Say) -> str:

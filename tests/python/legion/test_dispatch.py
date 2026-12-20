@@ -738,7 +738,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     if tool == "copilot":
         assert record["stdin"] == ""
     else:
-        assert record["stdin"].startswith(build_member_pack(tool))
+        assert record["stdin"].startswith("Read this staged brief to the end and follow its task.\n\n" + build_member_pack(tool))
         assert record["stdin"].endswith(BRIEF_TEXT)
     assert (
         record["args"]
@@ -766,7 +766,10 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 "--model",
                 "fixture-model",
                 "-p",
-                f"Read and follow the task in {dispatch.private / 'brief.md'}. If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}.",
+                (
+                    f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
+                    f"If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}."
+                ),
                 "-s",
                 "--allow-all-tools",
                 "--deny-tool=shell(git push)",

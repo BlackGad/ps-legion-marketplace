@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.52.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.51.0...v0.52.0) (2026-12-20)
+
+
+### Features
+
+* **remote:** accept the host public key as a script parameter ([#479](https://github.com/BlackGad/ps-legion-marketplace/issues/479)) ([38fbff0](https://github.com/BlackGad/ps-legion-marketplace/commit/38fbff0ddb1c004ff5bba3132fb0956d5c768dbc))
+* **remote:** add legion remote setup ([#478](https://github.com/BlackGad/ps-legion-marketplace/issues/478)) ([d27c0e5](https://github.com/BlackGad/ps-legion-marketplace/commit/d27c0e5228fed25d3017748ac6fc54bc0b5fbf11))
+
+## [0.51.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.50.0...v0.51.0) (2026-12-20)
+
+
+### Features
+
+* **install:** guide a new owner to the first session ([#475](https://github.com/BlackGad/ps-legion-marketplace/issues/475)) ([c43261d](https://github.com/BlackGad/ps-legion-marketplace/commit/c43261d2d694af2404aa5dda9d011ff4d72c0506))
+* **remote:** prepare a Mac as a worker with one command ([#471](https://github.com/BlackGad/ps-legion-marketplace/issues/471)) ([5969420](https://github.com/BlackGad/ps-legion-marketplace/commit/596942029656f29611d45fcde982b6286c5a31d7))
+* **remote:** run Copilot members on Linux workers ([#467](https://github.com/BlackGad/ps-legion-marketplace/issues/467)) ([99381c1](https://github.com/BlackGad/ps-legion-marketplace/commit/99381c1482c68ff3aee7b158e8b2feeb028e6880))
+* **remote:** run Copilot members on Mac workers ([#476](https://github.com/BlackGad/ps-legion-marketplace/issues/476)) ([c07fc14](https://github.com/BlackGad/ps-legion-marketplace/commit/c07fc14d9e1a22a43163617c7507e482bf0870ba))
+* **remote:** run Copilot members on Windows workers ([#466](https://github.com/BlackGad/ps-legion-marketplace/issues/466)) ([b72bab9](https://github.com/BlackGad/ps-legion-marketplace/commit/b72bab9f96a026b53571c44b35fa267b28eac44d))
+
+
+### Fixes
+
+* **cli:** lead a new owner to an account that can lead ([#477](https://github.com/BlackGad/ps-legion-marketplace/issues/477)) ([d7ae808](https://github.com/BlackGad/ps-legion-marketplace/commit/d7ae80845f25112fcd7a3720411a272301a3c1f4))
+* **cli:** say what happened in owner messages ([#468](https://github.com/BlackGad/ps-legion-marketplace/issues/468)) ([14e6d59](https://github.com/BlackGad/ps-legion-marketplace/commit/14e6d59d79e90a80e91e0ced220b7dcf8547020a))
+* **dispatch:** give every member its rules and its new task ([#470](https://github.com/BlackGad/ps-legion-marketplace/issues/470)) ([43276aa](https://github.com/BlackGad/ps-legion-marketplace/commit/43276aadf18f4fec942d60df8b635c226a44e2a8))
+* **install:** a repeat asks nothing and the plan names every removal ([#472](https://github.com/BlackGad/ps-legion-marketplace/issues/472)) ([e0b76bf](https://github.com/BlackGad/ps-legion-marketplace/commit/e0b76bf0c51af6edd0d35412f653c5c26e88aba5))
+* **lifecycle:** uninstall ends with its result line ([#474](https://github.com/BlackGad/ps-legion-marketplace/issues/474)) ([c53ffcf](https://github.com/BlackGad/ps-legion-marketplace/commit/c53ffcf69e4ae3ce3d7925377f9e9081137d41a1))
+* **mcp:** roadmap tools state what they accept ([#473](https://github.com/BlackGad/ps-legion-marketplace/issues/473)) ([8469e6a](https://github.com/BlackGad/ps-legion-marketplace/commit/8469e6ab7ad9db3233cf50e72750e9e904535b2e))
+* **remote:** update and worker setup give a true answer ([#469](https://github.com/BlackGad/ps-legion-marketplace/issues/469)) ([7262d77](https://github.com/BlackGad/ps-legion-marketplace/commit/7262d77e7d4770ab5cc28bd5728eb75d44f410b6))
+
+
+### Documentation
+
+* **design:** describe channels by how a message arrives ([#462](https://github.com/BlackGad/ps-legion-marketplace/issues/462)) ([a5077d0](https://github.com/BlackGad/ps-legion-marketplace/commit/a5077d0c5545492af818af56e3ea1184f20e14c9))
+* **design:** describe tools, roles and accounts in one spec ([#461](https://github.com/BlackGad/ps-legion-marketplace/issues/461)) ([4e5a1e7](https://github.com/BlackGad/ps-legion-marketplace/commit/4e5a1e7fcbb33dd342cf7f6a2cde111beeed9a86))
+
 ## [0.50.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.49.1...v0.50.0) (2026-12-19)
 
 

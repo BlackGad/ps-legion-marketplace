@@ -2,7 +2,6 @@
 # only with consent (yes). The recipes come from the tool descriptors and the prerequisite helpers.
 
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -14,7 +13,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional
 
 import httpx
 from pydantic import BaseModel
@@ -50,14 +49,16 @@ DOWNLOAD_TIMEOUT_SECONDS = 120
 
 
 class ToolInstallError(Exception):
-    pass
+    def __init__(self, message: str, *, worker_reason: str = "") -> None:
+        super().__init__(message)
+        self.worker_reason = worker_reason
 
 
 def load_tools() -> list[ToolDescriptor]:
     return load_descriptors(ToolDescriptor, "tool.json")
 
 
-# Tool descriptors plus the helpers (git, node, az, uv, bun) that have no tool skill.
+# Tool descriptors plus the helpers that have no tool skill.
 def find_recipe(tool: str) -> InstallRecipe:
     for descriptor in load_tools():
         if descriptor.id == tool:
@@ -74,9 +75,9 @@ def command_available(name: str) -> bool:
 
 
 # The version line when the tool's own check passes, "persisted PATH" for a Windows install this shell cannot see yet, else None.
-def installed_version(recipe: InstallRecipe) -> Optional[str]:
+def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> Optional[str]:
     name, *arguments = recipe.check
-    found = shutil.which(name)
+    found = str(program) if program is not None else shutil.which(name)
     if found is None:
         # Installers update the saved PATH, while the running shell keeps its old copy.
         if sys.platform == "win32" and _user_path.find_persistent_command(name):
@@ -93,6 +94,8 @@ def installed_version(recipe: InstallRecipe) -> Optional[str]:
             if tool is not None:
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
                 environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}
+                if program is not None:
+                    arguments = [*tool.version_check_args, *arguments]
             result = run_command(found, arguments, timeout=60, env=environment)
     except OSError:
         return None
@@ -183,11 +186,6 @@ class Release(BaseModel):
     assets: list[Asset]
 
 
-class NodeVersion(BaseModel):
-    version: str
-    lts: Union[bool, str]
-
-
 def _file_hash(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -215,13 +213,13 @@ class ToolInstaller:
         try:
             return get_bytes(url, DOWNLOAD_TIMEOUT_SECONDS).decode("utf-8-sig")
         except (HttpsError, httpx.HTTPError) as error:
-            raise ToolInstallError(f"could not read {url}: {failure_text(error)}") from error
+            raise ToolInstallError(f"could not read {url}: {failure_text(error)}", worker_reason="download") from error
 
     def download_file(self, url: str, path: Path) -> None:
         try:
             download(url, path, DOWNLOAD_TIMEOUT_SECONDS)
         except (HttpsError, httpx.HTTPError) as error:
-            raise ToolInstallError(f"could not download {url}: {failure_text(error)}") from error
+            raise ToolInstallError(f"could not download {url}: {failure_text(error)}", worker_reason="download") from error
 
     # The official download for a method, with its SHA-256 unless the vendor's own script verifies its payload.
     def resolve_download(self, tool: str, method: str) -> Download:
@@ -230,36 +228,24 @@ class ToolInstaller:
         if isinstance(recipe, ScriptDownload):
             return Download(recipe.url, None, "script", [], "")
         assert isinstance(recipe, BinaryDownload)
-        path_folder = recipe.path_folder or ""
-        if recipe.resolver == "release-assets":
-            release = Release.model_validate_json(self.fetch_text(str(recipe.metadata_url)))
-            pattern = str(recipe.asset_pattern)
-            asset = next((asset for asset in release.assets if re.search(pattern, asset.name)), None)
-            if asset is None:
-                raise ToolInstallError(f"no official {tool} {method} release asset found")
-            digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", asset.digest or "")
-            if digest is None:
-                raise ToolInstallError(f"no SHA-256 digest for {asset.name}")
-            return Download(asset.browser_download_url, digest[1].lower(), recipe.kind, recipe.arguments, path_folder)
-        versions = [NodeVersion.model_validate(item) for item in json.loads(self.fetch_text(str(recipe.metadata_url)))]
-        version = next((item.version for item in versions if item.lts), "")
-        if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-            raise ToolInstallError(f"no {tool} LTS release found")
-        name = str(recipe.asset_name).replace("{version}", version)
-        checksums = self.fetch_text(str(recipe.checksum_url).replace("{version}", version))
-        match = re.search(r"^([a-fA-F0-9]{64})\s+\*?" + re.escape(name) + r"\s*$", checksums, re.MULTILINE)
-        if match is None:
-            raise ToolInstallError(f"no SHA-256 checksum for {name}")
-        return Download(str(recipe.url).replace("{version}", version), match[1].lower(), recipe.kind, recipe.arguments, path_folder.replace("{version}", version))
+        release = Release.model_validate_json(self.fetch_text(recipe.metadata_url))
+        asset = next((asset for asset in release.assets if re.search(recipe.asset_pattern, asset.name)), None)
+        if asset is None:
+            raise ToolInstallError(f"no official {tool} {method} release asset found", worker_reason="no asset")
+        digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", asset.digest or "")
+        if digest is None:
+            raise ToolInstallError(f"no SHA-256 digest for {asset.name}", worker_reason="no digest")
+        return Download(asset.browser_download_url, digest[1].lower(), recipe.kind, recipe.arguments, recipe.path_folder or "")
 
     # Unpack a verified archive (when the executable is not there yet) and put its folder on the user PATH.
-    def install_zip(self, tool: str, recipe: InstallRecipe, archive: Optional[Path], path_folder: str) -> None:
+    def install_zip(self, tool: str, recipe: InstallRecipe, archive: Optional[Path], path_folder: str, *, refresh: bool = False) -> None:
         root = full_path(self.root(tool))
         folder = inside(root, path_folder)
         command = portable_command(recipe, root)
-        if archive is not None and (command is None or not command.is_file()):
-            if not owner_path_safe(root, self.home):
-                raise ToolInstallError(f"{tool} folder path contains a link; resolve it before installing")
+        present = command is not None and command.is_file()
+        if archive is not None and (refresh or not present):
+            if not owner_path_safe(root, self.home) or (refresh and command is not None and not owner_path_safe(command, self.home)):
+                raise ToolInstallError(f"{tool} folder path contains a link; resolve it before installing", worker_reason="linked folder")
             root.parent.mkdir(parents=True, exist_ok=True)
             # A private staging folder beside the final one: another installer's staging is never touched.
             staging = Path(tempfile.mkdtemp(dir=root.parent, prefix=f"{root.name}.staging-"))
@@ -269,8 +255,12 @@ class ToolInstaller:
                     contents.extractall(staging)
                 staged = portable_command(recipe, staging)
                 if staged is None or not staged.is_file():
-                    raise ToolInstallError(f"{tool} executable missing from download")
-                self._place(tool, staging, root)
+                    raise ToolInstallError(f"{tool} executable missing from download", worker_reason="no executable")
+                if not inside(staging, path_folder).is_dir():
+                    raise ToolInstallError(f"executable folder missing for {tool} download", worker_reason="no executable")
+                self._place(tool, staging, root, replace=refresh and present)
+            except zipfile.BadZipFile as error:
+                raise ToolInstallError(f"invalid ZIP for {tool} download", worker_reason="bad zip") from error
             finally:
                 shutil.rmtree(staging, ignore_errors=True)
             command = portable_command(recipe, root)
@@ -280,16 +270,29 @@ class ToolInstaller:
             raise ToolInstallError(f"executable folder missing for {tool} download")
         _user_path.add(self.home, folder)
 
-    # Move the staged folder into place. A folder that already holds files is never merged or replaced.
-    def _place(self, tool: str, staging: Path, root: Path) -> None:
+    # Worker refresh replaces the previous portable tree only after staging succeeds.
+    def _place(self, tool: str, staging: Path, root: Path, *, replace: bool = False) -> None:
+        if replace:
+            previous = staging.with_name(staging.name + ".previous")
+            try:
+                root.rename(previous)
+            except OSError as error:
+                raise ToolInstallError("the installed program is in use on the worker. Stop it, then run this again.", worker_reason="in use") from error
+            try:
+                staging.rename(root)
+            except OSError:
+                previous.rename(root)
+                raise
+            shutil.rmtree(previous, ignore_errors=True)
+            return
         try:
             if root.exists():
                 root.rmdir()  # only an empty folder can go; anything else raises
             staging.rename(root)
         except OSError as error:
-            raise ToolInstallError(f"{tool} folder {root} already has files; move or remove it, then run again") from error
+            raise ToolInstallError(f"{tool} folder {root} already has files; move or remove it, then run again", worker_reason="occupied folder") from error
 
-    def download_install(self, tool: str, recipe: InstallRecipe, method: str) -> None:
+    def download_install(self, tool: str, recipe: InstallRecipe, method: str, *, refresh: bool = False) -> None:
         download = self.resolve_download(tool, method)
         temp_root = self.home / ".legion" / "temp"
         temp_root.mkdir(parents=True, exist_ok=True)
@@ -298,9 +301,9 @@ class ToolInstaller:
             file = Path(folder) / f"download.{'ps1' if download.kind == 'script' else download.kind}"
             self.download_file(download.url, file)
             if download.kind != "script" and (download.sha256 is None or _file_hash(file) != download.sha256.lower()):
-                raise ToolInstallError(f"hash mismatch for {tool} download")
+                raise ToolInstallError(f"hash mismatch for {tool} download", worker_reason="hash mismatch")
             if download.kind == "zip":
-                self.install_zip(tool, recipe, file, download.path_folder)
+                self.install_zip(tool, recipe, file, download.path_folder, refresh=refresh)
             else:
                 commands = {
                     "msi": ["msiexec.exe", "/i", str(file)],
@@ -312,13 +315,13 @@ class ToolInstaller:
                     commands["script"].insert(2, "-NonInteractive")
                 code = self.execute(commands[download.kind] + download.arguments, interactive=False)
                 if code not in INSTALLER_SUCCESS_CODES:
-                    raise ToolInstallError(f"{tool} installation command exited {code}")
+                    raise ToolInstallError(f"{tool} installation command exited {code}", worker_reason=f"exit {code}")
         self.say(f"{tool}: installed; open a new terminal to refresh PATH")
 
     def run_checked(self, tool: str, command: list[str]) -> None:
         code = self.execute(command, interactive=self.platform != "windows")
         if code != 0:
-            raise ToolInstallError(f"{tool} installation command exited {code}")
+            raise ToolInstallError(f"{tool} installation command exited {code}", worker_reason=f"exit {code}")
 
     # Returns the exit code: 0 done, 2 when the owner must choose a Windows method. Other failures raise ToolInstallError.
     # An installed tool is skipped unless reinstall is set, which runs its official recipe again (Windows: the vendor download).
@@ -356,7 +359,7 @@ class ToolInstaller:
             else:
                 self.say(f"{tool}: --method {method} (official download)")
             if self.yes:
-                self.download_install(tool, recipe, method)
+                self.download_install(tool, recipe, method, refresh=self.unattended and reinstall)
             return 0
         command = winget_command(windows.winget_id)
         self.say(f"{tool}: {display_command(command)}")
