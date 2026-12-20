@@ -2,7 +2,6 @@
 # only with consent (yes). The recipes come from the tool descriptors and the prerequisite helpers.
 
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -14,7 +13,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional
 
 import httpx
 from pydantic import BaseModel
@@ -187,11 +186,6 @@ class Release(BaseModel):
     assets: list[Asset]
 
 
-class LtsVersion(BaseModel):
-    version: str
-    lts: Union[bool, str]
-
-
 def _file_hash(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -234,27 +228,14 @@ class ToolInstaller:
         if isinstance(recipe, ScriptDownload):
             return Download(recipe.url, None, "script", [], "")
         assert isinstance(recipe, BinaryDownload)
-        path_folder = recipe.path_folder or ""
-        if recipe.resolver == "release-assets":
-            release = Release.model_validate_json(self.fetch_text(str(recipe.metadata_url)))
-            pattern = str(recipe.asset_pattern)
-            asset = next((asset for asset in release.assets if re.search(pattern, asset.name)), None)
-            if asset is None:
-                raise ToolInstallError(f"no official {tool} {method} release asset found", worker_reason="no asset")
-            digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", asset.digest or "")
-            if digest is None:
-                raise ToolInstallError(f"no SHA-256 digest for {asset.name}", worker_reason="no digest")
-            return Download(asset.browser_download_url, digest[1].lower(), recipe.kind, recipe.arguments, path_folder)
-        versions = [LtsVersion.model_validate(item) for item in json.loads(self.fetch_text(str(recipe.metadata_url)))]
-        version = next((item.version for item in versions if item.lts), "")
-        if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-            raise ToolInstallError(f"no {tool} LTS release found")
-        name = str(recipe.asset_name).replace("{version}", version)
-        checksums = self.fetch_text(str(recipe.checksum_url).replace("{version}", version))
-        match = re.search(r"^([a-fA-F0-9]{64})\s+\*?" + re.escape(name) + r"\s*$", checksums, re.MULTILINE)
-        if match is None:
-            raise ToolInstallError(f"no SHA-256 checksum for {name}")
-        return Download(str(recipe.url).replace("{version}", version), match[1].lower(), recipe.kind, recipe.arguments, path_folder.replace("{version}", version))
+        release = Release.model_validate_json(self.fetch_text(recipe.metadata_url))
+        asset = next((asset for asset in release.assets if re.search(recipe.asset_pattern, asset.name)), None)
+        if asset is None:
+            raise ToolInstallError(f"no official {tool} {method} release asset found", worker_reason="no asset")
+        digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", asset.digest or "")
+        if digest is None:
+            raise ToolInstallError(f"no SHA-256 digest for {asset.name}", worker_reason="no digest")
+        return Download(asset.browser_download_url, digest[1].lower(), recipe.kind, recipe.arguments, recipe.path_folder or "")
 
     # Unpack a verified archive (when the executable is not there yet) and put its folder on the user PATH.
     def install_zip(self, tool: str, recipe: InstallRecipe, archive: Optional[Path], path_folder: str, *, refresh: bool = False) -> None:

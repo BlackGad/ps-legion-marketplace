@@ -555,34 +555,6 @@ def test_release_assets_resolver_reads_the_digest(bench: Bench, monkeypatch: pyt
             bench.installer().resolve_download("fourth", "zip")
 
 
-def test_lts_resolver_keeps_the_leading_v_and_matches_the_file_name(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    def lts(data: dict[str, Any]) -> None:
-        data["windows"]["download"]["zip"] = {
-            "kind": "zip",
-            "resolver": "lts-index",
-            "metadataUrl": "https://fixture.test/versions",
-            "assetName": "fourth-{version}.zip",
-            "url": "https://fixture.test/{version}/fourth-{version}.zip",
-            "checksumUrl": "https://fixture.test/{version}/sums",
-            "verification": "checksum-file",
-            "arguments": [],
-            "pathFolder": "fourth-{version}",
-        }
-
-    monkeypatch.setattr(_tool_install, "find_recipe", lambda _tool: fourth(lts))
-    download = bench.installer().resolve_download("fourth", "zip")
-    assert download.url == "https://fixture.test/v42.3.1/fourth-v42.3.1.zip"
-    assert download.path_folder == "fourth-v42.3.1"
-    assert "https://fixture.test/v42.3.1/sums" in bench.requests
-    assert download.sha256 == "3" * 64
-    bench.sources["https://fixture.test/v42.3.1/sums"] = ("3" * 64) + "  other.zip"
-    with pytest.raises(ToolInstallError, match=r"no SHA-256 checksum for fourth-v42\.3\.1\.zip"):
-        bench.installer().resolve_download("fourth", "zip")
-    bench.sources["https://fixture.test/versions"] = '[{"version":"v99.0.0","lts":false}]'
-    with pytest.raises(ToolInstallError, match=r"^no fourth LTS release found$"):
-        bench.installer().resolve_download("fourth", "zip")
-
-
 def test_vendor_script_alone_has_no_hash_and_bypasses_extraction(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     def script(data: dict[str, Any]) -> None:
         data["windows"]["download"]["zip"] = {"kind": "script", "url": "https://fixture.test/install.ps1"}
@@ -875,6 +847,10 @@ def test_copilot_recipe_isolates_the_installer_and_skips_the_path_prompt(tmp_pat
 cat <<'INSTALLER'
 set -eu
 test -z "${GH_TOKEN-}${GITHUB_TOKEN-}${GH_ENTERPRISE_TOKEN-}${GITHUB_ENTERPRISE_TOKEN-}${COPILOT_GITHUB_TOKEN-}"
+test -z "${VERSION+x}"
+test "$HTTPS_PROXY" = "http://proxy.example.test:8080"
+test "$SSL_CERT_FILE" = "$HOME/fixture-ca.pem"
+test "$TMPDIR" = "$HOME/tmp"
 test "$PREFIX" = "$HOME/.local"
 mkdir -p "$PREFIX/bin"
 touch "$PREFIX/bin/copilot"
@@ -884,7 +860,14 @@ test "$(command -v copilot)" = "$PREFIX/bin/copilot"
 INSTALLER""",
     )
     home = tmp_path / "fresh home"
-    environment.update(HOME=str(home), PREFIX=str(tmp_path / "other-prefix"))
+    environment.update(
+        HOME=str(home),
+        PREFIX=str(tmp_path / "other-prefix"),
+        VERSION="fixture-version",
+        HTTPS_PROXY="http://proxy.example.test:8080",
+        SSL_CERT_FILE=str(home / "fixture-ca.pem"),
+        TMPDIR=str(home / "tmp"),
+    )
     environment.update(dict.fromkeys(("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"), "fixture"))
     [command] = recipe("copilot").macos.commands
     result = subprocess.run(command, env=environment, input=b"", capture_output=True, check=False)

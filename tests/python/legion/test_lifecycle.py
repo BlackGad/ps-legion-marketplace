@@ -979,7 +979,7 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
 
     output = lifecycle.install().output
 
-    hint = "npm install -g @github/copilot" if sys.platform == "win32" else "https://gh.io/copilot-install"
+    hint = "https://gh.io/install-copilot-readme" if sys.platform == "win32" else "https://gh.io/copilot-install"
     ordered(output, "skip: copilot (could not verify the Copilot CLI version on PATH)", hint, "Refresh the legion command", f"installed ({lifecycle.version})")
     assert "GitHub Copilot CLI was not found" not in output
     assert "Install legion for copilot" not in output
@@ -1133,7 +1133,7 @@ def test_install_omits_guardian_hint_when_plugin_failure_skips_command(lifecycle
 def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, banner: str, reason: str) -> None:
     lifecycle.enable("copilot")
     monkeypatch.setitem(fake_cli.BANNERS, "copilot", banner)
-    hint = "npm install -g @github/copilot" if sys.platform == "win32" else "https://gh.io/copilot-install"
+    hint = "https://gh.io/install-copilot-readme" if sys.platform == "win32" else "https://gh.io/copilot-install"
     for attempt in range(2):
         output = lifecycle.install().output
         if attempt:

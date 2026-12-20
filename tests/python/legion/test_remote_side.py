@@ -129,6 +129,19 @@ def test_fresh_worker_hello_finds_tools_on_worker_path(worker_home: Path, monkey
     assert "versions" not in hello
 
 
+def test_worker_hello_finds_copilot_with_the_default_macos_ssh_path(worker_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    binaries = worker_home / ".local/bin"
+    binaries.mkdir(parents=True)
+    suffix = ".exe" if sys.platform == "win32" else ""
+    monkeypatch.setattr(sys, "argv", [str(binaries / f"legion{suffix}")])
+    (binaries / f"copilot{suffix}").touch(mode=0o700)
+
+    result = remote(worker_home, "hello")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["programs"]["copilot"] is True
+
+
 def test_copilot_inventory_and_placement(worker_home: Path, identity: str, monkeypatch: pytest.MonkeyPatch) -> None:
     binaries = worker_home / "bin"
     binaries.mkdir()

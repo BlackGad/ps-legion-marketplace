@@ -22,52 +22,6 @@
               "pathFolder"
             ]
           }
-        },
-        {
-          "if": {
-            "properties": {
-              "resolver": {
-                "const": "release-assets"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "verification": {
-                "const": "asset-digest"
-              },
-              "assetName": false,
-              "url": false,
-              "checksumUrl": false
-            },
-            "required": [
-              "metadataUrl",
-              "assetPattern"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "resolver": {
-                "const": "lts-index"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "verification": {
-                "const": "checksum-file"
-              },
-              "assetPattern": false
-            },
-            "required": [
-              "metadataUrl",
-              "assetName",
-              "url",
-              "checksumUrl"
-            ]
-          }
         }
       ],
       "properties": {
@@ -80,10 +34,7 @@
           "type": "string"
         },
         "resolver": {
-          "enum": [
-            "release-assets",
-            "lts-index"
-          ],
+          "const": "release-assets",
           "type": "string"
         },
         "metadataUrl": {
@@ -95,23 +46,8 @@
           "minLength": 1,
           "type": "string"
         },
-        "assetName": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "url": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "checksumUrl": {
-          "minLength": 1,
-          "type": "string"
-        },
         "verification": {
-          "enum": [
-            "asset-digest",
-            "checksum-file"
-          ],
+          "const": "asset-digest",
           "type": "string"
         },
         "arguments": {
@@ -128,6 +64,8 @@
       "required": [
         "kind",
         "resolver",
+        "metadataUrl",
+        "assetPattern",
         "verification",
         "arguments"
       ],

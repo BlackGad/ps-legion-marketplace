@@ -38,7 +38,7 @@
   "install": {
     "container": true,
     "sshSystems": ["windows", "linux", "macos"],
-    "check": ["copilot", "--version"], "hint": "npm install -g @github/copilot",
+    "check": ["copilot", "--version"], "hint": "See the Copilot CLI installation guide at https://gh.io/install-copilot-readme",
     "windows": {
       "wingetId": "GitHub.Copilot", "portableCommand": "copilot.exe",
       "npmWhenAvailable": {"check": "node", "command": ["npm", "install", "-g", "@github/copilot"]},
@@ -47,7 +47,7 @@
         "zip": {"kind": "zip", "resolver": "release-assets", "metadataUrl": "https://api.github.com/repos/github/copilot-cli/releases/latest", "assetPattern": "^copilot-win32-x64\\.zip$", "verification": "asset-digest", "arguments": [], "pathFolder": ""}
       }
     },
-    "macos": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://gh.io/copilot-install | env -i HOME=\"$HOME\" PREFIX=\"$HOME/.local\" PATH=\"$HOME/.local/bin:$PATH\" bash"]], "docs": ""},
-    "linux": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://gh.io/copilot-install | env -i HOME=\"$HOME\" PREFIX=\"$HOME/.local\" PATH=\"$HOME/.local/bin:$PATH\" bash"]], "docs": ""}
+    "macos": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://gh.io/copilot-install | (unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN COPILOT_GITHUB_TOKEN VERSION && PREFIX=\"$HOME/.local\" PATH=\"$HOME/.local/bin:$PATH\" exec bash)"]], "docs": ""},
+    "linux": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://gh.io/copilot-install | (unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN COPILOT_GITHUB_TOKEN VERSION && PREFIX=\"$HOME/.local\" PATH=\"$HOME/.local/bin:$PATH\" exec bash)"]], "docs": ""}
   }
 }
