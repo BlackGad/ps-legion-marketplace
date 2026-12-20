@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from conftest import REPO, Fence
 
-from remote_shell_harness import KEY, KEY_BLOB, SH, run_remote
+from remote_shell_harness import (
+    KEY,
+    KEY_BLOB,
+    SH,
+    run_remote,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="requires Linux")]
 
