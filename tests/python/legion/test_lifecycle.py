@@ -2990,7 +2990,8 @@ def test_install_reports_saved_knowledge_off(lifecycle: Lifecycle) -> None:
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_disabling_knowledge_plans_and_reports_each_account_removal(lifecycle: Lifecycle) -> None:
+@pytest.mark.parametrize("failure", [None, "plugin list", "plugin remove"])
+def test_disabling_knowledge_plans_and_reports_each_account_removal(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
     lifecycle.enable("claude", "codex")
     wiki = "wiki@llm-wiki"
     for tool in ("claude", "codex"):
@@ -3017,12 +3018,25 @@ def test_disabling_knowledge_plans_and_reports_each_account_removal(lifecycle: L
         ordered(preview, f"Remove llm-wiki for {tool}1 in {lifecycle.account(tool)}", "Nothing changed (dry run).")
         assert wiki in read_json(lifecycle.account(tool) / "fake-cli.json")["plugins"]
 
+    if failure:
+        with monkeypatch.context() as failing:
+            failing.setenv("FAKE_CLI_FAIL", failure)
+            failing.setenv("FAKE_CLI_FAIL_FOLDER", str(lifecycle.account("codex")))
+            failed = lifecycle.invoke(*args, answer="y\n", code=1).output
+        ordered(failed, "Results:", "codex1 knowledge", "failed:", "Fix or remove this account, then run legion install --no-knowledge again.")
+        assert read_json(lifecycle.settings)["knowledgeEnabled"] is True
+        assert wiki not in read_json(lifecycle.account("claude") / "fake-cli.json")["plugins"]
+        assert wiki in read_json(lifecycle.account("codex") / "fake-cli.json")["plugins"]
+
     output = lifecycle.invoke(*args, answer="y\n").output
     for tool in ("claude", "codex"):
         folder = lifecycle.account(tool)
-        ordered(output, f"Remove llm-wiki for {tool}1 in {folder}", QUESTION, "Results:")
-        (row,) = [line.split() for line in output.split("Results:", 1)[1].splitlines() if line.strip().startswith(f"{tool}1 knowledge ")]
-        assert row[-1] == "removed"
+        if failure and tool == "claude":
+            ordered(output, f"skip: llm-wiki for claude1 in {folder} (already done)", QUESTION)
+        else:
+            ordered(output, f"Remove llm-wiki for {tool}1 in {folder}", QUESTION, "Results:")
+            (row,) = [line.split() for line in output.split("Results:", 1)[1].splitlines() if line.strip().startswith(f"{tool}1 knowledge ")]
+            assert row[-1] == "removed"
         state = read_json(folder / "fake-cli.json")
         assert wiki not in state["plugins"]
         assert "llm-wiki" not in state["marketplaces"]
@@ -3257,17 +3271,24 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
     assert "update-shell exited" not in result.output
     if location == "missing":
-        ordered(result.output, "not on PATH in this terminal.", "Open a new terminal.", f"If legion is still unavailable, add {folder} to your PATH.", INSTALL_DONE)
+        instruction = f"Open a new terminal. If legion is still unavailable, add {folder} to your PATH."
+        ordered(result.output, "not on PATH in this terminal.", instruction, INSTALL_DONE)
         assert NO_CLI not in result.output
         assert "legion account add" not in result.output
         args = ("install", "--source", str(lifecycle.source))
-        for on_path in (False, True):
+        for on_path in (False, False, True):
             if on_path:
                 only_on_path(monkeypatch, lifecycle.bin_dir, folder)
             repeat = lifecycle.invoke(*args, answer="").output
             assert repeat.splitlines()[-1] == INSTALL_CURRENT
             assert QUESTION not in repeat
+            assert "Install plan:" not in repeat
             assert "running Legion sessions end" not in repeat
+            assert (instruction in repeat) == (not on_path)
+        only_on_path(monkeypatch, lifecycle.bin_dir)
+        status = lifecycle.invoke("status", "--json").stderr
+        assert instruction in status
+        assert "Run legion install to add it" not in status
         commands = calls(lifecycle.uv.with_suffix(".log"))
         assert [args[:2] for args in commands].count(["tool", "install"]) == 1
         assert commands.count(["tool", "update-shell"]) == 1

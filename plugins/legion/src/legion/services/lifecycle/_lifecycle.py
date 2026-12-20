@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass
 from functools import cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
@@ -387,21 +388,26 @@ def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationS
 
 
 def _plan_knowledge_removals(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> None:
-    for entry, folder, command, pin, account in _removal_targets(home, catalog, settings):
-        if pin is None or account is None:
+    pin = catalog.wiki
+    if pin is None:
+        return
+    for removal in _removal_targets(home, catalog, settings):
+        if (account := removal.wiki_account) is None:
             continue
-        if command is None:
+        folder = removal.folder
+        if removal.command is None:
             changes.notices.append(f"skip: {account} knowledge in {folder} (no command for this folder)")
             continue
-        target = entry.model_copy(update={"command": command})
+        target = removal.tool.model_copy(update={"command": removal.command})
         line = f"Remove llm-wiki for {account} in {folder}"
         action: Callable[[Say], str]
         try:
             arguments = _plugins.removal_steps(target, folder, pin)
         except ERRORS as error:
-            action = partial(_removal_error, error)
+            action = partial(_removal_error, _wiki_removal_error(error))
         else:
             if not arguments:
+                changes.notices.append(f"skip: llm-wiki for {account} in {folder} (already done)")
                 continue
             line += "\n  " + "\n  ".join(_plugins.command_line(target, args, folder) for args in arguments)
             action = partial(_remove_wiki, home, target, folder, arguments)
@@ -488,13 +494,23 @@ def _plan_install_command(
     else:
         changes.current_targets.add(COMMAND_TARGET)
         changes.notices.append(f"skip: legion command {version} (already done)")
+        if not finishing and (notice := _uv_tool.path_notice(uv, version)):
+            changes.notices.append(notice)
         if not changes.failures:
             changes.notices.append("skip: version record (already done)")
     if not (changes.steps or changes.failures):
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
 
 
-def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None, str | None]]:
+@dataclass(frozen=True)
+class _RemovalTarget:
+    tool: CatalogTool
+    folder: Path
+    command: str | None
+    wiki_account: str | None
+
+
+def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[_RemovalTarget]:
     wiki_accounts: dict[tuple[str, str], str] = {}
     if settings.knowledge_enabled:
         for agent in settings.agents:
@@ -503,8 +519,8 @@ def _removal_targets(home: Path, catalog: ToolsCatalog, settings: Personalisatio
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
             account = wiki_accounts.get((entry.id, _targets.folder_key(folder)))
-            pin = catalog.wiki if account is not None and not _targets.is_default_folder(home, entry, folder) else None
-            yield entry, folder, command, pin, account
+            wiki_account = account if account is not None and not _targets.is_default_folder(home, entry, folder) else None
+            yield _RemovalTarget(entry, folder, command, wiki_account)
 
 
 def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
@@ -518,11 +534,14 @@ def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
 
 
 def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, stop_cleanup: ExitStack, *, purge: bool) -> None:
-    for entry, folder, command, pin, _account in _removal_targets(home, catalog, settings):
-        if command is None:
+    for removal in _removal_targets(home, catalog, settings):
+        entry = removal.tool
+        folder = removal.folder
+        if removal.command is None:
             changes.notices.append(f"skip: {entry.id} in {folder} (no command for this folder)")
             continue
-        target = entry.model_copy(update={"command": command})
+        target = entry.model_copy(update={"command": removal.command})
+        pin = catalog.wiki if removal.wiki_account is not None else None
         for recipe in (None, pin) if pin else (None,):
             plugin = "llm-wiki" if recipe else "legion"
             line = f"Remove {plugin} for {entry.id} in {folder}"
@@ -1041,8 +1060,15 @@ def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
         return run()
 
 
+def _wiki_removal_error(error: Exception) -> LifecycleError:
+    return LifecycleError(f"{str(error).rstrip('. ')}. Fix or remove this account, then run legion install --no-knowledge again.")
+
+
 def _remove_wiki(home: Path, entry: CatalogTool, folder: Path, arguments: list[list[str]], say: Say) -> str:
-    return _with_knowledge(home, partial(_remove_from, entry, folder, arguments, False, say), say)
+    try:
+        return _with_knowledge(home, partial(_remove_from, entry, folder, arguments, False, say), say)
+    except ERRORS as error:
+        raise _wiki_removal_error(error) from None
 
 
 def _initialize_hub(home: Path, updating: bool, say: Say) -> str:

@@ -196,11 +196,11 @@ Install, update, uninstall and `legion account add` show their plans and ask `Ap
 
 #### Command installation and PATH
 
-Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. It can run `uv tool update-shell` to edit the shell profile or Windows user PATH as part of command setup. Dry runs list the planned command work. If the command is still outside this terminal's PATH, install tells you how to find it in a new terminal. Repeating a complete install in the same terminal requires no approval. Closing input or declining approval leaves the installation unchanged.
+Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. It can run `uv tool update-shell` to edit the shell profile or Windows user PATH as part of command setup. Dry runs list the planned command work. Repeating a complete install requires no approval and repeats the PATH instructions if the terminal still cannot find the command. Closing input or declining approval leaves the installation unchanged.
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
-If the folder is missing from PATH, status reports it and install offers the repair. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`. Open a new terminal if needed.
+If Legion is installed and unavailable on PATH, status gives the same instructions as install. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
@@ -856,7 +856,7 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 
 ### Enable knowledge and protect the hub
 
-Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows `knowledge: off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in lists each account's llm-wiki removals in the plan and reports each account's result. It keeps the hub, notes and pointer. Turning knowledge off before any opt-in preserves manual installs.
+Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows `knowledge: off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in lists the pending llm-wiki removals by account and reports accounts whose removal is already done. If a removal fails, knowledge stays on. Fix or remove the account named in the failure, then run `legion install --no-knowledge` again. Disabling keeps the hub, notes and pointer. Turning knowledge off before any opt-in preserves manual installs.
 
 - **Version control.** For a new hub or an existing non-repository, install runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub (already done)`.
 - **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. Status identifies hubs outside Git.
