@@ -222,13 +222,83 @@ ADDS_BY_TOOL = {
 }
 
 
+def test_roadmap_add_reports_input_problems_together(tmp_path: Path) -> None:
+    failed, message = call(
+        tmp_path,
+        "backlog_write",
+        {"action": "add", "item": {"title": "x" * (TITLE_LIMIT + 1), "status": "open"}, "why": "later"},
+    )
+    assert failed
+    for field in ("tags", "intent", "item.title", "item.origin", "item.reason", "why"):
+        assert field in message, message
+    assert "item.status" not in message
+
+    failed, message = call(tmp_path, "backlog_write", {"action": "set", "item": {"id": ITEM_ONE}, "intent": "Extra", "why": "Extra", "tags": {}})
+    assert failed
+    assert message.splitlines() == [
+        "Input validation error:",
+        "item.revision: required; send this field",
+        "intent: not accepted; omit this field",
+        "why: not accepted; omit this field",
+    ]
+
+
+@pytest.mark.integration
+def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
+    shown = goals_show(shared_repo, GOAL)
+    assert shown.goal is not None
+    assert shown.goal.milestones is not None
+    milestone = next(item for item in shown.goal.milestones if item.id == DOCS)
+    assert milestone.tasks is not None
+    task = next(item for item in milestone.tasks if item.id == "2")
+    payload = task.model_dump(mode="json", by_alias=True, exclude_none=True)
+    mcp_refuse(shared_repo, "goals_write", "target.goalId", action="set", item=payload, target={"kind": "task", "goalId": SIDE}, tags=shown.tags)
+    result = mcp_write(shared_repo, "goals_write", action="set", item={**payload, "title": "New task title"}, target={"goalId": GOAL}, tags=shown.tags)
+    assert result["item"]["title"] == "New task title"
+    moved = mcp_write(shared_repo, "goals_write", action="move", item={**result["item"], "status": "done"}, target={"goalId": GOAL}, tags=result["tags"])
+    assert moved["item"]["status"] == "done"
+    shown = goals_show(shared_repo, GOAL)
+    closed = mcp_write(
+        shared_repo,
+        "goals_write",
+        action="close",
+        item={"id": task.id, "revision": moved["item"]["revision"]},
+        target={"goalId": GOAL, "milestoneId": DOCS},
+        why="The task is done",
+        tags=shown.tags,
+    )
+    assert closed["outcome"] == "done"
+
+
+@pytest.mark.integration
+def test_roadmap_explains_close_state_and_accepts_a_planned_task_finish(shared_repo: Path) -> None:
+    shown = goals_show(shared_repo, GOAL)
+    failed, message = call(
+        shared_repo,
+        "goals_write",
+        {"action": "close", "item": {"id": REVIEW, "revision": 1}, "target": {"historyFile": "missing.md"}, "why": "Done", "tags": shown.tags},
+    )
+    assert failed
+    assert "finish or drop it first" in message
+    assert "historyFile must name an existing history file" in message
+
+    result = mcp_write(
+        shared_repo,
+        "goals_write",
+        action="move",
+        item={"id": "1", "revision": 1, "status": "done", "goalId": GOAL, "milestoneId": REVIEW},
+        tags=shown.tags,
+    )
+    assert result["item"]["status"] == "done"
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("tool", ["goals_write", "backlog_write"])
 def test_write_without_tags_is_refused_through_mcp(shared_repo: Path, tool: str) -> None:
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
     failed, value = call(shared_repo, tool, ADDS_BY_TOOL[tool])
     assert failed
-    assert "'tags' is a required property" in value
+    assert "tags: required" in value
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
     # The same request is valid once it carries the empty map.
     assert not call(shared_repo, tool, {**ADDS_BY_TOOL[tool], "tags": {}})[0]
@@ -241,7 +311,7 @@ def test_write_refuses_a_repository_without_orchestration(tmp_path: Path) -> Non
     git(repo, "commit", "--quiet", "--allow-empty", "-m", "Fixture")
     head = git(repo, "rev-parse", "HEAD")
 
-    failed, value = call(repo, "backlog_write", {"action": "add", "item": {"title": "Park it", "origin": "owner", "reason": "later"}, "tags": {}})
+    failed, value = call(repo, "backlog_write", {**ADDS_BY_TOOL["backlog_write"], "tags": {}})
 
     assert failed, value
     assert value == "Error executing tool backlog_write: this repository is not orchestrated"
@@ -504,7 +574,7 @@ def test_move_requires_a_strict_revision(plain: Path, revision: object) -> None:
     refuse(plain, "goals_write", "revision", action="move", item={"id": "2", "revision": revision, "status": "done"}, target={"kind": "task"})
 
 
-@pytest.mark.parametrize(("extra", "error"), [({"title": "Edit"}, "title"), ({"historyFile": "note.md"}, "historyFile"), ({"waitingOn": "CI"}, "waitingOn")])
+@pytest.mark.parametrize(("extra", "error"), [({"title": "Changed"}, "title"), ({"historyFile": "note.md"}, "historyFile"), ({"waitingOn": "CI"}, "waitingOn")])
 def test_move_refuses_fields_outside_its_payload(plain: Path, extra: dict[str, str], error: str) -> None:
     desired = {"id": "2", "revision": 1, "status": "done"}
     refuse(plain, "goals_write", error, action="move", item={**desired, **extra}, target={"kind": "task"})
@@ -512,7 +582,7 @@ def test_move_refuses_fields_outside_its_payload(plain: Path, extra: dict[str, s
 
 def test_move_refuses_history_file_in_target(plain: Path) -> None:
     desired = {"id": "2", "revision": 1, "status": "done"}
-    refuse(plain, "goals_write", "target.historyFile is not used by move", action="move", item=desired, target={"kind": "task", "historyFile": "note.md"})
+    refuse(plain, "goals_write", "target.historyFile: not accepted", action="move", item=desired, target={"kind": "task", "historyFile": "note.md"})
 
 
 def test_move_milestone_to_a_new_goal_with_its_tasks(plain: Path) -> None:
@@ -578,7 +648,7 @@ def test_waiting_needs_a_reason_and_stale_revisions_are_refused(plain: Path) -> 
     target = {"kind": "task"}
     refuse(plain, "goals_write", "waitingOn is required while waiting", action="move", item=move_item(task, "waiting"), target=target)
     refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item={**move_item(task, "planned"), "revision": 7}, target=target)
-    refuse(plain, "goals_write", "title must be 1 to 60 characters", action="set", item={**task, "title": "x" * 61}, target=target)
+    refuse(plain, "goals_write", f"item.title: String should have at most {TITLE_LIMIT} characters", action="set", item={**task, "title": "x" * (TITLE_LIMIT + 1)}, target=target)
 
 
 def test_move_updates_a_waiting_reason_in_place(plain: Path) -> None:
@@ -621,7 +691,7 @@ def test_task_write_refuses_external_tag(plain: Path, action: str) -> None:
 def test_add_saves_owner_intent(plain: Path, tool: str, arguments: dict[str, Any], companion: str) -> None:
     reason = "later" if tool == "backlog_write" else "It helps new users."
     for mcp_intent in ({}, {"intent": " \t\n "}):
-        refuse(plain, tool, "pass the owner's shaped words in intent", action="add", **arguments, **mcp_intent)
+        refuse(plain, tool, "intent:", action="add", **arguments, **mcp_intent)
 
     intent = "Give users an example.\nKeep it short."
     if tool == "goals_write":
@@ -658,9 +728,9 @@ def test_add_set_and_reorder_decide_one_change_each(plain: Path) -> None:
     assert not task.change.companions
     assert stored(plain, f"goals/{GOAL}/milestones/{DOCS}/tasks/order.json") == ["1", "2", "2.1", "2.2", "3"]
     refuse(plain, "goals_write", "task 2.2 already exists", action="add", item={"title": "Again"}, target={**base, "number": "2.2"})
-    refuse(plain, "goals_write", "target.goalId is required", action="add", item={"title": "Lost"}, target={"kind": "milestone"})
-    refuse(plain, "goals_write", "target.order is not used by add", action="add", item={"title": "Odd"}, target={"kind": "goal", "order": []})
-    refuse(plain, "goals_write", "item is not used by reorder", action="reorder", item={"title": "x"}, target={"kind": "goal", "order": []})
+    refuse(plain, "goals_write", "target.goalId: required", action="add", item={"title": "Lost"}, target={"kind": "milestone"})
+    refuse(plain, "goals_write", "target.order: not accepted", action="add", item={"title": "Odd"}, target={"kind": "goal", "order": []})
+    refuse(plain, "goals_write", "item: not accepted", action="reorder", item={"title": "x"}, target={"kind": "goal", "order": []})
     added = act(plain, "backlog_write", action="add", item={"title": "Idea", "origin": "owner", "reason": "later"}, intent="Park this idea.")
     entry = data(added)["item"]
     assert (entry["status"], added.subject) == ("open", 'backlog: add "Idea"')
@@ -740,7 +810,7 @@ def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
     milestone = stored(plain, f"goals/{GOAL}/milestones/{REVIEW}/milestone.json")
     refuse(plain, "goals_write", "cannot move milestone from planned to closed", action="close", item=milestone, why="done", target=target)
     done = finish(plain, milestone, {"kind": "milestone"})
-    refuse(plain, "goals_write", "a reason is required", action="close", item=done, target=target)
+    refuse(plain, "goals_write", "why: required", action="close", item=done, target=target)
     refuse(plain, "goals_write", "history file", action="close", item=done, why="shipped", target={"kind": "milestone", "historyFile": "missing.md"})
     refuse(plain, "goals_write", "history file", action="close", item=done, why="shipped", target={"kind": "milestone", "historyFile": "../outside.md"})
 
@@ -767,7 +837,7 @@ def test_close_removes_only_owned_paths(plain: Path, tmp_path: Path) -> None:
     refuse(plain, "goals_write", "unclosed milestones", action="move", item=move_item(goal, "dropped"), why="gone", target={"kind": "goal"})
     # A backlog item closes with its reason; a title with a pipe survives the history row.
     entry = stored(plain, f"backlog/{ITEM_ONE}.json")
-    refuse(plain, "backlog_write", "a reason is required", action="close", item=entry)
+    refuse(plain, "backlog_write", "why: required", action="close", item=entry)
     write(plain, "backlog_write", action="close", item={**entry, "title": entry["title"]}, why="not | needed")
     assert not (state / "backlog" / f"{ITEM_ONE}.md").exists()
     shown = backlog_show(plain, ITEM_ONE, True).closed[0]
@@ -819,7 +889,7 @@ def test_close_unfinished_task_reports_one_plain_error(plain: Path, milestone: s
     with pytest.raises(StrategyError) as error:
         plan(plain, "goals_write", action="close", item=task, why="settled", target={"kind": "task"})
 
-    assert str(error.value) == f"cannot move task from {status} to closed"
+    assert str(error.value) == f"cannot move task from {status} to closed; finish or drop it first"
     assert snapshot(plain) == before
 
 

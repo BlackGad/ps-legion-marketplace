@@ -241,12 +241,27 @@ def test_write_schema_requires_tags(tmp_path: Path) -> None:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             for name in ("goals_write", "backlog_write"):
                 schema = tools[name].inputSchema
-                assert "tags" in schema["required"]
+                assert schema["type"] == "object"
+                assert set(schema).isdisjoint({"anyOf", "oneOf", "allOf", "$ref"})
+                assert set(schema["required"]) == {"action", "tags"}
+                actions = schema["properties"]["action"]
+                for action in actions["enum"]:
+                    assert f"{action} " in actions["description"] or f"{action}:" in actions["description"]
                 tags = schema["properties"]["tags"]
                 assert "default" not in tags
                 assert "anyOf" not in tags
                 assert tags["type"] == "object"
                 assert tags["additionalProperties"] == {"type": "string"}
+            goals = tools["goals_write"].inputSchema["properties"]
+            assert "target(kind,goalId,milestoneId,number)" in goals["action"]["description"]
+            assert "historyFile" in goals["action"]["description"]
+            assert "planned to active, done, dropped" in goals["item"]["properties"]["status"]["description"]
+            backlog = tools["backlog_write"].inputSchema["properties"]
+            assert "item(title,external?,origin,reason)" in backlog["action"]["description"]
+            assert "request.commit" in (tools["dispatch"].description or "")
+            assert "detached at that commit" in (tools["dispatch"].description or "")
+            assert "fresh report path" in (tools["dispatch"].description or "")
+            assert "all=true" in (tools["goals"].description or "")
 
     anyio.run(check)
 

@@ -42,7 +42,7 @@ from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import is_member
 from legion.core._run import hidden_creation_flags
-from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
+from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
     Page,
@@ -76,7 +76,7 @@ from legion.services.status._takeover import TakeoverBrief, overseer_repository,
 from legion.services.strategy import StrategyError, Target
 from legion.services.strategy import activity as read_activity
 from legion.services.strategy import write as write_strategy
-from legion.services.strategy._write import BacklogAction, GoalAction
+from legion.services.strategy._write_inputs import Group, input_schema, validate_write
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
@@ -242,6 +242,8 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
             "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
+            "For review, send request.commit. Omit request.worktree to let Legion prepare it, or use a clean worktree detached at that commit. "
+            "Use a fresh report path for each new start. "
             "Use progress with id for the latest output, including skipped bytes. "
             "Use collect with id to recover a result. Set abandon only with the owner's approval. "
             "Use close with id to record closure and show account limits. Start, collect and close require a Guardian launch."
@@ -417,12 +419,18 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "react": ({"message", "emoji"}, set()),
     },
 }
+_ROADMAP_WRITES: dict[str, Group] = {"goals_write": "goals", "backlog_write": "backlog"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
     if is_member(os.environ):
         return "Legion members do not use MCP tools"
     tool = request.params.name
+    if tool in _ROADMAP_WRITES:
+        try:
+            validate_write(_ROADMAP_WRITES[tool], request.params.arguments or {})
+        except StrategyError as error:
+            return str(error)
     if tool not in _ACTION_ARGUMENTS:
         return None
     arguments = request.params.arguments or {}
@@ -442,6 +450,8 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
 def _check_tool_calls(server: FastMCP) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
+    protocol.call_tool(validate_input=False)(server.call_tool)
+    roadmap_call = protocol.request_handlers[CallToolRequest]
     protocol.call_tool(validate_input=True)(server.call_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
 
@@ -451,7 +461,9 @@ def _check_tool_calls(server: FastMCP) -> None:
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
-            result = await validated_call(request)
+            # The roadmap models report all input errors together and accept read-back fields.
+            handler = roadmap_call if request.params.name in _ROADMAP_WRITES else validated_call
+            result = await handler(request)
         finally:
             _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
@@ -485,7 +497,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     _add_inbox_tools(server, home)
 
     @server.tool(
-        description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
+        description="List goals, or show one by id or unique title part, with file tags. Use all=true to include closed goals in lists or to show a closed goal from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(
@@ -536,7 +548,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
     async def change_strategy(
         group: Literal["goals", "backlog"],
-        action: BacklogAction,
+        action: str,
         item: Optional[dict[str, object]],
         why: Optional[str],
         target: Optional[Target],
@@ -553,19 +565,13 @@ def build(home: Optional[Path] = None) -> FastMCP:
     writes = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
     @server.tool(
-        description=(
-            "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
-            "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
-            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
-            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn. "
-            "Send the required tags from your reads."
-        ),
+        description="Change goals, milestones or tasks and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
     async def goals_write(
-        action: GoalAction,
+        action: str,
         tags: dict[str, str],
-        item: Annotated[Optional[dict[str, object]], Field(json_schema_extra={"properties": {"title": {"maxLength": TITLE_LIMIT}}})] = None,
+        item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
         why: Optional[str] = None,
         target: Optional[Target] = None,
@@ -574,16 +580,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return await change_strategy("goals", action, item, why, target, repo, intent, tags)
 
     @server.tool(
-        description=(
-            "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
-            "Adding an item requires intent (the owner's shaped words) along with item.reason. "
-            "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title. "
-            "Send the required tags from your reads."
-        ),
+        description="Change the backlog and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
     async def backlog_write(
-        action: BacklogAction,
+        action: str,
         tags: dict[str, str],
         item: Optional[dict[str, object]] = None,
         repo: Optional[str] = None,
@@ -592,6 +593,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
         intent: Optional[str] = None,
     ) -> dict[str, object]:
         return await change_strategy("backlog", action, item, why, target, repo, intent, tags)
+
+    for name, group in _ROADMAP_WRITES.items():
+        registered = server._tool_manager.get_tool(name)
+        assert registered is not None
+        registered.parameters = input_schema(group)
 
     return server
 
