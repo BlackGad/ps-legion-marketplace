@@ -192,11 +192,11 @@ Install, update, uninstall and `legion account add` show their plans and ask `Ap
 
 - **After a version change.** Launch or text status finishes safe work and names what needs `legion install` or a repair, once. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.` Put `--home <home>` before `install` to select another home.
-- **Version record.** Install updates `~/.legion/version` after all steps succeed and the command is ready.
+- **Version record.** Install updates `~/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
 #### Command installation and PATH
 
-Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. The same plan includes `uv tool update-shell` to edit the shell profile or Windows user PATH. Dry runs list it. Closing input or declining approval leaves the installation unchanged.
+Install gets the command from the plugin copy using `uv tool install` and the plugin's `uv.lock`. It can run `uv tool update-shell` to edit the shell profile or Windows user PATH as part of command setup. Dry runs list the planned command work. If the command is still outside this terminal's PATH, install tells you how to find it in a new terminal. Repeating a complete install in the same terminal requires no approval. Closing input or declining approval leaves the installation unchanged.
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
@@ -856,7 +856,7 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 
 ### Enable knowledge and protect the hub
 
-Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows `knowledge: off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in removes that plugin and marketplace from accounts and keeps the hub and pointer. Turning knowledge off before any opt-in preserves manual installs.
+Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows `knowledge: off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in lists each account's llm-wiki removals in the plan and reports each account's result. It keeps the hub, notes and pointer. Turning knowledge off before any opt-in preserves manual installs.
 
 - **Version control.** For a new hub or an existing non-repository, install runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub (already done)`.
 - **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. Status identifies hubs outside Git.

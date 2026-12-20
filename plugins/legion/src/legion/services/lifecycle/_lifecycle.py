@@ -380,8 +380,32 @@ def _plan_knowledge_choice(changes: Plan, home: Path, settings: PersonalisationS
     if choice == settings.knowledge_enabled:
         changes.notices.append(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
         return
+    if not choice:
+        _plan_knowledge_removals(changes, home, catalog, settings)
     line = f"Turn knowledge {'on' if choice else 'off'}"
-    changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, catalog, choice)))
+    changes.steps.append(Step(line, "knowledge", settings_path(home).parent, partial(_set_knowledge, home, choice)))
+
+
+def _plan_knowledge_removals(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> None:
+    for entry, folder, command, pin, account in _removal_targets(home, catalog, settings):
+        if pin is None or account is None:
+            continue
+        if command is None:
+            changes.notices.append(f"skip: {account} knowledge in {folder} (no command for this folder)")
+            continue
+        target = entry.model_copy(update={"command": command})
+        line = f"Remove llm-wiki for {account} in {folder}"
+        action: Callable[[Say], str]
+        try:
+            arguments = _plugins.removal_steps(target, folder, pin)
+        except ERRORS as error:
+            action = partial(_removal_error, error)
+        else:
+            if not arguments:
+                continue
+            line += "\n  " + "\n  ".join(_plugins.command_line(target, args, folder) for args in arguments)
+            action = partial(_remove_wiki, home, target, folder, arguments)
+        changes.steps.append(Step(line, f"{account} knowledge", folder, action, stop_on_failure=True, progress=f"Removing llm-wiki for {account} in {folder}..."))
 
 
 def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool) -> None:
@@ -398,7 +422,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating) or (not updating and _uv_tool.path_repair_needed(uv))
+        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
@@ -420,9 +444,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
             click.echo(MEMBERS_KEEP_PLUGIN, err=True)
         return
 
-    _plan_install_command(
-        changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, refresh=command_needed or plugins_may_change, pending_plugins=plugins_may_change, finishing=finishing
-    )
+    _plan_install_command(changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, replace=command_needed, pending_plugins=plugins_may_change, finishing=finishing)
 
 
 def _plan_install_command(
@@ -435,7 +457,7 @@ def _plan_install_command(
     uv: str | None,
     *,
     fallback: bool,
-    refresh: bool,
+    replace: bool,
     pending_plugins: bool,
     finishing: bool,
 ) -> None:
@@ -447,18 +469,20 @@ def _plan_install_command(
         return
     version = _uv_tool.plugin_version(expected_root)
     stamp_needed = not finishing and not _version_recorded(home, version) and not changes.failures
-    if not refresh and not _uv_tool.reachable():
-        changes.failures.append(Failure(COMMAND_TARGET, "Legion is not on PATH. Check that the command is available in a new terminal", home))
-        return
-    if refresh or stamp_needed:
+    if replace or pending_plugins or stamp_needed:
         step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
-        if not finishing:
-            if not refresh:
-                step.line = "Record the installed Legion version"
-            elif not changes.failures:
-                step.line += " and record the installed version"
-            if changes.dry_run:
-                outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+        repair_path = not (replace or pending_plugins) and _uv_tool.path_repair_needed(uv)
+        if not replace and pending_plugins:
+            step.line = "Refresh the legion command with uv if the resulting plugin copy requires it and put uv's tool folder on your PATH if needed"
+        elif repair_path:
+            step.line = "Put uv's tool folder on your PATH if needed"
+        if not (replace or pending_plugins or repair_path):
+            step.line = "Record the installed Legion version"
+        elif not finishing and not changes.failures:
+            step.line += " and record the installed version"
+        if not finishing and changes.dry_run:
+            outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
+            if outcome.state == "previewed":
                 step.line += "\n  " + "\n  ".join(outcome.lines)
         changes.steps.append(step)
     else:
@@ -470,14 +494,17 @@ def _plan_install_command(
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
 
 
-def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None]]:
-    wiki_folders = set()
+def _removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[tuple[CatalogTool, Path, str | None, PluginPin | None, str | None]]:
+    wiki_accounts: dict[tuple[str, str], str] = {}
     if settings.knowledge_enabled:
-        wiki_folders = {(agent.tool, _targets.folder_key(_targets.account_folder(home, agent))) for agent in settings.agents if placement(agent) == "local"}
+        for agent in settings.agents:
+            if placement(agent) == "local":
+                wiki_accounts.setdefault((agent.tool, _targets.folder_key(_targets.account_folder(home, agent))), agent.id)
     for entry in catalog.tools:
         for folder, command in _targets.folders(home, entry, settings):
-            with_wiki = (entry.id, _targets.folder_key(folder)) in wiki_folders and not _targets.is_default_folder(home, entry, folder)
-            yield entry, folder, command, catalog.wiki if with_wiki else None
+            account = wiki_accounts.get((entry.id, _targets.folder_key(folder)))
+            pin = catalog.wiki if account is not None and not _targets.is_default_folder(home, entry, folder) else None
+            yield entry, folder, command, pin, account
 
 
 def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
@@ -491,7 +518,7 @@ def uninstall(home: Path, *, purge: bool, dry_run: bool, yes: bool) -> int:
 
 
 def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, stop_cleanup: ExitStack, *, purge: bool) -> None:
-    for entry, folder, command, pin in _removal_targets(home, catalog, settings):
+    for entry, folder, command, pin, _account in _removal_targets(home, catalog, settings):
         if command is None:
             changes.notices.append(f"skip: {entry.id} in {folder} (no command for this folder)")
             continue
@@ -620,7 +647,7 @@ def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_roo
             if not updating:
                 for line in outcome.lines:
                     say(line)
-            return StepResult(outcome.state, ready=updating or _uv_tool.reachable())
+            return outcome.state
         result = outcome.state
         if result == "not on PATH":
             say(outcome.lines[-1])
@@ -629,7 +656,7 @@ def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_roo
         elif result == "installed":
             result = f"installed ({version})"
         summary = outcome.lines[-1] if updating or outcome.state == "scheduled" else None
-        return StepResult(result, summary, ready=outcome.state not in ("scheduled", "not on PATH"))
+        return StepResult(result, summary, ready=outcome.state != "scheduled")
 
     return Step(line, COMMAND_TARGET, home, run)
 
@@ -995,21 +1022,12 @@ def _setup_account(
     return _install_plugin(entry, folder, source, roots, say)
 
 
-def _set_knowledge(home: Path, catalog: ToolsCatalog, choice: bool, say: Say) -> str:
+def _set_knowledge(home: Path, choice: bool, say: Say) -> str:
     with _settings_io.writer(home, require_existing=False):
         settings = _settings_io.load_or_empty(home)
         if settings.knowledge_enabled == choice:
             say(f"skip: knowledge {'enabled' if choice else 'off'} (already done)")
             return "already done"
-        if not choice and settings.knowledge_enabled:
-            for entry, folder, command, pin in _removal_targets(home, catalog, settings):
-                if pin is None:
-                    continue
-                if command is None:
-                    say(f"skip: knowledge: {entry.id} in {folder} (no command for this folder)")
-                    continue
-                target = entry.model_copy(update={"command": command})
-                _remove_from(target, folder, _plugins.removal_steps(target, folder, pin), False, say)
         settings.knowledge_enabled = choice
         _settings_io.save_locked(home, settings)
     return "enabled" if choice else "off"
@@ -1021,6 +1039,10 @@ def _with_knowledge(home: Path, run: Callable[[], str], say: Say) -> str:
             say("skip: knowledge (off)")
             return "off"
         return run()
+
+
+def _remove_wiki(home: Path, entry: CatalogTool, folder: Path, arguments: list[list[str]], say: Say) -> str:
+    return _with_knowledge(home, partial(_remove_from, entry, folder, arguments, False, say), say)
 
 
 def _initialize_hub(home: Path, updating: bool, say: Say) -> str:
