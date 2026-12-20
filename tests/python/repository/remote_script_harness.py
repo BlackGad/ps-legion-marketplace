@@ -48,6 +48,7 @@ switch ($Scenario) {
         $script:choice = '2'
         $output = @(Invoke-RemoteSetup 6>&1 | ForEach-Object { [string]$_ })
         Assert-Decision ($output[3] -ceq 'Which worker user do you want to remove? [legion]' -and $output[-1] -ceq 'Remove legion') 'Ask which user to remove and default to legion.'
+        Assert-Refusal { Invoke-RemoteSetup -PublicKey '' } 'A HOST public key applies only to setup.'
     }
     'key' {
         $bytes = [byte[]](@(0, 0, 0, 11) + [Text.Encoding]::ASCII.GetBytes('ssh-ed25519') + @(0, 0, 0, 32) + @(1..32))
@@ -101,6 +102,58 @@ switch ($Scenario) {
         Assert-Decision ([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -ceq $before) 'Leave the restricted entry and unrelated bytes untouched.'
         Assert-Decision ([IO.File]::GetLastWriteTimeUtc($file) -eq $lastWrite) 'Skip rewriting the file when its key is already present.'
         Assert-Decision (@(Get-ChildItem -LiteralPath $ssh -Force).Count -eq 1) 'No temporary key file remains.'
+    }
+    'public_key' {
+        $profilePath = Join-Path (Get-Location) 'profile'
+        $keys = Join-Path $profilePath '.ssh/authorized_keys'
+        New-Item -Path $profilePath -ItemType Directory | Out-Null
+        $key = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAABAESNFY= host key'
+        $badKey = 'ssh-rsa invalid'
+        $prompt = 'Paste one HOST public key line'
+        $badKeyMessage = 'Use one public key line starting with ssh-ed25519 or ssh-rsa.'
+        $script:paste = @($badKey, $key)
+        $script:pasteCount = 0
+        function Read-Host {
+            param($Prompt)
+            Assert-Decision ($Prompt -eq $prompt -and $script:pasteCount -lt $script:paste.Count) 'Unexpected prompt.'
+            Write-Host $Prompt
+            return $script:paste[$script:pasteCount++]
+        }
+        function Test-RemoteAdministrator { return $true }
+        function Get-Service { return 'sshd' }
+        function Initialize-RemoteUser { return @{ Path = $profilePath; User = @{ SID = 'worker-sid' } } }
+        function Enable-RemoteSsh {}
+        function Set-RemoteKeyPermissions {}
+        function Get-NetAdapter { return [pscustomobject]@{ Status = 'Up'; ifIndex = 7 } }
+        function Get-NetIPAddress { return [pscustomobject]@{ InterfaceIndex = 7; InterfaceAlias = 'Ethernet'; IPAddress = '192.0.2.10' } }
+        function Get-CimInstance { return [pscustomobject]@{ PathName = (Join-Path (Get-Location) 'sshd.exe') } }
+        function Join-Path {
+            param($Path, $ChildPath)
+            if ($ChildPath -eq 'ssh-keygen.exe') { return 'Get-FakeHostFingerprint' }
+            Microsoft.PowerShell.Management\Join-Path $Path $ChildPath
+        }
+        function Get-FakeHostFingerprint { $global:LASTEXITCODE = 0 }
+        $env:ProgramData = (Get-Location).Path
+
+        $manual = @(Invoke-RemoteSetup -Install -Name 'legion' 6>&1 | ForEach-Object { [string]$_ })
+        Assert-Decision ($script:pasteCount -eq 2 -and $manual -contains $badKeyMessage) 'Prompt again after a bad paste.'
+        Assert-Decision ($manual -contains 'Host build-box') 'Show the manual SSH configuration after a paste.'
+        Remove-Item -LiteralPath $keys
+
+        foreach ($invalid in @($badKey, '', "$key`n$key", "command=whoami $key", " $key`r")) {
+            Assert-Refusal { Invoke-RemoteSetup -Install -Name 'legion' -PublicKey $invalid } $badKeyMessage
+            Assert-Decision (-not (Test-Path -LiteralPath $keys)) 'A bad argument should not save a key.'
+        }
+        $literalKey = $key + ' a''b"$(touch pwned)`x`;y'
+        $output = @(Invoke-RemoteSetup -Install -Name 'legion' -PublicKey $literalKey 6>&1 | ForEach-Object { [string]$_ })
+        Assert-Decision ($script:pasteCount -eq 2 -and $output -notcontains $prompt) 'Skip the paste prompt when the key is supplied.'
+        Assert-Decision ([IO.File]::ReadAllText($keys) -ceq ($literalKey + [Environment]::NewLine)) 'Save the supplied public key literally.'
+        Assert-Decision (-not (Test-Path -LiteralPath 'pwned')) 'Leave shell syntax in the key comment inert.'
+        Assert-Decision (($output -match '192\.0\.2\.10') -and ($output -match 'legion remote setup.*enter.*address')) 'Show the address and return to HOST setup.'
+        Assert-Decision ($output -notcontains 'Host build-box') 'Skip the manual SSH configuration with a supplied key.'
+        Assert-Decision ($output[-1] -eq 'REMOTE setup complete.') 'Finish REMOTE setup.'
+        function Remove-RemoteWorker { throw 'Uninstall must not run when a key was supplied.' }
+        Assert-Refusal { Invoke-RemoteSetup -Uninstall -PublicKey $key } 'A HOST public key applies only to setup.'
     }
     'profile' {
         $expected = Join-Path (Get-Location) 'legion'
