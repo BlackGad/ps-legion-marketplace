@@ -41,8 +41,12 @@ flowchart LR
 
 ## Can I add this tool?
 
-Check every row for each role you want. If a required row fails, the
-tool cannot take that role today; see
+This spec changes as tools are added: each new tool tests it, and the
+same pull request corrects it.
+
+Check every row for each role you want. If a required row fails, look for
+another way to meet the same need first; otherwise the tool cannot take
+that role today. See
 [If it does not fit](#if-it-does-not-fit). The same rules hold for every
 form of tool, including a desktop app.
 
@@ -70,14 +74,17 @@ form of tool, including a desktop app.
 | Session name, inbox nudge, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
 | Container or SSH placement | Member | No | The member runs on this machine. |
 
-A quick test: if the tool fails any "Yes" row for a role, stop before
-writing a skill for that role.
+A quick test: if the tool fails any "Yes" row for a role and you have no
+other way to meet the need, stop before writing a skill for that role.
 
 ## If it does not fit
 
-Required rows stay required. A skill cannot replace them, and shared code
-gets no branch for one tool. Ask the maintainers for the missing shared
-contract instead:
+A required row names a need, not the only way to meet it. Some gaps can
+be closed with a special approach, such as the shell in place of an MCP
+server. Describe the approach in the tool's skill, show that it works on
+the real tool, and add it to the table. Shared code gets no branch for one
+tool. When no approach works, ask the maintainers for the missing shared
+contract:
 
 1. Name the smallest contract that is missing, in neutral words: "a tool
    whose profile is chosen by a command-line flag", not the product name.
