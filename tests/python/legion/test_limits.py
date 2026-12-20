@@ -36,6 +36,7 @@ from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.services.channels import _overseer
 from legion.services import limits as limit_service
+from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.accounts._account_command import account_command
 from legion.services.limits.limit_probes import (
     LimitsError,
@@ -1482,6 +1483,20 @@ def test_local_and_ssh_accounts_share_a_pool(bench: Bench) -> None:
 
     results = limits(bench.home, ["codex-remote", "codex-a"], remote_probe=remote_probe)
     assert [report.pool for report in results] == [["codex-a", "codex-remote"]] * 2
+
+
+@pytest.mark.integration
+def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(bench: Bench) -> None:
+    remote = {"id": "codex-remote", "tool": "codex", "worker": "build-box"}
+    write_remote_settings(bench.home, "a" * 32, [ACCOUNTS[1], remote])
+    codex_pool_reply(bench)
+
+    results = limits(bench.home, ["codex-a", "codex-remote"], remote_probe=probe_worker_account)
+
+    local, worker = results
+    assert local.state == "current"
+    assert worker.state == "unknown"
+    assert worker.display_reason == "worker build-box was set up before deploy; run legion remote deploy build-box once."
 
 
 @pytest.mark.integration

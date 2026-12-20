@@ -269,13 +269,20 @@ def check_account(
         if error.retry_at is not None:
             save_retry_deadline(home, agent, error.retry_at, worker_identity=worker_identity)
         return _unknown(error.reason)
-    except (ProbeError, subprocess.TimeoutExpired) as error:
-        return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
+    except (LimitsError, ProbeError, subprocess.TimeoutExpired) as error:
+        return _probe_failure(error)
     except PackagedToolsError:
         raise
     except (KeyError, LauncherError, OSError, SettingsError, ValueError) as error:
         return _unknown("tool missing" if getattr(error, "program_missing", False) else "could not prepare the probe")
     return _measured_snapshot(home, agent, worker, model, measurement) if bound else _unknown("account changed during the check")
+
+
+def _probe_failure(error: LimitsError | ProbeError | subprocess.TimeoutExpired) -> LimitSnapshot:
+    if isinstance(error, LimitsError):
+        # The worker cannot be probed yet (for example, it needs one deploy); say so for this account only.
+        return LimitSnapshot(state="unknown", rows=[LimitRow(status=str(error))], reason="sign-in verification failed")
+    return _unknown(error.reason if isinstance(error, ProbeError) else "check timed out")
 
 
 def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: str | None, measurement: Measurement) -> LimitSnapshot:

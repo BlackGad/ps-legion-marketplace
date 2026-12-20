@@ -430,20 +430,16 @@ def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) 
     assert bench.verbs() == ["probe"]
 
 
-def test_cli_limits_refuses_an_old_worker_record_without_ssh(bench: Bench) -> None:
+def test_cli_limits_shows_an_old_worker_record_as_unknown_without_ssh(bench: Bench) -> None:
     path = _home.settings_path(bench.home)
     settings = json.loads(path.read_text(encoding="utf-8"))
     del settings["workers"][0]["os"]
     path.write_text(json.dumps(settings), encoding="utf-8")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
-    assert result.exit_code == 1
-    assert result.stderr == f"Checking limits for {ACCOUNT}...\n"
-    assert json.loads(result.stdout) == {
-        "ok": False,
-        "data": None,
-        "warnings": [],
-        "error": {"code": "failed", "message": f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."},
-    }
+    assert result.exit_code == 0, result.output
+    (reading,) = json.loads(result.stdout)["data"]
+    assert reading["state"] == "unknown"
+    assert reading["rows"][0]["status"] == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
     assert bench.workers.calls() == []
 
 

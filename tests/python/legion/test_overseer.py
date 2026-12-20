@@ -1476,7 +1476,7 @@ def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionall
     assert lines.count(f"telegram: {reason}; close and reopen this session") == 1
     assert len(timeouts) == 1
     assert timeouts[0] is not None
-    assert 0 < timeouts[0] <= _receivers.WARNING_SECONDS
+    assert 0 < timeouts[0] <= _receivers.WARNING_SECONDS + 1e-6  # float rounding
     assert lines.count("Telegram: fixture send failed") == (1 if send_fails else 0)
 
 
