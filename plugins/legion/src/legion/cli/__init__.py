@@ -5,7 +5,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import (
     Any,
@@ -16,7 +16,7 @@ from typing import (
 
 import click
 
-from legion.core import _home, _plugin
+from legion.core import _home, _plugin, _self_replacement
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
@@ -60,6 +60,33 @@ _OWNER_COMMAND_GROUPS = (
 
 # Flags before any verb (`legion --no-channel`) belong to the Python overseer launch.
 class _LegionGroup(click.Group):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        was_retired = _self_replacement.tool_environment_retired
+        _self_replacement.tool_environment_retired = False
+        try:
+            return super().__call__(*args, **kwargs)
+        except BaseException as error:
+            if not _self_replacement.tool_environment_retired:
+                raise
+            if isinstance(error, SystemExit):
+                code = error.code
+                if not isinstance(code, int):
+                    if code is not None:
+                        click.echo(code, err=True)
+                    code = int(code is not None)
+            else:
+                sys.__excepthook__(type(error), error, error.__traceback__)
+                code = 1
+            # Click has finished reporting and unwound the command's cleanup.
+            # Interpreter shutdown could still import files from the retired environment.
+            for stream in (sys.stdout, sys.stderr):
+                # A flush failure must leave the chosen exit code intact.
+                with suppress(BaseException):
+                    stream.flush()
+            os._exit(code)
+        finally:
+            _self_replacement.tool_environment_retired = was_retired
+
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         for heading, names in _OWNER_COMMAND_GROUPS:
             rows = [(name, self.commands[name].get_short_help_str(limit=68)) for name in names]

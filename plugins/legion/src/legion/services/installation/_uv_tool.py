@@ -12,7 +12,12 @@ from typing import Literal, Optional
 
 import psutil
 
-from legion.core import _process, _settings_io, _stop_event
+from legion.core import (
+    _process,
+    _self_replacement,
+    _settings_io,
+    _stop_event,
+)
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -356,7 +361,8 @@ def install(
 
 
 def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, updating: bool, update_shell: bool, progress: Callable[[str], None], receipt: str | None) -> str | None:
-    detached = sys.platform == "win32" and running_from_tool(uv)
+    self_replacement = running_from_tool(uv)
+    detached = sys.platform == "win32" and self_replacement
     progress(STOP_PROGRESS)
     stop_running(home, updating=updating)
     folder: Optional[Path] = None
@@ -380,6 +386,8 @@ def _replace(uv: str, spec: str, home: Path, plugin_root: Path, version: str, up
             return f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
         progress(f"Installing Legion {version}..." if updating else f"Installing legion {version} with uv...")
         source_file.unlink(missing_ok=True)
+        if self_replacement:
+            _self_replacement.tool_environment_retired = True
         exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
@@ -420,6 +428,8 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
             if command:
                 if progress:
                     progress("Removing the legion command with uv...")
+                if running_from_tool(command[0]):
+                    _self_replacement.tool_environment_retired = True
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:
                     raise UvToolError(f"uv tool uninstall exited {result.exit_code}")

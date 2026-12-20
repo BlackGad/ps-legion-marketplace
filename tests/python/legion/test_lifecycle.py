@@ -2952,6 +2952,104 @@ def test_windows_update_refuses_a_registered_ancestor(lifecycle: Lifecycle) -> N
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("case", ["uninstall", "purge", "closed-output", "failed", "bootstrap", "update"])
+def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    tool_dir = lifecycle.home / "uv tools"
+    installed = tool_dir / "legion"
+    installed.mkdir(parents=True)
+    module = installed / "shutdown_dependency.py"
+    module.write_text("message = 'shutdown dependency loaded'\n", encoding="utf-8")
+    monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir))
+    monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
+    lifecycle.uv.write_text(json.dumps({"version": lifecycle.version}), encoding="utf-8")
+    data = lifecycle.home / ".legion" / "notes.md"
+    data.parent.mkdir()
+    data.touch()
+
+    prefix = installed
+    args = ["uninstall"]
+    last = "legion command removed."
+    if case in ("purge", "closed-output", "failed", "bootstrap"):
+        args.append("--purge")
+        last = "legion command removed and Legion data purged."
+    if case == "failed":
+        monkeypatch.setenv("FAKE_UV_FAIL", "uninstall")
+        last = "Error: Purge failed."
+    if case == "bootstrap":
+        prefix = lifecycle.home / "bootstrap env"
+        prefix.mkdir()
+        shutil.copyfile(module, prefix / module.name)
+    if case == "update":
+        lifecycle.publish_update()
+        args = ["update", "--source", str(lifecycle.source)]
+        last = "Legion updated."
+
+    # Exercise the synchronous uv path on Windows too. The installed and bootstrap
+    # prefixes differ, and only the fixture module in the installed prefix is deleted.
+    script = """
+import atexit
+import importlib
+import sys
+from types import SimpleNamespace
+
+from legion.cli import main
+from legion.services.installation import _uv_tool
+
+case, prefix = sys.argv[1:3]
+del sys.argv[1:3]
+_uv_tool.sys = SimpleNamespace(platform="linux" if sys.platform == "win32" else sys.platform, prefix=prefix)
+sys.path.insert(0, prefix)
+atexit.register(lambda: print(importlib.import_module("shutdown_dependency").message, file=sys.stderr))
+if case == "closed-output":
+    # Simulate a closed pipe during the final flush, after Click reports the result.
+    click_main = main.main
+    stderr_flush = sys.stderr.flush
+
+    def broken_pipe():
+        raise BrokenPipeError("stdout pipe closed")
+
+    def flush_stderr():
+        print("stderr flushed", file=sys.stderr)
+        stderr_flush()
+
+    def close_output_after_command(*args, **kwargs):
+        try:
+            return click_main(*args, **kwargs)
+        finally:
+            sys.stdout.flush = broken_pipe
+            sys.stderr.flush = flush_stderr
+
+    main.main = close_output_after_command
+main()
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", script, case, str(prefix), "--home", str(lifecycle.home), *args, "--yes"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+    assert child.returncode == (1 if case == "failed" else 0), child.stdout
+    assert not module.exists()
+    assert data.exists() == (case not in ("purge", "closed-output", "bootstrap"))
+    assert not (lifecycle.home / ".legion/run/stop").exists()
+    if case == "update":
+        assert read_json(lifecycle.uv)["version"] == UPDATED
+    if case == "failed":
+        assert "fake uv: uninstall failed" in child.stdout
+        assert "uv tool uninstall exited 1" in child.stdout
+    if case == "bootstrap":
+        assert child.stdout.splitlines()[-2:] == [last, "shutdown dependency loaded"]
+    elif case == "closed-output":
+        assert child.stdout.splitlines()[-2:] == [last, "stderr flushed"], child.stdout
+    else:
+        assert child.stdout.splitlines()[-1] == last, child.stdout
+        assert "Exception ignored" not in child.stdout
+
+
+@pytest.mark.integration
 def test_uninstall_and_repeat_keep_accounts_and_settings(lifecycle: Lifecycle) -> None:
     lifecycle.enable("codex")
     lifecycle.install()

@@ -10,7 +10,7 @@
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
    ```
 
-2. Choose **Install** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the description `Legion worker`. If your chosen name belongs to another kind of account, choose a different name. When the script says **Type the password for legion**, type the worker user's password at the prompt. PowerShell masks it as you type. Windows password policy applies, and the password must exclude the worker user name. The script creates the Windows profile, installs and starts OpenSSH Server, and reports the active network category after checking the firewall. The optional feature download can take several minutes.
+2. Choose **Set up this computer as a Legion worker** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the description `Legion worker`. If your chosen name belongs to another kind of account, choose a different name. When the script says **Type the password for legion**, type the worker user's password at the prompt. PowerShell masks it as you type. Windows password policy applies, and the password must exclude the worker user name. The script creates the Windows profile, installs and starts OpenSSH Server, and reports the active network category after checking the firewall. The optional feature download can take several minutes.
 
 3. On HOST, use an existing SSH key or create one. For a new key, press Enter to accept the default path and leave the passphrase empty so Legion can sign in unattended. Keep the private key on HOST.
 
@@ -18,7 +18,11 @@
    ssh-keygen -t ed25519
    ```
 
-   Show the public key with `cat ~/.ssh/id_ed25519.pub` on macOS and Linux (`Get-Content ~/.ssh/id_ed25519.pub` in PowerShell on Windows). For an existing key, use its `.pub` file path.
+   Copy the public key on HOST. If you use a key at a different path, use its `.pub` file.
+
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
 
 4. In the REMOTE setup prompt, paste the whole public key line starting with `ssh-ed25519` or `ssh-rsa`. Record the IPv4 address for the connected Wi-Fi or Ethernet adapter that HOST can reach, along with the SSH host key fingerprint REMOTE prints. Keep REMOTE awake while it is plugged in.
 
@@ -31,13 +35,13 @@
        IdentityFile ~/.ssh/id_ed25519
    ```
 
-6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session.
+6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session. Use `claude`, `codex` or `copilot` when adding the SSH account.
 
    ```sh
    ssh build-box
    ```
 
-To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass the action and user name directly. The setup still prompts for any password it needs and for HOST's public key.
+To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. The setup still prompts for any password it needs and for HOST's public key.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1))) -Install -UserName legion
@@ -45,7 +49,7 @@ To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass t
 
 ## Uninstall
 
-1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Open PowerShell as administrator, run the command below and confirm the removal after checking the user and profile path it shows. Uninstall removes the Windows profile, including its files, and then the local user. It accepts only standard local accounts with the `Legion worker` description. To use the menu, run the setup command from step 1 above and choose **Uninstall**.
+1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Open PowerShell as administrator, run the command below and confirm the removal after checking the user and profile path it shows. Uninstall removes the Windows profile, including its files, and then the local user. It accepts only standard local accounts with the `Legion worker` description. To use the menu, run the setup command from step 1 above and choose **Remove the worker user**.
 
    ```powershell
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1))) -Uninstall -UserName legion

@@ -31,7 +31,7 @@ When winget is unavailable or the default install fails and Legion offers altern
 
 Use the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers) for prerequisites, sign-in, recovery and removal.
 
-Send the REMOTE administrator the worker guide for [Windows](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-windows.md), [Linux](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-linux.md) or [macOS](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-macos.md).
+Send the REMOTE administrator the setup script instructions for [Windows](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-windows.md), [Linux](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-linux.md) or [macOS](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/remote-macos.md).
 
 - Add with `legion account add <tool> [<id>] --remote <alias>`. Give the owner the command under `Next: sign in to your account`. Prepare or update with `legion remote deploy <alias>`.
 - If deploy lists an account only on the worker, use the add command with its ID to keep it. To drop it, add it first and then run `legion account remove <id>`. If deploy says an account is missing from the worker's list, check the worker. Restore any existing account as a standard local account of the same tool in `~/.legion/agents/<id>`. Use `legion account remove <id> --forget` only if the account is gone from the worker. Then rerun deploy.
