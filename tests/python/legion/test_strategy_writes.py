@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 import anyio
 import pytest
 from app_fakes import make_link
+from jsonschema import Draft202012Validator
 from launch_fakes import authorize, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
@@ -255,7 +256,11 @@ def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
     mcp_refuse(shared_repo, "goals_write", "target.goalId", action="set", item=payload, target={"kind": "task", "goalId": SIDE}, tags=shown.tags)
     result = mcp_write(shared_repo, "goals_write", action="set", item={**payload, "title": "New task title"}, target={"goalId": GOAL}, tags=shown.tags)
     assert result["item"]["title"] == "New task title"
-    moved = mcp_write(shared_repo, "goals_write", action="move", item={**result["item"], "status": "done"}, target={"goalId": GOAL}, tags=result["tags"])
+    desired = {**result["item"], "status": "done"}
+    before = snapshot(shared_repo), commits(shared_repo)
+    mcp_refuse(shared_repo, "goals_write", "target.goalId: not accepted", action="move", item=desired, target={"goalId": GOAL}, tags=result["tags"])
+    assert (snapshot(shared_repo), commits(shared_repo)) == before
+    moved = mcp_write(shared_repo, "goals_write", action="move", item=desired, tags=result["tags"])
     assert moved["item"]["status"] == "done"
     shown = goals_show(shared_repo, GOAL)
     closed = mcp_write(
@@ -268,6 +273,59 @@ def test_roadmap_reuses_a_read_task_and_its_parent(shared_repo: Path) -> None:
         tags=shown.tags,
     )
     assert closed["outcome"] == "done"
+
+
+@pytest.mark.integration
+def test_roadmap_calls_follow_the_published_action_guide(shared_repo: Path) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(shared_repo.parent)) as session:
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            exercised: set[tuple[str, str]] = set()
+
+            async def send(tool: str, entry: str, tags: dict[str, str], **values: Any) -> Any:
+                action = entry.split(maxsplit=1)[0]
+                schema = tools[tool].inputSchema
+                description = schema["properties"]["action"]["description"]
+                guide = dict(line.split(": ", 1) for line in description.splitlines()[1:])
+                args: dict[str, Any] = {"action": action, "repo": str(shared_repo), "tags": tags}
+                for field in guide[entry].split():
+                    name, _, keys = field.partition("(")
+                    if name.endswith("?") and values.get(name[:-1]) is None:
+                        continue
+                    value = values[name.rstrip("?")]
+                    if keys:
+                        allowed = keys.removesuffix(")").split(",")
+                        assert all(key.endswith("?") or key in value for key in allowed)
+                        value = {key: value[key] for key in value if key in {key.rstrip("?") for key in allowed}}
+                    args[name.rstrip("?")] = value
+                Draft202012Validator(schema).validate(args)
+                result = await session.call_tool(tool, args)
+                assert not result.isError, result.content
+                exercised.add((tool, action))
+                return result.structuredContent
+
+            goals = "goals_write"
+            task = await send(goals, "add task", goals_list(shared_repo).tags, item={"title": "Guide task"}, target={"kind": "task", "goalId": GOAL, "milestoneId": DOCS, "number": "4"})
+            task = await send(goals, "set", task["tags"], item={**task["item"], "title": "Edited task"})
+            task = await send(goals, "move", task["tags"], item={**task["item"], "status": "done"}, why=None)
+            goal_tags = goals_show(shared_repo, GOAL).tags
+            await send(goals, "close task", goal_tags, item=task["item"], why="Verified")
+            await send(goals, "reorder goal", goals_list(shared_repo).tags, target={"kind": "goal", "order": [SIDE, GOAL]})
+            milestone = stored(shared_repo, f"goals/{GOAL}/milestones/{DOCS}/milestone.json")
+            moved = await send(goals, "move reparent", goals_show(shared_repo, GOAL).tags, item={"id": DOCS, "revision": milestone["revision"]}, target={"goalId": SIDE}, why=None)
+            assert moved["item"]["goalId"] == SIDE
+
+            backlog = "backlog_write"
+            parked = await send(backlog, "add", {}, item={"title": "Guide request", "origin": "owner", "reason": "later"}, intent="Track the work.")
+            parked = await send(backlog, "set", parked["tags"], item={**parked["item"], "reason": "soon"})
+            parked = await send(backlog, "move", parked["tags"], item={**parked["item"], "status": "planned"}, why=None)
+            parked_id = parked["item"]["id"]
+            await send(backlog, "reorder", backlog_list(shared_repo).tags, target={"order": [parked_id, ITEM_TWO]})
+            await send(backlog, "pick_up goal", backlog_list(shared_repo).tags | backlog_show(shared_repo, parked_id).tags, item=parked["item"], target={"kind": "goal"}, why=None)
+            await send(backlog, "close", backlog_list(shared_repo).tags | backlog_show(shared_repo, ITEM_TWO).tags, item=stored(shared_repo, f"backlog/{ITEM_TWO}.json"), why="Settled")
+            assert exercised == {(name, action) for name in (goals, backlog) for action in tools[name].inputSchema["properties"]["action"]["enum"]}
+
+    anyio.run(check)
 
 
 @pytest.mark.integration
@@ -585,6 +643,34 @@ def test_move_refuses_history_file_in_target(plain: Path) -> None:
     refuse(plain, "goals_write", "target.historyFile: not accepted", action="move", item=desired, target={"kind": "task", "historyFile": "note.md"})
 
 
+@pytest.mark.parametrize("parents", [{"goalId": GOAL}, {"milestoneId": REVIEW}, {"goalId": GOAL, "milestoneId": REVIEW}])
+def test_task_move_refuses_source_parents_in_target(plain: Path, parents: dict[str, str]) -> None:
+    # Task 2 is unique, while choosing REVIEW when moving task 1 can select the wrong task.
+    number = "1" if "milestoneId" in parents else "2"
+    refuse(
+        plain,
+        "goals_write",
+        f"target.{next(iter(parents))}: not accepted",
+        action="move",
+        item={"id": number, "revision": 1, "status": "active" if number == "1" else "done"},
+        target={"kind": "task", **parents},
+    )
+
+
+@pytest.mark.parametrize("status", [{}, {"status": "active"}])
+def test_move_reparents_without_target_kind(plain: Path, status: dict[str, str]) -> None:
+    result = write(
+        plain,
+        "goals_write",
+        action="move",
+        item={"id": DOCS, "revision": 1, **status},
+        target={"goalId": SIDE},
+    )
+    assert result["item"]["goalId"] == SIDE
+    assert not (plain / ".legion/state" / f"goals/{GOAL}/milestones/{DOCS}").exists()
+    assert stored(plain, f"goals/{SIDE}/milestones/{DOCS}/milestone.json") == result["item"]
+
+
 def test_move_milestone_to_a_new_goal_with_its_tasks(plain: Path) -> None:
     source = f"goals/{GOAL}/milestones"
     relative = f"{source}/{DOCS}"
@@ -614,7 +700,7 @@ def test_move_milestone_to_a_new_goal_with_its_tasks(plain: Path) -> None:
     for number, task in tasks.items():
         assert stored(plain, f"{moved_path}/tasks/{number}.json") == {**task, "goalId": goal["id"], "revision": task["revision"] + 1}
     assert goals_show(plain, goal["id"]).problems == []
-    refuse(plain, "goals_write", "changed since you read it; read it again", action="move", item=desired, target=target)
+    refuse(plain, "goals_write", f"item {DOCS} not found", action="move", item={**desired, "goalId": GOAL}, target=target)
 
 
 @pytest.mark.parametrize("destination", [NEW_GOAL, CLOSED_GOAL], ids=["missing", "closed"])
@@ -977,7 +1063,7 @@ def test_close_milestone_archives_each_remaining_dropped_task(repo: Path, mode: 
     before = commits(owner)
 
     receipt = mcp_write(repo, "goals_write", action="close", item=milestone, why="milestone settled", target=target, tags=goals_show(repo, milestone["goalId"]).tags)
-    mcp_refuse(repo, "goals_write", "changed since you read it; read it again", action="close", item=milestone, why="milestone settled", target=target, tags={})
+    mcp_refuse(repo, "goals_write", f"item {DOCS} not found", action="close", item=milestone, why="milestone settled", target=target, tags={})
 
     assert {key: value for key, value in receipt.items() if key != "tags"} == {"id": DOCS, "outcome": status}
     assert f"history/{history_file}" in receipt["tags"]
@@ -1090,7 +1176,7 @@ def test_concurrent_writers_get_one_winner(tmp_path: Path, monkeypatch: pytest.M
             host.close()
     assert sorted(bool(result["isError"]) for result in results) == [False, True]
     loser = next(result for result in results if result["isError"])
-    assert "changed since you read it" in loser["content"][0]["text"]
+    assert f"item {ITEM_ONE} not found" in loser["content"][0]["text"]
     assert int(git(repo, "rev-list", "--count", "HEAD")) == 2
     assert git(repo, "status", "--porcelain", "--", ".legion/state") == ""
 

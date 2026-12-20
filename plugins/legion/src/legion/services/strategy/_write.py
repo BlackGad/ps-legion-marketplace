@@ -20,6 +20,7 @@ from typing import (
     Any,
     Literal,
     Optional,
+    cast,
 )
 
 from pydantic import (
@@ -53,7 +54,6 @@ from legion.services.strategy._write_inputs import (
     MOVES,
     Group,
     Target,
-    inferred_kind,
     validate_write,
 )
 
@@ -466,17 +466,16 @@ def _source_candidates(state: Path, kind: str, ident: str) -> Iterator[Place]:
 
 def _source_place(state: Path, kind: str | None, raw: dict[str, object], target: Target, action: str) -> Place:
     ident = _text(raw.get("id"))
-    kind = kind or inferred_kind(raw)
     goal = _text(raw.get("goalId"))
     milestone = _text(raw.get("milestoneId"))
-    target_goal = None if kind == "milestone" and action == "move" else target.goal_id
+    target_goal = None if action == "move" else target.goal_id
     problems = []
     if target_goal is not None and (goal or (ident if kind == "goal" else None)) not in (None, target_goal):
-        problems.append("target.goalId contradicts the item's goal; send the source goalId or omit it")
+        problems.append("item not found under target.goalId; it contradicts the item's goal")
     if target.milestone_id is not None and milestone not in (None, target.milestone_id):
-        problems.append("target.milestoneId contradicts item.milestoneId; send the source milestoneId or omit it")
+        problems.append("item not found under target.milestoneId; it contradicts item.milestoneId")
     if target.milestone_id is not None and (kind == "goal" or (kind == "milestone" and target.milestone_id != ident)):
-        problems.append("target.milestoneId does not identify this item or its parent; omit it")
+        problems.append("item not found under target.milestoneId; check the milestone ID")
     if problems:
         raise StrategyError("\n".join(problems))
     goal = goal or target_goal
@@ -493,10 +492,10 @@ def _source_place(state: Path, kind: str | None, raw: dict[str, object], target:
         _no_links(state, candidate.file)
         if candidate.file.is_file():
             if match is not None:
-                raise StrategyError(f"item {identifier} is ambiguous; send target.kind and item.goalId or item.milestoneId as needed")
+                raise StrategyError(f"item {identifier} is ambiguous; send item.goalId and item.milestoneId or target.kind as needed")
             match = candidate
     if match is None:
-        raise StrategyError(f"item {identifier} not found" if action == "move" else STALE)
+        raise StrategyError(f"item {identifier} not found")
     return _place(state, match.kind, identifier, match.goal, match.milestone)
 
 
@@ -835,6 +834,11 @@ def _publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why:
             raise StrategyError("strategy change could not be committed; retry after checking Git")
 
 
+def _write_arguments(action: str, item: dict[str, object] | None, why: str | None, target: Target | None, intent: str | None, tags: dict[str, str]) -> dict[str, object]:
+    arguments = {"action": action, "item": item, "target": target.model_dump(by_alias=True, exclude_unset=True) if target else None, "why": why, "intent": intent, "tags": tags}
+    return {name: value for name, value in arguments.items() if value is not None}
+
+
 def plan_write(
     state: Path,
     group: Group,
@@ -845,22 +849,28 @@ def plan_write(
     intent: Optional[str] = None,
 ) -> Outcome:
     # Decide one change without touching the files.
-    arguments = {"action": action, "item": item, "target": target.model_dump(by_alias=True, exclude_unset=True) if target else None, "why": why, "intent": intent, "tags": {}}
-    request = validate_write(group, {name: value for name, value in arguments.items() if value is not None})
-    data = request.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    target = Target.model_validate(data.get("target") or {})
-    kind = target.kind if group == "goals" else "backlog"
-    raw = data.get("item") or {}
+    arguments = _write_arguments(action, item, why, target, intent, {})
+    kind, raw, scope = validate_write(group, arguments)
+    return _plan(state, group, action, kind, raw, scope, why, intent)
+
+
+class _RevisionChangedError(StrategyError):
+    def __init__(self, file: str) -> None:
+        super().__init__(STALE)
+        self.file = file
+
+
+def _plan(state: Path, group: Group, action: str, kind: str | None, raw: dict[str, object], target: Target, why: str | None, intent: str | None) -> Outcome:
     if action == "add":
         assert kind is not None
         return _add(state, group, kind, raw, target, (intent or "").strip(), why)
     if action == "reorder":
         assert kind is not None
         return _reorder(state, group, kind, target)
-    place = _source_place(state, kind, raw, target, action)
-    old = _stored(place, missing=f"item {place.id} not found" if action == "move" and group == "goals" else STALE)
+    place = _source_place(state, kind, raw, target, action) if group == "goals" else _place(state, "backlog", _text(raw.get("id")))
+    old = _stored(place, missing=f"item {place.id} not found")
     if raw["revision"] != old.revision:
-        raise StrategyError(STALE)
+        raise _RevisionChangedError(place.file.relative_to(state).as_posix())
     if (place.kind in ("task", "milestone") and old.goal_id != place.goal) or (place.kind == "task" and old.milestone_id != place.milestone):
         raise StrategyError("the stored item's parent IDs do not match its location; read it again and check its state")
     if action == "set":
@@ -924,18 +934,24 @@ def write(
     tags: dict[str, str],
     home: Path | None = None,
 ) -> dict[str, object]:
+    return write_request(group, {**_write_arguments(action, item, why, target, intent, tags), "repo": str(repo)}, home)
+
+
+def write_request(group: Group, arguments: dict[str, object], home: Path | None) -> dict[str, object]:
+    kind, raw, target = validate_write(group, arguments)
+    action = cast(str, arguments["action"])
+    tags = cast(dict[str, str], arguments["tags"])
+    repo = Path(path) if (path := _text(arguments.get("repo"))) is not None else Path.cwd()
+    why, intent = _text(arguments.get("why")), _text(arguments.get("intent"))
     home = legion_home(selected_home(home))
     with _activity.session(repo, home, operation="write") as current:
         state = current.state
         try:
-            outcome = plan_write(state, group, action, item, why, target, intent)
-        except StrategyError as error:
-            if tags and str(error) == STALE:
-                # Planning stopped before there was a file list. Compare only supplied real tags.
-                latest = current.tags_for(tags)
-                conflicts: dict[str, str | None] = {path: tag for path, tag in tags.items() if _activity.TAG_PATTERN.fullmatch(tag) and tag != latest[path]}
-                if conflicts:
-                    raise _tag_refusal(conflicts) from None
+            outcome = _plan(state, group, action, kind, raw, target, why, intent)
+        except _RevisionChangedError as error:
+            seen = tags.get(error.file)
+            if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:
+                raise _tag_refusal({error.file: seen}) from None
             raise
         change = outcome.change
         if outcome.subject:

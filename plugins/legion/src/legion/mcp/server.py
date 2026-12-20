@@ -1,5 +1,6 @@
 import _thread
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -73,10 +74,10 @@ from legion.services.repository._repository import requesting_launch_id, require
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
-from legion.services.strategy import StrategyError, Target
+from legion.services.strategy import StrategyError
 from legion.services.strategy import activity as read_activity
-from legion.services.strategy import write as write_strategy
-from legion.services.strategy._write_inputs import Group, input_schema, validate_write
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group, input_schema
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
@@ -242,8 +243,6 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
             "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
-            "For review, send request.commit. Omit request.worktree to let Legion prepare it, or use a clean worktree detached at that commit. "
-            "Use a fresh report path for each new start. "
             "Use progress with id for the latest output, including skipped bytes. "
             "Use collect with id to recover a result. Set abandon only with the owner's approval. "
             "Use close with id to record closure and show account limits. Start, collect and close require a Guardian launch."
@@ -426,11 +425,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     if is_member(os.environ):
         return "Legion members do not use MCP tools"
     tool = request.params.name
-    if tool in _ROADMAP_WRITES:
-        try:
-            validate_write(_ROADMAP_WRITES[tool], request.params.arguments or {})
-        except StrategyError as error:
-            return str(error)
     if tool not in _ACTION_ARGUMENTS:
         return None
     arguments = request.params.arguments or {}
@@ -461,9 +455,12 @@ def _check_tool_calls(server: FastMCP) -> None:
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
-            # The roadmap models report all input errors together and accept read-back fields.
-            handler = roadmap_call if request.params.name in _ROADMAP_WRITES else validated_call
-            result = await handler(request)
+            if request.params.name in _ROADMAP_WRITES:
+                # Forward the whole payload so the strategy service can check every field together.
+                params = request.params.model_copy(update={"arguments": {"arguments": request.params.arguments or {}}})
+                result = await roadmap_call(request.model_copy(update={"params": params}))
+            else:
+                result = await validated_call(request)
         finally:
             _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
@@ -546,21 +543,14 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder)], page=page, tag=tag, max_tokens=max_tokens)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
-    async def change_strategy(
-        group: Literal["goals", "backlog"],
-        action: str,
-        item: Optional[dict[str, object]],
-        why: Optional[str],
-        target: Optional[Target],
-        repo: Optional[str],
-        intent: Optional[str],
-        tags: dict[str, str],
-    ) -> dict[str, object]:
-        root = Path(repo) if repo is not None else Path.cwd()
+    async def change_strategy(group: Group, arguments: dict[str, object]) -> CallToolResult:
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, tags=tags, home=_resolve_home(home)))
+            result = await anyio.to_thread.run_sync(lambda: write_request(group, arguments, _resolve_home(home)))
         except StrategyError as error:
+            if str(error).startswith("Input validation error:"):
+                return CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))], structuredContent={})
             raise ValueError(str(error)) from None
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, indent=2, ensure_ascii=False))], structuredContent=result)
 
     writes = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
@@ -568,31 +558,15 @@ def build(home: Optional[Path] = None) -> FastMCP:
         description="Change goals, milestones or tasks and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def goals_write(
-        action: str,
-        tags: dict[str, str],
-        item: Optional[dict[str, object]] = None,
-        repo: Optional[str] = None,
-        why: Optional[str] = None,
-        target: Optional[Target] = None,
-        intent: Optional[str] = None,
-    ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo, intent, tags)
+    async def goals_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("goals", arguments)
 
     @server.tool(
         description="Change the backlog and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def backlog_write(
-        action: str,
-        tags: dict[str, str],
-        item: Optional[dict[str, object]] = None,
-        repo: Optional[str] = None,
-        why: Optional[str] = None,
-        target: Optional[Target] = None,
-        intent: Optional[str] = None,
-    ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo, intent, tags)
+    async def backlog_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("backlog", arguments)
 
     for name, group in _ROADMAP_WRITES.items():
         registered = server._tool_manager.get_tool(name)
