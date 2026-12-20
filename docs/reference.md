@@ -615,7 +615,7 @@ Use `wait` and the `dispatch` tool's `progress`, `collect` and `close` actions a
 
 ### Member placement
 
-Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Copilot members run locally, in containers or on Windows and Linux SSH workers. macOS SSH workers are refused for Copilot until the same checks pass there.
+Choose placement per account. A repository can use all three. Only local accounts can lead overseers or own channels. Foundry and custom programs use local placement. Copilot members run locally, in containers or on Windows and Linux SSH workers. macOS SSH workers are refused for Copilot.
 
 ```mermaid
 flowchart TD

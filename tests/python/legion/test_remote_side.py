@@ -140,6 +140,12 @@ def test_copilot_inventory_and_placement(worker_home: Path, identity: str, monke
     configured = json.dumps({"schemaVersion": 1, "agents": [agent], "channels": []})
     settings.write_text(configured, encoding="utf-8")
 
+    if SYSTEM != "macos":
+        account = remote(worker_home, "account", identity, ACCOUNT)
+        assert account.exit_code == 0, account.output
+        assert json.loads(account.stdout) == {"state": "absent", "tool": "copilot"}
+
+    proven_copilot_plugin(worker_home, monkeypatch, systems=())
     versions = remote(worker_home, "versions", identity)
     assert versions.exit_code == 0, versions.output
     assert json.loads(versions.stdout) == {"copilot": "1.0.125"}
@@ -147,17 +153,12 @@ def test_copilot_inventory_and_placement(worker_home: Path, identity: str, monke
     assert accounts.exit_code == 0, accounts.output
     assert json.loads(accounts.stdout) == {"accounts": [ACCOUNT]}
 
-    if SYSTEM == "macos":
-        reason = "Copilot CLI does not support SSH workers running macos; its skill lists: windows, linux."
-        added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
-        assert (added.exit_code, added.stdout.strip()) == (2, reason)
-        for verb in ("account", "account-remove", "signin", "probe"):
-            refused = remote(worker_home, verb, identity, ACCOUNT)
-            assert (refused.exit_code, refused.stdout.strip()) == (2, reason)
-    else:
-        account = remote(worker_home, "account", identity, ACCOUNT)
-        assert account.exit_code == 0, account.output
-        assert json.loads(account.stdout) == {"state": "absent", "tool": "copilot"}
+    reason = f"Copilot CLI does not support SSH workers running {SYSTEM}; its skill lists: none."
+    added = remote(worker_home, "account-add", identity, ACCOUNT, "copilot")
+    assert (added.exit_code, added.stdout.strip()) == (2, reason)
+    for verb in ("account", "account-remove", "signin", "probe"):
+        refused = remote(worker_home, verb, identity, ACCOUNT)
+        assert (refused.exit_code, refused.stdout.strip()) == (2, reason)
     assert settings.read_text(encoding="utf-8") == configured
     assert not (worker_home / ".legion/agents" / ACCOUNT).exists()
 
