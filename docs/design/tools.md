@@ -53,9 +53,9 @@ form of tool, including a desktop app.
 | An executable name and a profile variable that no other tool in the catalog uses | Both | Yes | No. Not supported: two tools sharing either, such as a desktop app beside its command-line sibling. Install finds a tool by its command, and every launch clears all tools' profile variables before setting the account's. |
 | An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
-| Plugin commands: add, remove and list a marketplace; install, uninstall and list plugins, with JSON listings; a marketplace row that shows its source | Both | Yes | No. Install, status and uninstall run these commands; update commands may be absent. Plugins managed only in an app window or installed straight from a folder do not fit. |
-| The tool loads Legion's skills from the plugin | Both | Yes | No. The session cannot follow the overseer or member workflow. |
-| The tool starts Legion's MCP server from the plugin, with the launch ID | Overseer | Yes | No. Without the server the overseer cannot dispatch. The launch ID reaches the server from the inherited environment, or from launch arguments the plan adds (`LAUNCH_OVERRIDES`). |
+| Legion can put its skills into the account's profile, at its own version, and update and remove them there | Both | Yes | No. Today this needs plugin commands: add, remove and list a marketplace; install, uninstall and list plugins, with JSON listings; a marketplace row that shows its source. Update commands may be absent. Not built: a tool without these commands that loads skills another way, such as from a folder; see [Skills without a plugin](#skills-without-a-plugin). |
+| The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
+| The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server, or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the plan adds (`LAUNCH_OVERRIDES`). |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
 | An interactive session started in the repository, taking a positional first prompt | Overseer | Yes | No. Legion starts it in the repository and appends the prompt `continue as the overseer`, which loads the overseer skill. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
@@ -90,6 +90,19 @@ The "Not built" and "Not supported" lines in this spec name the known
 gaps. "Not built" means a shared contract that would work but does not
 exist. "Not supported" means the current design rules it out.
 
+### Skills without a plugin
+
+A plugin is how Legion delivers its skills today, not a goal in itself. A
+tool that loads skills another way needs a shared contract that is not
+built. It must keep what the plugin gives:
+
+- the skills in each account's profile match the installed Legion version;
+- install, status and update can tell whether they are there and current;
+- uninstall removes them and nothing else.
+
+Hooks and the MCP server are optional for such a tool, as in the table
+above. Until this is built, `plugin` is required in `tool.json`.
+
 ## Words
 
 | Word | Means |
@@ -123,12 +136,13 @@ roles.
 | --- | --- |
 | Interactive session with the chosen local account in the repository | The owner needs an ongoing conversation in the right repository. |
 | Read Legion skills and repository instructions | The session follows the overseer workflow and local rules. |
-| Receipt and launch ID reaching MCP | They prove which session may coordinate the repository. |
+| Receipt and launch ID reaching Legion's MCP tools | They prove which session may coordinate the repository. |
 | Read the context pack and takeover brief | The overseer needs the current rules, handoff and work status. |
-| Shell and Legion MCP access | Shell commands manage waits, and MCP starts dispatches with the caller's identity. |
+| A shell, and Legion's MCP tools | Shell commands manage waits. The MCP tools start dispatches with the caller's identity, through the server or through `legion mcp <tool>` in the shell. |
 
 | Optional | Without it |
 | --- | --- |
+| Legion's MCP server in the tool | The agent runs `legion mcp <tool>` in its shell: the same tools, checks and answers. The tool's permission settings then see shell commands instead of separate read and write tools. |
 | Session-start hook | The overseer skill reads `context` through MCP, or `legion mcp context` in the shell, at start and after a reset. |
 | Conversation ID | The receipt identifies the Guardian on its own; the session cannot be reopened. |
 | Turn-end hook | The overseer uses foreground waits. |
@@ -152,7 +166,7 @@ sequenceDiagram
     L->>T: command + args, cwd = repository,<br/>profile in configEnv, LEGION_LAUNCH_ID, LEGION_HOME
     T->>S: Optional startup hook
     S-->>T: Overseer context instructions, thread ID recorded
-    T->>M: Start the plugin's MCP server with LEGION_LAUNCH_ID
+    T->>M: Start Legion's MCP server with LEGION_LAUNCH_ID,<br/>or run legion mcp in the shell
     T->>M: context, then dispatch and wait
     M->>M: Check the launch ID against the receipt
     T-->>L: Process exits
@@ -494,10 +508,13 @@ so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
   reads the prompt `continue as the overseer`, loads the overseer skill,
   reads `context` and runs `dispatch`. Not built: a tool without a
   positional first prompt.
-- [ ] **Launch ID to MCP.** The tool's MCP configuration from the plugin
+- [ ] **Legion's MCP tools.** With a server: the tool's MCP configuration
   passes `LEGION_LAUNCH_ID` through (`.mcp.json` uses
   `${LEGION_LAUNCH_ID:-}`). If the tool does not expand environment
-  variables there, export `LAUNCH_OVERRIDES` from `plan.py`.
+  variables there, export `LAUNCH_OVERRIDES` from `plan.py`. Without a
+  server: the agent's shell keeps `LEGION_LAUNCH_ID`, finds `legion` on
+  `PATH`, and `legion mcp status -p view takeover` answers for this launch;
+  say in `references/run.md` that the session uses the shell form.
 - [ ] **Turn end** *(optional)*. Set `hooks.turnEnd` and a stop hook that
   pipes the event to `legion _turn-end`. Without it: foreground waits.
 - [ ] **Reopen** *(optional)*. Export `overseer_session`; declare
