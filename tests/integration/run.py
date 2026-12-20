@@ -179,7 +179,7 @@ def listed(entry: dict[str, Any], output: str, include_disabled: bool = False, k
             continue
         if marketplace_field is not None and item.get(marketplace_field) != marketplace:
             continue
-        if any(item.get(key) != value for key, value in required_fields.items()):
+        if any(key in item and item[key] != value for key, value in required_fields.items()):
             continue
         enabled = item.get(listing["enabledField"])
         if isinstance(enabled, bool) and (enabled or include_disabled):

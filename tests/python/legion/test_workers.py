@@ -189,8 +189,15 @@ def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home:
     result = deploy(home, "--yes")
     assert result.exit_code == 1
     assert "Error: worker build-box and this machine list different accounts." in result.stderr
-    assert ("Only on this machine: claude-remote. Run 'legion account remove claude-remote --forget'." in result.stderr) == ("claude-remote" not in worker_accounts)
-    worker_recovery = "Only on worker build-box: claude-lost. Run 'legion account add claude claude-lost --remote build-box', then 'legion account remove claude-lost'."
+    host_recovery = (
+        "Missing from the account list on worker build-box: claude-remote. "
+        "If it still exists there, restore it as a stock claude account in its own folder. "
+        "If it is gone, run 'legion account remove claude-remote --forget'."
+    )
+    assert (host_recovery in result.stderr) == ("claude-remote" not in worker_accounts)
+    worker_recovery = (
+        "Only on worker build-box: claude-lost. Run 'legion account add claude claude-lost --remote build-box' to keep it. To drop it, add it first and then run 'legion account remove claude-lost'."
+    )
     assert (worker_recovery in result.stderr) == ("claude-lost" in worker_accounts)
     assert _home.settings_path(home).read_bytes() == before
 

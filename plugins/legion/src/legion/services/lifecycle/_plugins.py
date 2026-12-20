@@ -170,7 +170,7 @@ def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: Upda
         item_marketplace = item.get(field) if field else item_id.partition("@")[2]
         if item_marketplace != marketplace:
             continue
-        if any(item.get(key) != value for key, value in listing.required_fields.items()):
+        if any(key in item and item[key] != value for key, value in listing.required_fields.items()):
             shared_marketplace = True
         elif item_id == (name if field else plugin_id):
             matches.append(item)
@@ -264,7 +264,10 @@ def installation_steps(
             return Installation(before, [] if state.enabled else [plugin.install])
         matching = False
     if not matching and registered and state.shared_marketplace:
-        raise PluginError(f"{entry.id} marketplace {marketplace} has plugins in other scopes. Run legion update to use the registered marketplace.")
+        reason = f"{entry.id} marketplace {marketplace} has plugins in other scopes."
+        if updating or pin is not None:
+            raise PluginError(f"{reason} To update {plugin_id}, remove this marketplace's installs in the other scopes, then run legion update again.")
+        raise PluginError(f"{reason} Run legion update to use the registered marketplace.")
     steps = _removal_steps(plugin, state.listed, registered) if not matching and (registered or checkout or pin) else []
     if steps:
         ready = registered = False

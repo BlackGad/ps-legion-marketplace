@@ -197,7 +197,7 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
 
 
 def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
-    # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
+    # The worker lists stock accounts, including incomplete ones, and omits mismatched accounts.
     recovery: list[str] = []
     for tool in EXCHANGE_TOOLS:
         if placement_refusal(get_tool(tool), "ssh", system):
@@ -207,11 +207,17 @@ def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, a
             raise WorkerError(_setup.NOT_UNDERSTOOD.format(w=alias))
         known = {name for name, account_tool in accounts.items() if account_tool == tool}
         for name in sorted(known.difference(listed)):
-            recovery.append(f"Only on this machine: {name}. Run 'legion account remove {name} --forget'.")
+            recovery.append(
+                f"Missing from the account list on worker {alias}: {name}. "
+                f"If it still exists there, restore it as a stock {tool} account in its own folder. "
+                f"If it is gone, run 'legion account remove {name} --forget'."
+            )
         for name in sorted(set(listed) - known):
-            recovery.append(f"Only on worker {alias}: {name}. Run 'legion account add {tool} {name} --remote {alias}', then 'legion account remove {name}'.")
+            recovery.append(
+                f"Only on worker {alias}: {name}. Run 'legion account add {tool} {name} --remote {alias}' to keep it. To drop it, add it first and then run 'legion account remove {name}'."
+            )
     if recovery:
-        raise WorkerError("\n".join([f"worker {alias} and this machine list different accounts.", *recovery, "Then run deploy again."]))
+        raise WorkerError("\n".join([f"worker {alias} and this machine list different accounts.", *recovery, f"Then run 'legion remote deploy {alias}' again."]))
 
 
 def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bool) -> None:

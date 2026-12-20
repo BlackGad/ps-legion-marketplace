@@ -23,12 +23,14 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 
-def test_listing_parses_json_with_disabled_entries() -> None:
-    entry = {"plugin": {"listing": {"format": "json", "idField": "id", "enabledField": "enabled"}}}
-    output = '[{"id":"legion@ps-legion-marketplace","enabled":false}]'
-    assert runner.listed(entry, output, include_disabled=True)
-    assert not runner.listed(entry, output)
-    assert runner.listed(entry, '[{"id":"legion@ps-legion-marketplace","enabled":false},{"id":"legion@ps-legion-marketplace","enabled":true}]')
+@pytest.mark.parametrize("scope", [{}, {"scope": "user"}, {"scope": "project"}], ids=["missing", "user", "project"])
+def test_listing_parses_json_with_disabled_entries(scope: dict[str, str]) -> None:
+    entry = {"plugin": {"listing": {"format": "json", "idField": "id", "enabledField": "enabled", "requiredFields": {"scope": "user"}}}}
+    row = {"id": "legion@ps-legion-marketplace", "enabled": False, **scope}
+    managed = scope.get("scope") != "project"
+    assert runner.listed(entry, json.dumps([row]), include_disabled=True) == managed
+    assert not runner.listed(entry, json.dumps([row]))
+    assert runner.listed(entry, json.dumps([row, dict(row, enabled=True)])) == managed
 
 
 def test_listing_compares_the_whole_plugin_id() -> None:

@@ -320,9 +320,9 @@ def test_codex_refuses_ambiguous_plugin_listing(lifecycle: Lifecycle) -> None:
     assert read_json(state_file) == state
 
 
-@pytest.mark.parametrize("extra_scope", ["project", "user"])
+@pytest.mark.parametrize("extra_scope", ["project", "user", None], ids=["project", "user", "missing"])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, extra_scope: str) -> None:
+def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, extra_scope: str | None) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.invoke("install", answer="y\n")
@@ -333,7 +333,10 @@ def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatc
         result = run(command, arguments, **kwargs)
         if list(arguments[-3:]) == ["plugin", "list", "--json"]:
             rows = json.loads(result.output)
-            if rows:
+            if extra_scope is None:
+                for row in rows:
+                    row.pop("scope")
+            elif rows:
                 rows = [dict(rows[0], scope=extra_scope, enabled=False, version="0.0.1"), dict(rows[0], scope="user")]
             return result.model_copy(update={"output": json.dumps(rows)})
         return result
@@ -345,9 +348,14 @@ def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatc
     else:
         assert "Updating the Claude plugin" in result.output
         assert "0.0.1" not in result.output
-        lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED)
+        folder = lifecycle.outlander("claude")
+        lifecycle.assert_plugin("claude", folder, UPDATED)
+        assert ["plugin", "update", PLUGIN, "--scope", "user"] in calls(folder / "fake-cli.log")
+    if extra_scope == "project":
         result = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run", code=1)
-        assert "marketplace ps-legion-marketplace has plugins in other scopes" in result.output
+        assert f"To update {PLUGIN}, remove this marketplace's installs in the other scopes, then run legion update again." in result.output
+        result = lifecycle.invoke("install", "--source", str(lifecycle.source), "--dry-run", code=1)
+        assert "Run legion update to use the registered marketplace." in result.output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -1682,6 +1690,35 @@ def test_repeat_knowledge_install_reports_the_hub_and_pinned_wiki_already_done(k
     assert "Nothing to do." in output
     assert QUESTION not in output
     assert all("list" in args for args in calls(log)[before:])
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_knowledge_update_refuses_to_replace_a_shared_marketplace(knowledge_ready: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    lifecycle = knowledge_ready
+    lifecycle.publish_update()
+    folder = lifecycle.account("claude")
+    state_file = folder / "fake-cli.json"
+    state = read_json(state_file)
+    state["marketplaces"]["llm-wiki"]["ref"] = "v0.9.0"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    wiki = "wiki@llm-wiki"
+    original = _plugins.run_command
+
+    def list_plugins(command: str, arguments: Sequence[str], **options: Any) -> RunResult:
+        result = original(command, arguments, **options)
+        if list(arguments[-3:]) == ["plugin", "list", "--json"]:
+            rows = json.loads(result.output)
+            rows.extend(dict(row, scope="project") for row in rows.copy() if row["id"] == wiki)
+            return result.model_copy(update={"output": json.dumps(rows)})
+        return result
+
+    with monkeypatch.context() as shared:
+        shared.setattr(_plugins, "run_command", list_plugins)
+        output = lifecycle.invoke("update", "--dry-run", code=1).output
+        assert f"To update {wiki}, remove this marketplace's installs in the other scopes, then run legion update again." in output
+    assert read_json(state_file) == state
+    output = lifecycle.invoke("update", "--dry-run").output
+    assert "Ensure llm-wiki" in output
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
