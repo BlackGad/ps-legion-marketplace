@@ -44,6 +44,9 @@ with that ID, kind and Guardian, and uses its current `target`.
 
 ## Which way fits?
 
+This spec changes as kinds and tools are added: each new one tests it,
+and the same pull request corrects it.
+
 A message reaches a session in one of three ways. Pick the first one that
 the tool and the kind can both support.
 
