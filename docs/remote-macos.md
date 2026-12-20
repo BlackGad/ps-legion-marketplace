@@ -1,5 +1,7 @@
 # Prepare a Mac as a remote worker
 
+**HOST** runs Legion and the overseer. **REMOTE** is the Mac worker.
+
 Run this command on the Mac (REMOTE) from an administrator's terminal.
 
 ```sh
@@ -7,6 +9,13 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 ```
 
 1. On HOST, use an existing SSH key or create one with `ssh-keygen -t ed25519`. For a new key, accept the default path and leave the passphrase empty so Legion can connect unattended. Keep the private key on HOST.
+
+   Copy the public key on HOST. If you use a key at a different path, use its `.pub` file.
+
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
+
 2. Paste the entire public key line from the HOST `.pub` file when the script asks. Review and approve the plan. Setup creates a Standard user with its own home, a zsh login shell and no usable password. It hides the user from the login window. If Remote Login is off and there is no access list, setup creates a list with only the worker before turning it on. If a list exists, setup adds the worker as needed and keeps the other entries. When the plan turns on Remote Login, it names the worker and the other users who will get access. It mentions this Mac's administrators if the admin group is listed and flags any other groups on the list. If Remote Login is already on for all users, setup keeps that setting.
 3. If setup reports that Git is missing, run `xcode-select --install` on REMOTE and approve the Command Line Tools installation before running setup again. If macOS blocks the terminal from turning on Remote Login, turn it on in **System Settings → General → Sharing → Remote Login**, then run setup again. [Apple's Command Line Tools guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) · [Apple's Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
 4. On HOST, use the printed address and user name to configure the `build-box` SSH alias. Use the private key that matches the public key you pasted. Run `ssh build-box` and compare the ED25519 fingerprint with the one printed on REMOTE before accepting it. Check that SSH reaches the worker shell without a password prompt, then close the session. Use `claude` or `codex` when adding the SSH account. [HOST checklist](reference.md#host-checklist)

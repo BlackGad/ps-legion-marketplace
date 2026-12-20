@@ -14,6 +14,18 @@ ADMIN_UUID = "ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050"
 FAKE = """#!/bin/sh
 case ${0##*/} in
     uname) test "$*" = -s && printf 'Darwin\\n' ;;
+    awk)
+        # Reject multiline -v values as older macOS awk does.
+        assignment=no
+        for arg do
+            if [ "$assignment" = yes ]; then
+                case "$arg" in *'
+'*) exit 2 ;; esac
+            fi
+            assignment=no
+            if [ "$arg" = -v ]; then assignment=yes; fi
+        done
+        exec "$FAKE_AWK" "$@" ;;
     id)
         case "$*" in
             -u) if [ "${FAKE_WORKER:-0}" = 1 ]; then printf '502\\n'; else printf '0\\n'; fi ;;
@@ -27,7 +39,7 @@ case ${0##*/} in
                 printf 'root 0\\nadmin 501\\n'
                 if [ -f "$FAKE_ROOT/uid" ] && [ -f "$FAKE_ROOT/user" ]; then printf 'legion 502\\n'; fi ;;
             '. -list /Users GeneratedUID')
-                printf 'old-user 12345678-1234-1234-1234-000000000001\\n' ;;
+                printf 'another-user 12345678-1234-1234-1234-000000000002\\nold-user 12345678-1234-1234-1234-000000000001\\n' ;;
             '. -list /Groups')
                 printf 'admin\\n'
                 if [ -f "$FAKE_ROOT/allowlist" ]; then printf 'com.apple.access_ssh\\n'; fi ;;
@@ -176,6 +188,7 @@ class Mac:
         fake.chmod(0o755)
         for tool in (
             "uname",
+            "awk",
             "id",
             "dscl",
             "uuidgen",
@@ -196,7 +209,7 @@ class Mac:
             "mktemp",
         ):
             (commands / tool).symlink_to(fake.name)
-        for tool in ("sh", "awk", "cat", "chmod", "grep", "mv", "od", "rm", "touch", "tr"):
+        for tool in ("sh", "cat", "chmod", "grep", "mv", "od", "rm", "touch", "tr"):
             installed = shutil.which(tool)
             assert installed, tool
             (commands / tool).symlink_to(installed)
@@ -211,6 +224,7 @@ class Mac:
             *options,
             answers=answers,
             FAKE_UUID=WORKER_UUID,
+            FAKE_AWK=shutil.which("awk") or "",
             FAKE_BASE64=shutil.which("base64") or "",
             FAKE_DECODE="-D" if sys.platform == "darwin" else "-d",
             FAKE_MKDIR=shutil.which("mkdir") or "",
@@ -287,6 +301,10 @@ def test_install_and_repeat(mac: Mac, restricted: bool, ssh_on: bool) -> None:
             "legion, this Mac's administrators, other groups on the Remote Login list",
         ),
         ("GroupMembers: 12345678-1234-1234-1234-000000000001\n", "legion, old-user"),
+        (
+            (f"GroupMembership: LEGION old-user\nGroupMembers: 12345678-1234-1234-1234-000000000001 12345678-1234-1234-1234-000000000002\nNestedGroups: {ADMIN_UUID} {WORKER_UUID}\n"),
+            "legion, old-user, another-user, this Mac's administrators, other groups on the Remote Login list",
+        ),
         ("", "legion only"),
     ],
 )

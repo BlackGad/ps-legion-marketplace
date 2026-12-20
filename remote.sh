@@ -58,7 +58,14 @@ check_admin_groups() {
 }
 
 read_public_key() {
-    ask 'Paste one HOST public key line from your .pub file.'
+    say 'HOST is the computer that will connect to this worker.'
+    say 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
+    say 'On HOST, copy the public key using the command for your system.'
+    say '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
+    say '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
+    say '  Linux                 cat ~/.ssh/id_ed25519.pub'
+    say 'If the prompt is still waiting after you paste, press Enter.'
+    ask 'Paste one HOST public key line'
     IFS=' 	' read -r key_type key_blob key_comment <<EOF
 $answer
 EOF
@@ -525,19 +532,14 @@ mac_plan_remote_login() {
             fail 'Check who can use Remote Login in System Settings > General > Sharing, then run setup again.'
     fi
     # The built-in admin group's directory UUID is the same on every Mac.
-    printf '%s\n' "$access_list" | awk -v name="$name" -v users="$directory_users" \
+    printf '%s\n' "$directory_users" -- "$access_list" | awk -v name="$name" \
         -v admin="this Mac's administrators" -v admin_uuid=ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050 '
         function add(user) {
             if (!listed[tolower(user)]++) others = others ", " user
         }
-        BEGIN {
-            listed[tolower(name)] = 1
-            count = split(users, records, "\n")
-            for (r=1; r<=count; r++) {
-                split(records[r], fields)
-                names[toupper(fields[2])] = fields[1]
-            }
-        }
+        BEGIN { listed[tolower(name)] = 1 }
+        $0 == "--" { reading_access_list = 1; next }
+        !reading_access_list { if (NF >= 2) names[toupper($2)] = $1; next }
         $1 == "GroupMembership:" { for (i=2; i<=NF; i++) add($i) }
         $1 == "GroupMembers:" {
             for (i=2; i<=NF; i++) {

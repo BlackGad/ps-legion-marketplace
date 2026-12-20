@@ -721,7 +721,7 @@ Use a dedicated, trusted standard login for Claude Code or Codex. One Legion hos
    - **Windows.** Run the administrator setup script using [Prepare a Windows PC as a remote worker](remote-windows.md).
    - **Linux.** Run the administrator setup script using [Prepare a Linux PC as a remote worker](remote-linux.md).
    - **macOS.** Run the administrator setup script using [Prepare a Mac as a remote worker](remote-macos.md).
-2. Use an SSH key on this machine or create one with `ssh-keygen -t ed25519`. Authorize its public key in `.ssh/authorized_keys` under the worker login's home. Keep the private key on this machine. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
+2. Use an SSH key on this machine or create one with `ssh-keygen -t ed25519`. Copy the public key on this machine and paste it when the worker setup asks. The script saves it in `.ssh/authorized_keys` under the worker login's home. Keep the private key on this machine. Keep SSH startup files silent for non-interactive connections. Linux and macOS need `bash` and `curl` available to the login.
 3. On this machine, add a `Host build-box` entry to your OpenSSH config with the worker's `HostName` and the dedicated `User`. Set `IdentityFile` if you use a separate key. Connect yourself with `ssh build-box`. Compare the server's host key fingerprint with one you get directly from the worker or its administrator before accepting it. Make sure key authentication works without a password prompt for the worker login.
 4. Continue with the [host checklist](#host-checklist).
 

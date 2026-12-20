@@ -35,7 +35,7 @@ switch ($Scenario) {
     }
     'authorized_keys' {
         $key = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAABAESNFY='
-        function Read-Host { return "$key new comment" }
+        function Read-Host { return "$key new comment$lineEnding" }
         function Set-RemoteKeyPermissions {
             param($Path, $UserSid)
             Assert-Decision ((Test-Path -LiteralPath $Path -PathType Leaf) -and $UserSid -eq 'worker-sid') 'Lock the regular authorized_keys file.'
@@ -49,11 +49,22 @@ switch ($Scenario) {
         $restricted = 'command="echo ' + $key + ' inside \"a command\"",restrict'
         $otherLine = "$restricted $other $key"
         $previous = "$comment`n$otherLine`n$otherLine"
-        [IO.File]::WriteAllText($file, $previous)
-        Add-RemoteAuthorizedKey $profilePath 'worker-sid'
-        $expected = $previous + [Environment]::NewLine + (Read-Host) + [Environment]::NewLine
-        $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-        Assert-Decision ($bytes -ceq [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) 'Append the key without changing the existing bytes.'
+        foreach ($lineEnding in @('', "`r`n")) {
+            [IO.File]::WriteAllText($file, $previous)
+            $output = @(Add-RemoteAuthorizedKey $profilePath 'worker-sid' 6>&1 | ForEach-Object { [string]$_ })
+            foreach ($hint in @(
+                'HOST is the computer that will connect to this worker.',
+                'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.',
+                '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard',
+                '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub',
+                '  Linux                 cat ~/.ssh/id_ed25519.pub'
+            )) {
+                Assert-Decision ($output -contains $hint) "Show the HOST public key instructions. Missing $hint"
+            }
+            $expected = $previous + [Environment]::NewLine + "$key new comment" + [Environment]::NewLine
+            $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+            Assert-Decision ($bytes -ceq [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) 'Append the key without changing the existing bytes.'
+        }
 
         [IO.File]::WriteAllText($file, "$previous`n`t$restricted`t$key old comment")
         $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))

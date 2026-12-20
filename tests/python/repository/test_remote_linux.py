@@ -153,6 +153,11 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "SHA256:fakefingerprint" in result.stdout
     assert "legion account add <tool> --remote build-box" in result.stdout
     assert "with claude, codex or copilot in place of <tool>" in result.stdout
+    assert "HOST is the computer that will connect to this worker." in result.stdout
+    assert "ssh-keygen -t ed25519" in result.stdout
+    assert r"Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard" in result.stdout
+    assert "pbcopy < ~/.ssh/id_ed25519.pub" in result.stdout
+    assert "cat ~/.ssh/id_ed25519.pub" in result.stdout
     assert remote.keys.read_text(encoding="utf-8") == KEY + "\n"
     assert f"700 {remote.keys.parent}\n" in remote.modes.read_text(encoding="utf-8")
     actions = remote.log.read_text(encoding="utf-8")
@@ -161,7 +166,8 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "systemctl enable ssh.service\nsystemctl start ssh.service\n" in actions
     assert "ufw allow 22/tcp\n" in actions
 
-    second = remote.run("--install", "--user", "legion", answers=f"{KEY}-renamed\n")
+    # A paste without a final newline is submitted by pressing Enter.
+    second = remote.run("--install", "--user", "legion", answers=f"{KEY}-renamed\r")
     assert second.returncode == 0, second.stdout + second.stderr
     steps = ("local user legion", "worker password", "OpenSSH Server", "Git", "curl", "SSH service enabled", "SSH service running", "ufw SSH rule", "authorized_keys", "authorized_keys permissions")
     for step in steps:

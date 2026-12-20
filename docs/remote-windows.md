@@ -18,7 +18,11 @@
    ssh-keygen -t ed25519
    ```
 
-   Show the public key with `cat ~/.ssh/id_ed25519.pub` on macOS and Linux (`Get-Content ~/.ssh/id_ed25519.pub` in PowerShell on Windows). For an existing key, use its `.pub` file path.
+   Copy the public key on HOST. If you use a key at a different path, use its `.pub` file.
+
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
 
 4. In the REMOTE setup prompt, paste the whole public key line starting with `ssh-ed25519` or `ssh-rsa`. Record the IPv4 address for the connected Wi-Fi or Ethernet adapter that HOST can reach, along with the SSH host key fingerprint REMOTE prints. Keep REMOTE awake while it is plugged in.
 
@@ -31,7 +35,7 @@
        IdentityFile ~/.ssh/id_ed25519
    ```
 
-6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session.
+6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session. Use `claude`, `codex` or `copilot` when adding the SSH account.
 
    ```sh
    ssh build-box

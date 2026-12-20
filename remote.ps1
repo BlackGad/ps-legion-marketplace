@@ -225,8 +225,15 @@ function Set-RemoteKeyPermissions {
 
 function Add-RemoteAuthorizedKey {
     param([string]$ProfilePath, [string]$UserSid)
+    Write-Host 'HOST is the computer that will connect to this worker.'
+    Write-Host 'No SSH key on HOST yet? Run ssh-keygen -t ed25519 there first.'
+    Write-Host 'On HOST, copy the public key using the command for your system.'
+    Write-Host '  Windows (PowerShell)  Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard'
+    Write-Host '  macOS                 pbcopy < ~/.ssh/id_ed25519.pub'
+    Write-Host '  Linux                 cat ~/.ssh/id_ed25519.pub'
+    Write-Host 'If the prompt is still waiting after you paste, press Enter.'
     do {
-        $key = (Read-Host 'Paste one HOST public key line from your .pub file').Trim()
+        $key = (Read-Host 'Paste one HOST public key line').Trim()
         if (Test-RemoteKey $key) { break }
         Write-Host 'Use one public key line starting with ssh-ed25519 or ssh-rsa.'
     } while ($true)
@@ -291,7 +298,7 @@ function Show-RemoteHostSteps {
     Write-Host 'Set IdentityFile to the matching private key on HOST if you used a different key.'
     Write-Host 'On HOST, connect and compare the fingerprint above before accepting it.'
     Write-Host '  ssh build-box'
-    Write-Host 'After SSH works without a password prompt, run this on HOST with claude or codex in place of <tool>.'
+    Write-Host 'After SSH works without a password prompt, run this on HOST with claude, codex or copilot in place of <tool>.'
     Write-Host '  legion account add <tool> --remote build-box'
     Write-Host 'Keep REMOTE awake while it is plugged in so HOST can reach it.'
 }
