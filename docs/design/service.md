@@ -1,6 +1,6 @@
 # Legion service
 
-The Legion service is one small background program per user and Legion home. It has no AI. It is a host: it starts, stays alive, stops, and will give its subsystems one place to run. This version is the empty host, started by hand. No Legion command, session or installer uses it yet.
+The Legion service is one small background program per user and Legion home. It has no AI. It is a host: it starts, stays alive, stops, and will give its subsystems one place to run. The host can run by hand or at login. No Legion command, session or installer uses it yet.
 
 ## Commands
 
@@ -22,14 +22,13 @@ While the lock is held and the state file is missing, both commands ask you to t
 
 ## Start at login
 
-Not built.
-
-- `python -m legion.host register` adds the host to the user's own login start and starts it. `unregister` stops it and removes the entry. Both are safe to repeat and need no administrator rights.
-- Windows uses a Task Scheduler task, macOS a LaunchAgent, Linux a systemd user unit. Without a systemd user session on Linux, `register` says so and changes nothing.
-- The host runs without a window and without a time limit, on battery too, and ends with the login session.
-- After a crash the system starts it again. Several fast crashes in a row end the attempts. A stop on request stays stopped until the next login.
-- The entry belongs to one Legion home. Another home has its own entry, so they do not disturb each other.
-- `status` also says whether the host starts at login.
+- `python -m legion.host register` adds the host to the user's own login start and starts it. Stop any manually started copy for that home before registering. `unregister` stops it and removes the entry. Both are safe to repeat and need no administrator rights.
+- Windows uses an interactive Task Scheduler task for the current user. It runs on battery and has no execution time limit. A windowless Python parent waits for the host to exit. It retries abnormal exits after two seconds and gives up after five runs shorter than a minute in a row. Task Scheduler also retries failures to launch the parent.
+- macOS uses a LaunchAgent in the user's GUI session. launchd restarts after an unsuccessful exit and spaces launches at least ten seconds apart. It keeps trying after repeated failures.
+- Linux uses a systemd user unit. It restarts after failure with a two-second delay and allows five starts per minute. Legion leaves linger settings alone. With linger disabled, the unit ends after the last login session. Without a systemd user session, `register` says so and changes nothing.
+- A running host exits successfully after `stop`, so the login entry leaves it stopped until the next login.
+- The entry belongs to one Legion home and uses the Python environment that registered it. Another home has its own entry. The entry contains paths and arguments only, without a service key.
+- `status` adds a login line and keeps its running-status exit code.
 
 ## The local door
 
