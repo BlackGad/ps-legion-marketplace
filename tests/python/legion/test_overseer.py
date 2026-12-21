@@ -2017,6 +2017,16 @@ def test_in_place_inherits_console_and_cleans_environment(repo: Path, home: Path
 
 
 @pytest.mark.integration
+def test_in_place_keeps_real_terminal_type(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "tmux-256color")
+    launch = _overseer.Launch(account="copilot-a", home=str(home), guardian="fixture", arguments=["x"])
+    accounts = fake_account(monkeypatch, 0)
+    assert _overseer.start_launch(repo, launch, in_place=True) == 0
+    [(_account, _arguments, _home_folder, _cwd, environment, _channels)] = accounts
+    assert environment["TERM"] == "tmux-256color"
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
 @pytest.mark.parametrize("mode", ["in-place", "current-terminal", "new-tab"])
 def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tool: str, mode: str) -> None:
