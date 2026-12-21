@@ -1,31 +1,16 @@
-from __future__ import annotations
-
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
 from importlib.metadata import version
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 import httpx
 from ps.service import Service, ServiceError, ServiceStatus
 
-
 from legion.core import _service_contract
+from legion.host._host import Host
+from legion.host._host_client import HostClient
+from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
-
-if TYPE_CHECKING:
-    from legion.host._host import Host
-    from legion.host._host_client import HostClient
-
-
-@dataclass(frozen=True)
-class Result:
-    code: int
-    message: str
-
-
-STOPPED = Result(code=0, message="Legion service stopped")
-ALREADY_STOPPED = Result(code=0, message="skip: Legion service (already stopped)")
 
 
 LOGIN_LABELS = {

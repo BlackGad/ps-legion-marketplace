@@ -7,9 +7,10 @@ from ps.service import Service, ServiceError
 
 from legion.core import _home
 from legion.core._service_contract import login_fenced
-from legion.host._commands import HostCommands, Result
+from legion.host._commands import HostCommands
 from legion.host._host import Host, Runner
 from legion.host._host_client import HostClient
+from legion.host._result import Result
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 
@@ -30,7 +31,7 @@ def build_container(home: Path) -> DI:
 
     container.register(Service).factory(login_service)
     # Resolve Service lazily so % in paths or an unsupported OS cannot block run.
-    container.register(HostCommands).factory(lambda: HostCommands(container.require(Host), container.require(HostClient), container.require(ServiceFolder), lambda: container.require(Service)))
+    container.register(HostCommands).factory(HostCommands, service=lambda: container.require(Service))
     return container
 
 

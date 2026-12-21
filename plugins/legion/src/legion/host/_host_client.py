@@ -1,8 +1,8 @@
 import httpx
 from filelock import Timeout as LockTimeout
 
-from legion.host._commands import ALREADY_STOPPED, STOPPED, Result
 from legion.host._health import Health
+from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._server import SHUTDOWN_SECONDS
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState

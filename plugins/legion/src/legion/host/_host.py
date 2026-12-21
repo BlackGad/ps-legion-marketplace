@@ -1,6 +1,11 @@
 import logging
-from collections.abc import Callable
-from contextlib import AbstractContextManager, ExitStack, suppress
+from collections.abc import Callable, Iterator
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+    suppress,
+)
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from secrets import token_hex
@@ -9,8 +14,8 @@ from typing import Protocol
 from filelock import Timeout as LockTimeout
 from pydantic import SecretStr, ValidationError
 
-from legion.host._commands import STOPPED, Result
 from legion.host._health import Health
+from legion.host._result import STOPPED, Result
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 
@@ -27,21 +32,12 @@ class Host:
         self.runner = runner
 
     def run(self, *, pid: int, version: str) -> Result:
-        log = logging.getLogger("legion.host")
         try:
             with self.runner.handle_interrupts():
                 if not self.folder.prepare():
                     return Result(code=1, message="Legion service needs a directory owned by you and writable only by you")
                 # A status or stop command can briefly hold the lock while probing it.
-                with self.folder.acquire(timeout=1), ExitStack() as logging_scope:
-                    with suppress(OSError):
-                        handler = RotatingFileHandler(self.folder.log, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")
-                        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-                        logging_scope.callback(handler.close)
-                        logging_scope.callback(log.removeHandler, handler)
-                        logging_scope.callback(log.setLevel, log.level)
-                        log.addHandler(handler)
-                        log.setLevel(logging.INFO)
+                with self.folder.acquire(timeout=1), self._logging() as log:
 
                     def ready(state: ServiceState) -> None:
                         self.folder.publish(state)
@@ -64,3 +60,17 @@ class Host:
         except (OSError, ValidationError):
             return Result(code=1, message="Legion service could not run")
         return STOPPED
+
+    @contextmanager
+    def _logging(self) -> Iterator[logging.Logger]:
+        log = logging.getLogger("legion.host")
+        with ExitStack() as scope:
+            with suppress(OSError):
+                handler = RotatingFileHandler(self.folder.log, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")
+                handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+                scope.callback(handler.close)
+                scope.callback(log.removeHandler, handler)
+                scope.callback(log.setLevel, log.level)
+                log.addHandler(handler)
+                log.setLevel(logging.INFO)
+            yield log
