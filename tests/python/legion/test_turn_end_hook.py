@@ -9,6 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
@@ -34,7 +35,7 @@ from legion.core._launch_record import (
 )
 from legion.core._pack import text_tag
 from legion.core._stop_event import raise_stop
-from legion.hook import _turn_end
+from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
 
 LAUNCH = "a" * 32
@@ -56,30 +57,31 @@ def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, expired: bool = False) -> subprocess.CompletedProcess[str]:
+@pytest.fixture(scope="session")
+def hook_startup(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    startup = tmp_path_factory.mktemp("hook-python")
+    fence = Path(__file__).resolve().parents[1] / "socket_fence" / "sitecustomize.py"
+    # Python loads only one sitecustomize, so use run_path to apply the socket fence first.
+    (startup / "sitecustomize.py").write_text(
+        f"from runpy import run_path\nrun_path({str(fence)!r}, run_name=__name__)\n"
+        "from os import environ\n"
+        "from legion.hook import _turn_end\n"
+        "_turn_end.BUDGET_SECONDS = float(environ['LEGION_TEST_TURN_END_BUDGET'])\n",
+        encoding="utf-8",
+    )
+    return startup
+
+
+def run_command(
+    hook_startup: Path, key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, expired: bool = False
+) -> subprocess.CompletedProcess[str]:
     session_variables = {"CODEX_THREAD_ID", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "COPILOT_PLUGIN_ROOT"}
     env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name not in session_variables}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env.update({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH, **(environment or {})})
     env = warm_cache_environment(env)
-    # Keep the literal manifest command and install the socket fence before importing the hook.
-    startup = repo.parent / "hook-python"
-    startup.mkdir(exist_ok=True)
-    fence = Path(__file__).resolve().parents[1] / "socket_fence" / "sitecustomize.py"
-    # For the expiry case, keep the real budget and make the process appear 3.6 seconds old.
-    clock = "_turn_end.BUDGET_SECONDS = float('inf')\n"
-    if expired:
-        clock = """\
-from types import SimpleNamespace
-
-started_at = _turn_end.psutil.Process().create_time()
-_turn_end.time = SimpleNamespace(monotonic=lambda: 0.0, time=lambda: started_at + 3.6)
-"""
-    (startup / "sitecustomize.py").write_text(
-        f"from runpy import run_path\nrun_path({str(fence)!r}, run_name=__name__)\nfrom legion.hook import _turn_end\n{clock}",
-        encoding="utf-8",
-    )
-    env["PYTHONPATH"] = str(startup) + os.pathsep + env["PYTHONPATH"]
+    env["LEGION_TEST_TURN_END_BUDGET"] = "0.0" if expired else "inf"
+    env["PYTHONPATH"] = str(hook_startup) + os.pathsep + env["PYTHONPATH"]
     if key in ("commandWindows", "powershell"):
         if sys.platform != "win32":
             pytest.skip("Windows manifest command")
@@ -261,82 +263,82 @@ def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path
 
 @pytest.mark.integration
 @pytest.mark.parametrize("key", COMMANDS)
-def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str) -> None:
+def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key: str, hook_startup: Path) -> None:
     tool, event = TOOLS[key]
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     read_current(home)
     open_runs(home, repo)
-    assert decision(run_command(key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
+    assert decision(run_command(hook_startup, key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("key", COMMANDS)
-def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str) -> None:
+def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str, hook_startup: Path) -> None:
     tool, event = TOOLS[key]
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     read_current(home)
-    assert decision(run_command(key, home, repo, event)) == {}
+    assert decision(run_command(hook_startup, key, home, repo, event)) == {}
 
 
 @pytest.mark.integration
-def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path) -> None:
+def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
     blocked = {"decision": "block", "reason": f"Wait on run build-a and collect run build-b.\n{READ_CONTEXT}"}
-    assert decision(run_command("command", home, repo, STOP)) == blocked
-    assert decision(run_command("command", home, repo, STOP, {"LEGION_ROLE": "member"})) == {}
-    assert decision(run_command("command", home, repo, STOP, {"LEGION_TASK": "task.md"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "stop_hook_active": True})) == {}
-    assert decision(run_command("command", home, repo, {"hook_event_name": "Stop"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "stop_hook_active": "false"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "SubagentStop"})) == {}
-    assert decision(run_command("command", home, repo, {"stop_hook_active": False})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "hook_event_name": "agentStop"})) == {}
-    assert decision(run_command("command", home, repo, {**STOP, "agent_id": "agent-1"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == blocked
+    assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_ROLE": "member"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_TASK": "task.md"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "stop_hook_active": True})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {"hook_event_name": "Stop"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "stop_hook_active": "false"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "hook_event_name": "SubagentStop"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {"stop_hook_active": False})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "hook_event_name": "agentStop"})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "agent_id": "agent-1"})) == {}
 
 
 @pytest.mark.integration
-def test_stop_allows_during_global_shutdown(tmp_path: Path) -> None:
+def test_stop_allows_during_global_shutdown(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
     raise_stop(home)
-    assert decision(run_command("command", home, repo, STOP)) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
 
 
 @pytest.mark.integration
-def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path) -> None:
+def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path, receipt_repo=tmp_path / "elsewhere")
     open_runs(home, repo)
-    assert decision(run_command("command", home, repo, STOP)) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
     launch_path(home, LAUNCH).unlink()
-    assert decision(run_command("command", home, repo, STOP)) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
 
 
 @pytest.mark.integration
-def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> None:
+def test_stop_allows_with_a_zero_budget(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    assert decision(run_command("command", home, repo, STOP, expired=True)) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP, expired=True)) == {}
 
 
 @pytest.mark.integration
-def test_stop_needs_no_thread_or_holder(tmp_path: Path) -> None:
+def test_stop_needs_no_thread_or_holder(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     open_runs(home, repo)
     waits = "Wait on run build-a and collect run build-b."
-    assert decision(run_command("command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{READ_CONTEXT}"}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{READ_CONTEXT}"}
     read_current(home)
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
-    assert decision(run_command("command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
-    assert decision(run_command("command", home, repo, STOP, {"LEGION_LAUNCH_ID": ""})) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_LAUNCH_ID": ""})) == {}
 
 
 @pytest.mark.integration
-def test_stop_allows_when_the_journal_cannot_be_read(tmp_path: Path) -> None:
+def test_stop_allows_when_the_journal_cannot_be_read(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     (home / ".legion").mkdir(parents=True, exist_ok=True)
     (home / ".legion" / "dispatch.sqlite3").write_text("not a database", encoding="utf-8")
-    assert decision(run_command("command", home, repo, STOP)) == {}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
 
 
 @pytest.mark.integration
@@ -354,14 +356,14 @@ def test_manifests_stop_a_stalled_turn_end_command() -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("with_runs", [False, True])
-def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs: bool) -> None:
+def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs: bool, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path, ("copilot", "copilot-a"))
     reason = READ_CONTEXT
     if with_runs:
         open_runs(home, repo)
         reason = f"Wait on run build-a and collect run build-b.\n{reason}"
-    assert decision(run_command("bash", home, repo, AGENT_STOP)) == {"decision": "block", "reason": reason}
-    assert decision(run_command("bash", home, repo, {**AGENT_STOP, "stopReason": "tool_use"})) == {}
+    assert decision(run_command(hook_startup, "bash", home, repo, AGENT_STOP)) == {"decision": "block", "reason": reason}
+    assert decision(run_command(hook_startup, "bash", home, repo, {**AGENT_STOP, "stopReason": "tool_use"})) == {}
 
 
 @pytest.fixture
@@ -371,7 +373,7 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     assert git is not None
     subprocess.run([git, "init", "--quiet", str(repo)], check=True)
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(_turn_end, "BUDGET_SECONDS", float("inf"))
+    monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time())
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
     monkeypatch.setenv("LEGION_HOME", str(home))
     notes = settings_path(home).with_name("notes.md")
@@ -381,7 +383,7 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
 
 
 def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
-    return json.loads(_turn_end.turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
+    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
 
 
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])
@@ -393,7 +395,7 @@ def test_reread_warns_only_for_a_known_older_plugin(reader: tuple[Path, Path], m
         plugin.mkdir()
         (plugin / "plugin.json").write_text(json.dumps({"name": "legion", "version": version}), encoding="utf-8")
         environment["CLAUDE_PLUGIN_ROOT"] = str(plugin)
-    answer = json.loads(_turn_end.turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
+    answer = json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
     assert answer["decision"] == "block"
     if warn:
         assert answer["reason"].startswith(f"{READ_CONTEXT}\nThis session loaded Legion skills {version}; ")
@@ -504,7 +506,7 @@ def test_zero_interval_still_notices_changed_text(reader: tuple[Path, Path], hou
 
 
 @pytest.mark.integration
-def test_stop_blocks_until_bridge_finishes_context(reader: tuple[Path, Path]) -> None:
+def test_stop_blocks_until_bridge_finishes_context(reader: tuple[Path, Path], hook_startup: Path) -> None:
     home, repo = reader
     key = "commandWindows" if sys.platform == "win32" else "command"
 
@@ -514,10 +516,10 @@ def test_stop_blocks_until_bridge_finishes_context(reader: tuple[Path, Path]) ->
         return json.loads(result.stdout)["data"]
 
     blocked = {"decision": "block", "reason": READ_CONTEXT}
-    assert decision(run_command(key, home, repo, STOP)) == blocked
+    assert decision(run_command(hook_startup, key, home, repo, STOP)) == blocked
     first = child_read()
     assert first["pages"] > 1
-    assert decision(run_command(key, home, repo, STOP)) == blocked
+    assert decision(run_command(hook_startup, key, home, repo, STOP)) == blocked
     for number in range(2, first["pages"] + 1):
         child_read("-p", "page", str(number), "-p", "tag", first["tag"])
-    assert decision(run_command(key, home, repo, STOP)) == {}
+    assert decision(run_command(hook_startup, key, home, repo, STOP)) == {}
