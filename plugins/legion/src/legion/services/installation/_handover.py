@@ -8,7 +8,7 @@ import sys
 import time
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from typing import TextIO
+from typing import Optional, TextIO, TypedDict
 
 # Base Python runs this file as a script without Legion installed.
 if __name__ == "__main__":
@@ -29,7 +29,22 @@ FAILURE_PREFIX = "legion handover failed:"
 UPDATE_INSTALL_SECONDS = 180
 
 
-def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Path | None, receipt: tuple[Path, str] | None = None, update_version: str | None = None) -> None:
+class ServiceRegistration(TypedDict):
+    command: list[str]
+    warning: str
+    timeout: int
+
+
+def start(
+    command: list[str],
+    cleanup: list[Path],
+    *,
+    purge: list[Path],
+    log: Path | None,
+    receipt: tuple[Path, str] | None = None,
+    update_version: str | None = None,
+    register: Optional[ServiceRegistration] = None,
+) -> None:
     if not (command or purge):
         return
     python = getattr(sys, "_base_executable", sys.executable)
@@ -44,7 +59,18 @@ def start(command: list[str], cleanup: list[Path], *, purge: list[Path], log: Pa
             log = None
     flags = _HELPER_CREATION_FLAGS
     args = json.dumps(
-        [_parent_pids(), UV_WAIT_SECONDS, list(map(str, cleanup)), list(map(str, purge)), command, str(log) if log else None, (str(receipt[0]), receipt[1]) if receipt else None, flags, update_version]
+        [
+            _parent_pids(),
+            UV_WAIT_SECONDS,
+            list(map(str, cleanup)),
+            list(map(str, purge)),
+            command,
+            str(log) if log else None,
+            (str(receipt[0]), receipt[1]) if receipt else None,
+            flags,
+            update_version,
+            register,
+        ]
     )
     program = [python, "-I", "-c", code, args]
     if sys.platform == "win32":
@@ -149,7 +175,7 @@ def _run(pids: list[int], timeout: float, command: list[str], stream: TextIO, fl
 
 
 def main() -> int:
-    pids, timeout, cleanup, purge, command, log, receipt, flags, update_version = json.loads(sys.argv[1])
+    pids, timeout, cleanup, purge, command, log, receipt, flags, update_version, register = json.loads(sys.argv[1])
     with ExitStack() as files:
         try:
             stream = files.enter_context(open(log or os.devnull, "a", encoding="utf-8"))
@@ -173,6 +199,8 @@ def main() -> int:
                         result = 1
                 else:
                     print(f"legion handover could not remove {path}: {error}", file=stream)
+        if register:
+            _register_service(register, stream, flags)
         if update_version and not result:
             print("Legion updated.", file=stream, flush=True)
     if result:
@@ -187,6 +215,16 @@ def main() -> int:
                     stream.seek(0, os.SEEK_END)
                     print(f"{FAILURE_PREFIX} could not remove {path}: {error}", file=stream)
     return result
+
+
+def _register_service(register: ServiceRegistration, stream: TextIO, flags: int) -> None:
+    try:
+        result = subprocess.run(register["command"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"])
+        if result.returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    print(register["warning"], file=stream, flush=True)
 
 
 if __name__ == "__main__":

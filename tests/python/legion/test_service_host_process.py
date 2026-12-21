@@ -22,6 +22,7 @@ def service_env(tmp_path: Path) -> dict[str, str]:
         env[name] = str(tmp_path)
     env["LEGION_HOME"] = str(tmp_path)
     env["LEGION_TEST_SERVICE_LOOPBACK"] = "1"
+    env["LEGION_TEST_NO_LOGIN_START"] = "1"
     if sys.platform == "win32":
         # Keep the virtual environment while bypassing its Windows redirector process.
         env["__PYVENV_LAUNCHER__"] = sys.executable

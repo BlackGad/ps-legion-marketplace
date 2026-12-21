@@ -522,6 +522,12 @@ def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, m
     assert not any(line.startswith("legion-step plugin ") for line in initial)
     assert "legion-step git skip 2.43.0" in initial
     assert QUESTION not in initial
+    commands = calls(lifecycle.uv.with_suffix(".log"))
+    (install,) = [command for command in commands if command[:2] == ["tool", "install"]]
+    assert install[2].endswith("[mcp]")
+    (export,) = [command for command in commands if command[0] == "export"]
+    assert "mcp" in export
+    assert "host" not in export
 
     repeated = lifecycle.invoke("_worker-apply").stdout.splitlines()
     assert f"legion-step legion skip {lifecycle.version}" in repeated
@@ -1278,6 +1284,7 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
         result.output,
         *(f"skip: {tool} (not installed)" for tool in CONFIG),
         "Install plan:",
+        "Start the Legion service now and at every login",
         QUESTION + "\n",
         WAITING,
         f"Preparing locked dependencies for legion {lifecycle.version}...",
@@ -1290,8 +1297,9 @@ def test_fresh_install_without_a_cli(lifecycle: Lifecycle) -> None:
     assert state["version"] == lifecycle.version
     assert Path(state["source"]) == lifecycle.source / "plugins/legion"
     commands = calls(lifecycle.uv.with_suffix(".log"))
-    assert ["export", "--frozen", "--no-default-groups", "--extra", "mcp", "--no-emit-project", "--no-hashes"] in commands
+    assert ["export", "--frozen", "--no-default-groups", "--no-emit-project", "--no-hashes", "--extra", "mcp", "--extra", "host"] in commands
     (install,) = [command for command in commands if command[:2] == ["tool", "install"]]
+    assert install[2].endswith("[mcp,host]")
     assert not Path(install[4]).exists()
     assert commands.count(["tool", "update-shell"]) == int(sys.platform == "win32")
     assert "knowledgeEnabled" not in read_json(lifecycle.settings)

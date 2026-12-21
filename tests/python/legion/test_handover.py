@@ -57,7 +57,7 @@ def test_start_runs_base_python_detached_and_prepares_the_log(tmp_path: Path, mo
     ((command, options),) = started
     assert command[:3] == [getattr(sys, "_base_executable", sys.executable), "-I", "-c"]
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    assert json.loads(command[4]) == [[os.getpid()], _handover.UV_WAIT_SECONDS, [str(stop)], [str(tmp_path / ".legion")], ["uv", "tool", "uninstall", "legion"], str(log), None, flags, None]
+    assert json.loads(command[4]) == [[os.getpid()], _handover.UV_WAIT_SECONDS, [str(stop)], [str(tmp_path / ".legion")], ["uv", "tool", "uninstall", "legion"], str(log), None, flags, None, None]
     assert options["stdin"] == options["stdout"] == options["stderr"] == subprocess.DEVNULL
     assert log.is_file()
     assert ("creationflags" in options) if WINDOWS else options["start_new_session"] is True
@@ -96,7 +96,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
         return subprocess.CompletedProcess(arguments, exit_code)
 
     pids = [os.getpid()] if exit_code is None else []
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([pids, 0, [str(stop)], [str(purge_root)] if purge else [], command, str(log), None, 0, None])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([pids, 0, [str(stop)], [str(purge_root)] if purge else [], command, str(log), None, 0, None, None])])
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == (exit_code if isinstance(exit_code, int) else 1)
     assert not stop.exists()
@@ -124,7 +124,7 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
     if receipt_fails:
         receipt.mkdir()
     command = ["fake-uv", "tool", "install", "legion"]
-    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3"])])
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[42], 10, [], [], command, str(log), [str(receipt), "test source"], 0, "1.2.3", None])])
 
     def wait(pid: int, _deadline: float) -> None:
         assert pid == 42
@@ -147,6 +147,33 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         assert last_line == "Legion updated."
         assert receipt.read_text(encoding="utf-8") == "test source"
         assert _uv_tool.handover_failure(tmp_path) is None
+
+
+@pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2)])
+def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exit: int, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = tmp_path / "handover.log"
+    stopped = tmp_path / "stop"
+    stopped.touch()
+    warning = "Try legion service register later."
+    register = {"command": ["installed-python", "-m", "legion.host", "register"], "warning": warning, "timeout": 45}
+    install = ["uv", "tool", "install", "legion"]
+    monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register])])
+    commands: list[list[str]] = []
+
+    def run(arguments: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
+        commands.append(arguments)
+        if arguments == install:
+            return subprocess.CompletedProcess(arguments, install_exit)
+        assert not stopped.exists()
+        assert "Legion updated." not in log.read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(arguments, register_exit)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert _handover.main() == install_exit
+    assert commands == [install, register["command"]]
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert (warning in lines) is bool(register_exit)
+    assert (lines[-1] == "Legion updated.") is (install_exit == 0)
 
 
 @pytest.mark.integration

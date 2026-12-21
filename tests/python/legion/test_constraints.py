@@ -13,8 +13,8 @@ def test_exports_frozen_mcp_pins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert command == "fake-uv"
         assert cwd == tmp_path
         assert timeout == 60
-        assert arguments == ["export", "--frozen", "--no-default-groups", "--extra", "mcp", "--no-emit-project", "--no-hashes"]
+        assert arguments == ["export", "--frozen", "--no-default-groups", "--no-emit-project", "--no-hashes", "--extra", "mcp", "--extra", "host"]
         return RunResult(exit_code=0, output=pins, error="", timed_out=False)
 
     monkeypatch.setattr(_constraints, "run_command", fake_uv)
-    assert _constraints.export_constraints(tmp_path, "fake-uv") == pins
+    assert _constraints.export_constraints(tmp_path, "fake-uv", extras=["mcp", "host"]) == pins

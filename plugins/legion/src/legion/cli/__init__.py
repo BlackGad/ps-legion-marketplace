@@ -20,6 +20,7 @@ from legion.core import _home, _plugin, _self_replacement
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._service_cli import SERVICE_COMMANDS
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
     JsonObject,
@@ -51,7 +52,7 @@ _LAUNCH_HELP = "Start the overseer"
 _OWNER_COMMAND_GROUPS = (
     ("Start work", ("pick", "run")),
     ("See how things are", ("status", "limits", "goals", "backlog")),
-    ("Keep Legion installed", ("install", "update", "uninstall")),
+    ("Keep Legion installed", ("install", "update", "uninstall", "service")),
     ("Accounts and machines", ("account", "remote", "container")),
     ("Talking to the overseer", ("channel",)),
     ("Tools from a shell", ("mcp",)),
@@ -118,12 +119,26 @@ def main(context: click.Context, home: Optional[Path]) -> None:
     if _is_member() and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "account"}:
+    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "account", "service"}:
         context.obj = home
         return
     _select_home(context, home)
     if command is None:
         _report_overseer(context, Path.cwd())
+
+
+@main.command(help="Check or manage the Legion service for this home.")
+@click.argument("command", type=click.Choice(SERVICE_COMMANDS))
+@click.pass_context
+def service(context: click.Context, command: str) -> None:
+    try:
+        from legion.host.__main__ import execute
+    except ModuleNotFoundError:
+        raise click.ClickException("The Legion service is unavailable in this installation.") from None
+
+    result = execute(command, _resolve_home(context.obj))
+    click.echo(result.message)
+    context.exit(result.code)
 
 
 def _is_member() -> bool:

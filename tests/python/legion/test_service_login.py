@@ -6,11 +6,13 @@ from unittest.mock import Mock, call
 
 import httpx
 import pytest
+from click.testing import CliRunner
 from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
 from legion.core._home import repo_key
+from legion.cli import main
 from legion.host import __main__ as cli
 from legion.host._host import (
     Health,
@@ -27,6 +29,7 @@ def login(monkeypatch: pytest.MonkeyPatch) -> Mock:
     service.register.return_value = True
     service.unregister.return_value = True
     monkeypatch.setattr(cli, "Service", Mock(return_value=service), raising=False)
+    monkeypatch.setattr(cli, "login_fenced", lambda: False)
     return service
 
 
@@ -55,6 +58,24 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
     login.register.return_value = created
     assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
     assert login.mock_calls == [call.register()]
+
+
+@pytest.mark.parametrize("verb", ["status", "register", "stop", "unregister"])
+@pytest.mark.usefixtures("login")
+def test_service_cli_keeps_the_host_result(verb: str, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    code, message = command(verb, monkeypatch, capsys)
+    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", verb])
+    assert result.exit_code == code
+    assert result.output.strip() == message
+
+
+def test_login_fence_blocks_register(paths: HomePaths, monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = Mock(side_effect=AssertionError("test attempted a real login operation"))
+    monkeypatch.setattr(cli, "Service", factory)
+    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "register"])
+    assert result.exit_code == 2
+    assert "could not be registered" in result.output
+    factory.assert_not_called()
 
 
 def test_container_defines_the_login_entry_for_the_selected_home(login: Mock, paths: HomePaths) -> None:
@@ -138,7 +159,7 @@ def test_login_changes_ask_the_running_host_to_finish(
     [
         (
             ServiceStatus.REGISTERED,
-            "enabled\nThe service may have been stopped or may have given up after repeated crashes. Run 'python -m legion.host register' to start it again.",
+            "enabled\nThe service may have been stopped or may have given up after repeated crashes. Run 'legion service register' to start it again.",
         ),
         (ServiceStatus.NOT_REGISTERED, "disabled"),
         (ServiceStatus.OUTDATED, "outdated"),

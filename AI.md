@@ -105,6 +105,8 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 
 With knowledge enabled, update reports a planning failure for each host account whose tool is absent from the selected catalog and continues independent checks. The CLI also reports unexpected update errors in the final result.
 
+`legion service status` exits 0 when the host answers, 1 when it is stopped and 2 when status is unconfirmed. `legion service register` starts the host and enables login start. `legion service stop` keeps the login entry, and `legion service unregister` removes it. These changes exit 2 if they fail. Install and update include service work in the approval plan and dry run. Replacing the tool requires a confirmed service stop. An unsuccessful registration gives a retry command while installation can still succeed. Uninstall requires confirmed login entry removal before proceeding.
+
 ## MCP tools
 
 | Tool | Inputs | Result |

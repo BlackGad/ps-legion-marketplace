@@ -463,20 +463,25 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
         command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating)
+        service_needed = uv is not None and not command_needed and _uv_tool.service_start_needed(uv, home)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     if updating and uv is not None and (command_needed or plugins_may_change):
         for warning in _uv_tool.dispatch_stop_warnings(home):
             click.echo(warning, err=True)
     if updating:
-        if plugins_may_change or (command_needed and (fallback or copies)):
+        if plugins_may_change or ((command_needed or service_needed) and (fallback or copies)):
             step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt, updating=True)
             if plugins_may_change and checkout_root is None:
                 step.line = "Install or refresh the Legion command from the resulting plugin version if needed."
-            else:
+            elif command_needed:
                 step.line = f"Replace the Legion command with version {_uv_tool.plugin_version(expected_root)}."
+            else:
+                step.line = ""
             if uv is None:
                 step.line += f" {_uv_tool.UV_MISSING}"
+            else:
+                step.line = _describe_service_start(step.line, needed=command_needed or service_needed, pending_plugins=plugins_may_change)
             changes.steps.append(step)
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
@@ -484,7 +489,28 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
             click.echo(MEMBERS_KEEP_PLUGIN, err=True)
         return
 
-    _plan_install_command(changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, replace=command_needed, pending_plugins=plugins_may_change, finishing=finishing)
+    _plan_install_command(
+        changes,
+        home,
+        roots,
+        expected_root,
+        checkout_root,
+        receipt,
+        uv,
+        fallback=fallback,
+        replace=command_needed,
+        pending_plugins=plugins_may_change,
+        finishing=finishing,
+        service_needed=service_needed,
+    )
+
+
+def _describe_service_start(line: str, *, needed: bool, pending_plugins: bool) -> str:
+    if needed:
+        return f"{line}\n  {_uv_tool.START_SERVICE}" if line else _uv_tool.START_SERVICE
+    if pending_plugins:
+        return f"{line}\n  {_uv_tool.START_SERVICE} if the command is replaced"
+    return line
 
 
 def _plan_install_command(
@@ -500,6 +526,7 @@ def _plan_install_command(
     replace: bool,
     pending_plugins: bool,
     finishing: bool,
+    service_needed: bool,
 ) -> None:
     if uv is None:
         changes.failures.append(Failure(COMMAND_TARGET, _uv_tool.UV_MISSING, home))
@@ -509,7 +536,7 @@ def _plan_install_command(
         return
     version = _uv_tool.plugin_version(expected_root)
     stamp_needed = not finishing and not _version_recorded(home, version) and not changes.failures
-    if replace or pending_plugins or stamp_needed:
+    if replace or pending_plugins or stamp_needed or service_needed:
         step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
         repair_path = not (replace or pending_plugins) and _uv_tool.path_repair_needed(uv)
         if not replace and pending_plugins:
@@ -517,13 +544,14 @@ def _plan_install_command(
         elif repair_path:
             step.line = "Put uv's tool folder on your PATH if needed"
         if not (replace or pending_plugins or repair_path):
-            step.line = "Record the installed Legion version"
+            step.line = "Record the installed Legion version" if stamp_needed else ""
         elif not finishing and not changes.failures:
             step.line += " and record the installed version"
+        step.line = _describe_service_start(step.line, needed=replace or service_needed, pending_plugins=pending_plugins)
         if not finishing and changes.dry_run:
             outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
             if outcome.state == "previewed":
-                step.line += "\n  " + "\n  ".join(outcome.lines)
+                step.line += "".join(f"\n  {line}" for line in outcome.lines if line != _uv_tool.START_SERVICE)
         changes.steps.append(step)
     else:
         changes.current_targets.add(COMMAND_TARGET)
@@ -607,7 +635,7 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
         def stop(_say: Say) -> str:
             if changes.dry_run:
                 return "previewed"
-            _uv_tool.stop_running(home, removing=True)
+            _uv_tool.prepare_uninstall(home)
             stop_cleanup.callback(_stop_event.clear_stop, home)
             return "stopped"
 

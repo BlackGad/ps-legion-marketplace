@@ -6,6 +6,7 @@ from typing import Optional
 import httpx
 from ps.service import Service, ServiceError, ServiceStatus
 
+from legion.core._service_cli import LOGIN_ENABLED
 from legion.host._host import (
     ALREADY_STOPPED,
     STOPPED,
@@ -15,10 +16,10 @@ from legion.host._host import (
 
 
 LOGIN_LABELS = {
-    ServiceStatus.REGISTERED: "enabled",
-    ServiceStatus.NOT_REGISTERED: "disabled",
-    ServiceStatus.OUTDATED: "outdated",
-    None: "unavailable",
+    ServiceStatus.REGISTERED: LOGIN_ENABLED,
+    ServiceStatus.NOT_REGISTERED: "Start at login: disabled",
+    ServiceStatus.OUTDATED: "Start at login: outdated",
+    None: "Start at login: unavailable",
 }
 
 
@@ -34,9 +35,9 @@ class HostCommands:
         with httpx.Client(timeout=1, trust_env=False) as client:
             result = self.host.status(client)
         login_status = self._login_status()
-        message = f"{result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
+        message = f"{result.message}\n{LOGIN_LABELS[login_status]}"
         if result.code == 1 and login_status is ServiceStatus.REGISTERED:
-            message += "\nThe service may have been stopped or may have given up after repeated crashes. Run 'python -m legion.host register' to start it again."
+            message += "\nThe service may have been stopped or may have given up after repeated crashes. Run 'legion service register' to start it again."
         return Result(code=result.code, message=message)
 
     def _login_status(self) -> Optional[ServiceStatus]:

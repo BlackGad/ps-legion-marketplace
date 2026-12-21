@@ -359,6 +359,7 @@ class Runner:
                 "USERPROFILE": str(home),
                 "NO_COLOR": "1",
                 "LEGION_TEST_USER_PATH_FILE": str(self.work / "user-path.txt"),
+                "LEGION_TEST_NO_LOGIN_START": "1",
                 "PSModuleAnalysisCachePath": str(self.work / "ps-module-cache"),
                 "UV_TOOL_DIR": str(self.tool_dir),
                 "UV_TOOL_BIN_DIR": str(self.uv.parent),
