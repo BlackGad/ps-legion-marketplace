@@ -8,6 +8,7 @@ from legion.host._login import (
     ALREADY_REGISTERED,
     ALREADY_UNREGISTERED,
     REGISTERED,
+    STOP_BEFORE_REGISTER,
     UNREGISTERED,
     LoginSettings,
     SystemTool,
@@ -43,6 +44,12 @@ class TaskSchedulerLogin:
         # Use the native Task Scheduler API for stable statuses without parsing localized tool messages.
         prefix = rf"""
 $ErrorActionPreference = 'Stop'
+function Get-HResult($errorRecord) {{
+    $exception = $errorRecord.Exception
+    while ($null -ne $exception.InnerException) {{ $exception = $exception.InnerException }}
+    $exception.HResult
+}}
+try {{
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $name = '{self.settings.name}.' + $sid
 $scheduler = New-Object -ComObject Schedule.Service
@@ -51,54 +58,86 @@ $folder = $scheduler.GetFolder('\')
 $task = $null
 try {{ $task = $folder.GetTask($name) }}
 catch {{
-    if ($_.Exception.InnerException.HResult -ne -2147024894) {{ throw }}
+    if ((Get-HResult $_) -ne -2147024894) {{ throw }}
 }}
 """
-        encoded = base64.b64encode((prefix + script).encode("utf-16-le")).decode("ascii")
+        suffix = "\n} catch { exit (Get-HResult $_) }"
+        encoded = base64.b64encode((prefix + script + suffix).encode("utf-16-le")).decode("ascii")
         xml = base64.b64encode(definition.encode("utf-8")).decode("ascii")
-        return self.tool(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], input_text=xml).returncode
+        code = self.tool(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], input_text=xml).returncode
+        return code - 2**32 if code >= 2**31 else code
 
-    def enabled(self) -> bool:
-        code = self._call("if ($null -eq $task -or -not $task.Enabled) { exit 3 }")
-        if code not in (0, 3):
-            raise OSError("Task Scheduler could not check the Legion login entry")
-        return code == 0
+    def status(self) -> str:
+        code = self._call("""
+if ($null -eq $task -or -not $task.Enabled) { exit 3 }
+$program = ([xml]$task.Xml).Task.Actions.Exec.Command
+if (-not $program -or -not (Test-Path -LiteralPath $program -PathType Leaf)) { exit 5 }
+""")
+        return {0: "enabled", 3: "disabled", 5: "broken"}.get(code, f"unavailable (HRESULT {code})")
 
-    def register(self) -> Result:
+    def register(self, *, running: bool = False) -> Result:
+        if any(marker in str(path) for path in (self.settings.home, self.settings.python) for marker in ("%", "$(")):
+            return Result(code=2, message="Legion home or Python path contains % or $(, which Task Scheduler expands")
         if not self.python.is_file():
             return Result(code=2, message="Legion service needs pythonw.exe beside Python to register")
         code = self._call(
-            """
+            ("$running = $true\n" if running else "$running = $false\n")
+            + """
 $created = $null -eq $task
-if ($created) {
-    $xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
-    $xml = $xml.Replace('<UserId>__LEGION_SID__</UserId>', "<UserId>$sid</UserId>")
-    $task = $folder.RegisterTask($name, $xml, 2, $sid, $null, 3, $null)
-} elseif ($task.Enabled) { exit 3 }
-else { $task.Enabled = $true }
+$wasEnabled = -not $created -and $task.Enabled
+if ($running -and -not $wasEnabled) { exit 4 }
+
+$xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$xml = $xml.Replace('<UserId>__LEGION_SID__</UserId>', "<UserId>$sid</UserId>")
+$sameDefinition = $false
+if (-not $created) {
+    # Let Task Scheduler serialize both definitions with its defaults and compare the runtime sections.
+    $wanted = $scheduler.NewTask(0)
+    $wanted.XmlText = $xml
+    $expected = ([xml]$wanted.XmlText).Task
+    $actual = ([xml]$task.Definition.XmlText).Task
+    $sameDefinition = $true
+    foreach ($section in 'Triggers', 'Principals', 'Settings', 'Actions') {
+        if ($actual[$section].OuterXml -cne $expected[$section].OuterXml) { $sameDefinition = $false; break }
+    }
+}
+if ($sameDefinition -and $wasEnabled -and $running) { exit 3 }
+if (-not $sameDefinition) {
+    $task = $folder.RegisterTask($name, $xml, 6, $sid, $null, 3, $null)
+} elseif (-not $wasEnabled) { $task.Enabled = $true }
+if ($running) { exit 0 }
 try { $null = $task.Run($null) }
 catch {
-    if ($created) { $folder.DeleteTask($name, 0) }
-    else { $task.Enabled = $false }
-    throw
+    $failureCode = Get-HResult $_
+    try {
+        if ($created) { $folder.DeleteTask($name, 0) }
+        elseif (-not $wasEnabled) { $task.Enabled = $false }
+    } catch {}
+    exit $failureCode
 }
 """,
             self.definition(),
         )
         if code == 3:
             return ALREADY_REGISTERED
-        return REGISTERED if code == 0 else Result(code=2, message="Task Scheduler could not register the Legion service")
+        if code == 4:
+            return STOP_BEFORE_REGISTER
+        return REGISTERED if code == 0 else Result(code=2, message=f"Task Scheduler could not register the Legion service (HRESULT {code})")
 
     def unregister(self) -> Result:
         code = self._call("""
 if ($null -eq $task) { exit 3 }
 $task.Enabled = $false
-if ($task.GetInstances(0).Count -gt 0) { $task.Stop(0) }
+try { $task.Stop(0) }
+catch {
+    # The task can already be stopped, including after a clean host exit.
+    if ((Get-HResult $_) -ne 0x8004130B) { throw }
+}
 $folder.DeleteTask($name, 0)
 """)
         if code == 3:
             return ALREADY_UNREGISTERED
-        return UNREGISTERED if code == 0 else Result(code=2, message="Task Scheduler could not remove the Legion service")
+        return UNREGISTERED if code == 0 else Result(code=2, message=f"Task Scheduler could not remove the Legion service (HRESULT {code})")
 
 
 def supervise(settings: LoginSettings) -> int:

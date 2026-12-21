@@ -152,7 +152,7 @@ def login_entry(settings: LoginSettings) -> Optional[Login]:
 def login_status(login: Optional[Login]) -> str:
     try:
         if login is not None:
-            return "enabled" if login.enabled() else "disabled"
+            return login.status()
     except OSError:
         pass
     return "unavailable"
@@ -180,8 +180,7 @@ def main() -> int:
                 result = Result(code=2, message="Legion service login start is unavailable on this system")
             elif args.command == "register":
                 host.paths.check()
-                running_manually = host.lock.held() and not login.enabled()
-                result = Result(code=2, message="Stop the running Legion service before registering login start") if running_manually else login.register()
+                result = login.register(running=host.lock.held())
             else:
                 result = login.unregister()
                 if result == UNREGISTERED and sys.platform == "win32":

@@ -7,6 +7,7 @@ from legion.host._login import (
     ALREADY_REGISTERED,
     ALREADY_UNREGISTERED,
     REGISTERED,
+    STOP_BEFORE_REGISTER,
     UNREGISTERED,
     LoginSettings,
     SystemTool,
@@ -22,8 +23,24 @@ class SystemdLogin:
     def _call(self, *args: str) -> int:
         return self.tool(["systemctl", "--user", *args]).returncode
 
-    def enabled(self) -> bool:
+    def _enabled(self) -> bool:
         return self.path.is_file() and self._call("is-enabled", self.path.name) == 0
+
+    def status(self) -> str:
+        if not self._session_available():
+            return "unavailable"
+        if not self._enabled():
+            return "disabled"
+        for line in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("ExecStart=:"):
+                try:
+                    program, _ = json.JSONDecoder().raw_decode(line.removeprefix("ExecStart=:"))
+                    if isinstance(program, str) and Path(program.replace("%%", "%")).is_file():
+                        return "enabled"
+                except ValueError:
+                    pass
+                break
+        return "broken"
 
     def _session_available(self) -> bool:
         try:
@@ -48,22 +65,36 @@ class SystemdLogin:
             "WantedBy=default.target\n"
         )
 
-    def register(self) -> Result:
-        if self.enabled():
-            return ALREADY_REGISTERED
+    def register(self, *, running: bool = False) -> Result:
         if not self._session_available():
             return Result(code=2, message="Legion service needs a systemd user session to register")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(self.path, self.definition().encode("utf-8"), keep_mode=False)
-        if self._call("daemon-reload") != 0:
-            self.path.unlink()
-            return Result(code=2, message="systemd could not reload the Legion service unit")
-        if self._call("enable", self.path.name) == 0 and self._call("start", self.path.name) == 0:
+        enabled = self._enabled()
+        if running and not enabled:
+            return STOP_BEFORE_REGISTER
+        definition = self.definition().encode("utf-8")
+        matches = self.path.is_file() and self.path.read_bytes() == definition
+        if enabled and matches and running:
+            return ALREADY_REGISTERED
+        if not matches:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(self.path, definition, keep_mode=False)
+            if self._call("daemon-reload") != 0:
+                self.path.unlink()
+                return Result(code=2, message="systemd could not reload the Legion service unit")
+        if (enabled or self._call("enable", self.path.name) == 0) and self._start(restart=enabled):
             return REGISTERED
-        if self._call("disable", "--now", self.path.name) == 0:
-            self.path.unlink(missing_ok=True)
-            self._call("daemon-reload")
+        if not (enabled and matches):
+            try:
+                self._call("disable", "--now", self.path.name)
+            finally:
+                self.path.unlink(missing_ok=True)
+                self._call("daemon-reload")
         return Result(code=2, message="systemd could not register the Legion service")
+
+    def _start(self, *, restart: bool) -> bool:
+        if self._call("is-failed", self.path.name) == 0 and self._call("reset-failed", self.path.name) != 0:
+            return False
+        return self._call("restart" if restart else "start", self.path.name) == 0
 
     def unregister(self) -> Result:
         if not self.path.is_file():

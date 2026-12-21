@@ -23,9 +23,9 @@ class LoginSettings:
 
 
 class Login(Protocol):
-    def enabled(self) -> bool: ...
+    def status(self) -> str: ...
 
-    def register(self) -> Result: ...
+    def register(self, *, running: bool = False) -> Result: ...
 
     def unregister(self) -> Result: ...
 
@@ -46,3 +46,4 @@ REGISTERED = Result(code=0, message="Legion service registered to start at login
 UNREGISTERED = Result(code=0, message="Legion service removed from login start")
 ALREADY_REGISTERED = Result(code=0, message="skip: Legion service login entry (already registered)")
 ALREADY_UNREGISTERED = Result(code=0, message="skip: Legion service login entry (already removed)")
+STOP_BEFORE_REGISTER = Result(code=2, message="Stop the running Legion service before registering login start")

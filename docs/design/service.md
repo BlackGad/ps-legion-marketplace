@@ -22,13 +22,13 @@ While the lock is held and the state file is missing, both commands ask you to t
 
 ## Start at login
 
-- `python -m legion.host register` adds the host to the user's own login start and starts it. Stop any manually started copy for that home before registering. `unregister` stops it and removes the entry. Both are safe to repeat and need no administrator rights.
-- Windows uses an interactive Task Scheduler task for the current user. It runs on battery and has no execution time limit. A windowless Python parent waits for the host to exit. It retries abnormal exits after two seconds and gives up after five runs shorter than a minute in a row. Task Scheduler also retries failures to launch the parent.
+- `python -m legion.host register` enables the user's login entry, replaces a definition that differs from the current one and starts the service if it is stopped. It prints `skip:` when the entry is current and the service is running. Stop any manually started copy for that home before registering. `unregister` stops the service and removes the entry. Both are safe to repeat and need no administrator rights.
+- Windows uses an interactive Task Scheduler task for the current user. It runs on battery and has no execution time limit. A windowless Python parent waits for the host to exit. It retries abnormal exits after two seconds and gives up after five runs shorter than a minute in a row. Task Scheduler also retries failures to launch the parent. Use `stop` or `unregister` to end the service on Windows. Task Scheduler's End action can leave the host running. Registration refuses a home or Python path containing `%` or `$(` because Task Scheduler expands those characters.
 - macOS uses a LaunchAgent in the user's GUI session. launchd restarts after an unsuccessful exit and spaces launches at least ten seconds apart. It keeps trying after repeated failures.
 - Linux uses a systemd user unit. It restarts after failure with a two-second delay and allows five starts per minute. Legion leaves linger settings alone. With linger disabled, the unit ends after the last login session. Without a systemd user session, `register` says so and changes nothing.
-- A running host exits successfully after `stop`, so the login entry leaves it stopped until the next login.
+- A running host exits successfully after `stop`, so the login entry leaves it stopped until the next login or another `register`.
 - The entry belongs to one Legion home and uses the Python environment that registered it. Another home has its own entry. The entry contains paths and arguments only, without a service key.
-- `status` adds a login line and keeps its running-status exit code.
+- `status` adds a login line and keeps its running-status exit code. The line says `broken` if the enabled entry points to a missing program. On Linux it says `unavailable` when the systemd user manager cannot be reached.
 
 ## The local door
 
