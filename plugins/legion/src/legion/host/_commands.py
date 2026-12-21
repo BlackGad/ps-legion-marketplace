@@ -64,15 +64,15 @@ class HostCommands:
                 if status is ServiceStatus.REGISTERED:
                     return Result(code=0, message="skip: Legion service login entry (already registered)")
                 if status is ServiceStatus.NOT_REGISTERED:
-                    return Result(code=2, message="Stop the running Legion service before registering login start")
+                    return Result(code=_service_contract.COMMAND_FAILED, message="Stop the running Legion service before registering login start")
                 stopped = self.stop()
                 if stopped.code != 0:
                     return stopped
             service.register()
         except ValueError:
-            return Result(code=2, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
+            return Result(code=_service_contract.COMMAND_FAILED, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
         except ServiceError:
-            return Result(code=2, message="Legion service could not be registered to start at login")
+            return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be registered to start at login")
         return Result(code=0, message="Legion service registered to start at login")
 
     def stop(self) -> Result:
@@ -82,7 +82,7 @@ class HostCommands:
         except (ServiceError, ValueError):
             # A hand-started host can finish even without a usable login entry.
             if stopped.code != 0 or self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
-                return Result(code=2, message="Legion service login stop could not be confirmed")
+                return Result(code=_service_contract.COMMAND_FAILED, message="Legion service login stop could not be confirmed")
             return stopped
         failure = self._confirm_lock_is_free(stopped)
         if failure is not None:
@@ -97,8 +97,8 @@ class HostCommands:
             removed = self.service().unregister()
         except (ServiceError, ValueError):
             if stopped is STOPPED:
-                return Result(code=2, message="Legion service stopped but could not be removed from login start")
-            return Result(code=2, message="Legion service could not be removed from login start")
+                return Result(code=_service_contract.COMMAND_FAILED, message="Legion service stopped but could not be removed from login start")
+            return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be removed from login start")
         failure = self._confirm_lock_is_free(stopped)
         if failure is not None:
             return failure
@@ -115,5 +115,5 @@ class HostCommands:
 
     def _confirm_lock_is_free(self, stopped: Result) -> Optional[Result]:
         if self.folder.held():
-            return stopped if stopped.code != 0 else Result(code=2, message="Legion service did not stop in time")
+            return stopped if stopped.code != 0 else Result(code=_service_contract.COMMAND_FAILED, message="Legion service did not stop in time")
         return None

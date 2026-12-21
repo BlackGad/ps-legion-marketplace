@@ -56,7 +56,12 @@ from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
-from legion.core._service_contract import CHECK_CURRENT, CHECK_REGISTER, CHECK_UNAVAILABLE
+from legion.core._service_contract import (
+    CHECK_CURRENT,
+    CHECK_REGISTER,
+    CHECK_UNAVAILABLE,
+    COMMAND_FAILED,
+)
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -3464,6 +3469,9 @@ def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
 def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, verb: str, login: str) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
+    stamp = lifecycle.home / ".legion/version"
+    if verb == "install":
+        stamp.write_bytes(b"0.0.1\n")
     tool_python = lifecycle.home / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     tool_python.parent.mkdir(parents=True)
     tool_python.touch()
@@ -3483,7 +3491,7 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
                 else:
                     assert args[4] == "register"
                     count_at_register.append(len(calls(uv_log)))
-                    code = 2 if login == "failed" else 0
+                    code = COMMAND_FAILED if login == "failed" else 0
         return RunResult(exit_code=code, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
@@ -3491,14 +3499,26 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
     args = (verb, "--source", str(lifecycle.source))
     before = len(calls(uv_log))
     output = lifecycle.invoke(*args, answer="y\n").output
-    assert calls(uv_log)[before:].count(["tool", "list"]) == 1
+    uv_calls = calls(uv_log)[before:]
+    assert not any(args[:2] == ["tool", "install"] for args in uv_calls)
+    if verb == "update":
+        assert uv_calls.count(["tool", "list"]) == 1
     assert "Relaunch" not in output
     if login == "unavailable":
         assert "skip: Legion could not start the service at login" in output
         assert not count_at_register
     else:
         assert "Start the Legion service now and at every login" in output
-        assert count_at_register == [len(calls(uv_log))]
+        if verb == "install":
+            assert len(count_at_register) == 1
+            assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+            ordered(output, "Record the installed Legion version", "Start the Legion service now and at every login", QUESTION, "Results:")
+            rows = output.split("Results:", 1)[1].splitlines()
+            assert any(row.strip().startswith("legion command ") and row.endswith(" already done") for row in rows)
+            service_result = "skipped" if login == "failed" else "started"
+            assert any(row.strip().startswith("Legion service ") and row.endswith(f" {service_result}") for row in rows)
+        else:
+            assert count_at_register == [len(calls(uv_log))]
         if login == "failed":
             assert "could not start the service" in output
             return

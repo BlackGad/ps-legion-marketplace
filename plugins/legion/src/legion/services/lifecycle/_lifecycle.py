@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
@@ -507,13 +507,15 @@ def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected
     stamp = not (plan.updating or finishing or changes.failures)
     if replaces_command or (stamp and not _version_recorded(home, plan.version)):
         lines = [_command_description(plan, conditional=conditional, stamp=stamp)]
-        if replaces_command or service is not None:
+        if replaces_command:
             lines.append(f"{START_SERVICE} if needed" if conditional else START_SERVICE)
         if changes.dry_run and not plan.updating:
             lines.extend(_uv_tool.preview_command(expected_root, plan))
-        changes.steps.append(_command_step(home, installed_root, plan, lines, conditional=conditional))
-        return
-    if not plan.updating:
+        command_plan = plan if replaces_command else replace(plan, service_check=None)
+        changes.steps.append(_command_step(home, installed_root, command_plan, lines, conditional=conditional))
+        if replaces_command:
+            return
+    elif not plan.updating:
         changes.current_targets.add(COMMAND_TARGET)
         changes.notices.append(f"skip: legion command {plan.version} (already done)")
         if not finishing and (notice := _uv_tool.path_notice(plan.uv, plan.version)):

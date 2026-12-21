@@ -62,7 +62,7 @@ class InstalledTool:
                     code = _service_contract.CHECK_UNAVAILABLE if not self.available else _service_contract.CHECK_CURRENT if self.ready else _service_contract.CHECK_REGISTER
                 else:
                     self.events.append(verb)
-                    code = 2 if self.fail == verb or not self.available else 0
+                    code = _service_contract.COMMAND_FAILED if self.fail == verb or not self.available else 0
                     if verb == "register" and code == 0:
                         self.ready = True
         else:

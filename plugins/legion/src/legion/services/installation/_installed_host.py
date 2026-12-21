@@ -57,7 +57,12 @@ class InstalledHost:
         if not self.python.is_file():
             return None
         result = self._run(self._command(_service_contract.CHECK))
-        if result is not None and result.exit_code in (2, _service_contract.CHECK_CURRENT, _service_contract.CHECK_REGISTER, _service_contract.CHECK_UNAVAILABLE):
+        if result is not None and result.exit_code in (
+            _service_contract.COMMAND_FAILED,
+            _service_contract.CHECK_CURRENT,
+            _service_contract.CHECK_REGISTER,
+            _service_contract.CHECK_UNAVAILABLE,
+        ):
             return result.exit_code
         return NO_HOST if self._host_absent() else None
 
@@ -69,8 +74,7 @@ class InstalledHost:
         if not python.is_file():
             return not python.parent.parent.exists()
         result = self._run(self._command(verb))
-        # A management command that ran returns 0 for success or 2 for failure.
-        if result is not None and result.exit_code in (0, 2):
+        if result is not None and result.exit_code in (0, _service_contract.COMMAND_FAILED):
             return result.exit_code == 0
         return self._host_absent()
 

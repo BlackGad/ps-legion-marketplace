@@ -1,6 +1,7 @@
 import httpx
 from filelock import Timeout as LockTimeout
 
+from legion.core._service_contract import COMMAND_FAILED
 from legion.host._health import Health
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._server import SHUTDOWN_SECONDS
@@ -37,7 +38,7 @@ class HostClient:
             with self.folder.acquire(timeout=SHUTDOWN_SECONDS + 2):
                 return STOPPED
         except LockTimeout:
-            return Result(code=2, message="Legion service did not stop in time")
+            return Result(code=COMMAND_FAILED, message="Legion service did not stop in time")
         except (OSError, httpx.HTTPError):
             return self._unanswered(ALREADY_STOPPED)
 
@@ -47,7 +48,7 @@ class HostClient:
             if not self.folder.held():
                 return stopped
         except OSError:
-            return Result(code=2, message="Legion service state is unavailable")
+            return Result(code=COMMAND_FAILED, message="Legion service state is unavailable")
         try:
             return self.folder.read()
         except FileNotFoundError:
@@ -57,6 +58,6 @@ class HostClient:
 
     def _unanswered(self, stopped: Result, message: str = "Legion service is running but does not answer") -> Result:
         try:
-            return Result(code=2, message=message) if self.folder.held() else stopped
+            return Result(code=COMMAND_FAILED, message=message) if self.folder.held() else stopped
         except OSError:
-            return Result(code=2, message="Legion service state is unavailable")
+            return Result(code=COMMAND_FAILED, message="Legion service state is unavailable")

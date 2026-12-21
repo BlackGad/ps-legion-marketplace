@@ -6,7 +6,7 @@ from ps.di import DI
 from ps.service import Service, ServiceError
 
 from legion.core import _home
-from legion.core._service_contract import login_fenced
+from legion.core._service_contract import COMMAND_FAILED, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import Host
 from legion.host._host_client import HostClient
@@ -43,6 +43,6 @@ def execute(command: str, selected: Optional[Path]) -> Result:
             commands = container.require(HostCommands)
             return getattr(commands, command)()
     except KeyboardInterrupt:
-        return Result(code=1 if command == "run" else 2, message="Legion service command was interrupted")
+        return Result(code=1 if command == "run" else COMMAND_FAILED, message="Legion service command was interrupted")
     except OSError:
-        return Result(code=1 if command == "run" else 2, message="Legion service command is unavailable")
+        return Result(code=1 if command == "run" else COMMAND_FAILED, message="Legion service command is unavailable")
