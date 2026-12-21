@@ -58,7 +58,7 @@ def _hidden(prompt: str) -> str:
 
 
 def _guid(field: str) -> str:
-    text = _hidden(f"Teams {field}: ").strip().lower()
+    text = click.prompt(f"Teams {field}", default="", show_default=False).strip().lower()
     try:
         if str(UUID(text)) == text:
             return text

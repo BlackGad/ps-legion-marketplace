@@ -105,16 +105,14 @@ class Pairing:
             _settings_io.save_locked(self.home, settings)
 
     def command(self, channel: str = "chat", *, guardian: str | None = None, inputs: tuple[str, ...] = (CLIENT, TENANT, VAULT_VALUE), confirm: str = "y\n") -> int:
-        answers = iter(inputs)
-
         def hidden(prompt: str) -> str:
             self.prompts.append(prompt)
-            return next(answers)
+            return inputs[2]
 
         self.prompts.clear()
         self.code = ""
         self.output = ""
-        input_text(self.monkeypatch, confirm)
+        input_text(self.monkeypatch, "\n".join(inputs[:2]) + "\n" + confirm)
         self.monkeypatch.setattr("getpass.getpass", hidden)
         args = ["--home", str(self.home), "--repo", str(self.repo), "--pair", channel, "--kind", "teams"]
         if guardian:
@@ -161,10 +159,9 @@ def test_fast_start_adds_teams_alongside_telegram_without_a_client(pairing: Pair
         settings = _settings_io.load(pairing.home)
         settings.channels.append(Channel(id="bot", guardian="keeper", kind="telegram", target="123"))
         _settings_io.save_locked(pairing.home, settings)
-    answers = iter((CLIENT, TENANT, VAULT_VALUE))
-    pairing.monkeypatch.setattr("getpass.getpass", lambda _prompt: next(answers))
+    pairing.monkeypatch.setattr("getpass.getpass", lambda _prompt: VAULT_VALUE)
     pairing.monkeypatch.setattr(_teams, "installed", lambda: True)
-    input_text(pairing.monkeypatch, "1\n2\n1\n\ny\n")
+    input_text(pairing.monkeypatch, f"1\n2\n1\n\n{CLIENT}\n{TENANT}\ny\n")
     assert run(["--home", str(pairing.home), "--repo", str(pairing.repo)]) == 0
     assert "Pair a Teams channel" in pairing.output
     assert "Pair a Telegram channel" not in pairing.output
@@ -216,7 +213,7 @@ def test_pairing_displays_the_code_to_send_in_teams(pairing: Pairing, caplog: py
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     valid_code = bool(re.fullmatch(rf"[{alphabet}]{{5}}-[{alphabet}]{{5}}", pairing.code))
     assert valid_code, "Expected two groups of five characters from the Teams pairing alphabet"
-    assert len(pairing.prompts) == 3
+    assert pairing.prompts == ["Teams client secret: "]
     assert pairing.code not in caplog.text
     assert pairing.code not in (_teams.folder(pairing.home, pairing.row.id) / "binding.json").read_text(encoding="utf-8")
     assert pairing.code not in _home.settings_path(pairing.home).read_text(encoding="utf-8")
@@ -226,12 +223,12 @@ def test_pairing_displays_the_code_to_send_in_teams(pairing: Pairing, caplog: py
 @pytest.mark.parametrize(
     ("inputs", "error", "prompt_count"),
     [
-        ((VAULT_VALUE,), "Teams bot client ID must be a GUID", 1),
-        ((CLIENT, VAULT_VALUE), "Teams tenant ID must be a GUID", 2),
-        ((CLIENT, TENANT, " "), "Teams client secret is required", 3),
+        ((VAULT_VALUE,), "Teams bot client ID must be a GUID", 0),
+        ((CLIENT, VAULT_VALUE), "Teams tenant ID must be a GUID", 0),
+        ((CLIENT, TENANT, " "), "Teams client secret is required", 1),
     ],
 )
-def test_pairing_validates_each_hidden_field(pairing: Pairing, inputs: tuple[str, ...], error: str, prompt_count: int) -> None:
+def test_pairing_validates_each_field(pairing: Pairing, inputs: tuple[str, ...], error: str, prompt_count: int) -> None:
     assert pairing.command(inputs=inputs) == 1
     assert error in pairing.output
     assert VAULT_VALUE not in pairing.output
@@ -298,7 +295,7 @@ def test_pairing_cancellation_and_expiry_leave_no_binding(pairing: Pairing, abor
         def interrupt(_prompt: str) -> str:
             raise KeyboardInterrupt
 
-        input_text(pairing.monkeypatch)
+        input_text(pairing.monkeypatch, f"{CLIENT}\n{TENANT}\n")
         pairing.monkeypatch.setattr("getpass.getpass", interrupt)
         assert run(["--home", str(pairing.home), "--repo", str(pairing.repo), "--pair", "chat", "--kind", "teams"]) == 0
         assert "Teams pairing cancelled." in pairing.capsys.readouterr().out
