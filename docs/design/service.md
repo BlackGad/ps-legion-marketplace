@@ -47,4 +47,4 @@ Not built.
 
 ## Code
 
-`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. The entry module uses `ps-dependency-injection` to wire the host and its dependencies, including the server runner and the `ps-service` entry. The host owns the running process's state and lock. The command class coordinates the host and the login entry. The entry module handles the environment, signals, printing and exit. The optional `host` extra declares FastAPI, Uvicorn and `ps-service`.
+`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. `__main__.py` uses `ps-dependency-injection` to wire the host and its dependencies, then selects the home, runs the command and reports its result. `_host.py` owns the running process's state and lock. `_commands.py` coordinates the host and the `ps-service` login entry. `_server.py` runs Uvicorn and handles signals, and `_log.py` writes the rotating log. The optional `host` extra declares FastAPI, Uvicorn and `ps-service`.
