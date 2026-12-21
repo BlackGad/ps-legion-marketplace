@@ -54,7 +54,11 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`) on top of `services/` (installation, accounts, repository, strategy, channels, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only.
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`) on top of `services/` (installation, accounts, repository, strategy, channels, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only.
+
+| Package | Role |
+| --- | --- |
+| `host/` | Manually started service lifetime, local HTTP door and health. [Service design](docs/design/service.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 

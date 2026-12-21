@@ -631,7 +631,7 @@ Run from the repository root:
 3. `uv run --project plugins/legion --frozen --extra mcp --group dev pytest --no-cov tests/python/legion/test_quill.py`.
 4. `uv run --no-project python tools/check.py`.
 5. The process tests that apply ([Tests](#tests)), with the same
-   `uv run --project plugins/legion --frozen --extra mcp --group dev pytest`,
+   `uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest`,
    `-m integration` and `LEGION_TEST_PWSH` set to the absolute `pwsh` path.
 6. The same `pytest -rxX tests/python/legion/test_adding_cli.py`: zero
    `XFAIL` or `XPASS`.
