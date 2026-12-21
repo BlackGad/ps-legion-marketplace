@@ -1,9 +1,12 @@
 import json
+import os
+import stat
+import sys
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional, Protocol
+from typing import Literal, Protocol
 
 import httpx
 from filelock import FileLock
@@ -20,7 +23,6 @@ from pydantic import (
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._process import ProcessInfo, process_started_at, same_start_time
 
 
 LOOPBACK = "127.0.0.1"
@@ -29,7 +31,6 @@ SHUTDOWN_SECONDS = 3
 
 class Health(BaseModel):
     pid: int = Field(gt=0)
-    process_started_at: AwareDatetime
     started_at: AwareDatetime
     version: str = Field(pattern=r"^[a-zA-Z0-9.+!_-]+$")
 
@@ -139,8 +140,6 @@ class Host:
         state: StateStore,
         lock: ServiceLock,
         runner: Runner,
-        *,
-        lookup_start: Callable[[int], Optional[datetime]] = process_started_at,
     ) -> None:
         self.paths = paths
         self.clock = clock
@@ -149,18 +148,21 @@ class Host:
         self.state = state
         self.lock = lock
         self.runner = runner
-        self.lookup_start = lookup_start
 
-    def run(self, *, process: ProcessInfo, version: str) -> Result:
+    def run(self, *, pid: int, version: str) -> Result:
         try:
             with self.runner.handle_interrupts():
                 self.paths.check()
                 self.paths.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if sys.platform != "win32":
+                    folder = self.paths.folder.stat()
+                    if folder.st_uid != os.geteuid() or folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                        return Result(code=1, message="Legion service needs a directory owned by you and writable only by you")
                 # A status or stop command can briefly hold the lock while probing it.
                 with self.lock.acquire(timeout=1):
                     self.state.remove()
                     try:
-                        health = Health(pid=process.pid, process_started_at=process.started_at, started_at=self.clock(), version=version)
+                        health = Health(pid=pid, started_at=self.clock(), version=version)
                         key = SecretStr(self.key_source())
 
                         def make_state(port: int) -> ServiceState:
@@ -181,51 +183,51 @@ class Host:
         self.log("Legion service started")
 
     def status(self, client: httpx.Client) -> Result:
-        return self._contact(client, stopping=False)
+        stopped = Result(code=1, message="Legion service is not running")
+        state = self._published_state(stopped)
+        if isinstance(state, Result):
+            return state
+        try:
+            response = client.get(f"http://{state.address}/status", headers={"Authorization": state.authorization})
+            response.raise_for_status()
+            health = Health.model_validate_json(response.content)
+        except (OSError, ValueError, httpx.HTTPError):
+            return self._unanswered(stopped)
+        return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
 
     def stop(self, client: httpx.Client) -> Result:
-        return self._contact(client, stopping=True)
+        stopped = Result(code=0, message="skip: Legion service (already stopped)")
+        state = self._published_state(stopped)
+        if isinstance(state, Result):
+            return state
+        try:
+            response = client.post(f"http://{state.address}/stop", headers={"Authorization": state.authorization})
+            response.raise_for_status()
+            if response.status_code != 204:
+                return self._unanswered(stopped)
+            with self.lock.acquire(timeout=SHUTDOWN_SECONDS + 2):
+                return Result(code=0, message="Legion service stopped")
+        except LockTimeout:
+            return Result(code=2, message="Legion service did not stop in time")
+        except (OSError, httpx.HTTPError):
+            return self._unanswered(stopped)
 
-    def _contact(self, client: httpx.Client, *, stopping: bool) -> Result:
-        stopped = Result(
-            code=0 if stopping else 1,
-            message="skip: Legion service (already stopped)" if stopping else "Legion service is not running",
-        )
-        silent = Result(code=2, message="Legion service is running but does not answer")
+    def _published_state(self, stopped: Result) -> ServiceState | Result:
         try:
             self.paths.check()
             if not self.lock.held():
                 return stopped
-            try:
-                return self._request(client, stopping=stopping)
-            except (OSError, ValueError, httpx.HTTPError):
-                return silent if self.lock.held() else stopped
         except OSError:
             return Result(code=2, message="Legion service state is unavailable")
+        try:
+            return self.state.read()
+        except FileNotFoundError:
+            return self._unanswered(stopped, "Legion service is starting. Try again.")
+        except (OSError, ValueError):
+            return self._unanswered(stopped)
 
-    def _request(self, client: httpx.Client, *, stopping: bool) -> Result:
-        state = self.state.read()
-        # A new lock holder may not have removed the previous publication yet.
-        started = self.lookup_start(state.health.pid)
-        if started is None or not same_start_time(started, state.health.process_started_at):
-            raise ValueError("service publication is stale")
-
-        url = f"http://{state.address}"
-        headers = {"Authorization": state.authorization}
-        if stopping:
-            response = client.post(f"{url}/stop", headers=headers)
-            response.raise_for_status()
-            if response.status_code != 204:
-                raise ValueError("invalid shutdown reply")
-            try:
-                with self.lock.acquire(timeout=SHUTDOWN_SECONDS + 2):
-                    return Result(code=0, message="Legion service stopped")
-            except LockTimeout:
-                return Result(code=2, message="Legion service did not stop in time")
-
-        response = client.get(f"{url}/status", headers=headers)
-        response.raise_for_status()
-        health = Health.model_validate_json(response.content)
-        if health != state.health:
-            raise ValueError("service publication changed")
-        return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
+    def _unanswered(self, stopped: Result, message: str = "Legion service is running but does not answer") -> Result:
+        try:
+            return Result(code=2, message=message) if self.lock.held() else stopped
+        except OSError:
+            return Result(code=2, message="Legion service state is unavailable")

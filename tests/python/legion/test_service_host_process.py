@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -114,5 +115,19 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
     assert not status.stderr
     with running_host(service_env) as replacement:
         assert f"PID {replacement.pid}" in command(service_env, "status").stdout
+        assert command(service_env, "stop").returncode == 0
+        assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals can target just the host process")
+@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_service_stops_cleanly_on_signal(service_env: dict[str, str], tmp_path: Path, signal_name: str) -> None:
+    state = tmp_path / ".legion/service/state.json"
+    with running_host(service_env) as process:
+        process.send_signal(signal.Signals[signal_name])
+        assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after sending a signal
+        assert not state.exists()
+
+    with running_host(service_env) as replacement:
         assert command(service_env, "stop").returncode == 0
         assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop

@@ -3,8 +3,9 @@ import logging
 import os
 import signal
 import socket
+import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
@@ -19,8 +20,7 @@ import uvicorn
 from ps.di import DI
 
 from legion.core._home import legion_home, selected_home
-from legion.core._process import process_info
-from legion.host._door import Door, make_app
+from legion.host._door import make_app
 from legion.host._host import (
     LOOPBACK,
     SHUTDOWN_SECONDS,
@@ -55,15 +55,15 @@ class Server(uvicorn.Server):
 
 
 class ServerRunner:
-    def __init__(self, door: Door) -> None:
-        self.door = door
+    def __init__(self) -> None:
         self.server: Optional[Server] = None
         self.interrupted = False
 
     @contextmanager
     def handle_interrupts(self) -> Iterator[None]:
         self.interrupted = False
-        previous = {sig: signal.signal(sig, self._interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
+        extra_signal = signal.SIGBREAK if sys.platform == "win32" else signal.SIGHUP
+        previous = {sig: signal.signal(sig, self._interrupt) for sig in (signal.SIGINT, signal.SIGTERM, extra_signal)}
         try:
             yield
         finally:
@@ -79,9 +79,6 @@ class ServerRunner:
             self.server.should_exit = True
 
     def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
-        if self.interrupted:
-            return
-
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -89,7 +86,7 @@ class ServerRunner:
             port = int(listener.getsockname()[1])
             state = make_state(port)
             config = uvicorn.Config(
-                self.door(state, self._stop),
+                make_app(state, self._stop),
                 host=LOOPBACK,
                 port=port,
                 lifespan="off",
@@ -102,6 +99,7 @@ class ServerRunner:
             )
             self.server = Server(config, partial(ready, state))
             try:
+                # A signal before assignment sets interrupted. After it, the handler can also stop the server.
                 if not self.interrupted:
                     self.server.run(sockets=[listener])
             finally:
@@ -113,12 +111,9 @@ class ServiceLog:
         self.path = paths.log
 
     def __call__(self, message: str) -> None:
-        handler = RotatingFileHandler(self.path, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")
-        try:
+        with suppress(OSError), closing(RotatingFileHandler(self.path, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")) as handler:
             handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
             handler.handle(logging.LogRecord("legion.host", logging.INFO, "", 0, message, (), None))
-        finally:
-            handler.close()
 
 
 def build_container(home: Path) -> DI:
@@ -129,7 +124,6 @@ def build_container(home: Path) -> DI:
     container.register(Log).implementation(ServiceLog)
     container.register(StateStore).implementation(StateStore)
     container.register(ServiceLock).implementation(ServiceLock)
-    container.register(Door).factory(lambda: make_app)
     container.register(Runner).implementation(ServerRunner)
     container.register(Host).implementation(Host)
     return container
@@ -143,13 +137,14 @@ def main() -> int:
         host = build_container(legion_home(selected_home(None))).resolve(Host)
         assert host is not None
         if args.command == "run":
-            process = process_info(os.getpid())
-            result = host.run(process=process, version=version("legion")) if process is not None else Result(code=1, message="Legion service could not identify its process")
+            result = host.run(pid=os.getpid(), version=version("legion"))
         else:
             with httpx.Client(timeout=1, trust_env=False) as client:
                 result = host.status(client) if args.command == "status" else host.stop(client)
-    except (OSError, KeyboardInterrupt):
-        result = Result(code=1, message="Legion service command was interrupted or unavailable")
+    except KeyboardInterrupt:
+        result = Result(code=1 if args.command == "run" else 2, message="Legion service command was interrupted")
+    except OSError:
+        result = Result(code=1, message="Legion service command is unavailable")
     print(result.message)
     return result.code
 
