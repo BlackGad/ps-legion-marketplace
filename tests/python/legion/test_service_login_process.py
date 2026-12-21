@@ -8,9 +8,11 @@ from time import monotonic
 from typing import Optional
 from uuid import uuid4
 
+import psutil
 import pytest
 from waiting import eventually
 
+from legion.host.__main__ import main
 from legion.host._login import LoginSettings, run_tool
 from legion.host._login_windows import TaskSchedulerLogin
 
@@ -57,7 +59,7 @@ if ($hosts) { exit 3 }
     reason="real login entries are exercised only by the hosted process job",
 )
 @pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
-def test_login_restarts_after_kill_and_stays_stopped(platform: str, tmp_path: Path) -> None:
+def test_login_restarts_after_kill_and_stays_stopped(platform: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     if sys.platform != platform:
         pytest.skip(f"requires {platform}")
     home = tmp_path / "Légion home"
@@ -89,18 +91,31 @@ def test_login_restarts_after_kill_and_stays_stopped(platform: str, tmp_path: Pa
         assert registered.returncode == 0, registered.stdout
         first = eventually(healthy_pid, "registered host answers")
         os.kill(first, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
-        eventually(lambda: healthy_pid(first), "a different host answers after the crash")
-        stopped = host_command(env, "stop")
-        assert stopped.returncode == 0, stopped.stdout
-        observe_until = monotonic() + (12 if sys.platform == "darwin" else 5)
-
-        def still_stopped() -> bool:
-            status = host_command(env, "status")
-            assert status.returncode == 1, status.stdout
-            assert "Start at login: enabled" in status.stdout
-            return monotonic() >= observe_until
-
-        eventually(still_stopped, "host stays stopped past the restart delay")
+        second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
+        log = home / ".legion/service/service.log"
+        starts = log.read_text(encoding="utf-8").count("Legion service started")
+        process = psutil.Process(second)
+        delay = 10 if sys.platform == "darwin" else 2
+        with monkeypatch.context() as stop_env:
+            stop_env.setattr(sys, "argv", ["legion.host", "stop"])
+            for key in ("LEGION_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"):
+                if key in env:
+                    stop_env.setenv(key, env[key])
+                else:
+                    stop_env.delenv(key, raising=False)
+            killed_at = monotonic()
+            process.kill()
+            process.wait(timeout=delay)
+            assert monotonic() - killed_at < delay, "stop must be requested inside the restart delay"
+            # Invoke the command with imports already warm so interpreter startup cannot spend the retry gap.
+            assert main() == 0, capsys.readouterr().out
+        if sys.platform == "win32":
+            assert not windows_host_processes(env), "no Windows host or supervisor should remain after stop"
+        eventually(lambda: monotonic() >= killed_at + delay + 0.1, "one restart delay after the crash")
+        status = host_command(env, "status")
+        assert status.returncode == 1, status.stdout
+        assert "Start at login: enabled" in status.stdout
+        assert log.read_text(encoding="utf-8").count("Legion service started") == starts
         restarted = host_command(env, "register")
         assert restarted.returncode == 0, restarted.stdout
         assert not restarted.stdout.startswith("skip: "), restarted.stdout

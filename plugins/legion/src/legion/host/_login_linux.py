@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.host._host import Result
+from legion.host._host import ALREADY_STOPPED, STOPPED, Result
 from legion.host._login import (
     ALREADY_REGISTERED,
     ALREADY_UNREGISTERED,
@@ -95,6 +95,13 @@ class SystemdLogin:
         if self._call("is-failed", self.path.name) == 0 and self._call("reset-failed", self.path.name) != 0:
             return False
         return self._call("restart" if restart else "start", self.path.name) == 0
+
+    def stop(self) -> Result:
+        if not self.path.is_file():
+            return ALREADY_STOPPED
+        if self._call("stop", self.path.name) != 0:
+            return Result(code=2, message="systemd could not stop the Legion service")
+        return STOPPED
 
     def unregister(self) -> Result:
         if not self.path.is_file():

@@ -8,7 +8,7 @@ The Legion service is one small background program per user and Legion home. It 
 | --- | --- |
 | `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1 |
 | `python -m legion.host status` | Says whether it runs, since when, its version and process. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
-| `python -m legion.host stop` | Asks it to stop and waits for the lock to be released. Prints `skip: Legion service (already stopped)` when nothing runs. Exit code 2 if it cannot get an answer or confirm the stop in time |
+| `python -m legion.host stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. Prints `skip: Legion service (already stopped)` if the host was already down. Exit code 2 if it cannot confirm the stop in time |
 
 While the lock is held and the state file is missing, both commands ask you to try again and exit 2. Both also exit 2 on Ctrl+C.
 
@@ -26,9 +26,19 @@ While the lock is held and the state file is missing, both commands ask you to t
 - Windows uses an interactive Task Scheduler task for the current user. It runs on battery and has no execution time limit. A windowless Python parent waits for the host to exit. It retries abnormal exits after two seconds and gives up after five runs shorter than a minute in a row. Task Scheduler also retries failures to launch the parent. Use `stop` or `unregister` to end the service on Windows. Task Scheduler's End action can leave the host running. Registration refuses a home or Python path containing `%` or `$(` because Task Scheduler expands those characters. Changes made by hand in the Task Scheduler window keep the task current as long as its description still carries the mark for Legion's current definition.
 - macOS uses a LaunchAgent in the user's GUI session. launchd restarts after an unsuccessful exit and spaces launches at least ten seconds apart. It keeps trying after repeated failures.
 - Linux uses a systemd user unit. It restarts after failure with a two-second delay and allows five starts per minute. Legion leaves linger settings alone. With linger disabled, the unit ends after the last login session. Without a systemd user session, `register` says so and changes nothing.
-- A running host exits successfully after `stop`, so the login entry leaves it stopped until the next login or another `register`.
+- `stop` leaves the login entry in place and ends any pending restart, even when the host has already crashed. It ends the Windows task and waits for the Python processes it launched, stops the systemd unit, or unloads the launchd job while keeping its LaunchAgent file. The next login or `register` starts the service again.
 - The entry belongs to one Legion home and uses the Python environment that registered it. Another home has its own entry. The entry contains paths and arguments only, without a service key.
 - `status` adds a login line and keeps its running-status exit code. The line says `broken` if the enabled entry points to a missing program. On Linux it says `unavailable` when the systemd user manager cannot be reached.
+
+## Update
+
+1. Run `python -m legion.host stop` and wait for success.
+2. Replace the service's Python environment.
+3. Run `python -m legion.host register` to start the service. If replacement fails, still run `register` to start what is there.
+
+**Installer integration**
+
+Not built.
 
 ## The local door
 

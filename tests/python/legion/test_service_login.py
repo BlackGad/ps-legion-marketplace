@@ -4,7 +4,9 @@ import plistlib
 import re
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
+import psutil
 import pytest
 
 from legion.host import _login_windows
@@ -114,6 +116,32 @@ def test_systemd_status_reports_unavailable_without_user_session(tmp_path: Path)
     assert login.status() == "unavailable"
 
 
+@pytest.mark.parametrize("code", [0, 1])
+def test_systemd_stop_keeps_unit(tmp_path: Path, code: int) -> None:
+    tool = Tool(code)
+    login = SystemdLogin(settings(tmp_path), tmp_path, tool)
+    assert login.stop().message.startswith("skip: ")
+    login.path.parent.mkdir(parents=True)
+    login.path.write_text(login.definition(), encoding="utf-8")
+
+    assert login.stop().code == (0 if code == 0 else 2)
+    assert tool.calls == [["systemctl", "--user", "stop", login.path.name]]
+    assert login.path.read_text(encoding="utf-8") == login.definition()
+
+
+@pytest.mark.parametrize(("codes", "expected"), [((0,), 0), ((5, 113), 0), ((5, 5), 2)])
+def test_launchd_stop_keeps_plist(tmp_path: Path, codes: tuple[int, ...], expected: int) -> None:
+    tool = Tool(*codes)
+    login = LaunchdLogin(settings(tmp_path), tmp_path, 42, tool)
+    assert login.stop().message.startswith("skip: ")
+    login.path.parent.mkdir(parents=True)
+    login.path.write_bytes(login.definition())
+
+    assert login.stop().code == expected
+    assert [args[1:] for args in tool.calls] == [["bootout", login.target], *([["print", login.target]] if len(codes) == 2 else [])]
+    assert login.path.read_bytes() == login.definition()
+
+
 def test_launchd_registration(tmp_path: Path) -> None:
     config = settings(tmp_path)
     tool = Tool(0, 113, 113, 0, 0, 0)
@@ -176,7 +204,7 @@ def test_task_scheduler_registration(tmp_path: Path) -> None:
     assert login.register(running=True).message.startswith("skip: ")
     assert login.unregister().code == 0
     assert login.unregister().message.startswith("skip: ")
-    assert all(args[:3] == ["powershell.exe", "-NoProfile", "-NonInteractive"] for args in tool.calls)
+    assert all(Path(args[0]).name == "powershell.exe" and args[1:3] == ["-NoProfile", "-NonInteractive"] for args in tool.calls)
     assert base64.b64decode(tool.inputs[0]).decode() == xml
     register = base64.b64decode(tool.calls[0][-1]).decode("utf-16-le")
     assert "$task.Definition.RegistrationInfo.Description -ceq" in register
@@ -212,6 +240,39 @@ def test_task_scheduler_refuses_expanded_paths(tmp_path: Path, path: str, patter
 @pytest.mark.parametrize(("code", "status"), [(0, "enabled"), (3, "disabled"), (5, "broken"), (2147942405, "unavailable (HRESULT -2147024891)")])
 def test_task_scheduler_status(tmp_path: Path, code: int, status: str) -> None:
     assert TaskSchedulerLogin(settings(tmp_path), Tool(code)).status() == status
+
+
+@pytest.mark.parametrize(("code", "expected"), [(0, 0), (3, 0), (2147942405, 2)])
+def test_task_scheduler_stop_keeps_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, expected: int) -> None:
+    tool = Tool(code)
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(()))
+    assert TaskSchedulerLogin(settings(tmp_path), tool).stop().code == expected
+    script = base64.b64decode(tool.calls[0][-1]).decode("utf-16-le")
+    assert "$task.Stop(0)" in script
+    assert "$task.GetInstances(0).Count" in script
+    assert "$task.Enabled =" not in script
+    assert "DeleteTask" not in script
+
+
+@pytest.mark.parametrize("exits", [True, False])
+def test_task_scheduler_stop_waits_for_surviving_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exits: bool) -> None:
+    config = settings(tmp_path)
+    parent = Mock(spec=psutil.Process)
+    parent.name.return_value = "pythonw.exe"
+    parent.username.return_value = psutil.Process().username()
+    parent.cmdline.return_value = ["pythonw.exe", *config.arguments(), "--supervise"]
+    other = Mock(spec=psutil.Process)
+    other.name.return_value = "pythonw.exe"
+    other.username.return_value = parent.username.return_value
+    other.cmdline.return_value = ["pythonw.exe", *LoginSettings(tmp_path / "other", config.python).arguments(), "--supervise"]
+    waited = Mock(return_value=([parent], []) if exits else ([], [parent]))
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter((parent, other)))
+    monkeypatch.setattr(psutil, "wait_procs", waited)
+
+    assert TaskSchedulerLogin(config, Tool(0)).stop().code == (0 if exits else 2)
+    parent.terminate.assert_called_once_with()
+    other.terminate.assert_not_called()
+    waited.assert_called_once_with([parent], timeout=5)
 
 
 @pytest.mark.parametrize(

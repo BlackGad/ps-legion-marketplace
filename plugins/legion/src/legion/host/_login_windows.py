@@ -1,10 +1,16 @@
 import base64
 import subprocess
+from contextlib import suppress
 from hashlib import sha256
+from os import getenv
+from pathlib import Path
 from time import monotonic, sleep
 from xml.sax.saxutils import escape
 
-from legion.host._host import Result
+import psutil
+
+from legion.core._home import same_path
+from legion.host._host import ALREADY_STOPPED, STOPPED, Result
 from legion.host._login import (
     ALREADY_REGISTERED,
     ALREADY_UNREGISTERED,
@@ -68,7 +74,8 @@ catch {{
         suffix = "\n} catch { exit (Get-HResult $_) }"
         encoded = base64.b64encode((prefix + script + suffix).encode("utf-16-le")).decode("ascii")
         xml = base64.b64encode(definition.encode("utf-8")).decode("ascii")
-        code = self.tool(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], input_text=xml).returncode
+        powershell = Path(getenv("SYSTEMROOT", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        code = self.tool([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], input_text=xml).returncode
         return code - 2**32 if code >= 2**31 else code
 
     def status(self) -> str:
@@ -118,6 +125,36 @@ catch {
             return STOP_BEFORE_REGISTER
         return REGISTERED if code == 0 else Result(code=2, message=f"Task Scheduler could not register the Legion service (HRESULT {code})")
 
+    def stop(self) -> Result:
+        code = self._call("""
+if ($null -eq $task) { exit 3 }
+try { $task.Stop(0) }
+catch {
+    if ((Get-HResult $_) -ne 0x8004130B) { throw }
+}
+$deadline = [DateTime]::UtcNow.AddSeconds(5)
+while ($task.GetInstances(0).Count -gt 0) {
+    if ([DateTime]::UtcNow -ge $deadline) { exit 1460 }
+    Start-Sleep -Milliseconds 50
+}
+""")
+        if code == 3:
+            return ALREADY_STOPPED
+        if code != 0:
+            return Result(code=2, message=f"Task Scheduler could not stop the Legion service (HRESULT {code})")
+        try:
+            # Task Scheduler can stop the venv launcher while its pythonw process survives.
+            parents = _host_processes(self.settings, supervise=True)
+            for parent in parents:
+                with suppress(psutil.NoSuchProcess):
+                    parent.terminate()
+            _, alive = psutil.wait_procs(parents, timeout=5)
+        except psutil.Error:
+            return Result(code=2, message="Legion service parent exit could not be confirmed")
+        if alive:
+            return Result(code=2, message="Legion service parent did not exit in time")
+        return STOPPED
+
     def unregister(self) -> Result:
         code = self._call("""
 if ($null -eq $task) { exit 3 }
@@ -132,6 +169,33 @@ $folder.DeleteTask($name, 0)
         if code == 3:
             return ALREADY_UNREGISTERED
         return UNREGISTERED if code == 0 else Result(code=2, message=f"Task Scheduler could not remove the Legion service (HRESULT {code})")
+
+
+def _host_processes(settings: LoginSettings, *, supervise: bool) -> list[psutil.Process]:
+    prefix = settings.arguments()[:-1]
+    suffix = ["--supervise"] if supervise else []
+    owner = psutil.Process().username().casefold()
+    name = "pythonw.exe" if supervise else "python.exe"
+    matches: list[psutil.Process] = []
+    for process in psutil.process_iter():
+        try:
+            if process.name().casefold() != name or process.username().casefold() != owner:
+                continue
+            args = process.cmdline()[1:]
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        home_index = len(prefix)
+        if len(args) == home_index + 1 + len(suffix) and args[:home_index] == prefix and args[home_index + 1 :] == suffix and same_path(Path(args[home_index]), settings.home):
+            matches.append(process)
+    return matches
+
+
+def wait_for_host_exit(settings: LoginSettings) -> bool:
+    try:
+        _, alive = psutil.wait_procs(_host_processes(settings, supervise=False), timeout=5)
+    except psutil.Error:
+        return False
+    return not alive
 
 
 def supervise(settings: LoginSettings) -> int:

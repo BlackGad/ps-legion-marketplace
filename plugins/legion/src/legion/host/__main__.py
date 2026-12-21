@@ -22,6 +22,7 @@ from ps.di import DI
 from legion.core._home import legion_home, resolve_directory, selected_home
 from legion.host._door import make_app
 from legion.host._host import (
+    ALREADY_STOPPED,
     LOOPBACK,
     SHUTDOWN_SECONDS,
     Clock,
@@ -43,7 +44,7 @@ from legion.host._login import (
 )
 from legion.host._login_linux import SystemdLogin
 from legion.host._login_macos import LaunchdLogin
-from legion.host._login_windows import TaskSchedulerLogin, supervise
+from legion.host._login_windows import TaskSchedulerLogin, supervise, wait_for_host_exit
 
 
 class Server(uvicorn.Server):
@@ -158,6 +159,23 @@ def login_status(login: Optional[Login]) -> str:
     return "unavailable"
 
 
+def stop_service(host: Host, login: Optional[Login], settings: LoginSettings) -> Result:
+    host.paths.check()
+    with httpx.Client(timeout=1, trust_env=False) as client:
+        result = host.stop(client)
+        if login is not None:
+            login_result = login.stop()
+            if login_result.code != 0:
+                return login_result
+            # A restart can cross the first stop. On Windows the task can also leave its child.
+            confirmed = host.stop(client)
+            if confirmed != ALREADY_STOPPED or result.code != 0:
+                result = confirmed
+    if result.code == 0 and sys.platform == "win32" and not wait_for_host_exit(settings):
+        return Result(code=2, message="Legion service process exit could not be confirmed")
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m legion.host")
     parser.add_argument("command", choices=("run", "status", "stop", "register", "unregister"))
@@ -172,7 +190,7 @@ def main() -> int:
                 parser.error("--supervise is for the Windows login task")
             return supervise(settings)
         host = build_container(home).require(Host)
-        login = login_entry(settings) if args.command in ("status", "register", "unregister") else None
+        login = login_entry(settings) if args.command != "run" else None
         if args.command == "run":
             result = host.run(pid=os.getpid(), version=version("legion"))
         elif args.command in ("register", "unregister"):
@@ -189,15 +207,16 @@ def main() -> int:
                         stopped = host.stop(client)
                     if stopped.code != 0:
                         result = Result(code=2, message="Legion login entry was removed but the service stop could not be confirmed")
-        else:
+        elif args.command == "status":
             with httpx.Client(timeout=1, trust_env=False) as client:
-                result = host.status(client) if args.command == "status" else host.stop(client)
-            if args.command == "status":
-                result = Result(code=result.code, message=f"{result.message}\nStart at login: {login_status(login)}")
+                result = host.status(client)
+            result = Result(code=result.code, message=f"{result.message}\nStart at login: {login_status(login)}")
+        else:
+            result = stop_service(host, login, settings)
     except KeyboardInterrupt:
         result = Result(code=1 if args.command == "run" else 2, message="Legion service command was interrupted")
     except OSError:
-        result = Result(code=2 if args.command in ("register", "unregister") else 1, message="Legion service command is unavailable")
+        result = Result(code=2 if args.command in ("stop", "register", "unregister") else 1, message="Legion service command is unavailable")
     print(result.message)
     return result.code
 

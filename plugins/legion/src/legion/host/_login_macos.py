@@ -3,7 +3,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.host._host import Result
+from legion.host._host import ALREADY_STOPPED, STOPPED, Result
 from legion.host._login import (
     ALREADY_REGISTERED,
     ALREADY_UNREGISTERED,
@@ -69,6 +69,13 @@ class LaunchdLogin:
             self.path.unlink()
             return Result(code=2, message="launchd could not register the Legion service")
         return REGISTERED
+
+    def stop(self) -> Result:
+        if not self.path.is_file():
+            return ALREADY_STOPPED
+        if not self._bootout():
+            return Result(code=2, message="launchd could not stop the Legion service")
+        return STOPPED
 
     def unregister(self) -> Result:
         if not self.path.is_file():
