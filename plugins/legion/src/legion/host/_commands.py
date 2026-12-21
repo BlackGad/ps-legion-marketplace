@@ -6,7 +6,12 @@ from typing import Optional
 import httpx
 from ps.service import Service, ServiceError, ServiceStatus
 
-from legion.host._host import STOPPED, Host, Result
+from legion.host._host import (
+    ALREADY_STOPPED,
+    STOPPED,
+    Host,
+    Result,
+)
 
 
 LOGIN_LABELS = {
@@ -28,7 +33,11 @@ class HostCommands:
     def status(self) -> Result:
         with httpx.Client(timeout=1, trust_env=False) as client:
             result = self.host.status(client)
-        return Result(code=result.code, message=f"{result.message}\nStart at login: {LOGIN_LABELS[self._login_status()]}")
+        login_status = self._login_status()
+        message = f"{result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
+        if result.code == 1 and login_status is ServiceStatus.REGISTERED:
+            message += "\nThe service may have been stopped or may have given up after repeated crashes. Run 'python -m legion.host register' to start it again."
+        return Result(code=result.code, message=message)
 
     def _login_status(self) -> Optional[ServiceStatus]:
         try:
@@ -58,15 +67,19 @@ class HostCommands:
 
     def stop(self) -> Result:
         stopped = self._ask_host_to_stop()
+        login_stopped = True
         try:
             self.service().stop()
         except (ServiceError, ValueError):
             # A hand-started host can finish even without a usable login entry.
             if stopped.code != 0 or self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
                 return Result(code=2, message="Legion service login stop could not be confirmed")
+            login_stopped = False
         failure = self._confirm_lock_is_free(stopped)
         if failure is not None:
             return failure
+        if stopped is ALREADY_STOPPED and login_stopped and self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
+            return Result(code=0, message="Legion service is stopped and any pending restart has been cancelled.")
         return stopped if stopped.code == 0 else STOPPED
 
     def unregister(self) -> Result:

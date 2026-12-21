@@ -112,20 +112,37 @@ def test_login_changes_ask_the_running_host_to_finish(
 
 
 @pytest.mark.parametrize(
-    ("status", "label"),
+    ("status", "login_message"),
     [
-        (ServiceStatus.REGISTERED, "enabled"),
+        (
+            ServiceStatus.REGISTERED,
+            "enabled\nThe service may have been stopped or may have given up after repeated crashes. Run 'python -m legion.host register' to start it again.",
+        ),
         (ServiceStatus.NOT_REGISTERED, "disabled"),
         (ServiceStatus.OUTDATED, "outdated"),
         (ServiceError("private path"), "unavailable"),
     ],
 )
-def test_login_status_keeps_the_host_exit_code(login: Mock, status: ServiceStatus | ServiceError, label: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_login_status_keeps_the_host_exit_code(login: Mock, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     if isinstance(status, ServiceError):
         login.status.side_effect = status
     else:
         login.status.return_value = status
-    assert command("status", monkeypatch, capsys) == (1, f"Legion service is not running\nStart at login: {label}")
+    assert command("status", monkeypatch, capsys) == (1, f"Legion service is not running\nStart at login: {login_message}")
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (ServiceStatus.REGISTERED, "Legion service is stopped and any pending restart has been cancelled."),
+        (ServiceStatus.OUTDATED, "Legion service is stopped and any pending restart has been cancelled."),
+        (ServiceStatus.NOT_REGISTERED, "skip: Legion service (already stopped)"),
+    ],
+)
+def test_stop_reports_whether_an_entry_could_restart_the_stopped_host(login: Mock, status: ServiceStatus, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    login.status.return_value = status
+    assert command("stop", monkeypatch, capsys) == (0, message)
+    login.stop.assert_called_once_with()
 
 
 def test_stop_checks_the_lock_again_after_cancelling_login_restart(login: Mock, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
