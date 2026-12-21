@@ -171,12 +171,15 @@ def listed(entry: dict[str, Any], output: str, include_disabled: bool = False, k
     if kind == "marketplace":
         return any(isinstance(item, dict) and item.get(listing["nameField"]) == wanted for item in items)
     marketplace_field = listing.get("marketplaceField")
+    required_fields = listing.get("requiredFields", {})
     name, _, marketplace = wanted.partition("@")
     id_value = name if marketplace_field else wanted
     for item in items:
         if not isinstance(item, dict) or item.get(listing["idField"]) != id_value:
             continue
         if marketplace_field is not None and item.get(marketplace_field) != marketplace:
+            continue
+        if any(key in item and item[key] != value for key, value in required_fields.items()):
             continue
         enabled = item.get(listing["enabledField"])
         if isinstance(enabled, bool) and (enabled or include_disabled):
@@ -952,7 +955,7 @@ asyncio.run(main())
             require(account in [agent["id"] for agent in agents], f"{account} missing")
             home = str(self.home).replace("'", "''" if WINDOWS else "'\"'\"'")
             start = f"legion --home '{home}' account signin {account}"
-            require(f"Sign in: {start}" in output.splitlines(), f"Missing sign-in command for {account}")
+            require(f"\n\n  {start}\n" in f"{output}\n", f"Missing sign-in command for {account}")
         self.check_accounts(agents)
         help_text = self.legion("--help", owner=True)
         commands = help_text.partition("Start work:\n")[2]
@@ -1367,7 +1370,7 @@ asyncio.run(main())
         pointer_before = pointer.read_bytes()
         output = self.legion("install", "--source", str(self.checkout), "--no-knowledge", "--yes")
         if repeat:
-            contains(output, "skip: knowledge declined (already done)")
+            contains(output, "skip: knowledge off (already done)")
             unchanged(before, self.home_snapshot())
         else:
             unchanged(before, snapshot(hub))
@@ -1375,7 +1378,7 @@ asyncio.run(main())
         require(pointer.read_bytes() == pointer_before, "disabling knowledge changed the wiki pointer")
         self.check_wiki_removed()
         status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
-        require(status["state"] == "declined", f"wiki choice was not declined: {status}")
+        require(status["state"] == "off", f"expected knowledge off: {status}")
         return output
 
     def knowledge_uninstall(self, repeat: bool) -> str:
@@ -1395,7 +1398,7 @@ asyncio.run(main())
             self.restore_wiki_accounts("--no-knowledge")
             self.manual_wiki()
         status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
-        require(status["state"] == "declined", f"wiki choice was not declined: {status}")
+        require(status["state"] == "off", f"expected knowledge off: {status}")
         output = self.legion("uninstall", "--yes")
         for tool, folder in self.wiki_accounts():
             self.check_uninstalled(tool, folder)

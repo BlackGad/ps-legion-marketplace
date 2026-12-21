@@ -10,6 +10,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core._skill_limits import load_limits
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._plugin import (
     NAME_PATTERN,
@@ -35,7 +36,6 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
-from legion.core._skill_limits import load_limits, tool_label
 from legion.core._text import decode_text
 
 CHANNEL_PROVIDER = "provider.py"
@@ -170,6 +170,11 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     return tool
 
 
+def tool_title(tool_id: str) -> str:
+    descriptor = load_tool_descriptor(tool_id)
+    return descriptor.title if descriptor is not None else tool_id
+
+
 def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
     names: set[str] = set()
     prefixes: list[str] = []
@@ -189,14 +194,14 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None, *, show_system: bool = True) -> str | None:
     if placement == "container" and not tool.install.container:
-        return f"{tool_label(tool.id, full=True)} does not run in a container"
+        return f"{tool.title} does not run in a container"
     if placement == "ssh":
         if tool.id not in EXCHANGE_TOOLS:
-            return f"{tool_label(tool.id, full=True)} does not run on SSH workers."
+            return f"{tool.title} does not run on SSH workers."
         systems = tool.install.ssh_systems
         if system not in systems and (system is not None or not systems):
             suffix = f" running {system}" if system is not None and show_system else ""
-            return f"{tool_label(tool.id, full=True)} does not support SSH workers{suffix}; its skill lists: {', '.join(systems) or 'none'}."
+            return f"{tool.title} does not support SSH workers{suffix}; its skill lists: {', '.join(systems) or 'none'}."
     return None
 
 

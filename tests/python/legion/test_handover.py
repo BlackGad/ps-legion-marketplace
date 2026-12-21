@@ -101,7 +101,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
     assert _handover.main() == (exit_code if isinstance(exit_code, int) else 1)
     assert not stop.exists()
     assert purge_root.exists() is (not purge or exit_code != 0)
-    monkeypatch.setattr(shutil, "which", lambda _command: None)
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
     assert any("Legion handover failed" in line and str(log) in line for line in status(tmp_path, tmp_path).warnings) is (exit_code != 0)
     if purge_root.exists():
         output = log.read_text(encoding="utf-8")

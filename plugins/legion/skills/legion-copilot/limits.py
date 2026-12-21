@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._shared import Measurement
     from legion.services.limits.limit_probes._stdio import Stdio
 
-LABEL, TITLE, ICON = "Copilot", "Copilot CLI", "⚫"
+LABEL, ICON = "Copilot", "⚫"
 BAR_WINDOWS = (("session",), ("weekly",), ("included",))
 BAR_SCOPES = {"account": None}
 ARGUMENTS = ("--headless", "--no-auto-update", "--stdio")

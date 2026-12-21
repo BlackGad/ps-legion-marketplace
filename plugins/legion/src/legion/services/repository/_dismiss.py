@@ -134,10 +134,10 @@ def _force_remove(function: Callable[[str], object], path: str, _error: BaseExce
     function(path)
 
 
-def _step(line: str, target: str, path: Path, change: Callable[[], None], *, result: str = "removed") -> Step:
+def _step(line: str, target: str, path: Path, change: Callable[[], None], *, result: str = "removed", restores_file: bool = False) -> Step:
     def run(_say: Say) -> str:
         change()
-        return result
+        return "restored" if restores_file and path.is_file() else result
 
     return Step(line, target, path, run, stop_on_failure=True)
 
@@ -162,9 +162,9 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
         name = path.relative_to(repo).as_posix()
         history = histories.get(path, [])
         if path.is_file() and section.search(read_optional(path)):
-            steps.append(_step(f"Remove the legion orchestration section from {name}", name, path, partial(_remove_rules, path, section, history)))
+            steps.append(_step(f"Remove the legion orchestration section from {name}", name, path, partial(_remove_rules, path, section, history), restores_file=True))
         elif history:
-            steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history)))
+            steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history), restores_file=True))
     for lane in _lane_worktrees(repo):
         steps.append(_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)))
     steps.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))

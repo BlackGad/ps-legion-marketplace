@@ -1,34 +1,45 @@
 # Prepare a Mac as a remote worker
 
-**HOST** runs Legion and the overseer. **REMOTE** is the Mac. The REMOTE administrator prepares a dedicated standard login and enables SSH for it.
+**HOST** runs Legion and the overseer. **REMOTE** is the Mac worker.
 
-## Prepare REMOTE and connect from HOST
+On HOST, run `legion remote setup build-box` in your own terminal. Run the line it prints as an administrator on the Mac. Bring the address and fingerprint back to HOST and follow the prompts to check the connection. Then follow the [host checklist](reference.md#host-checklist).
 
-1. On REMOTE, open **System Settings → Users & Groups**, choose **Add User**, and create a **Standard** user such as `legion`. Make sure Git is available. If needed, run `xcode-select --install` on REMOTE and complete the installation. [Apple's Command Line Tools guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
-2. In **System Settings → General → Sharing**, turn on **Remote Login**. Open its details, set **Allow access for** to **Only these users**, and add the worker user. Note the address shown in the SSH command. [Apple's Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
-3. On HOST, use an existing SSH key or create one with `ssh-keygen -t ed25519`. For a new key, accept the default path and leave the passphrase empty so Legion can connect unattended. Keep the private key on HOST. Show the public key with `cat ~/.ssh/id_ed25519.pub` on macOS and Linux (`Get-Content ~/.ssh/id_ed25519.pub` in PowerShell on Windows). For an existing key, use its `.pub` file path.
-4. Sign in locally as the worker user on REMOTE and run these commands from that login so it owns the directory and file. Add the entire public key as its own line in `~/.ssh/authorized_keys`, preserving any existing entries. If either path already exists, check that the worker user owns it.
+## Prepare REMOTE and connect from HOST by hand
 
-   ```sh
-   mkdir -p ~/.ssh
-   chmod 700 ~/.ssh
-   touch ~/.ssh/authorized_keys
-   chmod 600 ~/.ssh/authorized_keys
-   ```
+Run this command on the Mac (REMOTE) from an administrator's terminal.
 
-5. Back in the administrator's terminal on REMOTE, read the SSH host key fingerprint. If the host key file is missing, run `sudo ssh-keygen -A` to generate missing host keys, then read the fingerprint.
+```sh
+curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --install --user legion
+```
 
-   ```sh
-   sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-   ```
+1. On HOST, use an existing SSH key or create one with `ssh-keygen -t ed25519`. For a new key, accept the default path and leave the passphrase empty so Legion can connect unattended. Keep the private key on HOST.
 
-6. On HOST, set up the `build-box` SSH alias with the address, worker username and matching private key. Run `ssh build-box` and accept the ED25519 fingerprint in the first prompt only if it matches the one from REMOTE. Check that SSH opens the worker's shell without a password prompt, then close the session. [Set up a worker](reference.md#set-up-a-worker)
-7. If the Mac will sleep, test `ssh build-box` from HOST after it sleeps. Enable **Wake for network access** if available and test again. If HOST still cannot reach it, keep the Mac awake while it serves as a worker. [Apple's sleep and wake settings](https://support.apple.com/en-ie/guide/mac-help/mchle41a6ccd/mac)
+   Copy the public key on HOST. If you use a key at a different path, use its `.pub` file.
+
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
+
+2. Paste the entire public key line from the HOST `.pub` file when the script asks. Review and approve the plan. Setup creates a Standard user with its own home, a zsh login shell and no usable password. It hides the user from the login window. If Remote Login is off and there is no access list, setup creates a list with only the worker before turning it on. If a list exists, setup adds the worker as needed and keeps the other entries. When the plan turns on Remote Login, it names the worker and the other users who will get access. The plan shows **other user entries on the Remote Login list** if it cannot identify every user entry. It mentions this Mac's administrators if the admin group is listed and flags any other groups on the list. If Remote Login is already on for all users, setup keeps that setting.
+3. If setup reports that Git is missing, run `xcode-select --install` on REMOTE and approve the Command Line Tools installation before running setup again. If macOS blocks the terminal from turning on Remote Login, turn it on in **System Settings → General → Sharing → Remote Login**, then run setup again. [Apple's Command Line Tools guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) · [Apple's Remote Login guide](https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac)
+4. On HOST, use the printed address and user name to configure the `build-box` SSH alias. Use the private key that matches the public key you pasted. Run `ssh build-box` and compare the ED25519 fingerprint with the one printed on REMOTE before accepting it. Check that SSH reaches the worker shell without a password prompt, then close the session. Choose a tool from the [supported placements](reference.md#member-placement) and add the account using the [HOST checklist](reference.md#host-checklist).
+
+Pass `--install --user legion` to skip the menu and user name prompts. For setup only, add `--key '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still asks you to approve the plan. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `--key` for the manual steps above. If you already have the script on the Mac, run `sudo sh remote.sh --install --user legion`.
 
 ## Remove the worker login
 
-After [retiring the worker on HOST](reference.md#host-checklist), stop the worker user's sessions and sign it out on REMOTE. Remove it from the Remote Login allowlist, or turn off Remote Login if nothing else uses it. In **System Settings → Users & Groups**, delete the worker user and choose whether to archive, keep or delete its home folder. [Apple's account removal guide](https://support.apple.com/en-tm/guide/mac-help/mchlp1557/mac)
+After retiring the worker on HOST, sign out the worker on REMOTE. If uninstall reports that processes are still running, run `sudo launchctl bootout user/<uid>` on REMOTE with the numeric user ID printed by the script, then run uninstall again. Review and confirm removal of the account and all files in its home. macOS may ask to let Terminal administer the computer. Allow it so removal can finish. [HOST checklist](reference.md#host-checklist)
 
-## On HOST
+```sh
+curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --uninstall --user legion
+```
 
-Once SSH works, follow the [host checklist](reference.md#host-checklist) to add the account, sign in, collect the first task, deploy updates and retire the worker.
+Removal checks that setup created the account. If the account is gone but its home remains, inspect and remove the leftover folder, then rerun uninstall to clear the setup record. If macOS still blocks removal, give the terminal **Full Disk Access**. Remote Login and Command Line Tools stay available.
+
+Uninstall leaves a user created by hand. Take that user off the **Remote Login** list if it has one, then delete it in **System Settings → Users & Groups**. [Apple's account removal guide](https://support.apple.com/en-tm/guide/mac-help/mchlp1557/mac)
+
+## Keep the Mac reachable
+
+If the Mac sleeps, check whether HOST can still reach it. Use **Wake for network access** if available, or keep the Mac awake while it serves as a worker. [Apple's sleep and wake settings](https://support.apple.com/en-ie/guide/mac-help/mchle41a6ccd/mac)
+
+After a FileVault restart, the worker becomes reachable once a user authorized for FileVault unlocks the disk. [Apple's FileVault guide](https://support.apple.com/guide/security/sec8447f5049/web)

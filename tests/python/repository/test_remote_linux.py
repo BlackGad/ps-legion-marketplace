@@ -1,5 +1,3 @@
-import base64
-import os
 import shutil
 import subprocess
 import sys
@@ -8,26 +6,15 @@ from pathlib import Path
 import pytest
 from conftest import REPO, Fence
 
-if sys.platform != "win32":
-    import pty
+from remote_shell_harness import (
+    KEY,
+    KEY_BLOB,
+    KEY_WITH_COMMENT,
+    SH,
+    run_remote,
+)
 
-SH = shutil.which("sh")
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="remote.sh targets Linux")]
-
-# SSH public wire format with synthetic key bytes. No private key is used.
-KEY_BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode("ascii")
-KEY = f"ssh-ed25519 {KEY_BLOB} host"
-
-# Give the shell a controlling terminal while its stdin is still the script pipe.
-START_SHELL = """
-import fcntl, os, sys, termios
-
-terminal = int(sys.argv[1])
-os.setsid()
-fcntl.ioctl(terminal, termios.TIOCSCTTY, 0)
-os.close(terminal)
-os.execv(sys.argv[2], sys.argv[2:])
-"""
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(SH is None or sys.platform != "linux", reason="requires Linux")]
 
 FAKE = """#!/bin/sh
 case ${0##*/} in
@@ -140,7 +127,7 @@ class Remote:
         fake.chmod(0o755)
         for tool in ("id", "getent", "passwd", "useradd", "userdel", "usermod", "ps", "su", "stat", "chmod", "systemctl", "ufw", "apt-get", "ssh-keygen", "ip", "sshd", "git", "curl"):
             (self.bin / tool).symlink_to(fake.name)
-        for tool in ("sh", "awk", "base64", "cat", "cut", "grep", "ln", "mkdir", "mktemp", "mv", "od", "rm", "sed", "tail", "touch", "tr", "wc"):
+        for tool in ("sh", "awk", "base64", "cat", "cut", "grep", "ln", "mkdir", "mktemp", "mv", "od", "rm", "sed", "tail", "touch", "tr", "uname", "wc"):
             installed = shutil.which(tool)
             assert installed, tool
             (self.bin / tool).symlink_to(fake.name if tool == "base64" and sys.platform == "darwin" else installed)
@@ -150,28 +137,8 @@ class Remote:
         (self.root / "account").write_text(f"legion:x:1200:1200:{comment}:{self.home}:/bin/bash\n", encoding="utf-8")
 
     def run(self, *options: str, answers: str = "", **settings: str) -> subprocess.CompletedProcess[str]:
-        if sys.platform == "win32":
-            pytest.skip("requires a POSIX terminal")
-        assert SH
         source = (REPO / "remote.sh").read_text(encoding="utf-8")
-        master, terminal = pty.openpty()
-        try:
-            # An explicit terminal EOF lets a mistaken extra prompt fail without hanging.
-            os.write(master, (answers + "\x04").encode("ascii"))
-            return subprocess.run(
-                [sys.executable, "-c", START_SHELL, str(terminal), SH, "-s", "--", *options],
-                pass_fds=(terminal,),
-                input=source,
-                cwd=self.root,
-                env={**os.environ, "PATH": str(self.bin), "FAKE_ROOT": str(self.root), "FAKE_BASE64": shutil.which("base64") or "", **settings},
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        finally:
-            os.close(terminal)
-            os.close(master)
+        return run_remote(self.root, source, *options, answers=answers, FAKE_BASE64=shutil.which("base64") or "", **settings)
 
 
 @pytest.fixture
@@ -186,6 +153,13 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "192.0.2.10" in result.stdout
     assert "SHA256:fakefingerprint" in result.stdout
     assert "legion account add <tool> --remote build-box" in result.stdout
+    assert "with claude, codex or copilot in place of <tool>" in result.stdout
+    assert "Paste one HOST public key line" in result.stdout
+    assert "HOST is the computer that will connect to this worker." in result.stdout
+    assert "ssh-keygen -t ed25519" in result.stdout
+    assert r"Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard" in result.stdout
+    assert "pbcopy < ~/.ssh/id_ed25519.pub" in result.stdout
+    assert "cat ~/.ssh/id_ed25519.pub" in result.stdout
     assert remote.keys.read_text(encoding="utf-8") == KEY + "\n"
     assert f"700 {remote.keys.parent}\n" in remote.modes.read_text(encoding="utf-8")
     actions = remote.log.read_text(encoding="utf-8")
@@ -194,13 +168,51 @@ def test_install_and_repeat(remote: Remote) -> None:
     assert "systemctl enable ssh.service\nsystemctl start ssh.service\n" in actions
     assert "ufw allow 22/tcp\n" in actions
 
-    second = remote.run("--install", "--user", "legion", answers=f"{KEY}-renamed\n")
+    # A paste without a final newline is submitted by pressing Enter.
+    second = remote.run("--install", "--user", "legion", answers=f"{KEY}-renamed\r")
     assert second.returncode == 0, second.stdout + second.stderr
     steps = ("local user legion", "worker password", "OpenSSH Server", "Git", "curl", "SSH service enabled", "SSH service running", "ufw SSH rule", "authorized_keys", "authorized_keys permissions")
     for step in steps:
         assert f"skip: {step} (already done)" in second.stdout
     assert remote.log.read_text(encoding="utf-8") == actions
     assert remote.keys.read_text(encoding="utf-8") == KEY + "\n"
+
+
+def test_install_with_key_option(remote: Remote) -> None:
+    result = remote.run("--install", "--user", "legion", "--key", KEY_WITH_COMMENT, answers="y\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Paste one HOST public key line" not in result.stdout
+    assert "Allow inbound SSH through ufw on REMOTE? [y/N]" in result.stdout
+    assert "192.0.2.10" in result.stdout
+    assert "Return to legion remote setup on HOST and enter one of the addresses shown above." in result.stdout
+    assert "Host build-box" not in result.stdout
+    assert remote.keys.read_bytes() == f"{KEY_WITH_COMMENT}\n".encode()
+    assert not (remote.root / "pwned").exists()
+
+
+@pytest.mark.parametrize("key", ["ssh-ed25519 !!!", "", f"{KEY}\n{KEY}", f"command=whoami {KEY}", f" {KEY}\r"])
+def test_install_refuses_bad_key_option(remote: Remote, key: str) -> None:
+    result = remote.run("--install", "--user", "legion", "--key", key)
+    assert result.returncode != 0
+    assert result.stderr.strip() == "REMOTE setup failed. Use one public key line starting with ssh-ed25519 or ssh-rsa."
+    assert "Paste one HOST public key line" not in result.stdout
+    assert not remote.log.exists()
+    assert not remote.home.exists()
+
+
+def test_unknown_option_shows_key_usage(remote: Remote) -> None:
+    result = remote.run("--unknown")
+    assert result.returncode != 0
+    assert "--key '<public key line>'" in result.stderr
+
+
+@pytest.mark.parametrize(("options", "answers"), [(("--uninstall", "--key", KEY), ""), (("--key", ""), "2\n")])
+def test_uninstall_refuses_key_option(remote: Remote, options: tuple[str, ...], answers: str) -> None:
+    result = remote.run(*options, answers=answers)
+    assert result.returncode != 0
+    assert result.stderr.strip() == "REMOTE uninstall failed. A HOST public key applies only to setup."
+    assert "Which worker user" not in result.stdout
+    assert not remote.log.exists()
 
 
 @pytest.mark.parametrize(
@@ -302,9 +314,10 @@ def test_package_install_needs_approval(remote: Remote, manager: str, install: s
 
 def test_uninstall_removes_worker_and_home(remote: Remote) -> None:
     remote.account()
-    cancelled = remote.run("--uninstall", "--user", "legion", answers="n\n")
+    cancelled = remote.run(answers="2\n\nn\n")
     assert cancelled.returncode == 0, cancelled.stdout + cancelled.stderr
     lines = cancelled.stdout.splitlines()
+    assert lines[3] == "Which worker user do you want to remove? [legion]"
     assert lines.index("  legion account remove <id>") < lines.index("  legion remote remove <alias>") < lines.index("Remove the worker user and its home? [y/N]")
     assert lines[-1] == "REMOTE uninstall cancelled."
     assert remote.home.is_dir()
@@ -341,6 +354,7 @@ def test_uninstall_refuses_other_busy_or_admin_user(remote: Remote, comment: str
     remote.account(comment)
     result = remote.run("--uninstall", "--user", "legion", FAKE_GROUPS=groups, FAKE_BUSY=busy)
     assert result.returncode != 0
+    assert result.stderr.startswith("REMOTE uninstall failed.")
     assert message in result.stdout + result.stderr
     assert remote.home.is_dir()
     assert not remote.log.exists()

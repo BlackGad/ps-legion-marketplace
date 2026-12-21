@@ -325,6 +325,11 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    report = Path(instruction.split("`")[1])\n'
         "    report.parent.mkdir(parents=True, exist_ok=True)\n"
         '    report.write_text("member report", encoding="utf-8")\n'
+        'if (temp / "read-attachment").exists():\n'
+        '    for line in record["stdin"].splitlines():\n'
+        '        if line.startswith("Attached files are "):\n'
+        '            attachment = Path(record["inbox"], line.split("`")[1])\n'
+        '            Path("../out/report.md").write_bytes(attachment.read_bytes())\n'
         'raise SystemExit(3 if (temp / "fail").exists() else 0)\n',
         encoding="utf-8",
     )
@@ -738,7 +743,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     if tool == "copilot":
         assert record["stdin"] == ""
     else:
-        assert record["stdin"].startswith(build_member_pack(tool))
+        assert record["stdin"].startswith("Read this staged brief to the end and follow its task.\n\n" + build_member_pack(tool))
         assert record["stdin"].endswith(BRIEF_TEXT)
     assert (
         record["args"]
@@ -766,7 +771,10 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 "--model",
                 "fixture-model",
                 "-p",
-                f"Read and follow the task in {dispatch.private / 'brief.md'}. If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}.",
+                (
+                    f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
+                    f"If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}."
+                ),
                 "-s",
                 "--allow-all-tools",
                 "--deny-tool=shell(git push)",
@@ -907,6 +915,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert record["task"] == str(dispatch.private / "brief.md")
     if mode == "build":
         assert record["stdin"].endswith(BRIEF_TEXT)
+        assert "Attached files are `binary.dat`, `with spaces.txt`." in record["stdin"]
     else:
         assert record["stdin"] == ""
     inbox = Path(record["inbox"])
@@ -928,6 +937,58 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
         assert "private attachment sentinel" not in output
     assert close_run(dispatch.home, "first").splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
+
+
+def test_claude_review_finds_its_attached_diff_from_the_staged_brief(dispatch: DispatchBench, tmp_path: Path) -> None:
+    base = head(dispatch)
+    (dispatch.worktree / "notes.txt").write_text("reviewed change\n", encoding="utf-8")
+    git(dispatch.worktree, "add", "notes.txt")
+    git(dispatch.worktree, "commit", "-qm", "reviewed change")
+    tip = head(dispatch)
+    git(dispatch.worktree, "checkout", "--quiet", "--detach", tip)
+    diff = git(dispatch.worktree, "diff", "--binary", base, tip, "--", "notes.txt") + "\n"
+    attachment = tmp_path / "review changes.diff"
+    attachment.write_bytes(diff.encode("utf-8"))
+    template = PLUGIN_ROOT / "skills/legion-overseer/references/prompts/review.md"
+    brief = Path(dispatch.arguments("first")["brief"])
+    brief.write_text(
+        template.read_text(encoding="utf-8").format(
+            BASE=base,
+            RULES_FILE=".gitignore",
+            PLAN="no plan",
+            SPEC="no spec",
+            RULINGS="no rulings",
+            ATTACHED_DIFF_AND_BASE_EVIDENCE=f"attached {attachment.name} for {tip}",
+            REVIEW_CHECKS="Report only",
+            FULL_SUITE_OWNER="overseer",
+        ),
+        encoding="utf-8",
+    )
+    hold = dispatch.temp / "hold"
+    hold.touch()
+    (dispatch.temp / "read-attachment").touch()
+    try:
+        dispatch.admit("first", mode="review", commit=tip, attachments=[attachment])
+        dispatch.wait_for_start()
+        (record,) = dispatch.member_records()
+        member = Path(record["cwd"])
+        assert git(member, "rev-parse", "HEAD") == tip
+        assert git(member, "rev-parse", "--is-shallow-repository") == "true"
+        assert git(member, "rev-list", "HEAD") == tip
+        git_executable = shutil.which("git")
+        assert git_executable is not None
+        assert invoke([git_executable, "-C", str(member), "cat-file", "-e", base]).returncode != 0
+    finally:
+        hold.unlink()
+    assert dispatch.wait("first").returncode == 0
+    prelude = record["stdin"].split("You are an independent", 1)[0]
+    assert "`LEGION_INBOX` (`../inbox` from the private checkout)" in prelude
+    assert f"Attached files are `{attachment.name}`." in prelude
+    assert Path(record["inbox"]) == member.parent / "inbox"
+    assert (dispatch.temp / "first.md").read_bytes() == attachment.read_bytes()
+    assert git(dispatch.worktree, "rev-list", "HEAD") == f"{tip}\n{base}"
+    assert git(dispatch.worktree, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
 
 
 def test_admission_refuses_brief_paths_missing_from_the_member_checkout(dispatch: DispatchBench) -> None:
@@ -1012,7 +1073,9 @@ def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tm
     third_brief.write_bytes(b"This turn has no extra inputs.")
     dispatch.admit("third", brief=third_brief, resume="second")
     assert dispatch.wait("third").returncode == 0
-    assert dispatch.member_records()[-1]["inbox"] is None
+    third = dispatch.member_records()[-1]
+    assert third["inbox"] is None
+    assert "Attached files are " not in third["stdin"]
     row = _journal.get(dispatch.home, "third")
     assert row is not None
     assert "attachment_identity" not in json.loads(row["launch"])

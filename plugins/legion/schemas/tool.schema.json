@@ -22,52 +22,6 @@
               "pathFolder"
             ]
           }
-        },
-        {
-          "if": {
-            "properties": {
-              "resolver": {
-                "const": "release-assets"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "verification": {
-                "const": "asset-digest"
-              },
-              "assetName": false,
-              "url": false,
-              "checksumUrl": false
-            },
-            "required": [
-              "metadataUrl",
-              "assetPattern"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "resolver": {
-                "const": "lts-index"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "verification": {
-                "const": "checksum-file"
-              },
-              "assetPattern": false
-            },
-            "required": [
-              "metadataUrl",
-              "assetName",
-              "url",
-              "checksumUrl"
-            ]
-          }
         }
       ],
       "properties": {
@@ -80,10 +34,7 @@
           "type": "string"
         },
         "resolver": {
-          "enum": [
-            "release-assets",
-            "lts-index"
-          ],
+          "const": "release-assets",
           "type": "string"
         },
         "metadataUrl": {
@@ -95,23 +46,8 @@
           "minLength": 1,
           "type": "string"
         },
-        "assetName": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "url": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "checksumUrl": {
-          "minLength": 1,
-          "type": "string"
-        },
         "verification": {
-          "enum": [
-            "asset-digest",
-            "checksum-file"
-          ],
+          "const": "asset-digest",
           "type": "string"
         },
         "arguments": {
@@ -128,6 +64,8 @@
       "required": [
         "kind",
         "resolver",
+        "metadataUrl",
+        "assetPattern",
         "verification",
         "arguments"
       ],
@@ -348,6 +286,16 @@
         "enabledField": {
           "minLength": 1,
           "type": "string"
+        },
+        "requiredFields": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -678,6 +626,10 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "type": "string"
     },
+    "displayName": {
+      "minLength": 1,
+      "type": "string"
+    },
     "command": {
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"
@@ -704,6 +656,19 @@
         ]
       },
       "type": "object"
+    },
+    "localLoginFileOnlyOn": {
+      "description": "Host systems where loginFiles.ready is the only sign-in store.",
+      "items": {
+        "enum": [
+          "windows",
+          "linux",
+          "macos"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
     },
     "foundry": {
       "anyOf": [

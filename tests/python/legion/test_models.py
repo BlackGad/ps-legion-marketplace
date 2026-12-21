@@ -28,17 +28,6 @@ FIXTURES = REPO / "tests" / "fixtures"
 SKILLS = REPO / "plugins" / "legion" / "skills"
 TOOL_CASES = json.loads((FIXTURES / "tools" / "schema-cases.json").read_text(encoding="utf-8"))
 COPILOT = SKILLS / "legion-copilot" / "tool.json"
-LTS_ZIP: dict[str, JsonValue] = {
-    "kind": "zip",
-    "resolver": "lts-index",
-    "metadataUrl": "https://example.test/index.json",
-    "assetName": "tool.zip",
-    "url": "https://example.test/tool.zip",
-    "checksumUrl": "https://example.test/sums.txt",
-    "verification": "checksum-file",
-    "arguments": [],
-    "pathFolder": "tool",
-}
 
 
 def issue_lines(model: type[PersonalisationSettings] | type[ProjectSettings], text: str) -> list[str]:
@@ -85,12 +74,6 @@ def problems(error: pytest.ExceptionInfo[ValidationError]) -> list[str]:
         where = ".".join(str(part) for part in problem["loc"])
         found.append(f"{where}: {problem['msg']}" if where else problem["msg"])
     return found
-
-
-def with_download(download: dict[str, JsonValue]) -> str:
-    data = json.loads(COPILOT.read_text(encoding="utf-8"))
-    data["install"]["windows"]["download"]["zip"] = download
-    return json.dumps(data)
 
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/tool.json")), FIXTURES / "tools" / "legion-fourth" / "tool.json"], ids=lambda path: path.parent.name)
@@ -154,28 +137,6 @@ def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
     assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
     valid = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]})
     assert valid.channels[0].model_dump(exclude_none=True) == row | {"guardian": "keeper"}
-
-
-def test_lts_index_zip_download_is_accepted() -> None:
-    ToolDescriptor.model_validate_json(with_download(LTS_ZIP))
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"pathFolder": None}, "a zip download needs pathFolder"),
-        ({"kind": "msi"}, "only a zip download has pathFolder"),
-        ({"assetPattern": "x"}, "resolver 'lts-index' does not allow assetPattern"),
-        ({"checksumUrl": None}, "resolver 'lts-index' needs checksumUrl"),
-        ({"verification": "asset-digest"}, "resolver 'lts-index' needs verification 'checksum-file'"),
-        ({"resolver": "release-assets", "assetName": None, "url": None, "checksumUrl": None}, "resolver 'release-assets' needs assetPattern"),
-    ],
-)
-def test_download_rules_follow_kind_and_resolver(change: dict[str, JsonValue], message: str) -> None:
-    download: dict[str, JsonValue] = {key: value for key, value in (LTS_ZIP | change).items() if value is not None}
-    with pytest.raises(ValidationError) as error:
-        ToolDescriptor.model_validate_json(with_download(download))
-    assert [problem.split("Value error, ")[-1] for problem in problems(error)] == [message]
 
 
 @pytest.mark.parametrize(

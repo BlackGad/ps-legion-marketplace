@@ -11,7 +11,7 @@ from uuid import uuid4
 from legion.core import _settings_io
 from legion.core._apply import Say
 from legion.core._exchange_archive import EXCHANGE_TOOLS
-from legion.core._plugin import PLUGIN_ROOT
+from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT
 from legion.core._run import display_command
 from legion.core._settings_models import (
     PersonalisationSettings,
@@ -19,25 +19,41 @@ from legion.core._settings_models import (
     WorkerSystem,
     resolve_worker,
 )
-from legion.core._skill_limits import tool_label
-from legion.core._validate import placement_refusal
+from legion.core._validate import placement_refusal, tool_title
 from legion.services.accounts._accounts import get_tool
 from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
-from legion.services.workers import WorkerError, _setup, _ssh
+from legion.services.workers import (
+    WorkerError,
+    _connect,
+    _setup,
+    _ssh,
+)
 
 _PART_NAMES = {"uv": "uv", "python": "Python", "legion": "Legion", "git": "Git", "plugin": "Legion plugin"}
+_INSTALL_FAILURES = {
+    "download": "download failed. Check HTTPS access on the worker.",
+    "no asset": "the official release has no matching download.",
+    "no digest": "the official download has no SHA-256 digest.",
+    "hash mismatch": "the download did not match its SHA-256 digest.",
+    "bad zip": "the download is not a valid ZIP.",
+    "no executable": "the download is missing the expected executable.",
+    "linked folder": "the installation folder contains a link.",
+    "in use": "the installed program is in use on the worker. Stop it, then run this again.",
+    "occupied folder": "the installation folder already has files. Move or remove it, then run this again.",
+    "no version": "the installed command did not report a version.",
+}
 _STEP = re.compile(
-    rb"legion-step (guard|admin|identity|runs|policy|curl|copilot-prerequisites|uv|python|legion|git|plugin|claude|codex|copilot) "
-    rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?\r?\n"
+    rb"legion-step (guard|admin|identity|runs|policy|curl|uv|python|legion|git|plugin|claude|codex|copilot) "
+    rb"(installed|updated|refreshed|skip|ready|missing|refused|failed)"
+    rb"(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?"
+    rb"(?: (" + "|".join(_INSTALL_FAILURES).encode("ascii") + rb"|exit -?[0-9]{1,10}))?\r?\n"
 )
 _LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
 _HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
 _NO_CURL = "worker {w}: curl is missing; install it on the worker, then run this again."
-_COPILOT_REQUIREMENTS = "Copilot CLI requires Node.js 22 or later and npm on PATH, with a writable npm global install folder and its bin folder on PATH."
-_NO_COPILOT_PREREQUISITES = "worker {w}: " + _COPILOT_REQUIREMENTS + ' Set these up for the worker login, for example with `npm config set prefix "$HOME/.local"`, then run deploy again.'
 _POLICY = "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."
 _RECOVERY = "Wait a few minutes, then run the same command again."
 _INCOMPLETE = "worker {w}: preparation stopped before it finished; the worker may still be finishing. " + _RECOVERY
@@ -94,7 +110,7 @@ class Target:
             return f"skip: worker {self.alias} with {', '.join(labels)} (already done)"
         prior = f"{before.version or 'unavailable'} → " if before.version != after.version else ""
         legion = f"Legion {prior}{after.version} (protocol {after.protocol})"
-        tools = [f"{tool_label(key, full=True)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
+        tools = [f"{tool_title(key)} {versions.get(key) or 'unavailable'} → {current.get(key) or 'unavailable'}" for key in self.tools if versions.get(key) != current.get(key)]
         refreshed = f" Refreshed with the official installer: {', '.join(prepared.refreshed)}." if prepared.refreshed else ""
         return f"worker {self.alias} updated: {', '.join([legion, *tools])}.{refreshed}"
 
@@ -117,20 +133,20 @@ class Target:
         if self.probe.system == "windows":
             lines.append("Check Git and install MinGit in the user's home if needed.")
         for tool in self.tools:
-            name = tool_label(tool, full=True)
+            name = tool_title(tool)
             if before.programs.get(tool):
                 lines.append(f"Refresh {name} with its official installer and check the resulting version.")
             elif tool in before.programs:
                 lines.append(f"Install {name} with its official installer.")
             else:
                 lines.append(f"Install or refresh {name} with its official installer.")
-            if tool == "copilot":
-                if self.probe.system == "windows":
-                    lines.append("Copilot CLI uses the official per-user MSI on Windows.")
-                else:
-                    commands = _tool_install.install_commands(_tool_install.find_recipe(tool), self.probe.system)
-                    lines.append(_COPILOT_REQUIREMENTS)
-                    lines.extend(f"After approval, Legion runs {display_command(command)}." for command in commands)
+            if self.probe.system == "windows":
+                windows = _tool_install.find_recipe(tool).windows
+                if windows is not None and windows.download.zip.kind == "zip":
+                    lines.append(f"{name} uses the verified official ZIP in the worker's home on Windows.")
+            else:
+                commands = _tool_install.install_commands(_tool_install.find_recipe(tool), self.probe.system)
+                lines.extend(f"After approval, Legion runs {display_command(command)}." for command in commands)
         return "\n".join(lines)
 
     @contextmanager
@@ -182,18 +198,27 @@ def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
 
 
 def _refuse_unlisted_accounts(alias: str, system: WorkerSystem, identity: str, accounts: dict[str, str]) -> None:
-    # Apply refreshes the accounts the worker holds; this check compares the ready accounts it lists, for a worker already on this protocol.
-    differing: set[str] = set()
+    # The worker lists stock accounts, including incomplete ones, and omits mismatched accounts.
+    recovery: list[str] = []
     for tool in EXCHANGE_TOOLS:
         if placement_refusal(get_tool(tool), "ssh", system):
             continue
         listed = _setup.ask_json(alias, system, "accounts", identity, tool, step="looking for worker accounts").get("accounts")
-        if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
+        if not isinstance(listed, list) or not all(isinstance(name, str) and re.fullmatch(NAME_PATTERN, name) for name in listed):
             raise WorkerError(_setup.NOT_UNDERSTOOD.format(w=alias))
         known = {name for name, account_tool in accounts.items() if account_tool == tool}
-        differing |= known.symmetric_difference(listed)
-    if differing:
-        raise WorkerError(f"worker {alias} and this machine list different accounts: {', '.join(sorted(differing))}; add or remove them so both agree, then run this again.")
+        for name in sorted(known.difference(listed)):
+            recovery.append(
+                f"Missing from the account list on worker {alias}: {name}. "
+                f"If it still exists there, restore it as a stock {tool} account in its own folder. "
+                f"If it is gone, run 'legion account remove {name} --forget'."
+            )
+        for name in sorted(set(listed) - known):
+            recovery.append(
+                f"Only on worker {alias}: {name}. Run 'legion account add {tool} {name} --remote {alias}' to keep it. To drop it, add it first and then run 'legion account remove {name}'."
+            )
+    if recovery:
+        raise WorkerError("\n".join([f"worker {alias} and this machine list different accounts.", *recovery, f"Then run 'legion remote deploy {alias}' again."]))
 
 
 def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bool) -> None:
@@ -204,6 +229,20 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
         runs.update(run for account in accounts for run in unsettled(home, account=account))
     if runs:
         raise WorkerError(f"worker {alias} has runs to settle: {', '.join(sorted(runs))}; collect them, then run this again.")
+
+
+def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *, required: bool) -> _setup.Hello:
+    before = _setup.Hello() if probe.launcher_present is False else _setup.deploy_hello(alias, probe.system, recorded=record is not None)
+    if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
+        raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
+    if before.version is None:
+        if not _ssh.probe_identity(alias, probe.system, record.identity if record else None, required=required):
+            raise WorkerError((_setup.DIFFERENT_MACHINE if record else _setup.OTHER_HOST).format(w=alias))
+    elif record is None and before.identity is not None:
+        raise WorkerError(_setup.OTHER_HOST.format(w=alias))
+    elif record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or required):
+        raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    return before
 
 
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
@@ -218,24 +257,19 @@ def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: li
     accounts = _accounts(settings, alias)
     if account_tool is None:
         _refuse_runs(home, alias, accounts, locked=locked)
-    probe = _ssh.probe(alias)
+    try:
+        probe = _ssh.probe(alias)
+    except _ssh.ProbeConnectionError as error:
+        if error.failure in ("cannot connect", "connection timeout") and (hint := _connect.missing_alias_hint(alias)):
+            raise WorkerError(f"{error}{hint}") from None
+        raise
     if record is not None and record.os is not None and record.os != probe.system:
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
     if tool is not None and system is None and (reason := placement_refusal(tool, "ssh", probe.system)):
         raise WorkerError(reason)
     if probe.system != "windows" and probe.git_version is None:
         raise WorkerError(_setup.NO_GIT.format(w=alias))
-    before = _setup.Hello()
-    if probe.launcher_present is not False:
-        before = _setup.deploy_hello(alias, probe.system, recorded=record is not None)
-    if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
-        raise WorkerError(f"worker {alias} speaks exchange protocol {before.protocol}; update Legion on this machine first, then run this again.")
-    # A protocol refusal supplies no identity. The bootstrap guard checks it before writing.
-    if before.version is not None:
-        if record is None and before.identity is not None:
-            raise WorkerError(_setup.OTHER_HOST.format(w=alias))
-        if record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or accounts):
-            raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
+    before = _inspect_hello(alias, probe, record, required=bool(accounts))
     if account_tool is None and record is not None and before.protocol == int(_setup.PROTOCOL) and before.identity == record.identity and record.os is not None:
         _refuse_unlisted_accounts(alias, probe.system, record.identity, accounts)
     target = Target(alias, probe, before, record, accounts, sorted(set(accounts.values()) | set(tools)), ref)
@@ -275,7 +309,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
     ready = False
     lines = reply.out.splitlines(keepends=True)
     refusals = {"admin": _setup.ADMIN, "guard": _INCOMPLETE, "identity": _setup.DIFFERENT_MACHINE if target.record else _setup.OTHER_HOST, "runs": _HOLDING, "policy": _POLICY, "git": _setup.NO_GIT}
-    missing = {"git": _setup.NO_GIT, "curl": _NO_CURL, "copilot-prerequisites": _NO_COPILOT_PREREQUISITES}
+    missing = {"git": _setup.NO_GIT, "curl": _NO_CURL}
     for match in filter(None, map(_STEP.fullmatch, lines)):
         part, status = match[1].decode(), match[2].decode()
         ready |= part == "guard" and status == "ready"
@@ -284,7 +318,9 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
             raise (WorkerError if ready else GuardRefusalError)(reason.format(w=alias))
         name = _part_name(part)
         if status == "failed" and name is not None:
-            raise WorkerError(f"worker {alias}: preparing {name} failed; run this again, and check HTTPS access from there if it repeats.")
+            detail = (match[4] or b"").decode("ascii")
+            reason = f"installation command exited {detail.removeprefix('exit ')}." if detail.startswith("exit ") else _INSTALL_FAILURES.get(detail)
+            raise WorkerError(f"worker {alias}: preparing {name} failed" + (f": {reason}" if reason else ". Run this again."))
         if status == "refreshed":
             if name is None:
                 raise WorkerError(_INCOMPLETE.format(w=alias))
@@ -298,7 +334,7 @@ def _read_reply(target: Target, reply: _ssh.Reply) -> tuple[bool, tuple[str, ...
 
 
 def _part_name(part: str) -> str | None:
-    return tool_label(part, full=True) if part in EXCHANGE_TOOLS else _PART_NAMES.get(part)
+    return tool_title(part) if part in EXCHANGE_TOOLS else _PART_NAMES.get(part)
 
 
 def _say_step(target: Target, line: bytes, say: Say) -> None:

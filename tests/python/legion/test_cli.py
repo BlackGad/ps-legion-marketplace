@@ -335,6 +335,8 @@ def test_remote_deploy_previews_tools_in_sorted_order(tools: tuple[str, ...], tm
             return subprocess.CompletedProcess(command, 0, b"", b"")
         if command[-1].startswith("printf 'legion-os"):
             return subprocess.CompletedProcess(command, 0, b"legion-os Linux\ngit version 2.43.0\n", b"")
+        if "legion-identity" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, b"legion-identity absent\n", b"")
         assert command[-3:-1] == ["_remote", "hello"]
         return subprocess.CompletedProcess(command, 127, b"", b"legion not found")
 
@@ -343,8 +345,8 @@ def test_remote_deploy_previews_tools_in_sorted_order(tools: tuple[str, ...], tm
     flags = [word for tool in tools for word in ("--tool", tool)]
     assert run(["--home", str(tmp_path), "remote", "deploy", "build-box", *flags]) == 0
     output = capsys.readouterr().out
-    assert "Node.js 22 or later" in output
-    assert "npm install -g @github/copilot" in output
+    assert "https://gh.io/copilot-install" in output
+    assert "npm install" not in output
     assert "remote deploy build-box --tool claude --tool codex --tool copilot --approval " in output
     assert not (tmp_path / ".legion").exists()
 

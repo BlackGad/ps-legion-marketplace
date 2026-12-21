@@ -72,12 +72,29 @@ def list_plugins(tool: str, folder: Path, installed: list[str], disabled: list[s
             version = "0.0.0"
         enabled = plugin not in disabled
         if tool == "claude":
-            rows.append({"id": plugin, "version": version, "installPath": str(root), "enabled": enabled})
+            rows.append({"id": plugin, "version": version, "installPath": str(root), "enabled": enabled, "scope": "user"})
         elif tool == "codex":
             rows.append({"pluginId": plugin, "version": version, "installed": True, "enabled": enabled})
         else:
             rows.append({"name": name, "marketplace": market, "version": version, "enabled": enabled})
     print(json.dumps({"installed": rows, "available": []} if tool == "codex" else rows))
+
+
+def add_marketplace(tool: str, operands: list[str], markets: dict[str, str | dict[str, str]]) -> None:
+    location, *ref = operands
+    checkout = os.environ.get("FAKE_CLI_MARKETPLACE_CHECKOUT")
+    registration = None
+    repo = os.environ.get("FAKE_CLI_MARKETPLACE_REPO", "BlackGad/ps-legion-marketplace")
+    if checkout and location in (f"{repo}#stable", f"{repo}#main", repo):
+        assert not ref or (tool == "codex" and ref in (["--ref", "stable"], ["--ref", "main"]))
+        repo, _, branch = location.partition("#")
+        registration = {"repo": repo, "ref": ref[-1] if ref else branch}
+        location = checkout
+    else:
+        assert not ref, operands
+    source = Path(location).resolve()
+    manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+    markets[manifest["name"]] = {"root": str(source), **registration} if registration else str(source)
 
 
 def read_listing(formats: Path, args: list[str]) -> Any:
@@ -119,7 +136,7 @@ def plugin_command(tool: str, args: list[str]) -> int:
 
     state_file = folder / "fake-cli.json"
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {"marketplaces": {}, "plugins": []}
-    markets: dict[str, str | dict[str, object]] = state["marketplaces"]
+    markets: dict[str, str | dict[str, str]] = state["marketplaces"]
     installed: list[str] = state["plugins"]
     if verb == "list":
         if marketplace:
@@ -131,8 +148,7 @@ def plugin_command(tool: str, args: list[str]) -> int:
         return 0
 
     if marketplace and verb == "add":
-        name, registration = marketplace_registration(tool, operands)
-        markets[name] = registration
+        add_marketplace(tool, operands, markets)
     elif marketplace and verb == "remove":
         name, *flags = operands
         assert flags == (["--force"] if tool == "copilot" else []), args
@@ -142,8 +158,18 @@ def plugin_command(tool: str, args: list[str]) -> int:
         # Codex refuses to upgrade a local marketplace by name; a bare upgrade skips it.
         assert (tool == "codex" and not operands) or (tool != "codex" and len(operands) == 1 and operands[0] in markets), args
     elif not marketplace and verb in (("add",) if tool == "codex" else ("install", "update")):
-        [plugin] = operands
-        copy_marketplace_plugin(tool, folder, plugin, markets)
+        plugin, *flags = operands
+        assert flags == (["--scope", "user"] if tool == "claude" and verb == "update" else []), args
+        name, market = plugin.split("@")
+        location = markets[market]
+        if isinstance(location, dict):
+            location = location["root"]
+        source = Path(location)
+        manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        relative = next(row["source"] for row in manifest["plugins"] if row["name"] == name)
+        root = plugin_root(tool, folder, plugin)
+        root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source / relative, root, dirs_exist_ok=True)
         if plugin not in installed:
             installed.append(plugin)
         if plugin in state.get("disabled", []):
@@ -156,37 +182,6 @@ def plugin_command(tool: str, args: list[str]) -> int:
         raise ValueError(f"unexpected {tool} arguments: {args}")
     state_file.write_text(json.dumps(state), encoding="utf-8")
     return 0
-
-
-def marketplace_registration(tool: str, operands: list[str]) -> tuple[str, str | dict[str, object]]:
-    location, *flags = operands
-    if flags:
-        assert tool == "codex", operands
-        flag, ref = flags
-        assert flag == "--ref", operands
-        location += f"#{ref}"
-    repo = os.environ.get("FAKE_CLI_MARKETPLACE_REPO", "BlackGad/ps-legion-marketplace")
-    checkout = os.environ.get("FAKE_CLI_MARKETPLACE_CHECKOUT") if location in (f"{repo}#stable", f"{repo}#main", repo) else None
-    source = Path(checkout or location).resolve()
-    manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
-    if checkout:
-        repo, _, ref = location.partition("#")
-        return manifest["name"], {"root": str(source), "source": {"repo": repo, "ref": ref}}
-    return manifest["name"], str(source)
-
-
-def copy_marketplace_plugin(tool: str, folder: Path, plugin: str, markets: dict[str, str | dict[str, object]]) -> None:
-    name, market = plugin.split("@")
-    location = markets[market]
-    if isinstance(location, dict):
-        location = location.get("root")
-    assert isinstance(location, str), "fake installs require a marketplace fixture"
-    source = Path(location)
-    manifest = json.loads((source / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
-    relative = next(row["source"] for row in manifest["plugins"] if row["name"] == name)
-    root = plugin_root(tool, folder, plugin)
-    root.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source / relative, root, dirs_exist_ok=True)
 
 
 def fail_command(tool: str, qualified: str) -> int:

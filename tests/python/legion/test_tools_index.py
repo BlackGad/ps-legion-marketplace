@@ -199,7 +199,7 @@ def test_generation_refuses_a_directory_at_a_hook_output(generator: ModuleType, 
 @pytest.mark.parametrize(
     ("file_name", "field", "value"),
     [
-        ("helpers.json", "node.check", 42),
+        ("helpers.json", "git.check", 42),
         ("skills/legion-codex/tool.json", "plugin.defaultConfigDir", "/outside"),
         ("skills/legion-telegram/channel.json", "launch", {"unknown": []}),
     ],
@@ -388,9 +388,9 @@ def test_rejects_invalid_channel_tool(generator: ModuleType, plugin: Path, tool:
     ("field", "value", "message"),
     [
         ("git.windows.download.msi.assetPattern", "[", "regular expression"),
-        ("node.windows.download.zip.checksumUrl", None, "checksumUrl"),
-        ("node.macos.needs", ["git"], "helper 'node' cannot have prerequisites"),
-        ("node.linux.needs", ["missing"], "unknown helper prerequisite 'missing'"),
+        ("git.windows.download.zip.assetPattern", None, "assetPattern"),
+        ("git.macos.needs", ["git"], "helper 'git' cannot have prerequisites"),
+        ("git.linux.needs", ["missing"], "unknown helper prerequisite 'missing'"),
     ],
 )
 def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
@@ -401,7 +401,7 @@ def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str,
 
 def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path) -> None:
     helpers = plugin / "helpers.json"
-    recipe = json.loads(helpers.read_bytes())["node"]
+    recipe = json.loads(helpers.read_bytes())["git"]
     edit_json(helpers, "codex", recipe)
     with pytest.raises(ValueError, match="helper/tool id collision 'codex'"):
         generator.render_tools_index(plugin / "skills")

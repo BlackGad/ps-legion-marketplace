@@ -66,6 +66,8 @@ def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "s
     assert result.exit_code == 0
     assert lines[-1] == DONE
     assert lines.index("Dismiss plan:") < lines.index(PLAN_LAST) < lines.index("Results:")
+    restored_rules = any(line.strip().startswith("AGENTS.md ") and line.endswith(" restored") for line in lines[lines.index("Results:") + 1 :])
+    assert restored_rules == (mode == "shared")
     assert ("Warning: this repository's legion history in .legion/ is deleted with it." in lines) == (mode == "private")
     assert not (repo / ".legion").exists()
     assert exclude_text(repo) == exclude_before

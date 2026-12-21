@@ -20,6 +20,7 @@ def describe_profile(_file: Path, contents: str | None, _tool: object) -> tuple[
     return None, [], []
 
 
+# "worker": the edit applies to container and SSH accounts; "local" would apply it on this machine.
 PROFILE = ("worker", "profile.ini", "utf-8", "Use a readable, writable sample profile.ini", describe_profile)
 
 
@@ -42,4 +43,4 @@ if __name__ == "__main__":
     request = json.load(sys.stdin)
     session = request["resume"]
     args = resume_arguments(session) if session else ["work"]
-    print(json.dumps({"args": [*args, "--brief", request["brief"]], "stdin": "none", "fallback": request["report"] + ".txt", **({"session": session} if session else {})}))
+    print(json.dumps({"args": [*args, "--brief", request["brief"]], "stdin": "none", "fallback": request["report"] + ".stdout.md", **({"session": session} if session else {})}))

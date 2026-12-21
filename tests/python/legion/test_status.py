@@ -21,6 +21,7 @@ from legion.services.dispatch import _journal
 
 from legion.services.repository import _guard, _repository
 from legion.services.lifecycle import _targets
+from legion.services.installation import _tool_install
 from legion.services.status import _status
 from legion.core import _validate
 from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
@@ -116,14 +117,25 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     assert "  claude-remote  claude   ssh        worker build-box" in capsys.readouterr().out.splitlines()
 
 
-@pytest.mark.parametrize(("tool", "ready"), [("claude", False), ("claude", True), ("copilot", None)])
+@pytest.mark.parametrize(("tool", "ready", "read_error"), [("claude", False, False), ("claude", True, False), ("claude", None, True), ("copilot", None, False)])
 @pytest.mark.parametrize("selector", ["container", "container:analysis"])
-def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, ready: bool | None, selector: str) -> None:
+def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, ready: bool | None, read_error: bool, selector: str
+) -> None:
     home = tmp_path / "home"
     folder = home / ".legion/agents" / f"{tool}-box"
     folder.mkdir(parents=True)
     if ready:
         (folder / ".credentials.json").touch()
+    if read_error:
+        lstat = Path.lstat
+
+        def unreadable(path: Path) -> os.stat_result:
+            if path == folder / ".credentials.json":
+                raise PermissionError("fixture")
+            return lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", unreadable)
     channels = _validate.load_descriptors(ChannelDescriptor, "channel.json")
     telegram = next(channel for channel in channels if channel.id == "telegram")
     state = telegram.states["claude"]
@@ -138,10 +150,61 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     [account] = report.accounts
     assert account.placement == "container"
     assert account.login_file_present is ready
+    assert json.loads(report.model_dump_json())["accounts"][0]["login_file_present"] is ready
     assert account.legion_version is None
     assert report.warnings == []
     account_line = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[ready]
-    assert f"  {tool}-box  {tool}  container  {account_line}" in _status.status_lines(report)
+    lines = _status.status_lines(report)
+    assert f"  {tool}-box  {tool}  container  {account_line}" in lines
+    assert "Next: add a local account" in lines
+    assert "  legion account add <tool> <name>" in lines
+    assert not any("account signin" in line for line in lines)
+
+
+@pytest.mark.parametrize("local_login", [None, False, True])
+def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_login: bool | None) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    agents = [{"id": "remote-a", "tool": "codex", "worker": "build-box"}]
+    if local_login is not None:
+        container = home / ".legion/agents/claude-box"
+        local = home / ".legion/agents/local-a"
+        agents.extend([{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(container)}, {"id": "local-a", "tool": "codex", "configDir": str(local)}])
+        write(container / ".credentials.json", "")
+    if local_login:
+        write(home / ".legion/agents/local-a/auth.json", "")
+    write(home / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "workers": [{"id": "build-box", "identity": "5b1e" * 8}], "agents": agents, "channels": []}))
+    report = status(tmp_path, home)
+    assert report.settings.state == "ok", report.problems
+    lines = _status.status_lines(report)
+    heading = "Next: add a local account" if local_login is None else "Next: set up your Guardian"
+    assert heading in lines
+    assert [line for line in lines if "account signin" in line] == (["  legion account signin local-a"] if local_login is False else [])
+    assert "  Or sign in to another of your accounts." not in lines
+
+
+def test_container_status_uses_ready_file_without_presence_only_signin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = tmp_path / "plugin"
+    skills = REPO / "plugins/legion/skills"
+    shutil.copytree(skills, plugin / "skills", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(REPO / "plugins/legion/tools.json", plugin / "tools.json")
+    tool_file = plugin / "skills/legion-claude/tool.json"
+    tool = json.loads(tool_file.read_text(encoding="utf-8"))
+    tool["identityEnvironment"].pop("localPresenceOnly")
+    write(tool_file, json.dumps(tool))
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    home = tmp_path / "home"
+    folder = home / ".legion/agents/claude-box"
+    write(
+        home / ".legion/configuration/personalisation.json",
+        json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)}], "channels": []}),
+    )
+    [account] = status(tmp_path, home).accounts
+    assert account.login_file_present is False
+    write(folder / ".credentials.json", "")
+    [account] = status(tmp_path, home).accounts
+    assert account.login_file_present is True
 
 
 @pytest.mark.integration
@@ -318,12 +381,14 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
 
 
 @pytest.mark.integration
-def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> None:
+def test_status_report_matches_status_lines(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     repo, home = parity_home
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     before = snapshot(home), snapshot(repo)
     report = status(repo, home)
     assert (snapshot(home), snapshot(repo)) == before
+    assert report.knowledge.state == "not asked"
     tool_width = max((len(row.tool) for row in report.outlanders), default=0)
     folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
     assert _status.status_lines(report) == [
@@ -331,12 +396,11 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path]) -> N
         "  claude-a     claude   local      legion missing        ~/.claude",
         "  codex-a      codex    local      legion missing        ~/.codex",
         "  copilot-box  copilot  container  login checked at run",
-        *(["outlanders", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  legion missing" for row in report.outlanders)] if report.outlanders else []),
+        *(["also on this computer, outside Legion", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  Legion not installed" for row in report.outlanders)] if report.outlanders else []),
         "channels",
         "  main  telegram  keeper  supports: claude, codex",
         "guardians",
         "  keeper  asleep",
-        "knowledge: off (not asked)",
         "repo Shared   newest tag: none   handoff: no",
         "assigned Guardian: none",
         "strategy: no current work | backlog: 0",
@@ -434,13 +498,10 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "No accounts yet. Add one: legion account add <tool>",
-        "guardians: none",
-        "knowledge: off (not asked)",
-        "repo none",
-        "assigned Guardian: none",
-    ]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:4] == ["No accounts yet.", "guardians: none", "", "Next: add your first account"]
+    assert "repo none" not in lines
+    assert not any(line.startswith("knowledge:") for line in lines)
     assert run(["--home", str(home), "status", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["data"]
     assert report["settings"]["state"] == "missing"
@@ -688,7 +749,6 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
         "personalisation.json: Worker fixture-worker (workers[1]) duplicates worker fixture-worker (workers[0])",
-        "personalisation.json: Account copilot-a (agents[0]) cannot use worker fixture-worker (workers[0]). Copilot CLI does not support SSH workers; its skill lists: none.",
     ]
 
 
@@ -875,6 +935,7 @@ def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
 
 
 def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
     home = tmp_path / "home"
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     configured = settings(home)
@@ -893,8 +954,8 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert run(["--home", str(home), "status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "accounts",
-        "  claude-a  claude  local  legion 0.6.0    ~/.claude",
-        "  codex-a   codex   local  legion missing  ~/.codex-work",
+        "  claude-a  claude  local  legion 0.6.0, sign-in needed  ~/.claude",
+        "  codex-a   codex   local  legion missing                ~/.codex-work",
         "channels",
         "  my-telegram  telegram  keeper  supports: claude, codex",
         "guardians",
@@ -902,8 +963,6 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
         "knowledge: on",
         "  knowledge hub missing: ~/.legion/knowledge",
         "  wiki plugin missing in: codex-a",
-        "repo none",
-        "assigned Guardian: none",
     ]
     assert snapshot(home) == before
 
@@ -1107,8 +1166,8 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         assert [channel.id for channel in report.channels] == ["my-telegram"]
         assert "clean copy from a trusted release" in problem["fix"]
     lines = _status.status_lines(report)
-    assert lines[lines.index("repo none") + 1] == "assigned Guardian: none"
-    assert any(line.startswith("knowledge:") for line in lines)
+    assert "guardians" in lines
+    assert lines[-1] == "1 problem found."
     if broken in ("tool", "channel"):
         write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))
         assert status(tmp_path, home).problems == []

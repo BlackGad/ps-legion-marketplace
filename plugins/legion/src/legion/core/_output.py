@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-NO_ACCOUNTS = "No accounts yet. Add one: legion account add <tool>"
+NO_ACCOUNTS = "No accounts yet. Run legion account add to see the tools."
 
 
 def list_lines(section: str | None, rows: Sequence[Sequence[str]]) -> list[str]:
@@ -10,6 +10,15 @@ def list_lines(section: str | None, rows: Sequence[Sequence[str]]) -> list[str]:
         cells = [cell.ljust(width) for cell, width in zip(row, widths, strict=True)]
         lines.append("  " + "  ".join(cells).rstrip())
     return lines
+
+
+def sign_in_lines(legion: str, account: str) -> list[str]:
+    return [
+        "Next: sign in to your account",
+        "  Run this command and follow the sign-in prompts.",
+        "",
+        f"  {legion} account signin {account}",
+    ]
 
 
 def error_line(message: str) -> str:

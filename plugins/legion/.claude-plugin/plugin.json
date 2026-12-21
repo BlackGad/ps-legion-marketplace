@@ -1,7 +1,4 @@
 {
-  "name": "legion",
-  "version": "0.49.1",
-  "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod.",
   "mcpServers": {
     "teams": {
       "type": "stdio",
@@ -15,5 +12,8 @@
       }
     }
   },
-  "channels": [{"server": "teams", "displayName": "Teams"}]
+  "channels": [{"server": "teams", "displayName": "Teams"}],
+  "name": "legion",
+  "version": "0.52.0",
+  "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod."
 }

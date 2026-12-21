@@ -1,5 +1,6 @@
 import _thread
 import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -42,7 +43,7 @@ from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import is_member
 from legion.core._run import hidden_creation_flags
-from legion.core._strategy_models import TITLE_LIMIT, ActivityLog
+from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
     Page,
@@ -74,10 +75,10 @@ from legion.services.repository._repository import requesting_launch_id, require
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
-from legion.services.strategy import StrategyError, Target
+from legion.services.strategy import StrategyError
 from legion.services.strategy import activity as read_activity
-from legion.services.strategy import write as write_strategy
-from legion.services.strategy._write import BacklogAction, GoalAction
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group, input_schema
 
 # Leave 5 s for serialization within Copilot's documented 30 s default.
 CALL_BUDGET = 25.0
@@ -423,6 +424,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "react": ({"message", "emoji"}, set()),
     },
 }
+_ROADMAP_WRITES: dict[str, Group] = {"goals_write": "goals", "backlog_write": "backlog"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
@@ -448,6 +450,8 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
 def _check_tool_calls(server: FastMCP) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
+    protocol.call_tool(validate_input=False)(server.call_tool)
+    roadmap_call = protocol.request_handlers[CallToolRequest]
     protocol.call_tool(validate_input=True)(server.call_tool)
     validated_call = protocol.request_handlers[CallToolRequest]
 
@@ -457,7 +461,12 @@ def _check_tool_calls(server: FastMCP) -> None:
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
-            result = await validated_call(request)
+            if request.params.name in _ROADMAP_WRITES:
+                # Forward the whole payload so the strategy service can check every field together.
+                params = request.params.model_copy(update={"arguments": {"arguments": request.params.arguments or {}}})
+                result = await roadmap_call(request.model_copy(update={"params": params}))
+            else:
+                result = await validated_call(request)
         finally:
             _call_warnings.reset(token)
         if warnings and isinstance(result.root, CallToolResult) and not result.root.isError:
@@ -491,7 +500,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     _add_inbox_tools(server, home)
 
     @server.tool(
-        description="List goals, or show one by id or unique title part, with the tag of each file read. all=true adds closed items from history.",
+        description="List goals, or show one by id or unique title part, with file tags. Use all=true to include closed goals in lists or to show a closed goal from history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(
@@ -540,64 +549,35 @@ def build(home: Optional[Path] = None) -> FastMCP:
         return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder)], page=page, tag=tag, max_tokens=max_tokens)
 
     # Writes run in this process, one short call each; the lock and Git calls have their own limits inside the 25 s budget.
-    async def change_strategy(
-        group: Literal["goals", "backlog"],
-        action: BacklogAction,
-        item: Optional[dict[str, object]],
-        why: Optional[str],
-        target: Optional[Target],
-        repo: Optional[str],
-        intent: Optional[str],
-        tags: dict[str, str],
-    ) -> dict[str, object]:
-        root = Path(repo) if repo is not None else Path.cwd()
+    async def change_strategy(group: Group, arguments: dict[str, object]) -> CallToolResult:
         try:
-            return await anyio.to_thread.run_sync(lambda: write_strategy(root, group, action, item, why, target, intent=intent, tags=tags, home=_resolve_home(home)))
+            result = await anyio.to_thread.run_sync(lambda: write_request(group, arguments, _resolve_home(home)))
         except StrategyError as error:
+            if str(error).startswith("Input validation error:"):
+                return CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))], structuredContent={})
             raise ValueError(str(error)) from None
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, indent=2, ensure_ascii=False))], structuredContent=result)
 
     writes = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
     @server.tool(
-        description=(
-            "Change goals, milestones and tasks and commit it: add, set, move, reorder or close. "
-            "Adding a goal or milestone requires intent (the owner's shaped words) and accepts why for the reason. "
-            "For existing work send the item as read; target holds kind, parent ids, number, order and historyFile. "
-            "For move send only item.id, its current integer revision, the requested status and any needed source parent IDs or waitingOn. "
-            "Send the required tags from your reads."
-        ),
+        description="Change goals, milestones or tasks and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def goals_write(
-        action: GoalAction,
-        tags: dict[str, str],
-        item: Annotated[Optional[dict[str, object]], Field(json_schema_extra={"properties": {"title": {"maxLength": TITLE_LIMIT}}})] = None,
-        repo: Optional[str] = None,
-        why: Optional[str] = None,
-        target: Optional[Target] = None,
-        intent: Optional[str] = None,
-    ) -> dict[str, object]:
-        return await change_strategy("goals", action, item, why, target, repo, intent, tags)
+    async def goals_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("goals", arguments)
 
     @server.tool(
-        description=(
-            "Change the backlog and commit it: add, set, move, reorder, close or pick_up. "
-            "Adding an item requires intent (the owner's shaped words) along with item.reason. "
-            "For existing work send the item as read; for pick_up target holds kind, parent ids, number and title. "
-            "Send the required tags from your reads."
-        ),
+        description="Change the backlog and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
-    async def backlog_write(
-        action: BacklogAction,
-        tags: dict[str, str],
-        item: Optional[dict[str, object]] = None,
-        repo: Optional[str] = None,
-        why: Optional[str] = None,
-        target: Optional[Target] = None,
-        intent: Optional[str] = None,
-    ) -> dict[str, object]:
-        return await change_strategy("backlog", action, item, why, target, repo, intent, tags)
+    async def backlog_write(arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
+        return await change_strategy("backlog", arguments)
+
+    for name, group in _ROADMAP_WRITES.items():
+        registered = server._tool_manager.get_tool(name)
+        assert registered is not None
+        registered.parameters = input_schema(group)
 
     return server
 
