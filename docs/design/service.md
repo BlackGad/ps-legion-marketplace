@@ -10,7 +10,7 @@ The Legion service is one small background program per user and Legion home. It 
 | `python -m legion.host status` | Says whether it runs, since when, its version and process. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
 | `python -m legion.host stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. Prints `skip: Legion service (already stopped)` if the host was already down. Exit code 2 if it cannot confirm the stop in time |
 
-While the lock is held and the state file is missing, both commands ask you to try again and exit 2. Both also exit 2 on Ctrl+C.
+If the lock is held and the state file is missing, status asks you to try again and exits 2. Stop also asks you to try again if it cannot stop a host that is still starting. Both exit 2 on Ctrl+C.
 
 ## Lifetime
 
@@ -22,13 +22,11 @@ While the lock is held and the state file is missing, both commands ask you to t
 
 ## Start at login
 
-- `python -m legion.host register` enables the user's login entry, replaces a definition that differs from the current one and starts the service if it is stopped. It prints `skip:` when the entry is current and the service is running. Stop any manually started copy for that home before registering. `unregister` stops the service and removes the entry. Both are safe to repeat and need no administrator rights.
-- Windows uses an interactive Task Scheduler task for the current user. It runs on battery and has no execution time limit. A windowless Python parent waits for the host to exit. It retries abnormal exits after two seconds and gives up after five runs shorter than a minute in a row. Task Scheduler also retries failures to launch the parent. Use `stop` or `unregister` to end the service on Windows. Task Scheduler's End action can leave the host running. Registration refuses a home or Python path containing `%` or `$(` because Task Scheduler expands those characters. Changes made by hand in the Task Scheduler window keep the task current as long as its description still carries the mark for Legion's current definition.
-- macOS uses a LaunchAgent in the user's GUI session. launchd restarts after an unsuccessful exit and spaces launches at least ten seconds apart. It keeps trying after repeated failures.
-- Linux uses a systemd user unit. It restarts after failure with a two-second delay and allows five starts per minute. Legion leaves linger settings alone. With linger disabled, the unit ends after the last login session. Without a systemd user session, `register` says so and changes nothing.
-- `stop` leaves the login entry in place and ends any pending restart, even when the host has already crashed. It ends the Windows task and waits for the Python processes it launched, stops the systemd unit, or unloads the launchd job while keeping its LaunchAgent file. The next login or `register` starts the service again.
-- The entry belongs to one Legion home and uses the Python environment that registered it. Another home has its own entry. The entry contains paths and arguments only, without a service key.
-- `status` adds a login line and keeps its running-status exit code. The line says `broken` if the enabled entry points to a missing program. On Linux it says `unavailable` when the systemd user manager cannot be reached.
+- `python -m legion.host register` enables start at login and starts the service when it is stopped. With a running host and a current entry, it prints `skip:`. With an outdated entry, it stops the host before replacing the entry and starting the host again. If there is no entry and the host is running, stop the hand-started copy first.
+- `stop` and `unregister` ask the host to finish open requests before stopping it through the login manager. Both confirm that the host released the lock. `stop` keeps the entry and cancels a pending restart after a crash. The next login or `register` starts the host again. `unregister` removes the entry and prints `skip:` if it was already absent.
+- The entry belongs to one Legion home and uses the Python environment that registered it. Keep that environment available for login start. The entry contains the command and its arguments. The service key stays in the running host's state file.
+- `status` keeps its running-status exit code and adds `Start at login: enabled`, `disabled`, `outdated` or `unavailable`. A disabled or changed definition that can be repaired with `register` is reported as outdated where the login manager detects it.
+- `ps-service` manages login entries and restarts after a crash without administrator rights. On Windows, the home and Python paths cannot contain `%` or `$(`, and the Python environment needs `pythonw.exe`. On macOS, register from a desktop login session. On Linux, start at login requires a systemd user session and systemd 242 or later. The service ends after the last login session unless lingering is enabled for the user.
 
 ## Update
 
@@ -49,4 +47,4 @@ Not built.
 
 ## Code
 
-`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. The entry module uses `ps-dependency-injection` to wire the home paths, clock, key source, log, state store, lock, server runner and host. The host receives its dependencies through its constructor and owns their lifetime. The runner creates the FastAPI app directly. The entry module handles the environment, signals, printing and exit. The optional `host` extra declares FastAPI and Uvicorn.
+`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. The entry module uses `ps-dependency-injection` to wire the host and its dependencies, including the server runner and the `ps-service` entry. The host owns the running process's state and lock. The command class coordinates the host and the login entry. The entry module handles the environment, signals, printing and exit. The optional `host` extra declares FastAPI, Uvicorn and `ps-service`.

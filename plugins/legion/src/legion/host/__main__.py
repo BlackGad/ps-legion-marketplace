@@ -18,13 +18,19 @@ from typing import Optional
 import httpx
 import uvicorn
 from ps.di import DI
+from ps.service import Service, ServiceError, ServiceStatus
 
-from legion.core._home import legion_home, resolve_directory, selected_home
+from legion.core._home import (
+    legion_home,
+    repo_key,
+    resolve_directory,
+    selected_home,
+)
 from legion.host._door import make_app
 from legion.host._host import (
-    ALREADY_STOPPED,
     LOOPBACK,
     SHUTDOWN_SECONDS,
+    STOPPED,
     Clock,
     HomePaths,
     Host,
@@ -36,15 +42,6 @@ from legion.host._host import (
     ServiceState,
     StateStore,
 )
-from legion.host._login import (
-    UNREGISTERED,
-    Login,
-    LoginSettings,
-    run_tool,
-)
-from legion.host._login_linux import SystemdLogin
-from legion.host._login_macos import LaunchdLogin
-from legion.host._login_windows import TaskSchedulerLogin, supervise, wait_for_host_exit
 
 
 class Server(uvicorn.Server):
@@ -126,6 +123,85 @@ class ServiceLog:
             handler.handle(logging.LogRecord("legion.host", logging.INFO, "", 0, message, (), None))
 
 
+LOGIN_LABELS = {
+    ServiceStatus.REGISTERED: "enabled",
+    ServiceStatus.NOT_REGISTERED: "disabled",
+    ServiceStatus.OUTDATED: "outdated",
+    None: "unavailable",
+}
+
+
+class HostCommands:
+    def __init__(self, host: Host, service: Callable[[], Service]) -> None:
+        self.host = host
+        self.service = service
+
+    def run(self) -> Result:
+        return self.host.run(pid=os.getpid(), version=version("legion"))
+
+    def status(self) -> Result:
+        with httpx.Client(timeout=1, trust_env=False) as client:
+            result = self.host.status(client)
+        return Result(code=result.code, message=f"{result.message}\nStart at login: {LOGIN_LABELS[self._login_status()]}")
+
+    def _login_status(self) -> ServiceStatus | None:
+        try:
+            return self.service().status()
+        except (ServiceError, ValueError):
+            return None
+
+    def register(self) -> Result:
+        self.host.paths.check()
+        try:
+            service = self.service()
+            if self.host.lock.held():
+                status = service.status()
+                if status is ServiceStatus.REGISTERED:
+                    return Result(code=0, message="skip: Legion service login entry (already registered)")
+                if status is ServiceStatus.NOT_REGISTERED:
+                    return Result(code=2, message="Stop the running Legion service before registering login start")
+                stopped = self.stop()
+                if stopped.code != 0:
+                    return stopped
+            service.register()
+        except ValueError:
+            return Result(code=2, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
+        except ServiceError:
+            return Result(code=2, message="Legion service could not be registered to start at login")
+        return Result(code=0, message="Legion service registered to start at login")
+
+    def stop(self) -> Result:
+        return self._shutdown(remove=False)
+
+    def unregister(self) -> Result:
+        return self._shutdown(remove=True)
+
+    def _shutdown(self, *, remove: bool) -> Result:
+        self.host.paths.check()
+        with httpx.Client(timeout=1, trust_env=False) as client:
+            stopped = self.host.stop(client)
+        removed = False
+        try:
+            service = self.service()
+            if remove:
+                removed = service.unregister()
+            else:
+                service.stop()
+        except (ServiceError, ValueError):
+            if remove:
+                return Result(code=2, message="Legion service could not be removed from login start")
+            # A hand-started host can finish even without a usable login entry.
+            if stopped.code != 0 or self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
+                return Result(code=2, message="Legion service login stop could not be confirmed")
+        if self.host.lock.held():
+            return stopped if stopped.code != 0 else Result(code=2, message="Legion service did not stop in time")
+        if remove:
+            if removed:
+                return Result(code=0, message="Legion service removed from login start")
+            return Result(code=0, message="skip: Legion service login entry (already removed)")
+        return stopped if stopped.code == 0 else STOPPED
+
+
 def build_container(home: Path) -> DI:
     container = DI()
     container.register(HomePaths).factory(HomePaths, home)
@@ -136,87 +212,27 @@ def build_container(home: Path) -> DI:
     container.register(ServiceLock).implementation(ServiceLock)
     container.register(Runner).implementation(ServerRunner)
     container.register(Host).implementation(Host)
+    digest = repo_key(home).rsplit("-", 1)[-1]
+    command = [sys.executable, "-m", "legion.host", "run", "--home", str(home)]
+    container.register(Service).factory(lambda: Service(f"org.legion.host.{digest}", command, "Legion service at login"))
+    container.register(HostCommands).factory(HostCommands, service=lambda: container.require(Service))
     return container
-
-
-def login_entry(settings: LoginSettings) -> Optional[Login]:
-    if sys.platform == "win32":
-        return TaskSchedulerLogin(settings, run_tool)
-    if sys.platform == "darwin":
-        return LaunchdLogin(settings, Path.home(), os.getuid(), run_tool)
-    if sys.platform == "linux":
-        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-        return SystemdLogin(settings, config if config.is_absolute() else Path.home() / ".config", run_tool)
-    return None
-
-
-def login_status(login: Optional[Login]) -> str:
-    try:
-        if login is not None:
-            return login.status()
-    except OSError:
-        pass
-    return "unavailable"
-
-
-def stop_service(host: Host, login: Optional[Login], settings: LoginSettings) -> Result:
-    host.paths.check()
-    with httpx.Client(timeout=1, trust_env=False) as client:
-        result = host.stop(client)
-        if login is not None:
-            login_result = login.stop()
-            if login_result.code != 0:
-                return login_result
-            # A restart can cross the first stop. On Windows the task can also leave its child.
-            confirmed = host.stop(client)
-            if confirmed != ALREADY_STOPPED or result.code != 0:
-                result = confirmed
-    if result.code == 0 and sys.platform == "win32" and not wait_for_host_exit(settings):
-        return Result(code=2, message="Legion service process exit could not be confirmed")
-    return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m legion.host")
     parser.add_argument("command", choices=("run", "status", "stop", "register", "unregister"))
     parser.add_argument("--home", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--supervise", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         home = resolve_directory(legion_home(selected_home(args.home)))
-        settings = LoginSettings(home, Path(sys.executable))
-        if args.supervise:
-            if sys.platform != "win32" or args.command != "run":
-                parser.error("--supervise is for the Windows login task")
-            return supervise(settings)
-        host = build_container(home).require(Host)
-        login = login_entry(settings) if args.command != "run" else None
-        if args.command == "run":
-            result = host.run(pid=os.getpid(), version=version("legion"))
-        elif args.command in ("register", "unregister"):
-            if login is None:
-                result = Result(code=2, message="Legion service login start is unavailable on this system")
-            elif args.command == "register":
-                host.paths.check()
-                result = login.register(running=host.lock.held())
-            else:
-                result = login.unregister()
-                if result == UNREGISTERED and sys.platform == "win32":
-                    # Confirm shutdown even if the scheduler stopped only its action process.
-                    with httpx.Client(timeout=1, trust_env=False) as client:
-                        stopped = host.stop(client)
-                    if stopped.code != 0:
-                        result = Result(code=2, message="Legion login entry was removed but the service stop could not be confirmed")
-        elif args.command == "status":
-            with httpx.Client(timeout=1, trust_env=False) as client:
-                result = host.status(client)
-            result = Result(code=result.code, message=f"{result.message}\nStart at login: {login_status(login)}")
-        else:
-            result = stop_service(host, login, settings)
+        with build_container(home) as container:
+            commands = container.require(HostCommands)
+            result = getattr(commands, args.command)()
     except KeyboardInterrupt:
         result = Result(code=1 if args.command == "run" else 2, message="Legion service command was interrupted")
     except OSError:
-        result = Result(code=2 if args.command in ("stop", "register", "unregister") else 1, message="Legion service command is unavailable")
+        result = Result(code=1 if args.command == "run" else 2, message="Legion service command is unavailable")
     print(result.message)
     return result.code
 
