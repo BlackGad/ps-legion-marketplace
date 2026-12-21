@@ -1,0 +1,173 @@
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from legion.core._run import RunResult
+from legion.core import _service_cli
+from legion.services.installation import _constraints, _service, _uv_tool
+
+
+class InstalledTool:
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.root = root
+        self.home = root / "home with spaces"
+        self.home.mkdir()
+        self.plugin = root / "plugin"
+        self.plugin.mkdir()
+        (self.plugin / "plugin.json").write_text('{"name": "legion", "version": "1.2.3"}', encoding="utf-8")
+        self.python = root / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        self.events: list[str] = []
+        self.version = ""
+        self.has_host = False
+        self.ready = False
+        self.available = True
+        self.broken = False
+        self.fail = ""
+        monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
+        monkeypatch.setattr(_uv_tool, "find_uv", lambda: "uv")
+        monkeypatch.setattr(_uv_tool, "run_command", self.run)
+        monkeypatch.setattr(_constraints, "run_command", self.run)
+        # The fixture only resolves a fake uv tool directory and uses a dummy interpreter file.
+        monkeypatch.setattr(_service, "run_command", self.run)
+
+    def seed(self, *, host: bool = True, version: str = "1.0.0") -> None:
+        self.version = version
+        self.has_host = self.ready = host
+        self.python.parent.mkdir(parents=True, exist_ok=True)
+        self.python.touch()
+
+    def run(self, command: str, args: Sequence[str], **_options: object) -> RunResult:
+        output = ""
+        code = 0
+        if command == str(self.python):
+            if "-c" in args:
+                code = 0 if self.has_host else 3
+            else:
+                assert args[:4] == ["-I", "-B", "-m", "legion.host"]
+                assert args[5:] == ["--home", str(self.home)]
+                verb = args[4]
+                if not self.has_host or self.broken:
+                    code = 1
+                elif verb == "check":
+                    code = _service_cli.CHECK_UNAVAILABLE if not self.available else _service_cli.CHECK_CURRENT if self.ready else _service_cli.CHECK_REGISTER
+                else:
+                    self.events.append(verb)
+                    code = 2 if self.fail == verb or not self.available else 0
+                    if verb == "register" and code == 0:
+                        self.ready = True
+        else:
+            assert command == "uv"
+            match list(args):
+                case ["tool", "list"]:
+                    output = f"legion v{self.version}" if self.version else ""
+                case ["tool", "dir"]:
+                    output = str(self.root)
+                case ["tool", "dir", "--bin"]:
+                    output = str(self.root / "bin")
+                case ["export", *_]:
+                    assert "host" in args
+                case ["tool", "install", spec, *_]:
+                    assert spec.endswith("[mcp,host]")
+                    self.events.append("install")
+                    if self.fail == "install":
+                        code = 2
+                    else:
+                        self.seed(version="1.2.3")
+                        self.ready = False
+                case ["tool", "uninstall", "legion"]:
+                    self.events.append("uninstall")
+                case _:
+                    pytest.fail(f"Unexpected uv arguments {args}")
+        return RunResult(exit_code=code, output=output, error="", timed_out=False)
+
+
+@pytest.fixture
+def tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> InstalledTool:
+    return InstalledTool(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("previous", ["none", "legacy", "legacy current", "running", "unregistered", "current"])
+def test_install_service(tool: InstalledTool, previous: str) -> None:
+    expected = ["install", "register"]
+    if previous != "none":
+        tool.seed(host=not previous.startswith("legacy"), version="1.2.3" if previous in ("legacy current", "unregistered", "current") else "1.0.0")
+    if previous == "running":
+        expected.insert(0, "stop")
+    if previous == "unregistered":
+        tool.ready = False
+        expected = ["register"]
+    if previous == "current":
+        expected = []
+    _uv_tool.install(tool.plugin, tool.home, updating=previous != "none", progress=lambda _line: None)
+    assert tool.events == expected
+
+
+@pytest.mark.parametrize("failure", ["stop", "install", "register"])
+def test_install_service_failure(tool: InstalledTool, failure: str) -> None:
+    tool.seed()
+    tool.fail = failure
+    lines: list[str] = []
+    if failure == "register":
+        _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lines.append)
+        assert any(f"legion --home '{tool.home}' service register" in line for line in lines)
+    else:
+        with pytest.raises(_uv_tool.UvToolError, match="could not confirm" if failure == "stop" else "uv tool install exited"):
+            _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lines.append)
+    assert tool.events == (["stop", "register"] if failure == "stop" else ["stop", "install", "register"])
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_uninstall_confirms_service_removal_first(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, fail: bool) -> None:
+    tool.seed()
+    if sys.platform == "win32":
+        monkeypatch.setattr(_uv_tool._handover, "start", lambda *_args, **_options: tool.events.append("uninstall"))
+    if fail:
+        tool.fail = "unregister"
+        with pytest.raises(_uv_tool.UvToolError, match="could not confirm"):
+            _uv_tool.uninstall(tool.home)
+    else:
+        _uv_tool.uninstall(tool.home)
+    assert tool.events == (["unregister"] if fail else ["unregister", "uninstall"])
+
+
+def test_uninstall_preview_leaves_the_service_in_place(tool: InstalledTool) -> None:
+    tool.seed()
+    preview = _uv_tool.uninstall(tool.home, dry_run=True)
+    assert preview is not None
+    assert any("remove it from login start" in line for line in preview.lines)
+    assert tool.events == []
+
+
+@pytest.mark.parametrize("missing_uv", [False, True])
+def test_unconfirmed_service_removal_keeps_data(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, missing_uv: bool) -> None:
+    tool.seed()
+    data = tool.home / ".legion"
+    (data / "service").mkdir(parents=True)
+    if missing_uv:
+        monkeypatch.setattr(_uv_tool, "find_uv", lambda: None)
+    else:
+        tool.broken = True
+    with pytest.raises(_uv_tool.UvToolError, match="Restore uv" if missing_uv else "could not confirm"):
+        _uv_tool.uninstall(tool.home, purge=[data])
+    assert data.is_dir()
+    assert not (data / "run/stop").exists()
+
+
+@pytest.mark.parametrize("updating", [False, True])
+@pytest.mark.parametrize("available", [False, True])
+def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, updating: bool, available: bool) -> None:
+    tool.seed(version="1.2.3")
+    tool.ready = False
+    tool.available = available
+    monkeypatch.setattr(_uv_tool, "reachable", lambda: True)
+    lines: list[str] = []
+    first = _uv_tool.install(tool.plugin, tool.home, updating=updating, progress=lines.append)
+    repeat = _uv_tool.install(tool.plugin, tool.home, updating=updating, progress=lines.append)
+    assert first.state == ("service setup finished" if available else "already done")
+    assert repeat.state == "already done"
+    assert tool.events == (["register"] if available else [])
+    if not available:
+        assert len(lines) == 2
+        assert all(line.startswith("skip:") and _service_cli.register_hint(tool.home) in line for line in lines)

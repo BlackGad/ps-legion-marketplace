@@ -198,7 +198,7 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
                 if outcome.result == "scheduled":
                     scheduled = outcome.summary
                 outcome = outcome.result
-            changed = outcome not in ("already done", "off", "skipped (no successful plugin copy)")
+            changed = outcome not in ("already done", "off", "skipped", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills)
     _finish_update(results, updated, relaunch, scheduled)

@@ -23,6 +23,7 @@ from pydantic import (
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
+from legion.core._service_cli import SERVICE_FOLDER
 
 
 LOOPBACK = "127.0.0.1"
@@ -90,7 +91,7 @@ class Runner(Protocol):
 class HomePaths:
     def __init__(self, home: Path) -> None:
         self.home = resolve_directory(home)
-        self.folder = self.home / ".legion" / "service"
+        self.folder = self.home / SERVICE_FOLDER
         self.state = self.folder / "state.json"
         self.lock = self.folder / "service.lock"
         self.log = self.folder / "service.log"

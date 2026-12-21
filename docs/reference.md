@@ -39,12 +39,18 @@ Each CLI skill supplies the listing and installed manifest formats. Legion check
 
 Approval plans, questions and results appear on standard output. Automatic finish plans and their diagnostics appear on standard error. Progress, warnings and lines beginning with `Error:` appear on standard error. An install that applies changes gives any PATH and CLI guidance before `Install completed.` If command replacement is scheduled, the result names the handover log.
 
+### Legion service
+
+Install and update start the Legion service and set it to start at login. If registration needs a desktop login or a systemd user session, Legion finishes installing and prints the command to try later, including `--home` for a custom home. A repeat with the same installation skips registration while login start is unavailable. If only the service needs work, approving registration leaves your Legion sessions open. Worker and container installs omit the service.
+
+Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again.
+
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active. Their plans show the session stop step. Only an approved removal waits for sessions.
 2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out, the result names what could not finish. Earlier steps may have succeeded. Retry `legion update`.
 3. On Windows, check the reported replacement or removal log at `<home>/.legion/temp/uv-tool.log` before restarting. `legion status` also reports failed command operations. Close any remaining sessions holding files and retry.
-4. When the update ends with a relaunch reminder, relaunch open Legion sessions; run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
+4. Legion stops the service before replacing the command and tries to start it again even if replacement fails. If Legion cannot confirm the stop, it keeps the installed command. When the update ends with a relaunch reminder, relaunch open Legion sessions. Run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
 
 #### What the stop event waits for
 
@@ -151,7 +157,7 @@ Run `legion uninstall`, or say "Uninstall legion". Uninstall then install is an 
 ### Remove the command and plugins
 
 1. Preview with `--dry-run`, or run uninstall and approve `Apply? [y/N]`. Use `--yes` for an approved plan. Uninstall, purge and their dry runs list active dispatches and exit 1. Let those runs finish before retrying.
-2. Uninstall waits for other registered Legion sessions and their Windows launchers, then removes plugins and marketplaces through each CLI. A failed target leaves the others running and gives exit 1 after the results table.
+2. Uninstall waits for other registered Legion sessions and their Windows launchers. It confirms that the service stopped and its login entry was removed before proceeding. If uv is missing and the home has a service folder, restore uv on PATH and retry. It then removes plugins and marketplaces through each CLI. A failed plugin target leaves the others running and gives exit 1 after the results table.
 3. Uninstall removes the command on macOS and Linux or schedules removal on Windows. If the bootstrap downloads uv, its temporary copy stays available to the removal helper after exit. See [running sessions and recovery](#running-sessions-and-the-stop-event).
 
 Settings, notes, account folders, logins, repositories, stock CLIs, uv and its PATH entry survive uninstall.

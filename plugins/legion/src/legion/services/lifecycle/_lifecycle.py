@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cmp_to_key, partial
 from pathlib import Path
 from typing import Literal
@@ -66,6 +66,8 @@ from legion.services.installation import (
     _user_path,
     _uv_tool,
 )
+from legion.services.installation._command_plan import CommandPlan
+from legion.services.installation._service import START_SERVICE
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import (
@@ -161,6 +163,7 @@ def plan(
     if updating:
         click.echo("Checking the update source...", err=True)
     home = full_path(home)
+    _uv_tool.check_home_path(home)
     if updating and not dry_run and sys.platform == "win32" and _stop_event.has_registered_ancestor(home):
         raise LifecycleError("Close this Legion session, run `legion update` from a terminal, then reopen Legion.")
     changes = Plan(intent, dry_run=dry_run)
@@ -176,6 +179,13 @@ def plan(
     if not updating:
         _home_steps(changes, home)
     _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing)
+    if updating:
+        if not any(step.needs_yes for step in changes.steps):
+            changes.steps.clear()
+        elif _stop_event.running_members(home):
+            click.echo(MEMBERS_KEEP_PLUGIN, err=True)
+    elif not (changes.steps or changes.failures):
+        changes.summary = "Nothing to do. Legion is already installed for the available targets."
     return changes
 
 
@@ -458,82 +468,78 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     if updating:
         click.echo("Checking the installed Legion command...", err=True)
     uv = _uv_tool.find_uv()
+    if uv is None:
+        if not updating:
+            changes.failures.append(Failure(COMMAND_TARGET, _uv_tool.UV_MISSING, home))
+        elif plugins_may_change or fallback or copies:
+            error = _uv_tool.UvToolError(_uv_tool.UV_MISSING)
+            changes.steps.append(Step(_uv_tool.UV_MISSING, COMMAND_TARGET, home, partial(_removal_error, error)))
+        return
+    if not (fallback or (copies if updating else roots) or plugins_may_change):
+        if not updating:
+            changes.notices.append("skip: legion command (no successful plugin copy)")
+        return
     checkout_root = source.checkout / "plugins/legion" if source.checkout else None
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
-        command_needed = uv is None or _uv_tool.replacement_needed(uv, expected_root, home, receipt, updating=updating)
+        plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
-    if updating and uv is not None and (command_needed or plugins_may_change):
+    conditional = plugins_may_change and checkout_root is None
+    if updating and (plan.replace or conditional):
         for warning in _uv_tool.dispatch_stop_warnings(home):
             click.echo(warning, err=True)
-    if updating:
-        if plugins_may_change or (command_needed and (fallback or copies)):
-            step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt, updating=True)
-            if plugins_may_change and checkout_root is None:
-                step.line = "Install or refresh the Legion command from the resulting plugin version if needed."
-            else:
-                step.line = f"Replace the Legion command with version {_uv_tool.plugin_version(expected_root)}."
-            if uv is None:
-                step.line += f" {_uv_tool.UV_MISSING}"
-            changes.steps.append(step)
-        if not any(step.needs_yes for step in changes.steps):
-            changes.steps.clear()
-        elif _stop_event.running_members(home):
-            click.echo(MEMBERS_KEEP_PLUGIN, err=True)
-        return
+    if plan.notice:
+        changes.notices.append(plan.notice)
 
-    _plan_install_command(changes, home, roots, expected_root, checkout_root, receipt, uv, fallback=fallback, replace=command_needed, pending_plugins=plugins_may_change, finishing=finishing)
+    def installed_root() -> Path | None:
+        if roots or fallback:
+            return checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
+        return None
+
+    _append_command_steps(changes, home, plan, expected_root, installed_root, conditional=conditional, finishing=finishing)
 
 
-def _plan_install_command(
-    changes: Plan,
-    home: Path,
-    roots: list[Copy],
-    expected_root: Path,
-    checkout_root: Path | None,
-    receipt: str | None,
-    uv: str | None,
-    *,
-    fallback: bool,
-    replace: bool,
-    pending_plugins: bool,
-    finishing: bool,
-) -> None:
-    if uv is None:
-        changes.failures.append(Failure(COMMAND_TARGET, _uv_tool.UV_MISSING, home))
-        return
-    if not (fallback or roots or pending_plugins):
-        changes.notices.append("skip: legion command (no successful plugin copy)")
-        return
-    version = _uv_tool.plugin_version(expected_root)
-    stamp_needed = not finishing and not _version_recorded(home, version) and not changes.failures
-    if replace or pending_plugins or stamp_needed:
-        step = _command_step(home, roots, fallback=fallback, checkout_root=checkout_root, receipt=receipt)
-        repair_path = not (replace or pending_plugins) and _uv_tool.path_repair_needed(uv)
-        if not replace and pending_plugins:
-            step.line = "Refresh the legion command with uv if the resulting plugin copy requires it and put uv's tool folder on your PATH if needed"
-        elif repair_path:
-            step.line = "Put uv's tool folder on your PATH if needed"
-        if not (replace or pending_plugins or repair_path):
-            step.line = "Record the installed Legion version"
-        elif not finishing and not changes.failures:
-            step.line += " and record the installed version"
-        if not finishing and changes.dry_run:
-            outcome = _uv_tool.install(expected_root, home, dry_run=True, update_shell=True, progress=click.echo, receipt=receipt)
-            if outcome.state == "previewed":
-                step.line += "\n  " + "\n  ".join(outcome.lines)
-        changes.steps.append(step)
-    else:
+def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected_root: Path, installed_root: Callable[[], Path | None], *, conditional: bool, finishing: bool) -> None:
+    service_line = f"{START_SERVICE} if the command is replaced" if conditional and not plan.start_service else START_SERVICE
+    replaces_command = plan.replace or conditional
+    stamp = not (plan.updating or finishing or changes.failures)
+    if replaces_command or (stamp and not _version_recorded(home, plan.version)):
+        lines = [_command_description(plan, conditional=conditional, stamp=stamp)]
+        if replaces_command:
+            lines.append(service_line)
+        if changes.dry_run and not plan.updating:
+            lines.extend(_uv_tool.preview_command(expected_root, plan))
+        applied = plan if replaces_command else replace(plan, start_service=False)
+        changes.steps.append(_command_step(home, installed_root, applied, lines, conditional=conditional))
+    elif not plan.updating:
         changes.current_targets.add(COMMAND_TARGET)
-        changes.notices.append(f"skip: legion command {version} (already done)")
-        if not finishing and (notice := _uv_tool.path_notice(uv, version)):
+        changes.notices.append(f"skip: legion command {plan.version} (already done)")
+        if not finishing and (notice := _uv_tool.path_notice(plan.uv, plan.version)):
             changes.notices.append(notice)
         if not changes.failures:
             changes.notices.append("skip: version record (already done)")
-    if not (changes.steps or changes.failures):
-        changes.summary = "Nothing to do. Legion is already installed for the available targets."
+    if plan.start_service and not replaces_command and (service := plan.service) is not None:
+
+        def start(say: Say) -> str:
+            return "started" if service.register(say) else "skipped"
+
+        changes.steps.append(Step(service_line, "Legion service", home, start, progress="Applying service registration...", loads_skills=False))
+
+
+def _command_description(plan: CommandPlan, *, conditional: bool, stamp: bool) -> str:
+    if conditional:
+        line = "Install or refresh the Legion command from the resulting plugin version if needed"
+    elif plan.replace and plan.updating:
+        return f"Replace the Legion command with version {plan.version}."
+    elif plan.replace:
+        line = "Refresh the legion command with uv (running Legion sessions end before replacement) and put uv's tool folder on your PATH if needed"
+    elif plan.repair_path:
+        line = "Put uv's tool folder on your PATH if needed"
+    else:
+        return "Record the installed Legion version"
+    return f"{line} and record the installed version" if stamp else line
 
 
 @dataclass(frozen=True)
@@ -607,7 +613,7 @@ def _uninstall_steps(changes: Plan, home: Path, catalog: ToolsCatalog, settings:
         def stop(_say: Say) -> str:
             if changes.dry_run:
                 return "previewed"
-            _uv_tool.stop_running(home, removing=True)
+            _uv_tool.prepare_uninstall(home)
             stop_cleanup.callback(_stop_event.clear_stop, home)
             return "stopped"
 
@@ -685,33 +691,21 @@ def _newest(roots: list[Copy]) -> Copy:
     return max(roots, key=cmp_to_key(lambda left, right: compare_versions(left[0], right[0])))
 
 
-def _command_step(home: Path, roots: list[Copy], *, fallback: bool, checkout_root: Path | None = None, receipt: str | None = None, updating: bool = False) -> Step:
-    line = "Refresh the legion command with uv (running Legion sessions end before replacement)"
-    if not updating:
-        line += " and put uv's tool folder on your PATH if needed"
-
-    def run(say: Say) -> str | StepResult:
-        if not (roots or fallback):
+def _command_step(home: Path, installed_root: Callable[[], Path | None], plan: CommandPlan, lines: list[str], *, conditional: bool) -> Step:
+    def run(say: Say) -> StepResult:
+        root = installed_root()
+        if root is None:
             return StepResult("skipped (no successful plugin copy)", ready=False)
-        root = checkout_root or (_newest(roots)[1] if roots else PLUGIN_ROOT)
-        version = _uv_tool.plugin_version(root)
-        outcome = _uv_tool.install(root, home, update_shell=not updating, updating=updating, progress=say, receipt=receipt)
-        if outcome.state == "already done":
-            if not updating:
-                for line in outcome.lines:
-                    say(line)
-            return outcome.state
-        result = outcome.state
-        if result == "not on PATH":
+        version = _uv_tool.plugin_version(root) if conditional else plan.version
+        outcome = _uv_tool.apply_command(root, home, replace(plan, version=version), say)
+        if outcome.state == "scheduled":
+            result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
+            return StepResult(result, outcome.lines[-1], ready=False)
+        if outcome.state == "not on PATH" or (outcome.state == "already done" and not plan.updating):
             say(outcome.lines[-1])
-        if result == "scheduled" and not updating:
-            result = f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
-        elif result == "installed":
-            result = f"installed ({version})"
-        summary = outcome.lines[-1] if updating or outcome.state == "scheduled" else None
-        return StepResult(result, summary, ready=outcome.state != "scheduled")
+        return StepResult(f"installed ({version})" if outcome.state == "installed" else outcome.state)
 
-    return Step(line, COMMAND_TARGET, home, run)
+    return Step("\n  ".join(lines), COMMAND_TARGET, home, run, progress=None if plan.updating else lines[0])
 
 
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:

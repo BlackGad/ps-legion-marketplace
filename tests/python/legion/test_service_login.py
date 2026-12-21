@@ -6,11 +6,14 @@ from unittest.mock import Mock, call
 
 import httpx
 import pytest
+from click.testing import CliRunner
 from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
 from legion.core._home import repo_key
+from legion.core import _service_cli
+from legion.cli import main
 from legion.host import __main__ as cli
 from legion.host._host import (
     Health,
@@ -27,6 +30,7 @@ def login(monkeypatch: pytest.MonkeyPatch) -> Mock:
     service.register.return_value = True
     service.unregister.return_value = True
     monkeypatch.setattr(cli, "Service", Mock(return_value=service), raising=False)
+    monkeypatch.setattr(cli, "login_fenced", lambda: False)
     return service
 
 
@@ -57,6 +61,24 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
     assert login.mock_calls == [call.register()]
 
 
+@pytest.mark.parametrize("verb", ["status", "register", "stop", "unregister"])
+@pytest.mark.usefixtures("login")
+def test_service_cli_keeps_the_host_result(verb: str, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    code, message = command(verb, monkeypatch, capsys)
+    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", verb])
+    assert result.exit_code == code
+    assert result.output.strip() == message
+
+
+def test_login_fence_blocks_register(paths: HomePaths, monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = Mock(side_effect=AssertionError("test attempted a real login operation"))
+    monkeypatch.setattr(cli, "Service", factory)
+    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "register"])
+    assert result.exit_code == 2
+    assert "could not be registered" in result.output
+    factory.assert_not_called()
+
+
 def test_container_defines_the_login_entry_for_the_selected_home(login: Mock, paths: HomePaths) -> None:
     with cli.build_container(paths.home) as container:
         assert container.require(cli.Service) is login
@@ -80,6 +102,29 @@ def test_register_leaves_a_running_host_alone(
     paths.folder.mkdir(parents=True)
     with FileLock(paths.lock, preserve_lock_file=True):
         assert command("register", monkeypatch, capsys) == (code, message)
+    assert login.mock_calls == [call.status()]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (ServiceStatus.REGISTERED, _service_cli.CHECK_CURRENT),
+        (ServiceStatus.OUTDATED, _service_cli.CHECK_REGISTER),
+        (ServiceStatus.NOT_REGISTERED, _service_cli.CHECK_CURRENT),
+        (None, _service_cli.CHECK_UNAVAILABLE),
+    ],
+)
+def test_check_only_reads_login_entry_while_host_starts(
+    login: Mock, paths: HomePaths, status: ServiceStatus | None, expected: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if status is None:
+        login.status.side_effect = ServiceError("login manager unavailable")
+    else:
+        login.status.return_value = status
+    paths.folder.mkdir(parents=True)
+    with FileLock(paths.lock, preserve_lock_file=True):
+        assert command("check", monkeypatch, capsys)[0] == expected
+    assert not paths.state.exists()
     assert login.mock_calls == [call.status()]
 
 
@@ -138,18 +183,22 @@ def test_login_changes_ask_the_running_host_to_finish(
     [
         (
             ServiceStatus.REGISTERED,
-            "enabled\nThe service may have been stopped or may have given up after repeated crashes. Run 'python -m legion.host register' to start it again.",
+            "enabled",
         ),
         (ServiceStatus.NOT_REGISTERED, "disabled"),
         (ServiceStatus.OUTDATED, "outdated"),
         (ServiceError("private path"), "unavailable"),
     ],
 )
-def test_login_status_keeps_the_host_exit_code(login: Mock, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_login_status_keeps_the_host_exit_code(
+    login: Mock, paths: HomePaths, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     if isinstance(status, ServiceError):
         login.status.side_effect = status
     else:
         login.status.return_value = status
+    if status is ServiceStatus.REGISTERED:
+        login_message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_cli.register_hint(paths.home)}` to start it again."
     assert command("status", monkeypatch, capsys) == (1, f"Legion service is not running\nStart at login: {login_message}")
 
 
