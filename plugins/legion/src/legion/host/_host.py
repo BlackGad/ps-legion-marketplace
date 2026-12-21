@@ -65,6 +65,10 @@ class Result(BaseModel):
     message: str
 
 
+STOPPED = Result(code=0, message="Legion service stopped")
+ALREADY_STOPPED = Result(code=0, message="skip: Legion service (already stopped)")
+
+
 class Clock(Protocol):
     def __call__(self) -> datetime: ...
 
@@ -196,21 +200,20 @@ class Host:
         return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
 
     def stop(self, client: httpx.Client) -> Result:
-        stopped = Result(code=0, message="skip: Legion service (already stopped)")
-        state = self._published_state(stopped)
+        state = self._published_state(ALREADY_STOPPED)
         if isinstance(state, Result):
             return state
         try:
             response = client.post(f"http://{state.address}/stop", headers={"Authorization": state.authorization})
             response.raise_for_status()
             if response.status_code != 204:
-                return self._unanswered(stopped)
+                return self._unanswered(ALREADY_STOPPED)
             with self.lock.acquire(timeout=SHUTDOWN_SECONDS + 2):
-                return Result(code=0, message="Legion service stopped")
+                return STOPPED
         except LockTimeout:
             return Result(code=2, message="Legion service did not stop in time")
         except (OSError, httpx.HTTPError):
-            return self._unanswered(stopped)
+            return self._unanswered(ALREADY_STOPPED)
 
     def _published_state(self, stopped: Result) -> ServiceState | Result:
         try:

@@ -500,6 +500,7 @@ dependencies = [
 [package.optional-dependencies]
 host = [
     { name = "fastapi" },
+    { name = "ps-service" },
     { name = "uvicorn" },
 ]
 mcp = [
@@ -527,6 +528,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.30,<2" },
     { name = "ps-dependency-injection", specifier = ">=0.2.38,<0.3" },
+    { name = "ps-service", marker = "extra == 'host'", specifier = ">=0.2.52,<0.3" },
     { name = "psutil", specifier = ">=7,<8" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
@@ -617,6 +619,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/92/95/c610d60f46b6d8dcaa126e98904625cab8ccfdf7320699b62fbcf25f7088/ps_dependency_injection-0.2.38.tar.gz", hash = "sha256:6096093661158f71a9b406711df46f8ba610e87bcf7f7fa9be12cfd1a38fa8f5", size = 12572, upload-time = "2026-12-21T10:56:56.59Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/14/43/c98fa0f663206098012e08f10703a051b61a490ec5909db49ae55558b09f/ps_dependency_injection-0.2.38-py3-none-any.whl", hash = "sha256:b4d22557546439334de50e0145f9f4e112933d244867844aaf03249cfda235a3", size = 10000, upload-time = "2026-12-21T10:56:57.597Z" },
+]
+
+[[package]]
+name = "ps-service"
+version = "0.2.52"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/01/5a/ae5114cf9161e9af11aac7d50f1294accf6047102a059af438215ed5ea63/ps_service-0.2.52.tar.gz", hash = "sha256:374da549979a4a17429c57024c2241f391c49301865b6f0e856895247919362d", size = 12396, upload-time = "2026-12-21T15:32:53.382Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5f/46/4fc8d328c494042269e98fbab00c169ba3f4d049b108515966de8c08a93e/ps_service-0.2.52-py3-none-any.whl", hash = "sha256:bbc425c131c1a8f5395e534e59c4cd006e945012428f4731f53d245ad5c25df0", size = 16933, upload-time = "2026-12-21T15:32:56.234Z" },
 ]
 
 [[package]]

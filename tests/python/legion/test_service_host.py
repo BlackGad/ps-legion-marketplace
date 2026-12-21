@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from filelock import FileLock
 from pydantic import SecretStr
 
-from legion.host.__main__ import ServiceLog, build_container, main
+from legion.host.__main__ import build_container, main
 from legion.host._door import make_app
 from legion.host._host import (
     Health,
@@ -24,6 +24,7 @@ from legion.host._host import (
     ServiceState,
     StateStore,
 )
+from legion.host._log import ServiceLog
 
 
 class FakeRunner:
