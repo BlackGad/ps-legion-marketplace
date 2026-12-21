@@ -28,7 +28,7 @@ from legion.core import (
     _run,
     _stop_event,
 )
-from legion.core._attachment_inbox import DELIVERY_FAILED
+from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_BRIEF,
@@ -148,7 +148,7 @@ def pack_objects(target: _target_git.Target, path: Path) -> None:
         raise DispatchError(failure) from None
 
 
-def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: Path | None = None, launch: Path | None = None) -> None:
+def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, attachments: list[Path] | None = None, launch: Path | None = None) -> None:
     files = {INPUT_BRIEF: brief, INPUT_PACK: objects}
     if launch is not None:
         files["launch.json"] = launch
@@ -159,8 +159,8 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, inbox: P
                 entry.mode = 0o444
                 entry.size = os.fstat(source.fileno()).st_size
                 outgoing.addfile(entry, source)
-        if inbox is not None:
-            _attachments.add_to_archive(home, inbox, outgoing)
+        if attachments is not None:
+            _attachments.add_to_archive(home, attachments, outgoing)
     archive.seek(0)
 
 
@@ -177,18 +177,23 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
         directory = Path(scratch)
         staged_brief = directory / INPUT_BRIEF
+        inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
+        attachments = sorted(inbox.iterdir()) if inbox is not None else None
         report_path = f"out/{RESULT_REPORTS[0]}"
         header = (
             "## Member report\n\n"
             f"Write the report to `../{report_path}` from the root of the private checkout. "
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
-            "This destination takes precedence over any report path in the task below.\n\n---\n\n"
+            "This destination takes precedence over any report path in the task below.\n\n"
         )
+        if attachments:
+            names = ", ".join(f"`{path.name}`" for path in attachments)
+            header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
         member_pack = build_member_pack(request["tool"], contained=contained)
-        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}".encode() + brief.read_bytes())
+        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}---\n\n".encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
@@ -196,9 +201,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
         objects = directory / INPUT_PACK
         pack_objects(target, objects)
-        inbox = _attachments.inbox_path(home, launch.get("attachment_directory"))
         with tempfile.TemporaryFile(dir=scratch) as archive:
-            pack(home, archive, staged_brief, objects, inbox=inbox, launch=spec)
+            pack(home, archive, staged_brief, objects, attachments=attachments, launch=spec)
             yield archive
 
 

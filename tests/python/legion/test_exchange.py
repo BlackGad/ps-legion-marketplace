@@ -486,6 +486,7 @@ def test_staged_brief_starts_with_the_task_cue_and_member_pack(worktree: Path, t
         cue = "This reopened session has a new task and a new staged brief. " + cue
     assert text.startswith(cue + "\n\n" + build_member_pack("claude"))
     assert text.index("## Member report") < text.index("# The task")
+    assert "LEGION_INBOX" not in text
     markers = ("Personal override marker", "Personal habit marker", "Global override marker", "Global habit marker", "Workflow marker", "Team rules")
     assert all(marker not in text for marker in markers)
     assert all(path not in text for path in (str(home), home.as_posix(), str(worktree), worktree.as_posix()))
