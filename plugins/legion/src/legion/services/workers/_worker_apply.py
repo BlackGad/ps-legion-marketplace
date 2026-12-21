@@ -16,7 +16,7 @@ from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _lifecycle, _plugins as plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
 
-_VERSION = re.compile(r"(?<!\S)v?(\d+\.\d+\.\d+(?:[.+-][\w.+-]+)?)(?=\s|$)", re.ASCII)
+_VERSION = re.compile(r"(?<!\S)v?(\d+\.\d+\.\d+(?:[.+-][\w.+-]+)?)(?=\.?(?:\s|$))", re.ASCII)
 
 
 def _receipt_file(home: Path) -> Path:
@@ -48,15 +48,18 @@ def _version_step(name: str, before: str | None, after: str) -> None:
 
 
 def _vendor(installer: _tool_install.ToolInstaller, name: str, before: str | None) -> None:
-    method = "zip" if name == "git" else None
-    if name == "copilot" and installer.platform == "windows":
-        method = "msi"
+    recipe = _tool_install.find_recipe(name)
+    windows = recipe.windows if installer.platform == "windows" else None
+    method = "zip" if windows is not None and windows.download.zip.kind == "zip" else None
     code = installer.install(name, method, reinstall=name != "git")
-    # Windows installers register new folders on the saved PATH.
-    with _lifecycle.saved_path():
-        after = _tool_install.installed_version(_tool_install.find_recipe(name))
-    if code or not after or after == "persisted PATH":
-        raise _tool_install.ToolInstallError(f"{name} not available after installation")
+    if code:
+        raise _tool_install.ToolInstallError(f"{name} installer exited {code}", worker_reason=f"exit {code}")
+    # Check and warm the exact portable binary before handing it to the first SSH run.
+    program = _tool_install.portable_command(recipe, installer.root(name)) if method == "zip" else None
+    with _lifecycle.saved_path(worker_home=installer.home):
+        after = _tool_install.installed_version(recipe, program=program)
+    if not after or after == "persisted PATH":
+        raise _tool_install.ToolInstallError(f"{name} version unavailable after installation", worker_reason="no version")
     if before == after:
         # The vendor installer ran and returned the same version; it gives no change result.
         _step(name, "refreshed", after)
@@ -70,7 +73,7 @@ def _plugins(home: Path, ref: str, updating: bool) -> None:
     source = plugins.Source(DEFAULT_SOURCE, ref, True)
     changed = []
     updated = False
-    with _lifecycle.saved_path(), bound_commands(_lifecycle.COMMAND_SECONDS):
+    with _lifecycle.saved_path(worker_home=home), bound_commands(_lifecycle.COMMAND_SECONDS):
         for agent in settings.agents:
             if not _targets.has_local_profile(agent):
                 continue
@@ -118,7 +121,7 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
         platform = _tool_install.current_platform()
         installer = _tool_install.ToolInstaller(home, platform, True, lambda _line: None, unattended=True)
         bin_folder = home / ".local" / "bin"
-        with _lifecycle.saved_path(bin_folder):
+        with _lifecycle.saved_path(bin_folder, worker_home=home):
             step = "git"
             git = _tool_install.installed_version(_tool_install.find_recipe("git"))
             if not git and platform != "windows":
@@ -161,9 +164,13 @@ def apply_worker(home: Path, tools: Sequence[str], ref: str) -> int:
                 _plugins(home, ref, before is not None)
             for name in pending:
                 step = name
-                with _lifecycle.saved_path():
+                with _lifecycle.saved_path(worker_home=home):
                     version = _tool_install.installed_version(_tool_install.find_recipe(name))
                     _vendor(installer, name, version)
+    except _tool_install.ToolInstallError as error:
+        suffix = f" {error.worker_reason}" if error.worker_reason else ""
+        click.echo(f"legion-step {step} failed{suffix}")
+        return 1
     except (*_lifecycle.ERRORS, DispatchError, ValueError):
         _step(step, "failed")
         return 1

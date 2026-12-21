@@ -2,7 +2,9 @@
 
 **HOST** runs Legion and the overseer. **REMOTE** is the Linux worker. The REMOTE administrator prepares a standard Linux user and starts SSH. On HOST, you set up and check the SSH connection, then approve Legion's plan to prepare the account on REMOTE.
 
-## Prepare REMOTE and connect from HOST
+On HOST, run `legion remote setup build-box` in your own terminal. Run the line it prints as an administrator on REMOTE. Bring the address and fingerprint back to HOST and follow the prompts to check the connection. Then follow the [host checklist](reference.md#host-checklist).
+
+## Prepare REMOTE and connect from HOST by hand
 
 1. On REMOTE, open a terminal as an administrator and run the setup command. If you are already root, use `sh` in place of `sudo sh`.
 
@@ -10,7 +12,7 @@
    curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
    ```
 
-2. Choose **Install** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the comment `Legion worker`, gives the user a home and a Bash shell, and locks its password for key-only sign-in. If your chosen name belongs to another kind of account or a member of `sudo`, `wheel` or `admin`, choose a different name.
+2. Choose **Set up this computer as a Legion worker** and enter a dedicated worker user name, or press Enter for `legion`. Setup marks new accounts with the comment `Legion worker`, gives the user a home and a Bash shell, and locks its password for key-only sign-in. If your chosen name belongs to another kind of account or a member of `sudo`, `wheel` or `admin`, choose a different name.
 
 3. On HOST, use an existing SSH key or create one. For a new key, press Enter to accept the default path and leave the passphrase empty so Legion can sign in unattended. Keep the private key on HOST.
 
@@ -18,7 +20,11 @@
    ssh-keygen -t ed25519
    ```
 
-   Show the public key with `cat ~/.ssh/id_ed25519.pub` on macOS and Linux (`Get-Content ~/.ssh/id_ed25519.pub` in PowerShell on Windows). For an existing key, use its `.pub` file path.
+   Copy the public key on HOST. If you use a key at a different path, use its `.pub` file.
+
+   - Windows PowerShell: `Get-Content $HOME\.ssh\id_ed25519.pub | Set-Clipboard`
+   - macOS: `pbcopy < ~/.ssh/id_ed25519.pub`
+   - Linux: `cat ~/.ssh/id_ed25519.pub` and copy the line it prints.
 
 4. In the REMOTE setup prompt, paste the whole public key line starting with `ssh-ed25519` or `ssh-rsa`. Review and approve any commands setup shows to install missing packages or allow inbound SSH. Setup enables and starts SSH on systemd. If it prints commands to start SSH, run them on REMOTE. Record the IPv4 address that HOST can reach and the SSH host key fingerprint REMOTE prints. Keep REMOTE awake while it is plugged in.
 
@@ -31,13 +37,13 @@
        IdentityFile ~/.ssh/id_ed25519
    ```
 
-6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session.
+6. On HOST, connect to REMOTE. Compare the fingerprint in the first SSH prompt with the fingerprint REMOTE printed. Accept it only if they match. Check that you reach the worker's shell without a password prompt, then close the SSH session. Use `claude`, `codex` or `copilot` when adding the SSH account.
 
    ```sh
    ssh build-box
    ```
 
-To skip the Install or Uninstall menu and the user name prompt on REMOTE, pass the action and user name directly. Setup still asks for HOST's public key and any approvals it needs.
+To skip the menu and the user name prompt on REMOTE, pass the action and user name directly. For setup only, add `--key '<line>'` with the entire HOST public key line to skip the paste prompt. Setup still asks for any approvals it needs. When you pass the key, return to `legion remote setup` on HOST and enter one of the addresses shown on REMOTE. Omit `--key` for the manual steps above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --install --user legion
@@ -45,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 ## Uninstall
 
-1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Run the command below and confirm the removal after checking the user and home path it shows. Uninstall removes the account and its home, including all its files. It accepts only standard accounts with the `Legion worker` comment and no running processes. To use the menu, run the setup command from step 1 above and choose **Uninstall**.
+1. After [retiring the worker on HOST](reference.md#host-checklist), sign out the worker user and stop its sessions on REMOTE. Run the command below and confirm the removal after checking the user and home path it shows. Uninstall removes the account and its home, including all its files. It accepts only standard accounts with the `Legion worker` comment and no running processes. To use the menu, run the setup command from step 1 above and choose **Remove the worker user**.
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh -s -- --uninstall --user legion

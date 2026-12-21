@@ -286,7 +286,7 @@ def container_signin(home: Path, account_id: str) -> int:
             print(f"Sign-in complete for account {account_id}.")
             return 0
         filename = tool.login_files.get("ready")
-        if filename is None or not _home.owner_path_safe(folder, Path(folder.anchor)) or not _security.login_file_present(folder, filename):
+        if filename is None or not _security.login_file_present(folder, filename):
             raise SecurityError("The tool exited without leaving a regular, non-linked login file in the account folder")
     except KeyboardInterrupt:
         return _signin_failed(home, account_id, "Sign-in interrupted")

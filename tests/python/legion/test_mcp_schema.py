@@ -239,9 +239,15 @@ def test_write_schema_requires_tags(tmp_path: Path) -> None:
     async def check() -> None:
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            assert "Kind is inferred from id and parent IDs" in tools["goals_write"].inputSchema["properties"]["item"]["properties"]["id"]["description"]
             for name in ("goals_write", "backlog_write"):
                 schema = tools[name].inputSchema
-                assert "tags" in schema["required"]
+                assert schema["type"] == "object"
+                assert set(schema).isdisjoint({"anyOf", "oneOf", "allOf", "$ref"})
+                assert set(schema["required"]) == {"action", "tags"}
+                actions = schema["properties"]["action"]
+                entries = actions["description"].splitlines()[1:]
+                assert {entry.split(":", 1)[0].split()[0] for entry in entries} == set(actions["enum"])
                 tags = schema["properties"]["tags"]
                 assert "default" not in tags
                 assert "anyOf" not in tags

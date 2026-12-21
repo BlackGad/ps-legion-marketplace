@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import psutil
@@ -424,26 +424,25 @@ def test_worker_renews_expired_claude_login_before_reading_limits(bench: Bench) 
     (account / "renew-login").touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert (reading["state"], reading["rows"][0]["left"]) == ("current", "60%")
     assert "private diagnostic" not in result.output
     assert bench.verbs() == ["probe"]
 
 
-def test_cli_limits_refuses_an_old_worker_record_without_ssh(bench: Bench) -> None:
+@pytest.mark.parametrize("tool", ["claude", "copilot"])
+def test_cli_limits_shows_an_old_worker_record_as_unknown_without_ssh(bench: Bench, tool: str) -> None:
     path = _home.settings_path(bench.home)
     settings = json.loads(path.read_text(encoding="utf-8"))
     del settings["workers"][0]["os"]
+    settings["agents"][0]["tool"] = tool
     path.write_text(json.dumps(settings), encoding="utf-8")
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
-    assert result.exit_code == 1
-    assert result.stderr == f"Checking limits for {ACCOUNT}...\n"
-    assert json.loads(result.stdout) == {
-        "ok": False,
-        "data": None,
-        "warnings": [],
-        "error": {"code": "failed", "message": f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."},
-    }
+    assert result.exit_code == 0, result.output
+    reading = json.loads(result.stdout)["data"][0]
+    assert reading["state"] == "unknown"
+    assert reading["rows"][0]["status"] == f"worker {WORKER} was set up before deploy; run legion remote deploy {WORKER} once."
+    assert reading["reason"] == "worker needs a deploy"
     assert bench.workers.calls() == []
 
 
@@ -461,7 +460,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
         (account / signal).touch()
     result = bench.cli("limits", "--json", "--id", ACCOUNT)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert (reading["state"], reading["reason"]) == ("unknown", reason)
     assert [(row["window"], row["left"]) for row in reading["rows"]] == [("-", "unknown")]
     assert "worker-fixture" not in result.output
@@ -504,7 +503,7 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
             hold.unlink()
         result = limits.result(timeout=15)
     assert result.exit_code == 0, result.output
-    (reading,) = json.loads(result.stdout)["data"]
+    reading = json.loads(result.stdout)["data"][0]
     assert reading["state"] == "unknown"
     assert reading["rows"][0]["left"] == "unknown"
     assert not list((bench.home / ".legion/temp/limits").glob("*.json"))
@@ -547,7 +546,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     assert waited.stdout.startswith(f"done: {ID}"), waited.output
     report = (output / "report.md").read_text(encoding="utf-8")
     assert "Write the report to `../out/report.md`" in report
-    assert report.startswith(build_member_pack("claude"))
+    assert report.startswith("Read this staged brief to the end and follow its task.\n\n" + build_member_pack("claude"))
     assert report.endswith("brief contents + attachment contents")
     assert (worktree / "result.txt").read_text(encoding="utf-8") == "attachment contents"
     git = shutil.which("git")
@@ -668,16 +667,34 @@ def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> N
 
 
 @pytest.mark.integration
-def test_copilot_admission_refuses_an_unproven_worker(bench: Bench) -> None:
+@pytest.mark.parametrize("system", ["windows", "linux", "macos"])
+def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) -> None:
     settings = _home.settings_path(bench.home)
-    settings.write_text(settings.read_text(encoding="utf-8").replace('"tool": "claude"', '"tool": "copilot"'), encoding="utf-8")
+    data = json.loads(settings.read_bytes())
+    data["agents"][0]["tool"] = "copilot"
+    data["workers"][0]["os"] = system
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    run_root = PureWindowsPath(r"C:\worker\remote") if system == "windows" else PurePosixPath("/worker/remote")
+    replies = {
+        "hello": {
+            "protocol": 5,
+            "identity": IDENTITY,
+            "os": system,
+            "root": str(run_root),
+            "version": "1.0.0",
+            "programs": {"claude": False, "codex": False, "copilot": True, "git": True},
+        },
+        "versions": {"copilot": "1.0.125"},
+        "account": {"state": "ok", "tool": "copilot"},
+    }
+    (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    with pytest.raises(DispatchError, match="Copilot CLI does not support SSH workers"):
-        start(bench.home, request)
-    assert _journal.get(bench.home, ID) is None
-    assert bench.verbs() == []
+    assert not start(bench.home, request).skip
+    assert bench.verbs() == ["hello", "versions", "account"]
+    launch = json.loads(bench.row()["launch"])
+    assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
 
 
 @pytest.fixture

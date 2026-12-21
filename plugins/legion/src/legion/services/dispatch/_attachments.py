@@ -232,11 +232,11 @@ class _ArchiveReader:
         return block
 
 
-def add_to_archive(home: Path, inbox: Path, archive: tarfile.TarFile) -> None:
+def add_to_archive(home: Path, files: list[Path], archive: tarfile.TarFile) -> None:
     print("Packing attachments for the member...", file=sys.stderr, flush=True)
     progress_at = time.monotonic() + PROGRESS_SECONDS
     seen: set[str] = set()
-    for path in inbox.iterdir():
+    for path in files:
         name = path.name.lower()
         if not portable_name(path.name) or name in seen:
             raise AttachmentError(DELIVERY_FAILED)

@@ -2,13 +2,13 @@
 
 Follow the [dispatch checklist](../../legion-overseer/references/task-loop.md#dispatch-checklist) for routing, model tiers and Foundry selection. Use the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route) for the Judge, read-only reviews and reviewer follow-ups. Follow [settle and close](../../legion-overseer/references/task-loop.md#settle-and-close) when the run ends.
 
-Dispatch Copilot members through local or container accounts with Copilot CLI 1.0.125 or later. If Legion refuses the version, follow the [installation guidance](install.md).
+Dispatch Copilot members through local or container accounts and through SSH accounts on Windows, Linux or macOS, with Copilot CLI 1.0.125 or later. If Legion refuses the version, follow the [installation guidance](install.md).
 
 The Copilot skill recognizes monthly quota exhaustion and unavailable-model errors from stderr. Legion reports `resets unknown` for the quota diagnostic and suggests choosing another model for a recognized model error. Use the [named limits check](limits.md) for a live reading and the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) for quota and any replacement model.
 
 Resume only when `legion wait` reports a session ID. Legion retains the ID after successful settlement, including a completed build import. A failure, quota hit, stop or late collection calls for a fresh dispatch. If the session folder is missing, Legion refuses the resume before starting the member and asks for a fresh dispatch.
 
-The plan grants the `run` folder with `--add-dir` and excludes the Legion MCP server. If Copilot still refuses to read a file there, follow the [member's run-folder rule](../../legion-member/references/task.md#task-inputs-and-checks). The overseer reads the refusal in the member's report as evidence. Legion leaves the verdict to the overseer.
+The launch prompt asks the member to read the complete staged brief and announces the new task and brief on resume. The plan grants the `run` folder with `--add-dir` and excludes the Legion MCP server. For container members it also grants the two skill folders named by the member pack. If Copilot still refuses to read a file, follow the [member's run-folder rule](../../legion-member/references/task.md#task-inputs-and-checks). The overseer reads the refusal in the member's report as evidence. Legion leaves the verdict to the overseer.
 
 For interactive launches, use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance). The launcher checks the exact saved session folder before reopening. If the folder is missing, it starts a fresh conversation. Legion sets the name to `<guardian-id> · <repository-folder>` on start. A reopened session keeps its existing name.
 

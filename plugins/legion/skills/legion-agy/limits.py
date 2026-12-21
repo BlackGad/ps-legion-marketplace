@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 
-LABEL, TITLE, ICON = "Antigravity", "Antigravity CLI", "🟢"
+LABEL, ICON = "Antigravity", "🟢"
 BAR_WINDOWS = (("5h",), ("weekly",), None)
 BAR_SCOPES = {}
 ARGUMENTS = ("usage", "--json")

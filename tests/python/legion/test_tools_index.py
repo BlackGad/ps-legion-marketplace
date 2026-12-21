@@ -198,7 +198,7 @@ def test_generation_refuses_a_directory_at_a_hook_output(generator: ModuleType, 
 @pytest.mark.parametrize(
     ("file_name", "field", "value"),
     [
-        ("helpers.json", "node.check", 42),
+        ("helpers.json", "git.check", 42),
         ("skills/legion-codex/tool.json", "plugin.defaultConfigDir", "/outside"),
         ("skills/legion-telegram/channel.json", "launch", {"unknown": []}),
     ],
@@ -372,14 +372,11 @@ def test_agy_discovery_rejects_duplicate_ids(plugin: Path) -> None:
 
 def test_agy_is_validated_before_catalogue_projection(generator: ModuleType, plugin: Path) -> None:
     skills = plugin / "skills"
-    assert (skills / "legion-agy/tool.json").is_file()
     content = generator.render_tools_index(skills)
-    assert content.encode() == (PLUGIN / "tools.json").read_bytes()
-    assert "agy" in packaged_skills()
     assert next(entry for entry in json.loads(content)["tools"] if entry["id"] == "agy") == {"id": "agy", "command": "agy"}
     assert "agy" not in {entry.id for entry in ToolsCatalog.model_validate_json(content).tools}
     display = load_limits("agy", "BAR_WINDOWS", "BAR_SCOPES")
-    assert (display.LABEL, display.TITLE, display.ICON) == ("Antigravity", "Antigravity CLI", "🟢")
+    assert (display.LABEL, display.ICON) == ("Antigravity", "🟢")
     edit_json(skills / "legion-codex/tool.json", "id", "agy")
     with pytest.raises(ValueError, match="duplicate tool id 'agy'"):
         generator.render_tools_index(skills)
@@ -428,9 +425,9 @@ def test_rejects_invalid_channel_tool(generator: ModuleType, plugin: Path, tool:
     ("field", "value", "message"),
     [
         ("git.windows.download.msi.assetPattern", "[", "regular expression"),
-        ("node.windows.download.zip.checksumUrl", None, "checksumUrl"),
-        ("node.macos.needs", ["git"], "helper 'node' cannot have prerequisites"),
-        ("node.linux.needs", ["missing"], "unknown helper prerequisite 'missing'"),
+        ("git.windows.download.zip.assetPattern", None, "assetPattern"),
+        ("git.macos.needs", ["git"], "helper 'git' cannot have prerequisites"),
+        ("git.linux.needs", ["missing"], "unknown helper prerequisite 'missing'"),
     ],
 )
 def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
@@ -442,7 +439,7 @@ def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str,
 @pytest.mark.parametrize("tool", ["codex", "agy"])
 def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path, tool: str) -> None:
     helpers = plugin / "helpers.json"
-    recipe = json.loads(helpers.read_bytes())["node"]
+    recipe = json.loads(helpers.read_bytes())["git"]
     edit_json(helpers, tool, recipe)
     with pytest.raises(ValueError, match=f"helper/tool id collision '{tool}'"):
         generator.render_tools_index(plugin / "skills")

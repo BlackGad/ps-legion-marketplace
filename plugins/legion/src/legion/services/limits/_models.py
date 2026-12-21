@@ -41,6 +41,7 @@ CheckFailure = Literal[
     "no limit readout",
     "container check unavailable",
     "worker unreachable",
+    "worker needs a deploy",
 ]
 
 
@@ -85,7 +86,7 @@ class LimitSnapshot(BaseModel):
 
     @property
     def display_reason(self) -> str | None:
-        return self.rows[0].status if self.reason == "sign-in verification failed" and self.rows else self.reason
+        return self.rows[0].status if self.reason in {"sign-in verification failed", "worker needs a deploy"} and self.rows else self.reason
 
 
 def reset_label(reset_at: datetime) -> str:

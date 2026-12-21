@@ -339,7 +339,7 @@ def test_contaminated_none_folder_refuses_and_keeps_its_files(stock: Path, tmp_p
 @pytest.mark.parametrize("item", ["channel", "token", "none"])
 def test_linked_channel_folder_none_folder_or_token_file_refuses_before_start(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, item: str) -> None:
     real_which = shutil.which
-    monkeypatch.setattr(shutil, "which", lambda name: None if name == "wt" else real_which(name))
+    monkeypatch.setattr(shutil, "which", lambda name, **options: None if name == "wt" else real_which(name, **options))
     fake = fake_cli(tmp_path / "bin", "claude", "CLAUDE_CONFIG_DIR")
     launch = guardian_launch(tmp_path, "claude-a", ["--version"])
     binding = {"id": "main", "kind": "telegram", "guardian": launch.guardian, "target": "42"}

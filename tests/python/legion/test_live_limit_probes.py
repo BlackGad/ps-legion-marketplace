@@ -306,7 +306,7 @@ def endpoint(monkeypatch: pytest.MonkeyPatch) -> tuple[list[Response | OSError],
     class Connection:
         def __init__(self, host: str, *, timeout: float, context: object) -> None:
             assert host == "api.anthropic.com"
-            assert 0 < timeout <= 5
+            assert 0 < timeout <= 5 + 1e-6  # float rounding
             assert context is not None
 
         def request(self, method: str, path: str, *, headers: dict[str, str]) -> None:

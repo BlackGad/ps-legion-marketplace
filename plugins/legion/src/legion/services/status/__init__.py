@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
@@ -17,7 +18,7 @@ from legion.services.repository._repository import (
     read_guardian,
     repository_mode,
 )
-from legion.services.installation import _knowledge_hub, _uv_tool
+from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
 from legion.services.strategy import (
     StrategyError,
     StrategySummary,
@@ -77,6 +78,8 @@ class AccountStatus(BaseModel):
     worker: str | None = None
     placement: Placement = "local"
     login_file_present: bool | None = None
+    local_login_file_present: bool | None = Field(default=None, exclude=True)
+    can_lead: bool = Field(default=False, exclude=True)
 
 
 class OutlanderStatus(BaseModel):
@@ -116,7 +119,7 @@ class GuardianStatus(BaseModel):
 class KnowledgeStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    state: Literal["on", "off", "declined"]
+    state: Literal["on", "off", "not asked"]
     hub: Optional[Literal["ready", "missing", "invalid"]] = None
     hub_repository: Optional[bool] = None
     missing_accounts: list[str]
@@ -249,12 +252,12 @@ def read_settings_state(home: Path) -> tuple[SettingsState, PersonalisationSetti
 
 
 def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSettings, tool: ToolDescriptor | None) -> bool | None:
-    if tool is None or (filename := tool.login_files.get("ready")) is None:
+    if tool is None or not (filename := tool.login_files.get("ready")):
         return None
     try:
         return login_file_present(container_folder(home, agent, settings), filename)
     except (SecurityError, OSError):
-        return False
+        return None
 
 
 def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
@@ -302,6 +305,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     if settings is None:
         return accounts, missing_wiki
     descriptors = {tool.id: tool for tool in tools}
+    platform = _tool_install.current_platform()
     pin = load_catalog(DEFAULT_SOURCE, "release").wiki if settings.knowledge_enabled and tools else None
     for agent in settings.agents:
         kind = placement(agent)
@@ -317,7 +321,12 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
             version = _targets.installed_version(config, tool)
             if settings.knowledge_enabled and not _targets.is_default_folder(home, tool, config) and (pin is None or _targets.installed_version(config, tool, pin) is None):
                 missing_wiki.append(agent.id)
-            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version))
+            login = None
+            if agent.provider is None and (filename := tool.login_files.get("ready")):
+                login = login_file_present(config, filename)
+                if login is False and platform not in tool.local_login_file_only_on:
+                    login = None
+            accounts.append(AccountStatus(id=agent.id, tool=name, config_dir=agent.config_dir, legion_version=version, local_login_file_present=login, can_lead=tool.can_lead(kind)))
         else:
             accounts.append(AccountStatus(id=agent.id, tool=name))
     return accounts, missing_wiki
@@ -347,8 +356,9 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if handover_failure:
         warnings.append(handover_failure)
     uv = _uv_tool.find_uv()
-    if uv is not None and _uv_tool.installed_version(uv) is not None and _uv_tool.path_missing(uv):
-        warnings.append("The uv tool folder is missing from your PATH. Run legion install to add it.")
+    version = _uv_tool.installed_version(uv) if uv is not None else None
+    if uv is not None and version is not None and (notice := _uv_tool.path_notice(uv, version)):
+        warnings.append(notice)
     repository = repository_status(repo)
     guardians = _guardian_profiles(home, problems)
     channels = _channel_status(home, parsed_settings, guardians, problems, kinds, show_rows=settings is not None)
@@ -379,7 +389,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         guardians=guardian_status,
         repository=repository,
         knowledge=KnowledgeStatus(
-            state="on" if knowledge else "declined" if knowledge is False else "off",
+            state="on" if knowledge else "off" if knowledge is False else "not asked",
             hub=_knowledge_hub.hub_status(home) if knowledge else None,
             hub_repository=_knowledge_hub.is_repository(home) if knowledge else None,
             missing_accounts=missing_wiki,

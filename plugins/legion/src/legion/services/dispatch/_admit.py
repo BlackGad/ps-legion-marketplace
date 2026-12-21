@@ -37,6 +37,7 @@ from legion.core import (
 )
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
+from legion.core._pack import container_member_skill_dirs
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, launch_environment
 from legion.core._session_id import valid_session_id
@@ -168,13 +169,19 @@ class _RefusalError(DispatchError):
 
 
 @contextmanager
-def dispatch_lock(home: Path) -> Iterator[None]:
+def dispatch_lock(home: Path, *, remove_new_file: bool = False) -> Iterator[None]:
     path = _home.run_folder(home) / "dispatch.lock"
     if not _home.owner_path_safe(path, home):
         raise _RefusalError(_home.link_refusal(path))
+    remove_on_exit = remove_new_file and sys.platform != "win32" and not path.exists()
     try:
         with FileLock(path, timeout=10):
-            yield
+            try:
+                yield
+            finally:
+                if remove_on_exit:
+                    # Unlink while held so another operation cannot acquire this inode first.
+                    path.unlink(missing_ok=True)
     except Timeout:
         raise _RefusalError("another dispatch is being admitted; try again") from None
 
@@ -230,7 +237,7 @@ def _normalize(request: Request) -> Request:
     return request.model_copy(update=paths)
 
 
-def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout) -> _Plan:
+def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout, *, contained: bool) -> _Plan:
     try:
         script = tool_file(agent.tool, "plan.py")
     except PackagedToolsError as error:
@@ -243,6 +250,8 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
     if request.attachments:
         payload["inbox"] = str(layout.inbox)
     payload["resume"] = session
+    if contained:
+        payload["member_skills"] = [str(path) for path in container_member_skill_dirs(agent.tool)]
     failure = f"{agent.tool} plan failed"
     try:
         result = subprocess.run(
@@ -885,7 +894,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan = _plan(agent, request, session, layout)
+                plan = _plan(agent, request, session, layout, contained=destination == "container")
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector

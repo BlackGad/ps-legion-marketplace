@@ -44,9 +44,9 @@ When you add an account, you also choose where its member runs. The overseer wor
 
 - **On your machine:** quick to set up, with your own access.
 - **In a container:** once Docker and your worker account are set up, you can get started in Legion's ready-to-use environment. Each task runs as an unprivileged user in a fresh container with its own checkout. The worker's dedicated account folder stays available across tasks, and the container can reach the network.
-- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware. One guided setup prepares a [Windows PC](docs/remote-windows.md) or a [Linux PC](docs/remote-linux.md).
+- **On another machine:** a Windows, Linux or macOS box you reach over SSH, which keeps the work off your desk and spreads it across hardware. Guided setup prepares a [Windows PC](docs/remote-windows.md), a [Linux PC](docs/remote-linux.md) or a [Mac](docs/remote-macos.md).
 
-Containers work with Claude Code, Codex and Copilot members. SSH workers support Claude Code and Codex members.
+Claude Code, Codex and Copilot members can run in containers or on Windows, Linux and macOS SSH workers.
 
 If your project needs its own tools, you can approve a base environment for its container workers to share. Legion checks that the project's definition still matches your approval and that the approved base is available in Docker before starting a task. You approve changes to the base, and Legion can still update the coding tool it adds. [Container environments](docs/reference.md#named-container-base)
 
@@ -96,27 +96,19 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 
 The installer shows its plan and asks before it changes anything. Then:
 
-1. Open your AI tool and say "Add a Codex agent called `codex-a`" (or a Claude or Copilot one). It shows you how to log in once.
+1. Pick a tool from the installer’s list and run `legion account add <tool> <name>`. Approve the setup, then run the sign-in command it gives you.
 2. Open a terminal in your repository and run `legion`. The first time, you pick or create a Guardian. Then say what you want done.
 
 From then on, `legion` is all you need. In a new repository it starts the overseer and sets the repository up with you; in one you already work on, it picks up exactly where you left off. When you want another subscription to lead, `legion pick` lets you choose again. Several Guardians can oversee the same repository at the same time.
 
-Add more subscriptions the same way whenever you like. `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
+Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
-### Optional: another PC as a worker
+### Optional: another computer as a worker
 
-To run members on a second Windows or Linux PC, prepare it once as its administrator; the script asks for a worker name and your public key, and prints what to check next.
-
-Windows (PowerShell as administrator):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.ps1)))
-```
-
-Linux:
+Run this on the computer running Legion and follow the prompts.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/remote.sh | sudo sh
+legion remote setup build-box
 ```
 
 Then say "Add a remote Codex agent on build-box" and the overseer takes it from there. See the worker guide for [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md) or [macOS](docs/remote-macos.md).

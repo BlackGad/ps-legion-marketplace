@@ -2,7 +2,7 @@
 
 Preserve unrelated orchestration files, including installed skills and plugins.
 
-If install or update skips a tool, explain the printed reason. When the skill defines a version banner, the command on PATH must identify the expected CLI and meet any minimum version. With no usable CLI and no failed accounts, Legion installs or refreshes the `legion` command. If no CLI can host a Guardian, follow any PATH instructions first. In a new terminal, run the suggested `legion account add <tool>` or follow the platform guidance. Ask before installing. After installing the CLI, run `legion install` again.
+If install or update skips a tool, explain the printed reason. When the skill defines a version banner, the command on PATH must identify the expected CLI and meet any minimum version. With no usable CLI and no failed accounts, Legion installs or refreshes the `legion` command. Follow any PATH instructions first. For a first account, use the printed tool list and `legion account add <tool> <name>`. Ask before installing and have the owner run the sign-in command printed after account setup.
 
 ## Choose where notes live
 

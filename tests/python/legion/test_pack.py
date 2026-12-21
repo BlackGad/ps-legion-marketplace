@@ -242,6 +242,12 @@ def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[P
     assert set(re.findall(r"\b[\w-]+\.md\b", over.size_warning)) == {"notes.md", "profile.md", "workflow.md"}
 
 
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+def test_container_member_pack_names_only_the_two_skill_files(tool: str) -> None:
+    text = build_member_pack(tool, contained=True)
+    assert text.split("## Skills\n\n")[1] == (f"Read now: `/opt/legion/plugin/skills/legion-member/SKILL.md`, `/opt/legion/plugin/skills/legion-{tool}/SKILL.md`.\n")
+
+
 def test_line_endings_leave_the_pack_unchanged(sources: tuple[Path, Path, Path, Path, Path]) -> None:
     home, repo, notes, workflow, profile = sources
     texts = []

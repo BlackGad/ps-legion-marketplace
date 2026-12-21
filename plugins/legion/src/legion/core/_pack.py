@@ -6,7 +6,7 @@ import stat
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from legion.core._home import (
@@ -158,15 +158,26 @@ def _require_packaged_tool(tool: str) -> Path:
     return folder
 
 
-# The member pack holds only fixed text and skill names, so it carries no owner text and no host path, whatever the placement.
-def build_member_pack(tool: str) -> str:
-    folder = _require_packaged_tool(tool)
-    if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
-        return f"{_FIXED_HEADER}\n\n" + skill_file(folder, "review.md").read_text(encoding="utf-8")
+def container_member_skill_dirs(tool: str) -> tuple[PurePosixPath, PurePosixPath]:
+    _require_packaged_tool(tool)
+    root = PurePosixPath("/opt/legion/plugin/skills")
+    return root / "legion-member", root / f"legion-{tool}"
+
+
+# The member pack carries no owner text or host paths.
+def build_member_pack(tool: str, *, contained: bool = False) -> str:
+    if contained:
+        paths = ", ".join(f"`{directory / 'SKILL.md'}`" for directory in container_member_skill_dirs(tool))
+        skills = f"Read now: {paths}."
+    else:
+        folder = _require_packaged_tool(tool)
+        if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
+            return f"{_FIXED_HEADER}\n\n" + skill_file(folder, "review.md").read_text(encoding="utf-8")
+        skills = f"Load now: `legion-member`, `legion-{tool}`."
     sections = [
         f"{_FIXED_HEADER} If still unclear, ask the overseer.",
         _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"),
-        _section("Skills", f"Load now: `legion-member`, `legion-{tool}`."),
+        _section("Skills", skills),
     ]
     return "\n\n".join(sections) + "\n"
 

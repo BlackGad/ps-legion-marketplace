@@ -24,7 +24,6 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_selector,
 )
-from legion.core._skill_limits import tool_label
 from legion.core._validate import load_tool_descriptor, settings_issues
 from legion.services.foundry import (
     FoundryRecipe,
@@ -137,11 +136,18 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
-    config_dir = full_path(folder) if get_tool(tool).plugin is None else new_folder(home, account)
+    reviewer = get_tool(tool).plugin is None
+    config_dir = full_path(folder) if reviewer else new_folder(home, account)
     data = {"id": account, "tool": tool, "configDir": str(config_dir)}
     if worker is not None:
         data["worker"] = worker
-    return Agent.model_validate(data)
+    agent = Agent.model_validate(data)
+    if reviewer:
+        candidate = settings.model_copy(update={"agents": [*settings.agents, agent]})
+        if issues := settings_issues(candidate):
+            raise _settings_io.SettingsError("; ".join(issues))
+
+    return agent
 
 
 def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:
@@ -237,7 +243,7 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     mismatch = f"account {name} on {alias} is not a stock {tool.id} account in its own folder; choose another id."
     if before == "mismatch":
         raise AccountError(mismatch)
-    tool_name = tool_label(tool.id, full=True)
+    tool_name = tool.title
     changes.notices.append(f"Add {tool_name} account {name} on SSH worker {alias} ({system}).")
     binding.extend(target.binding())
     binding.extend([identity or "", existing.model_dump_json() if existing else "", before])

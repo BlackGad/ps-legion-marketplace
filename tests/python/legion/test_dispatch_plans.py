@@ -184,7 +184,7 @@ def test_agy_refuses_ambiguous_grants(tmp_path: Path, bad: str) -> None:
 
 
 def test_copilot_new_run_and_resume():
-    words = "Read and follow the task in /w/.legion/temp/brief.md." + refused_read("/w/.legion/temp/report.md")
+    words = "Read the staged brief at /w/.legion/temp/brief.md to the end and follow its task." + refused_read("/w/.legion/temp/report.md")
     tail = ["-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", "--add-dir=/w/.legion/temp", "--disable-mcp-server", "legion"]
     fresh = plan("copilot")
     session = fresh["session"]
@@ -197,6 +197,7 @@ def test_copilot_new_run_and_resume():
         "session": session,
     }
     reopened = plan("copilot", model="m", resume=session)
+    tail[1] = "This reopened session has a new task and a new staged brief. " + words
     assert reopened["args"] == [f"--resume={session}", "--model", "m", *tail]
     assert reopened["session"] == session
     assert plan("copilot", resume=session)["args"] == [f"--resume={session}", *tail]
@@ -219,7 +220,10 @@ def test_awkward_values_stay_one_argument(tool):
     assert result["fallback"].startswith(f"{folder}/report file.md.")
     assert SENTINEL not in json.dumps(result)
     if tool == "copilot":
-        assert f"Read and follow the task in {folder}/brief file.md." + refused_read(f"{folder}/report file.md") in result["args"]
+        assert (
+            f"This reopened session has a new task and a new staged brief. Read the staged brief at {folder}/brief file.md to the end and follow its task." + refused_read(f"{folder}/report file.md")
+            in result["args"]
+        )
         assert f"--add-dir={folder}" in result["args"]
     if tool == "codex":
         assert "s &1" in result["args"]
@@ -261,9 +265,20 @@ def test_plan_uses_destination_path_flavor_for_arguments_and_fallback(base: Pure
     assert codex["args"][9] == str(root / "repo")
     assert codex["fallback"] == str(root / "out" / "report.md.last.md")
     copilot = plan("copilot", **paths)
-    assert f"Read and follow the task in {root / 'brief.md'}." + refused_read(layout.report) in copilot["args"]
+    assert f"Read the staged brief at {root / 'brief.md'} to the end and follow its task." + refused_read(layout.report) in copilot["args"]
     assert f"--add-dir={root}" in copilot["args"]
     assert copilot["fallback"] == str(root / "out" / "report.md.stdout.md")
+
+
+def test_container_copilot_grants_only_the_run_and_member_skill_folders() -> None:
+    skills = ["/opt/legion/plugin/skills/legion-member", "/opt/legion/plugin/skills/legion-copilot"]
+    request = {"brief": "/run/brief.md", "report": "/run/out/report.md", "worktree": "/run/repo", "run": "/run", "model": None, "resume": None, "member_skills": skills}
+    result = run_plan("copilot", request)
+    assert result.returncode == 0, result.stderr
+    assert [arg for arg in json.loads(result.stdout)["args"] if arg.startswith("--add-dir=")] == [
+        "--add-dir=/run",
+        *(f"--add-dir={path}" for path in skills),
+    ]
 
 
 def test_copilot_needs_the_run_folder_and_other_plans_ignore_it() -> None:

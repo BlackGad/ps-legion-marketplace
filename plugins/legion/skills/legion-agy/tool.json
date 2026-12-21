@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "agy", "command": "agy",
+  "id": "agy", "displayName": "Antigravity CLI", "command": "agy",
   "roles": ["member"],
   "signinArgs": ["login"], "loginFiles": {},
   "foundry": null,

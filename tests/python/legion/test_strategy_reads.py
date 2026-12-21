@@ -285,6 +285,13 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
     assert any(ITEM_ONE in problem for problem in json.loads(out)["data"]["problems"])
 
 
+@pytest.mark.parametrize("flags", [(), ("--all",)])
+def test_goals_show_explains_milestone_ids(repo: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]) -> None:
+    seed(repo)
+    code, _, err = command(capsys, "goals", "show", DOCS, *flags)
+    assert (code, err.strip()) == (1, f"Error: {DOCS} is a milestone ID. Use a goal ID or title.")
+
+
 def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     state = seed(repo)
     history(state)

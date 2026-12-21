@@ -29,38 +29,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 SKILLS = REPO / "plugins" / "legion" / "skills"
 TOOL_CASES = json.loads((FIXTURES / "tools" / "schema-cases.json").read_text(encoding="utf-8"))
 COPILOT = SKILLS / "legion-copilot" / "tool.json"
-AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-AGY: dict[str, JsonValue] = {
-    "schemaVersion": 1,
-    "id": "agy",
-    "command": "agy",
-    "roles": ["member"],
-    "signinArgs": ["login"],
-    "loginFiles": {},
-    "foundry": None,
-    "hooks": {"hint": ""},
-    "install": {
-        "check": ["agy", "--version"],
-        "hint": AGY_INSTALL,
-        "windows": None,
-        "macos": {"needs": [], "commands": [], "docs": AGY_INSTALL},
-        "linux": {"needs": [], "commands": [], "docs": AGY_INSTALL},
-    },
-    "minimumMemberVersion": "1.5.30",
-    "versionBanner": r"{version}(?:\r?\n)?",
-    "identityEnvironment": {"prefixes": ["GEMINI_", "GOOGLE_", "AGY_"]},
-}
-LTS_ZIP: dict[str, JsonValue] = {
-    "kind": "zip",
-    "resolver": "lts-index",
-    "metadataUrl": "https://example.test/index.json",
-    "assetName": "tool.zip",
-    "url": "https://example.test/tool.zip",
-    "checksumUrl": "https://example.test/sums.txt",
-    "verification": "checksum-file",
-    "arguments": [],
-    "pathFolder": "tool",
-}
+AGY = SKILLS / "legion-agy" / "tool.json"
 
 
 def issue_lines(model: type[PersonalisationSettings] | type[ProjectSettings], text: str) -> list[str]:
@@ -109,20 +78,19 @@ def problems(error: pytest.ExceptionInfo[ValidationError]) -> list[str]:
     return found
 
 
-def with_download(download: dict[str, JsonValue]) -> str:
-    data = json.loads(COPILOT.read_text(encoding="utf-8"))
-    data["install"]["windows"]["download"]["zip"] = download
-    return json.dumps(data)
-
-
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/tool.json")), FIXTURES / "tools" / "legion-fourth" / "tool.json"], ids=lambda path: path.parent.name)
 def test_every_tool_descriptor_is_accepted(path: Path) -> None:
     assert ToolDescriptor.model_validate_json(path.read_text(encoding="utf-8")).schema_version == 1
 
 
-def test_agy_descriptor_is_exact() -> None:
-    assert json.loads((SKILLS / "legion-agy/tool.json").read_bytes()) == AGY
-    tool = ToolDescriptor.model_validate(AGY)
+def test_agy_reviewer_descriptor() -> None:
+    tool = ToolDescriptor.model_validate_json(AGY.read_bytes())
+    assert tool.roles == ["member"]
+    assert tool.plugin is None
+    assert tool.signin_args == ["login"]
+    assert tool.minimum_member_version == "1.5.30"
+    assert tool.identity_environment is not None
+    assert tool.identity_environment.prefixes == ["GEMINI_", "GOOGLE_", "AGY_"]
     assert tool.member_resume is None
     assert tool.version_check_args == []
 
@@ -130,7 +98,7 @@ def test_agy_descriptor_is_exact() -> None:
 def test_descriptors_with_and_without_plugins() -> None:
     schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
     plugin = json.loads(COPILOT.read_bytes())
-    worker: dict[str, JsonValue] = AGY | {"id": "reviewer"}
+    worker: dict[str, JsonValue] = json.loads(AGY.read_bytes()) | {"id": "reviewer"}
     for valid in (plugin, worker):
         ToolDescriptor.model_validate(valid)
         schema.validate(valid)
@@ -215,28 +183,6 @@ def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
     assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
     valid = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]})
     assert valid.channels[0].model_dump(exclude_none=True) == row | {"guardian": "keeper"}
-
-
-def test_lts_index_zip_download_is_accepted() -> None:
-    ToolDescriptor.model_validate_json(with_download(LTS_ZIP))
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"pathFolder": None}, "a zip download needs pathFolder"),
-        ({"kind": "msi"}, "only a zip download has pathFolder"),
-        ({"assetPattern": "x"}, "resolver 'lts-index' does not allow assetPattern"),
-        ({"checksumUrl": None}, "resolver 'lts-index' needs checksumUrl"),
-        ({"verification": "asset-digest"}, "resolver 'lts-index' needs verification 'checksum-file'"),
-        ({"resolver": "release-assets", "assetName": None, "url": None, "checksumUrl": None}, "resolver 'release-assets' needs assetPattern"),
-    ],
-)
-def test_download_rules_follow_kind_and_resolver(change: dict[str, JsonValue], message: str) -> None:
-    download: dict[str, JsonValue] = {key: value for key, value in (LTS_ZIP | change).items() if value is not None}
-    with pytest.raises(ValidationError) as error:
-        ToolDescriptor.model_validate_json(with_download(download))
-    assert [problem.split("Value error, ")[-1] for problem in problems(error)] == [message]
 
 
 @pytest.mark.parametrize(

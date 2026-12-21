@@ -11,7 +11,6 @@ from legion.core._run import (
     tool_environment,
 )
 from legion.core._settings_models import ToolDescriptor
-from legion.core._skill_limits import tool_label
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import command_prefix, stock_command
 from legion.services.dispatch._security import SecurityError
@@ -117,7 +116,7 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
 def require_member_version(tool: ToolDescriptor, version: str | None, placement: str) -> None:
     if (minimum := tool.minimum_member_version) is None:
         return
-    name = tool_label(tool.id, full=True)
+    name = tool.title
     unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
     if version is None:
         raise SecurityError(unreadable)

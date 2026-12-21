@@ -61,7 +61,7 @@ def test_channel_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Pa
 @pytest.mark.parametrize(
     ("words", "line"),
     [
-        (["account", "list"], "No accounts yet. Add one: legion account add <tool>"),
+        (["account", "list"], "No accounts yet. Run legion account add to see the tools."),
         (["channel", "list"], "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
     ],
 )
