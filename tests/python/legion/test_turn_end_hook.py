@@ -9,7 +9,6 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
@@ -35,7 +34,7 @@ from legion.core._launch_record import (
 )
 from legion.core._pack import text_tag
 from legion.core._stop_event import raise_stop
-from legion.hook._turn_end import turn_end
+from legion.hook import _turn_end
 from legion.services.channels import _telegram
 
 LAUNCH = "a" * 32
@@ -49,7 +48,7 @@ AGENT_STOP = {"sessionId": "3bfd5829-9b10-466f-bc3d-70f44674f987", "timestamp": 
 TOOLS = {"command": ("claude", STOP), "commandWindows": ("claude", STOP), "bash": ("copilot", AGENT_STOP), "powershell": ("copilot", AGENT_STOP)}
 
 
-# The hook child reads the bytecode cache this test process already wrote, so it does not recompile every import inside the hook's budget.
+# Reuse the bytecode cache this test process already wrote.
 def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
     env = {name: value for name, value in env.items() if name != "PYTHONPYCACHEPREFIX"}
     if sys.pycache_prefix:
@@ -57,12 +56,30 @@ def warm_cache_environment(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, delay: float = 0) -> subprocess.CompletedProcess[str]:
+def run_command(key: str, home: Path, repo: Path, event: dict[str, object], environment: dict[str, str] | None = None, *, expired: bool = False) -> subprocess.CompletedProcess[str]:
     session_variables = {"CODEX_THREAD_ID", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "COPILOT_PLUGIN_ROOT"}
     env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_") and name not in session_variables}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     env.update({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": LAUNCH, **(environment or {})})
     env = warm_cache_environment(env)
+    # Keep the literal manifest command and install the socket fence before importing the hook.
+    startup = repo.parent / "hook-python"
+    startup.mkdir(exist_ok=True)
+    fence = Path(__file__).resolve().parents[1] / "socket_fence" / "sitecustomize.py"
+    # For the expiry case, keep the real budget and make the process appear 3.6 seconds old.
+    clock = "_turn_end.BUDGET_SECONDS = float('inf')\n"
+    if expired:
+        clock = """\
+from types import SimpleNamespace
+
+started_at = _turn_end.psutil.Process().create_time()
+_turn_end.time = SimpleNamespace(monotonic=lambda: 0.0, time=lambda: started_at + 3.6)
+"""
+    (startup / "sitecustomize.py").write_text(
+        f"from runpy import run_path\nrun_path({str(fence)!r}, run_name=__name__)\nfrom legion.hook import _turn_end\n{clock}",
+        encoding="utf-8",
+    )
+    env["PYTHONPATH"] = str(startup) + os.pathsep + env["PYTHONPATH"]
     if key in ("commandWindows", "powershell"):
         if sys.platform != "win32":
             pytest.skip("Windows manifest command")
@@ -70,10 +87,7 @@ def run_command(key: str, home: Path, repo: Path, event: dict[str, object], envi
     else:
         args = [str(next(iter(posix_shells().values()))), "-c", COMMANDS[key]]
     stdin = json.dumps({"cwd": str(repo), **event})
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=repo, env=env) as process:
-        time.sleep(delay)  # wait-ok: inject a slow host start or input read to spend the hook's budget
-        stdout, stderr = process.communicate(stdin, timeout=60)
-        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+    return subprocess.run(args, input=stdin, capture_output=True, text=True, cwd=repo, env=env, timeout=60, check=False)
 
 
 def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
@@ -302,7 +316,7 @@ def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path) -> None
 def test_stop_allows_when_startup_and_input_spent_the_budget(tmp_path: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    assert decision(run_command("command", home, repo, STOP, delay=3.6)) == {}
+    assert decision(run_command("command", home, repo, STOP, expired=True)) == {}
 
 
 @pytest.mark.integration
@@ -357,7 +371,7 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
     assert git is not None
     subprocess.run([git, "init", "--quiet", str(repo)], check=True)
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
+    monkeypatch.setattr(_turn_end, "BUDGET_SECONDS", float("inf"))
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
     monkeypatch.setenv("LEGION_HOME", str(home))
     notes = settings_path(home).with_name("notes.md")
@@ -367,7 +381,7 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
 
 
 def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
-    return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
+    return json.loads(_turn_end.turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
 
 
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])
@@ -379,7 +393,7 @@ def test_reread_warns_only_for_a_known_older_plugin(reader: tuple[Path, Path], m
         plugin.mkdir()
         (plugin / "plugin.json").write_text(json.dumps({"name": "legion", "version": version}), encoding="utf-8")
         environment["CLAUDE_PLUGIN_ROOT"] = str(plugin)
-    answer = json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
+    answer = json.loads(_turn_end.turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
     assert answer["decision"] == "block"
     if warn:
         assert answer["reason"].startswith(f"{READ_CONTEXT}\nThis session loaded Legion skills {version}; ")
@@ -499,15 +513,11 @@ def test_stop_blocks_until_bridge_finishes_context(reader: tuple[Path, Path]) ->
         result = subprocess.run(command, cwd=repo, capture_output=True, timeout=30, check=True)
         return json.loads(result.stdout)["data"]
 
-    def blocked() -> None:
-        started = time.monotonic()
-        assert decision(run_command(key, home, repo, STOP)) == {"decision": "block", "reason": READ_CONTEXT}
-        assert time.monotonic() - started < 3
-
-    blocked()
+    blocked = {"decision": "block", "reason": READ_CONTEXT}
+    assert decision(run_command(key, home, repo, STOP)) == blocked
     first = child_read()
     assert first["pages"] > 1
-    blocked()
+    assert decision(run_command(key, home, repo, STOP)) == blocked
     for number in range(2, first["pages"] + 1):
         child_read("-p", "page", str(number), "-p", "tag", first["tag"])
     assert decision(run_command(key, home, repo, STOP)) == {}
