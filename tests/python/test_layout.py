@@ -30,7 +30,8 @@ def test_services_are_grouped_by_area() -> None:
 
 
 def test_core_and_services_import_only_lower_layers() -> None:
-    for layer, forbidden in (("core", ("legion.services", "legion.cli", "legion.hook")), ("services", ("legion.cli", "legion.hook"))):
+    entry_points = ("legion.cli", "legion.hook", "legion.host", "legion.mcp")
+    for layer, forbidden in (("core", ("legion.services", *entry_points)), ("services", entry_points)):
         for source in (PACKAGE / layer).rglob("*.py"):
             tree = ast.parse(source.read_text(encoding="utf-8"))
             imported = [f"{node.module}.{alias.name}" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module for alias in node.names]
