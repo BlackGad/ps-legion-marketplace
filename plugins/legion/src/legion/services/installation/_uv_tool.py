@@ -15,6 +15,7 @@ import psutil
 from legion.core import (
     _process,
     _self_replacement,
+    _service_cli,
     _settings_io,
     _stop_event,
 )
@@ -47,10 +48,11 @@ from legion.services.dispatch._journal import (
     Dispatch,
 )
 from legion.services.installation import _handover, _user_path
+from legion.services.installation._command_plan import CommandPlan
 from legion.services.installation._constraints import export_constraints
 from legion.services.installation._service import (
+    NO_HOST,
     REMOVE_SERVICE,
-    START_SERVICE,
     InstallationService,
 )
 
@@ -64,7 +66,7 @@ SOURCE_RECEIPT = Path(".legion/uv-source")
 
 @dataclass(frozen=True)
 class Result:
-    state: Literal["previewed", "already done", "installed", "on PATH", "not on PATH", "scheduled", "removed", "service setup finished"]
+    state: Literal["previewed", "already done", "installed", "on PATH", "not on PATH", "scheduled", "removed", "service setup finished", "skipped"]
     lines: tuple[str, ...]
 
 
@@ -309,105 +311,84 @@ def _path_result(uv: str, version: str, *, update_shell: bool) -> str | None:
     return path_notice(uv, version)
 
 
-def replacement_needed(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False, worker: bool = False) -> bool:
-    if installed_version(uv, updating=updating) != plugin_version(root):
-        return True
-    if not updating and not reachable() and (folder := bin_directory(uv)) is not None and shutil.which(TOOL, path=str(folder)) is None:
-        return True
-    if receipt is not None:
-        path = home / SOURCE_RECEIPT
-        if not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt:
-            return True
-    return not (worker or login_fenced()) and InstallationService(uv, home).missing_extra()
+def _service_for(uv: str, home: Path) -> InstallationService | None:
+    return None if login_fenced() else InstallationService(uv, home)
 
 
-def service_start_needed(uv: str, home: Path) -> bool:
-    return not login_fenced() and InstallationService(uv, home).registration_needed()
+def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False, update_shell: bool = False, worker: bool = False) -> CommandPlan:
+    version = plugin_version(root)
+    installed = installed_version(uv, updating=updating)
+    extras = ["mcp"] if worker else ["mcp", "host"]
+    service = _service_for(uv, home) if "host" in extras else None
+    path = home / SOURCE_RECEIPT
+    refresh = receipt is not None and (not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt)
+    if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
+        refresh = shutil.which(TOOL, path=str(folder)) is None
+    check = service.check() if service is not None and not refresh and installed == version else None
+    if refresh or check == NO_HOST:
+        installed = None
+    notice = f"skip: {service.warning}" if service is not None and check == _service_cli.CHECK_UNAVAILABLE else None
+    repair_path = installed == version and update_shell and path_repair_needed(uv)
+    return CommandPlan(uv, version, installed, extras, service, check == _service_cli.CHECK_REGISTER, notice, receipt, updating, update_shell, repair_path)
 
 
-def _check_install_home(home: Path) -> None:
+def preview_command(root: Path, plan: CommandPlan) -> list[str]:
+    lines = [STOP_NOTICE, display_command(_install_command(plan.uv, root, plan.extras, "<exported uv.lock>"))] if plan.replace else []
+    if (plan.replace and plan.update_shell) or plan.repair_path:
+        lines.append(display_command([plan.uv, "tool", "update-shell"]))
+    return lines
+
+
+def check_home_path(home: Path) -> None:
     if not owner_path_safe(home / ".legion", home):
         raise _settings_io.SettingsError("The legion folder contains a link; resolve it before installing")
-    with _settings_io.writer(home, require_existing=False):
-        if settings_path(home).is_file():
-            _settings_io.load(home)
 
 
-# Replaces legion with the plugin at `plugin_root` or repairs its PATH entry after approval.
-# The stop event precedes replacement. On Windows a helper waits for the running tool to exit
-# before replacing it. `update_shell` also runs `uv tool update-shell`,
-# which edits the owner's shell profile or user PATH: callers pass it only inside the owner's yes.
 def install(
     plugin_root: Path,
     home: Path,
-    dry_run: bool = False,
-    update_shell: bool = False,
     *,
     updating: bool = False,
     progress: Callable[[str], None],
     receipt: str | None = None,
     worker: bool = False,
 ) -> Result:
-    if not dry_run:
-        _check_install_home(home)
     uv = find_uv()
     if uv is None:
-        if dry_run:
-            return Result("previewed", (UV_MISSING,))
         raise UvToolError(UV_MISSING)
-    version = plugin_version(plugin_root)
-    if updating:
-        progress("Checking whether the Legion command needs replacement...")
-    service = None if worker or login_fenced() else InstallationService(uv, home)
-    if not replacement_needed(uv, plugin_root, home, receipt, updating=updating, worker=worker):
-        start_service = service is not None and service.registration_needed()
-        repair_path = update_shell and path_repair_needed(uv)
-        if dry_run and (start_service or repair_path):
-            preview = [display_command([uv, "tool", "update-shell"])] if repair_path else []
-            if start_service:
-                preview.append(START_SERVICE)
-            return Result("previewed", tuple(preview))
-        if service is not None and start_service:
-            service.register(progress)
-        if repair_path:
-            instruction = _path_result(uv, version, update_shell=True)
-            if instruction:
-                return Result("not on PATH", (instruction,))
-            return Result("on PATH", (f"legion command {version} is on PATH.",))
-        if start_service:
-            return Result("service setup finished", ("Legion service setup finished.",))
-        return Result("already done", (f"skip: legion command {version} (already done)",))
-    extras = ["mcp"] if worker else ["mcp", "host"]
-    if dry_run:
-        shell = [display_command([uv, "tool", "update-shell"])] if update_shell else []
-        service_steps = [] if worker else [START_SERVICE]
-        return Result("previewed", (STOP_NOTICE, display_command(_install_command(uv, plugin_root, extras, "<exported uv.lock>")), *shell, *service_steps))
-    scheduled = _replace(uv, home, plugin_root, version, updating, update_shell, progress, receipt, extras, service)
-    if scheduled:
-        return Result("scheduled", (scheduled,))
-    outcome = f"legion command {version} installed"
-    instruction = _path_result(uv, version, update_shell=update_shell)
-    if instruction:
-        return Result("not on PATH", (instruction,))
-    return Result("installed", (outcome,))
+    plan = plan_command(uv, plugin_root, home, receipt, updating=updating, worker=worker)
+    if plan.notice:
+        progress(plan.notice)
+    return apply_command(plugin_root, home, plan, progress)
+
+
+# Updating the shell profile or saved PATH requires the owner's approval.
+def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None]) -> Result:
+    check_home_path(home)
+    with _settings_io.writer(home, require_existing=False):
+        if settings_path(home).is_file():
+            _settings_io.load(home)
+    uv, version = plan.uv, plan.version
+    if plan.replace:
+        if scheduled := _replace(root, home, plan, progress):
+            return Result("scheduled", (scheduled,))
+        instruction = _path_result(uv, version, update_shell=plan.update_shell)
+        return Result("not on PATH", (instruction,)) if instruction else Result("installed", (f"legion command {version} installed",))
+    service_result = None
+    if plan.start_service and plan.service is not None:
+        service_result = Result("service setup finished", ("Legion service setup finished.",)) if plan.service.register(progress) else Result("skipped", (plan.service.warning,))
+    if plan.repair_path:
+        instruction = _path_result(uv, version, update_shell=True)
+        return Result("not on PATH", (instruction,)) if instruction else Result("on PATH", (f"legion command {version} is on PATH.",))
+    return service_result or Result("already done", (f"skip: legion command {version} (already done)",))
 
 
 def _install_command(uv: str, root: Path, extras: list[str], constraints: str) -> list[str]:
     return [uv, "tool", "install", f"{root}[{','.join(extras)}]", "--constraints", constraints, "--reinstall"]
 
 
-def _replace(
-    uv: str,
-    home: Path,
-    plugin_root: Path,
-    version: str,
-    updating: bool,
-    update_shell: bool,
-    progress: Callable[[str], None],
-    receipt: str | None,
-    extras: list[str],
-    service: Optional[InstallationService],
-) -> str | None:
+def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None]) -> str | None:
+    uv, version, updating, service = plan.uv, plan.version, plan.updating, plan.service
     self_replacement = running_from_tool(uv)
     detached = sys.platform == "win32" and self_replacement
     progress(STOP_PROGRESS)
@@ -415,21 +396,21 @@ def _replace(
     folder: Optional[Path] = None
     handed_over = False
     try:
-        if service is not None and not service.stop():
+        if service is not None and not service.change_existing("stop"):
             raise UvToolError("Legion could not confirm that the service stopped, so the command was left in place.")
         progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
-        folder = _write_constraints(uv, plugin_root, extras, updating=updating)
-        command = _install_command(uv, plugin_root, extras, str(folder / "constraints.txt"))
+        folder = _write_constraints(uv, plugin_root, plan.extras, updating=updating)
+        command = _install_command(uv, plugin_root, plan.extras, str(folder / "constraints.txt"))
         source_file = home / SOURCE_RECEIPT
         if not owner_path_safe(source_file, home):
             raise UvToolError("The uv source receipt path contains a link; resolve it before installing")
         if detached:
             source_file.unlink(missing_ok=True)
-            if update_shell and path_missing(uv):
+            if plan.update_shell and path_missing(uv):
                 run_command(uv, ["tool", "update-shell"])
             cleanup = [folder, _stop_event.stop_path(home)]
             registration = service.registration() if service is not None else None
-            _hand_over(home, command, cleanup, [], (source_file, receipt) if receipt else None, update_version=version if updating else None, register=registration)
+            _hand_over(home, command, cleanup, [], (source_file, plan.receipt) if plan.receipt else None, update_version=version if updating else None, register=registration)
             handed_over = True
             if updating:
                 return f"Legion command replacement scheduled. Check {home / HANDOVER_LOG} before restarting."
@@ -441,8 +422,8 @@ def _replace(
         exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
         if exit_code:
             raise UvToolError(f"uv tool install exited {exit_code}")
-        if receipt is not None:
-            source_file.write_text(receipt, encoding="utf-8")
+        if plan.receipt is not None:
+            source_file.write_text(plan.receipt, encoding="utf-8")
     except CommandTimeoutError:
         raise UvToolError(f"timed out while preparing or installing Legion {version}") from None
     finally:
@@ -465,11 +446,19 @@ def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None])
     return run_command(uv, arguments, progress=report).exit_code
 
 
+def _uv_for_removal(home: Path) -> str | None:
+    uv = find_uv()
+    if uv is None and os.path.lexists(home / _service_cli.SERVICE_FOLDER):
+        raise UvToolError("Legion could not confirm removal of the service. Restore uv on PATH and run uninstall again.")
+    return uv
+
+
 def prepare_uninstall(home: Path) -> None:
+    uv = _uv_for_removal(home)
     stop_running(home, removing=True)
     try:
-        uv = find_uv()
-        if uv is not None and not login_fenced() and not InstallationService(uv, home).unregister():
+        service = _service_for(uv, home) if uv is not None else None
+        if service is not None and not service.change_existing("unregister"):
             raise UvToolError("Legion could not confirm removal of the service from login, so uninstall stopped.")
     except BaseException:
         _stop_event.clear_stop(home)
@@ -478,14 +467,14 @@ def prepare_uninstall(home: Path) -> None:
 
 # Remove the tool and any approved folders after exit. The helper also lifts the stop event.
 def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge: list[Path] | None = None, progress: Callable[[str], None] | None = None) -> Result | None:
-    uv = find_uv()
+    uv = _uv_for_removal(home)
     command = [uv, "tool", "uninstall", TOOL] if uv is not None and installed_version(uv) is not None else []
     purge = purge or []
     if not (command or purge):
         return None
     if dry_run:
         return Result("previewed", (REMOVE_SERVICE, display_command(command))) if command else None
-    if command and not stopped:
+    if not stopped:
         prepare_uninstall(home)
         stopped = True
     if sys.platform != "win32":

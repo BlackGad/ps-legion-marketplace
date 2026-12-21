@@ -12,8 +12,11 @@ from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
 from legion.core._home import repo_key
+from legion.core._run import RunResult
+from legion.core import _service_cli
 from legion.cli import main
 from legion.host import __main__ as cli
+from legion.host import _commands
 from legion.host._host import (
     Health,
     HomePaths,
@@ -105,6 +108,30 @@ def test_register_leaves_a_running_host_alone(
 
 
 @pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (ServiceStatus.REGISTERED, _service_cli.CHECK_CURRENT),
+        (ServiceStatus.OUTDATED, _service_cli.CHECK_REGISTER),
+        (ServiceStatus.NOT_REGISTERED, _service_cli.CHECK_CURRENT),
+        (None, _service_cli.CHECK_UNAVAILABLE),
+    ],
+)
+def test_check_only_reads_login_entry_while_host_starts(
+    login: Mock, paths: HomePaths, status: ServiceStatus | None, expected: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(_commands, "run_command", lambda *_args, **_kw: RunResult(exit_code=0, output="", error="", timed_out=False))
+    if status is None:
+        login.status.side_effect = ServiceError("login manager unavailable")
+    else:
+        login.status.return_value = status
+    paths.folder.mkdir(parents=True)
+    with FileLock(paths.lock, preserve_lock_file=True):
+        assert command("check", monkeypatch, capsys)[0] == expected
+    assert not paths.state.exists()
+    assert login.mock_calls == [call.status()]
+
+
+@pytest.mark.parametrize(
     ("verb", "calls", "expected", "unregister_outcome"),
     [
         ("register", [call.status(), call.drain(), call.stop(), call.register()], (0, "Legion service registered to start at login"), True),
@@ -159,18 +186,22 @@ def test_login_changes_ask_the_running_host_to_finish(
     [
         (
             ServiceStatus.REGISTERED,
-            "enabled\nThe service may have been stopped or may have given up after repeated crashes. Run 'legion service register' to start it again.",
+            "enabled",
         ),
         (ServiceStatus.NOT_REGISTERED, "disabled"),
         (ServiceStatus.OUTDATED, "outdated"),
         (ServiceError("private path"), "unavailable"),
     ],
 )
-def test_login_status_keeps_the_host_exit_code(login: Mock, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_login_status_keeps_the_host_exit_code(
+    login: Mock, paths: HomePaths, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     if isinstance(status, ServiceError):
         login.status.side_effect = status
     else:
         login.status.return_value = status
+    if status is ServiceStatus.REGISTERED:
+        login_message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_cli.register_hint(paths.home)}` to start it again."
     assert command("status", monkeypatch, capsys) == (1, f"Legion service is not running\nStart at login: {login_message}")
 
 

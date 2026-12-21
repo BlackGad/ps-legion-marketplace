@@ -1,22 +1,22 @@
 import sys
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 from typing import Optional
 
 from legion.core._home import resolve_directory
 from legion.core._run import CommandTimeoutError, RunResult, run_command
-from legion.core._service_cli import LOGIN_ENABLED
+from legion.core import _service_cli
 from legion.services.installation._handover import ServiceRegistration
 
 START_SERVICE = "Start the Legion service now and at every login"
 REMOVE_SERVICE = "Stop the Legion service and remove it from login start"
-REGISTER_WARNING = "Legion could not start the service at login, so try `legion service register` later."
 SERVICE_SECONDS = 45
 NO_HOST = 3
 HOST_PROBE = f"""\
 from importlib.util import find_spec
 
-if not (find_spec("legion.host") and find_spec("ps") and find_spec("ps.service")):
+if find_spec("legion.host") is None:
     raise SystemExit({NO_HOST})
 """
 
@@ -26,6 +26,7 @@ class InstallationService:
         self.uv = uv
         self.home = home
 
+    @cached_property
     def python(self) -> Path:
         directory = run_command(self.uv, ["tool", "dir"])
         if directory.exit_code or not directory.output.strip():
@@ -39,60 +40,47 @@ class InstallationService:
         except (OSError, CommandTimeoutError):
             return None
 
-    def _probe(self, python: Path) -> Optional[RunResult]:
-        return self._run([str(python), "-I", "-B", "-c", HOST_PROBE])
-
-    def missing_extra(self) -> bool:
-        python = self.python()
-        if not python.is_file():
-            return False
-        probe = self._probe(python)
+    def _host_absent(self) -> bool:
+        probe = self._run([str(self.python), "-I", "-B", "-c", HOST_PROBE])
         return probe is not None and probe.exit_code == NO_HOST
 
-    def _command(self, python: Path, verb: str) -> list[str]:
-        return [str(python), "-I", "-B", "-m", "legion.host", verb, "--home", str(self.home)]
+    def _command(self, verb: str) -> list[str]:
+        return [str(self.python), "-I", "-B", "-m", "legion.host", verb, "--home", str(self.home)]
 
-    def registration_needed(self) -> bool:
-        python = self.python()
-        if not python.is_file():
-            return False
-        status = self._run(self._command(python, "status"))
-        return status is None or status.exit_code != 0 or LOGIN_ENABLED not in status.output.splitlines()
+    def check(self) -> Optional[int]:
+        if not self.python.is_file():
+            return None
+        result = self._run(self._command(_service_cli.CHECK))
+        if result is not None and result.exit_code in (_service_cli.CHECK_CURRENT, _service_cli.CHECK_REGISTER, _service_cli.CHECK_UNAVAILABLE):
+            return result.exit_code
+        return NO_HOST if self._host_absent() else None
 
-    def _change_existing(self, verb: str) -> bool:
+    def change_existing(self, verb: str) -> bool:
         try:
-            python = self.python()
+            python = self.python
         except (OSError, CommandTimeoutError):
             return False
         if not python.is_file():
             return not python.parent.parent.exists()
-        probe = self._probe(python)
-        if probe is None:
-            return False
-        if probe.exit_code == NO_HOST:
-            return True
-        if probe.exit_code:
-            return False
-        result = self._run(self._command(python, verb))
-        return result is not None and result.exit_code == 0
-
-    def stop(self) -> bool:
-        return self._change_existing("stop")
-
-    def unregister(self) -> bool:
-        return self._change_existing("unregister")
+        result = self._run(self._command(verb))
+        return (result is not None and result.exit_code == 0) or self._host_absent()
 
     def registration(self) -> ServiceRegistration:
-        return {"command": self._command(self.python(), "register"), "warning": REGISTER_WARNING, "timeout": SERVICE_SECONDS}
+        return {"command": self._command("register"), "warning": self.warning, "timeout": SERVICE_SECONDS}
 
-    def register(self, progress: Callable[[str], None]) -> None:
+    @property
+    def warning(self) -> str:
+        return f"Legion could not start the service at login, so try `{_service_cli.register_hint(self.home)}` later."
+
+    def register(self, progress: Callable[[str], None]) -> bool:
         progress("Starting the Legion service...")
         try:
-            command = self.registration()["command"]
+            result = self._run(self._command("register"))
         except (OSError, CommandTimeoutError):
-            command = []
-        result = self._run(command) if command else None
+            result = None
         if result is None or result.exit_code:
-            progress(REGISTER_WARNING)
-        elif result.output.strip():
+            progress(self.warning)
+            return False
+        if result.output.strip():
             progress(result.output.strip())
+        return True

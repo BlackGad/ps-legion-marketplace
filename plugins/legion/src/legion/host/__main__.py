@@ -15,7 +15,7 @@ from legion.core._home import (
     resolve_directory,
     selected_home,
 )
-from legion.core._service_cli import SERVICE_COMMANDS, login_fenced
+from legion.core._service_cli import CHECK, SERVICE_COMMANDS, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import (
     Clock,
@@ -58,7 +58,7 @@ def build_container(home: Path) -> DI:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m legion.host")
-    parser.add_argument("command", choices=("run", *SERVICE_COMMANDS))
+    parser.add_argument("command", choices=("run", *SERVICE_COMMANDS, CHECK))
     parser.add_argument("--home", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     result = execute(args.command, args.home)

@@ -41,7 +41,7 @@ Approval plans, questions and results appear on standard output. Automatic finis
 
 ### Legion service
 
-Install and update start the Legion service and set it to start at login. If registration needs a desktop login or a systemd user session, Legion finishes installing and tells you to try `legion service register` later. Worker and container installs omit the service.
+Install and update start the Legion service and set it to start at login. If registration needs a desktop login or a systemd user session, Legion finishes installing and prints the command to try later, including `--home` for a custom home. A repeat with the same installation skips registration while login start is unavailable. If only the service needs work, approving registration leaves your Legion sessions open. Worker and container installs omit the service.
 
 Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again.
 
@@ -157,7 +157,7 @@ Run `legion uninstall`, or say "Uninstall legion". Uninstall then install is an 
 ### Remove the command and plugins
 
 1. Preview with `--dry-run`, or run uninstall and approve `Apply? [y/N]`. Use `--yes` for an approved plan. Uninstall, purge and their dry runs list active dispatches and exit 1. Let those runs finish before retrying.
-2. Uninstall waits for other registered Legion sessions and their Windows launchers. It confirms that the service stopped and its login entry was removed before proceeding. It then removes plugins and marketplaces through each CLI. A failed plugin target leaves the others running and gives exit 1 after the results table.
+2. Uninstall waits for other registered Legion sessions and their Windows launchers. It confirms that the service stopped and its login entry was removed before proceeding. If uv is missing and the home has a service folder, restore uv on PATH and retry. It then removes plugins and marketplaces through each CLI. A failed plugin target leaves the others running and gives exit 1 after the results table.
 3. Uninstall removes the command on macOS and Linux or schedules removal on Windows. If the bootstrap downloads uv, its temporary copy stays available to the removal helper after exit. See [running sessions and recovery](#running-sessions-and-the-stop-event).
 
 Settings, notes, account folders, logins, repositories, stock CLIs, uv and its PATH entry survive uninstall.

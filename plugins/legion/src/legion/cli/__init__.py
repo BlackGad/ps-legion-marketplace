@@ -338,7 +338,7 @@ def _run_lifecycle(
             results = apply(changes, yes=yes, errors=errors)
             code = results.exit_code
             if intent == "install" and code == 0 and _lifecycle.COMMAND_TARGET in results.ready_targets:
-                if changes.steps:
+                if any(step.target == _lifecycle.COMMAND_TARGET for step in changes.steps):
                     _lifecycle.finish_install(home)
                 if not load_or_empty(home).agents:
                     guidance = _lifecycle.account_guidance(_tool_install.load_tools(), rejected_tools=changes.rejected_tools, legion=_owner_command(context))

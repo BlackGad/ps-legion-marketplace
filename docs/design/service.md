@@ -33,13 +33,13 @@ If the lock is held and the state file is missing, status asks you to try again 
 
 ## Update
 
-Install and update show service work in the approval plan and in dry runs. A running service with a current login entry needs no repair.
+Install and update show service work in the approval plan and in dry runs. A running or starting service with a current login entry needs no repair. The installer checks the lock and the login entry through the installed host's private `check` command. It uses the exit code to decide whether to offer registration. If login start is unavailable on an unchanged installation, Legion prints a retry hint and skips registration.
 
 1. Before replacing the uv tool environment, Legion asks the old environment to stop the service and waits for confirmation. If the old tool lacks the service, it skips the stop. If the stop fails, Legion leaves the environment in place and tries to register the service again.
-2. Legion installs the tool and its locked MCP and service dependencies. First installs, replacements and repairs all use the installed tool's Python to register the service. After a failed replacement it tries to register whatever is still installed.
-3. When the running Windows command replaces itself, the detached helper registers the service after uv and before it reports success in the handover log. A registration failure prints a hint to run `legion service register` later and allows the install or update to succeed.
+2. Legion installs the tool and its locked MCP and service dependencies. First installs, replacements and repairs all use the installed tool's Python to register the service. A service-only repair runs registration directly and leaves open Legion sessions alone. After a failed replacement it tries to register whatever is still installed.
+3. When the running Windows command replaces itself, the detached helper registers the service after uv and before it reports success in the handover log. A registration failure prints a retry command with `--home` for a custom home and allows the install or update to succeed.
 
-If you unregister the service, the next install or update registers it again. Uninstall confirms that the service is stopped and removed from login before removing the tool.
+If you unregister the service, the next install or update registers it again. Uninstall confirms that the service is stopped and removed from login before removing the tool. If the service folder exists and uv is missing, restore uv on PATH before retrying uninstall or purge.
 
 ## The local door
 

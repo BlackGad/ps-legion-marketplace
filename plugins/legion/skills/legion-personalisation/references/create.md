@@ -23,7 +23,7 @@ Before the first Guardian exists, `legion status` tells the owner how to add an 
 
 When install or status reports that the installed command is unavailable on PATH, follow the printed instructions. If an account blocks `legion install --no-knowledge`, knowledge stays on. Fix or remove the named account and repeat the command.
 
-The install plan includes starting the Legion service at login when setup is needed. If Legion prints a service registration warning, tell the owner to try `legion service register` from their login session. Uninstall stops if it cannot remove the service from login start.
+The install plan includes starting the Legion service at login when setup is needed. If Legion prints a service registration warning, tell the owner to run the retry command from their login session. It includes `--home` for a custom home. On a repeat with the same installation, Legion skips registration while login start is unavailable. A service-only step leaves their open sessions alone. Uninstall stops if it cannot remove the service from login start.
 
 ### Retry a Windows CLI install
 
