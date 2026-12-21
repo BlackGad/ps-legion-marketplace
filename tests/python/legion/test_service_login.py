@@ -1,6 +1,7 @@
 import base64
 import json
 import plistlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -161,6 +162,10 @@ def test_task_scheduler_registration(tmp_path: Path) -> None:
     tool = Tool(0, 3, 0, 3)
     login = TaskSchedulerLogin(config, tool)
     xml = login.definition()
+    assert re.search(r"<RegistrationInfo><Description>Legion service at login \([0-9a-f]{12}\)</Description></RegistrationInfo>", xml)
+    assert login.definition() == xml
+    moved_python = TaskSchedulerLogin(LoginSettings(config.home, config.python.parent / "moved" / config.python.name), tool)
+    assert re.findall(r"<Description>(.*?)</Description>", moved_python.definition()) != re.findall(r"<Description>(.*?)</Description>", xml)
     assert "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" in xml
     assert "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" in xml
     assert "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" in xml
@@ -174,6 +179,8 @@ def test_task_scheduler_registration(tmp_path: Path) -> None:
     assert all(args[:3] == ["powershell.exe", "-NoProfile", "-NonInteractive"] for args in tool.calls)
     assert base64.b64decode(tool.inputs[0]).decode() == xml
     register = base64.b64decode(tool.calls[0][-1]).decode("utf-16-le")
+    assert "$task.Definition.RegistrationInfo.Description -ceq" in register
+    assert ".NewTask(" not in register
     assert "$folder.RegisterTask($name, $xml, 6, $sid, $null, 3, $null)" in register
     assert "$task.Run($null)" in register
     unregister = base64.b64decode(tool.calls[2][-1]).decode("utf-16-le")

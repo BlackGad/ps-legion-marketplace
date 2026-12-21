@@ -1,5 +1,6 @@
 import base64
 import subprocess
+from hashlib import sha256
 from time import monotonic, sleep
 from xml.sax.saxutils import escape
 
@@ -23,7 +24,8 @@ class TaskSchedulerLogin:
 
     def definition(self) -> str:
         arguments = subprocess.list2cmdline([*self.settings.arguments(), "--supervise"])
-        return f"""<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+        xml = f"""<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Legion service at login (__LEGION_DEFINITION_HASH__)</Description></RegistrationInfo>
   <Triggers><LogonTrigger><UserId>__LEGION_SID__</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Owner">
     <UserId>__LEGION_SID__</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>
@@ -39,6 +41,8 @@ class TaskSchedulerLogin:
     <Command>{escape(str(self.python))}</Command><Arguments>{escape(arguments)}</Arguments>
   </Exec></Actions>
 </Task>"""
+        digest = sha256(xml.encode("utf-8")).hexdigest()[:12]
+        return xml.replace("__LEGION_DEFINITION_HASH__", digest, 1)
 
     def _call(self, script: str, definition: str = "") -> int:
         # Use the native Task Scheduler API for stable statuses without parsing localized tool messages.
@@ -89,18 +93,8 @@ if ($running -and -not $wasEnabled) { exit 4 }
 
 $xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
 $xml = $xml.Replace('<UserId>__LEGION_SID__</UserId>', "<UserId>$sid</UserId>")
-$sameDefinition = $false
-if (-not $created) {
-    # Let Task Scheduler serialize both definitions with its defaults and compare the runtime sections.
-    $wanted = $scheduler.NewTask(0)
-    $wanted.XmlText = $xml
-    $expected = ([xml]$wanted.XmlText).Task
-    $actual = ([xml]$task.Definition.XmlText).Task
-    $sameDefinition = $true
-    foreach ($section in 'Triggers', 'Principals', 'Settings', 'Actions') {
-        if ($actual[$section].OuterXml -cne $expected[$section].OuterXml) { $sameDefinition = $false; break }
-    }
-}
+$description = ([xml]$xml).Task.RegistrationInfo.Description
+$sameDefinition = -not $created -and ($task.Definition.RegistrationInfo.Description -ceq $description)
 if ($sameDefinition -and $wasEnabled -and $running) { exit 3 }
 if (-not $sameDefinition) {
     $task = $folder.RegisterTask($name, $xml, 6, $sid, $null, 3, $null)
