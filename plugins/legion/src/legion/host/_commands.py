@@ -67,19 +67,18 @@ class HostCommands:
 
     def stop(self) -> Result:
         stopped = self._ask_host_to_stop()
-        login_stopped = True
         try:
             self.service().stop()
         except (ServiceError, ValueError):
             # A hand-started host can finish even without a usable login entry.
             if stopped.code != 0 or self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
                 return Result(code=2, message="Legion service login stop could not be confirmed")
-            login_stopped = False
+            return stopped
         failure = self._confirm_lock_is_free(stopped)
         if failure is not None:
             return failure
-        if stopped is ALREADY_STOPPED and login_stopped and self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
-            return Result(code=0, message="Legion service is stopped and any pending restart has been cancelled.")
+        if stopped is ALREADY_STOPPED and self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
+            return Result(code=0, message="skip: Legion service (already stopped, any pending restart is cancelled)")
         return stopped if stopped.code == 0 else STOPPED
 
     def unregister(self) -> Result:
@@ -87,12 +86,16 @@ class HostCommands:
         try:
             removed = self.service().unregister()
         except (ServiceError, ValueError):
+            if stopped is STOPPED:
+                return Result(code=2, message="Legion service stopped but could not be removed from login start")
             return Result(code=2, message="Legion service could not be removed from login start")
         failure = self._confirm_lock_is_free(stopped)
         if failure is not None:
             return failure
         if removed:
             return Result(code=0, message="Legion service removed from login start")
+        if stopped is STOPPED:
+            return Result(code=0, message="Legion service stopped (login entry already removed)")
         return Result(code=0, message="skip: Legion service login entry (already removed)")
 
     def _ask_host_to_stop(self) -> Result:

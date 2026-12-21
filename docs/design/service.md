@@ -8,7 +8,8 @@ The Legion service is one small background program per user and Legion home. It 
 | --- | --- |
 | `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1 |
 | `python -m legion.host status` | Says whether it runs, since when, its version and process. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
-| `python -m legion.host stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. If the host was already down and a login entry exists, it confirms the service is stopped and any pending restart has been cancelled. If the host was already down and there is no login entry, it prints `skip: Legion service (already stopped)`. Exit code 2 if it cannot confirm the stop in time |
+| `python -m legion.host stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. If the host was already down, it prints `skip: Legion service (already stopped, any pending restart is cancelled)` with a login entry or `skip: Legion service (already stopped)` without one. Exit code 2 if it cannot confirm the stop |
+| `python -m legion.host unregister` | Stops the host and removes its login entry. If the entry was already absent, it prints `Legion service stopped (login entry already removed)` after stopping the host or `skip: Legion service login entry (already removed)` if it was already down. If removal fails after the host stopped, it prints `Legion service stopped but could not be removed from login start` and exits 2 |
 
 If the lock is held and the state file is missing, status asks you to try again and exits 2. Stop also asks you to try again if it cannot stop a host that is still starting. Both exit 2 on Ctrl+C.
 
@@ -23,7 +24,7 @@ If the lock is held and the state file is missing, status asks you to try again 
 ## Start at login
 
 - `python -m legion.host register` enables start at login and starts the service when it is stopped. With a running host and a current entry, it prints `skip:`. With an outdated entry, it stops the host before replacing the entry and starting the host again. If there is no entry and the host is running, stop the hand-started copy first.
-- `stop` and `unregister` ask the host to finish open requests before stopping it through the login manager. Both confirm that the host released the lock. `stop` keeps the entry and cancels a pending restart after a crash. The next login or `register` starts the host again. `unregister` removes the entry and prints `skip:` if it was already absent.
+- `stop` and `unregister` ask the host to finish open requests before stopping it through the login manager. Both confirm that the host released the lock. `stop` keeps the entry and cancels a pending restart after a crash. The next login or `register` starts the host again.
 - The entry belongs to one Legion home and uses the Python environment that registered it. Keep that environment available for login start. The entry contains the command and its arguments. The service key stays in the running host's state file.
 - `status` keeps its running-status exit code and adds `Start at login: enabled`, `disabled`, `outdated` or `unavailable`. A disabled or changed definition that can be repaired with `register` is reported as outdated where the login manager detects it.
 - When the host is down and start at login is enabled, `status` says the host may have been stopped or may have given up after repeated crashes, and shows the `register` command to start it again.
@@ -34,10 +35,6 @@ If the lock is held and the state file is missing, status asks you to try again 
 1. Run `python -m legion.host stop` and wait for success.
 2. Replace the service's Python environment.
 3. Run `python -m legion.host register` to start the service. If replacement fails, still run `register` to start what is there.
-
-**Installer integration**
-
-Not built.
 
 ## The local door
 

@@ -42,6 +42,14 @@ def command(verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     return code, capsys.readouterr().out.strip()
 
 
+@pytest.fixture
+def published_lock(paths: HomePaths) -> FileLock:
+    paths.folder.mkdir(parents=True)
+    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    StateStore(paths).publish(state)
+    return FileLock(paths.lock, preserve_lock_file=True)
+
+
 @pytest.mark.parametrize("created", [True, False])
 def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     login.register.return_value = created
@@ -76,24 +84,38 @@ def test_register_leaves_a_running_host_alone(
 
 
 @pytest.mark.parametrize(
-    ("verb", "calls", "message"),
+    ("verb", "calls", "expected", "unregister_outcome"),
     [
-        ("register", [call.status(), call.drain(), call.stop(), call.register()], "Legion service registered to start at login"),
-        ("stop", [call.drain(), call.stop(), call.status()], "Legion service stopped"),
-        ("unregister", [call.drain(), call.unregister()], "Legion service removed from login start"),
+        ("register", [call.status(), call.drain(), call.stop(), call.register()], (0, "Legion service registered to start at login"), True),
+        ("stop", [call.drain(), call.stop(), call.status()], (0, "Legion service stopped"), True),
+        ("unregister", [call.drain(), call.unregister()], (0, "Legion service removed from login start"), True),
+        ("unregister", [call.drain(), call.unregister()], (0, "Legion service stopped (login entry already removed)"), False),
+        (
+            "unregister",
+            [call.drain(), call.unregister()],
+            (2, "Legion service stopped but could not be removed from login start"),
+            ServiceError("login manager unavailable"),
+        ),
     ],
 )
 def test_login_changes_ask_the_running_host_to_finish(
-    login: Mock, paths: HomePaths, verb: str, calls: list[object], message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    login: Mock,
+    published_lock: FileLock,
+    verb: str,
+    calls: list[object],
+    expected: tuple[int, str],
+    unregister_outcome: bool | ServiceError,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    paths.folder.mkdir(parents=True)
-    lock = FileLock(paths.lock, preserve_lock_file=True)
-    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
-    StateStore(paths).publish(state)
     login.status.return_value = ServiceStatus.OUTDATED
     if verb == "stop":
         login.stop.side_effect = ServiceError("login manager unavailable")
         login.status.side_effect = ServiceError("login manager unavailable")
+    if isinstance(unregister_outcome, ServiceError):
+        login.unregister.side_effect = unregister_outcome
+    else:
+        login.unregister.return_value = unregister_outcome
     drained = Mock()
     login.attach_mock(drained, "drain")
 
@@ -101,13 +123,13 @@ def test_login_changes_ask_the_running_host_to_finish(
         assert request.method == "POST"
         assert request.url.path == "/stop"
         drained()
-        lock.release()
+        published_lock.release()
         return httpx.Response(204)
 
     client = httpx.Client(transport=httpx.MockTransport(request_to_host))
     monkeypatch.setattr(httpx, "Client", Mock(return_value=client))
-    with lock:
-        assert command(verb, monkeypatch, capsys) == (0, message)
+    with published_lock:
+        assert command(verb, monkeypatch, capsys) == expected
     assert login.mock_calls == calls
 
 
@@ -134,8 +156,8 @@ def test_login_status_keeps_the_host_exit_code(login: Mock, status: ServiceStatu
 @pytest.mark.parametrize(
     ("status", "message"),
     [
-        (ServiceStatus.REGISTERED, "Legion service is stopped and any pending restart has been cancelled."),
-        (ServiceStatus.OUTDATED, "Legion service is stopped and any pending restart has been cancelled."),
+        (ServiceStatus.REGISTERED, "skip: Legion service (already stopped, any pending restart is cancelled)"),
+        (ServiceStatus.OUTDATED, "skip: Legion service (already stopped, any pending restart is cancelled)"),
         (ServiceStatus.NOT_REGISTERED, "skip: Legion service (already stopped)"),
     ],
 )
@@ -145,15 +167,16 @@ def test_stop_reports_whether_an_entry_could_restart_the_stopped_host(login: Moc
     login.stop.assert_called_once_with()
 
 
-def test_stop_checks_the_lock_again_after_cancelling_login_restart(login: Mock, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("verb", ["stop", "unregister"])
+def test_shutdown_checks_the_lock_again_after_the_login_manager_returns(login: Mock, paths: HomePaths, verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     paths.folder.mkdir(parents=True)
     lock = FileLock(paths.lock, preserve_lock_file=True)
-    login.stop.side_effect = lock.acquire
+    getattr(login, verb).side_effect = lock.acquire
     try:
-        assert command("stop", monkeypatch, capsys) == (2, "Legion service did not stop in time")
+        assert command(verb, monkeypatch, capsys) == (2, "Legion service did not stop in time")
     finally:
         lock.release()
-    assert login.mock_calls == [call.stop()]
+    assert login.mock_calls == [getattr(call, verb)()]
 
 
 def test_unregister_skips_an_absent_login_entry(login: Mock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -165,3 +188,51 @@ def test_stop_reports_a_login_failure_with_a_registered_entry(login: Mock, paths
     login.status.return_value = ServiceStatus.REGISTERED
     login.stop.side_effect = ServiceError(str(paths.home))
     assert command("stop", monkeypatch, capsys) == (2, "Legion service login stop could not be confirmed")
+
+
+@pytest.mark.parametrize(
+    ("verb", "login_fails", "expected", "calls"),
+    [
+        ("stop", False, (0, "Legion service stopped"), [call.stop()]),
+        ("stop", True, (2, "Legion service login stop could not be confirmed"), [call.stop()]),
+        ("register", True, (2, "Legion service login stop could not be confirmed"), [call.status(), call.stop()]),
+    ],
+)
+def test_commands_handle_an_unresponsive_host(
+    login: Mock,
+    published_lock: FileLock,
+    verb: str,
+    login_fails: bool,
+    expected: tuple[int, str],
+    calls: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    login.status.return_value = ServiceStatus.OUTDATED
+    login.stop.side_effect = ServiceError("login manager unavailable") if login_fails else published_lock.release
+    with published_lock:
+        assert command(verb, monkeypatch, capsys) == expected
+    assert login.mock_calls == calls
+
+
+@pytest.mark.parametrize(
+    ("verb", "error", "message"),
+    [
+        ("register", ServiceError("login manager unavailable"), "Legion service could not be registered to start at login"),
+        ("register", ValueError("Task Scheduler expands % in a command"), "The login manager cannot store the Legion service command. Check the home and Python paths."),
+        ("unregister", ServiceError("login manager unavailable"), "Legion service could not be removed from login start"),
+        ("unregister", ValueError("Task Scheduler expands % in a command"), "Legion service could not be removed from login start"),
+    ],
+)
+def test_login_commands_report_library_errors(login: Mock, verb: str, error: Exception, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    if isinstance(error, ValueError):
+        cast(Mock, cli.Service).side_effect = error
+    else:
+        getattr(login, verb).side_effect = error
+    assert command(verb, monkeypatch, capsys) == (2, message)
+
+
+@pytest.mark.parametrize("verb", ["status", "stop", "register", "unregister"])
+def test_service_command_os_error_exits_two(login: Mock, verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    getattr(login, verb).side_effect = OSError("login manager unavailable")
+    assert command(verb, monkeypatch, capsys) == (2, "Legion service command is unavailable")

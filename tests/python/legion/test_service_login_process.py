@@ -56,18 +56,21 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         process = psutil.Process(second)
         delay = 10 if sys.platform == "darwin" else 2
         with monkeypatch.context() as stop_env:
-            stop_env.setattr(sys, "argv", ["legion.host", "stop"])
             for key in ("LEGION_HOME", "HOME", "XDG_RUNTIME_DIR"):
                 if key in env:
                     stop_env.setenv(key, env[key])
                 else:
                     stop_env.delenv(key, raising=False)
+            # Load the platform's login manager before starting the restart timer.
+            stop_env.setattr(sys, "argv", ["legion.host", "status"])
+            main()
+            assert "Start at login: enabled" in capsys.readouterr().out
+            stop_env.setattr(sys, "argv", ["legion.host", "stop"])
             killed_at = monotonic()
             process.kill()
             process.wait(timeout=delay)
-            assert monotonic() - killed_at < delay, "stop must be requested inside the restart delay"
-            # Invoke the command with imports already warm so interpreter startup cannot spend the retry gap.
             assert main() == 0, capsys.readouterr().out
+            assert monotonic() - killed_at < delay, "stop must finish inside the restart delay"
         eventually(lambda: monotonic() >= killed_at + delay + 0.1, "one restart delay after the crash")
         status = host_command(env, "status")
         assert status.returncode == 1, status.stdout
