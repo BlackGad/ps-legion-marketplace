@@ -2,7 +2,7 @@
 
 Teams is not available on Windows ARM64.
 
-Preview the optional dependencies with `legion install --teams`. After the owner approves, answer `y` at the prompt or run `legion install --teams --yes`. Windows Credential Locker and Linux Secret Service have unit-test coverage and are awaiting live verification. Live vault verification covers macOS Keychain.
+Preview the optional dependencies with `legion install --teams`. After the owner approves, answer `y` at the prompt or run `legion install --teams --yes`. Live vault verification covers macOS Keychain and Windows Credential Locker. Linux Secret Service has unit-test coverage and is awaiting live verification.
 
 Reuse your existing personal Teams app and socket-mode bot for either client. If you already paired the chat, keep the same binding when switching clients.
 
