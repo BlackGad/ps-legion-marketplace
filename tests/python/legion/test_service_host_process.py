@@ -111,7 +111,7 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
     assert state.exists()
     status = command(service_env, "status")
     assert status.returncode == 1
-    assert status.stdout.strip() == "Legion service is not running"
+    assert status.stdout.splitlines()[0] == "Legion service is not running"
     assert not status.stderr
     with running_host(service_env) as replacement:
         assert f"PID {replacement.pid}" in command(service_env, "status").stdout

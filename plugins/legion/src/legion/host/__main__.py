@@ -19,7 +19,7 @@ import httpx
 import uvicorn
 from ps.di import DI
 
-from legion.core._home import legion_home, selected_home
+from legion.core._home import legion_home, resolve_directory, selected_home
 from legion.host._door import make_app
 from legion.host._host import (
     LOOPBACK,
@@ -35,6 +35,15 @@ from legion.host._host import (
     ServiceState,
     StateStore,
 )
+from legion.host._login import (
+    UNREGISTERED,
+    Login,
+    LoginSettings,
+    run_tool,
+)
+from legion.host._login_linux import SystemdLogin
+from legion.host._login_macos import LaunchdLogin
+from legion.host._login_windows import TaskSchedulerLogin, supervise
 
 
 class Server(uvicorn.Server):
@@ -129,21 +138,66 @@ def build_container(home: Path) -> DI:
     return container
 
 
+def login_entry(settings: LoginSettings) -> Optional[Login]:
+    if sys.platform == "win32":
+        return TaskSchedulerLogin(settings, run_tool)
+    if sys.platform == "darwin":
+        return LaunchdLogin(settings, Path.home(), os.getuid(), run_tool)
+    if sys.platform == "linux":
+        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        return SystemdLogin(settings, config if config.is_absolute() else Path.home() / ".config", run_tool)
+    return None
+
+
+def login_status(login: Optional[Login]) -> str:
+    try:
+        if login is not None:
+            return login.status()
+    except OSError:
+        pass
+    return "unavailable"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m legion.host")
-    parser.add_argument("command", choices=("run", "status", "stop"))
+    parser.add_argument("command", choices=("run", "status", "stop", "register", "unregister"))
+    parser.add_argument("--home", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--supervise", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        host = build_container(legion_home(selected_home(None))).require(Host)
+        home = resolve_directory(legion_home(selected_home(args.home)))
+        settings = LoginSettings(home, Path(sys.executable))
+        if args.supervise:
+            if sys.platform != "win32" or args.command != "run":
+                parser.error("--supervise is for the Windows login task")
+            return supervise(settings)
+        host = build_container(home).require(Host)
+        login = login_entry(settings) if args.command in ("status", "register", "unregister") else None
         if args.command == "run":
             result = host.run(pid=os.getpid(), version=version("legion"))
+        elif args.command in ("register", "unregister"):
+            if login is None:
+                result = Result(code=2, message="Legion service login start is unavailable on this system")
+            elif args.command == "register":
+                host.paths.check()
+                result = login.register(running=host.lock.held())
+            else:
+                result = login.unregister()
+                if result == UNREGISTERED and sys.platform == "win32":
+                    # Confirm shutdown even if the scheduler stopped only its action process.
+                    with httpx.Client(timeout=1, trust_env=False) as client:
+                        stopped = host.stop(client)
+                    if stopped.code != 0:
+                        result = Result(code=2, message="Legion login entry was removed but the service stop could not be confirmed")
         else:
             with httpx.Client(timeout=1, trust_env=False) as client:
                 result = host.status(client) if args.command == "status" else host.stop(client)
+            if args.command == "status":
+                result = Result(code=result.code, message=f"{result.message}\nStart at login: {login_status(login)}")
     except KeyboardInterrupt:
         result = Result(code=1 if args.command == "run" else 2, message="Legion service command was interrupted")
     except OSError:
-        result = Result(code=1, message="Legion service command is unavailable")
+        result = Result(code=2 if args.command in ("register", "unregister") else 1, message="Legion service command is unavailable")
     print(result.message)
     return result.code
 
