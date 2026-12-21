@@ -175,11 +175,10 @@ def _host_processes(settings: LoginSettings, *, supervise: bool) -> list[psutil.
     prefix = settings.arguments()[:-1]
     suffix = ["--supervise"] if supervise else []
     owner = psutil.Process().username().casefold()
-    name = "pythonw.exe" if supervise else "python.exe"
     matches: list[psutil.Process] = []
     for process in psutil.process_iter():
         try:
-            if process.name().casefold() != name or process.username().casefold() != owner:
+            if process.name().casefold() not in ("python.exe", "pythonw.exe") or process.username().casefold() != owner:
                 continue
             args = process.cmdline()[1:]
         except (psutil.NoSuchProcess, psutil.AccessDenied):
