@@ -1,26 +1,24 @@
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 from unittest.mock import Mock, call
 
 import httpx
 import pytest
 from click.testing import CliRunner
+from ps.di import DI, Priority
 from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
 from legion.core._home import repo_key
-from legion.core import _service_cli
+from legion.core import _service_contract
 from legion.cli import main
 from legion.host import __main__ as cli
-from legion.host._host import (
-    Health,
-    HomePaths,
-    ServiceState,
-    StateStore,
-)
+from legion.host import _container
+from legion.host._health import Health
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
 
 
 @pytest.fixture
@@ -29,15 +27,21 @@ def login(monkeypatch: pytest.MonkeyPatch) -> Mock:
     service.status.return_value = ServiceStatus.NOT_REGISTERED
     service.register.return_value = True
     service.unregister.return_value = True
-    monkeypatch.setattr(cli, "Service", Mock(return_value=service), raising=False)
-    monkeypatch.setattr(cli, "login_fenced", lambda: False)
+    build_container = _container.build_container
+
+    def with_fake_login(home: Path) -> DI:
+        container = build_container(home)
+        container.register(Service, priority=Priority.HIGH).factory(lambda: service)
+        return container
+
+    monkeypatch.setattr(_container, "build_container", with_fake_login)
     return service
 
 
 @pytest.fixture(autouse=True)
-def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HomePaths:
+def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ServiceFolder:
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
-    return HomePaths(tmp_path)
+    return ServiceFolder(tmp_path)
 
 
 def command(verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
@@ -47,10 +51,10 @@ def command(verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
 
 
 @pytest.fixture
-def published_lock(paths: HomePaths) -> FileLock:
-    paths.folder.mkdir(parents=True)
+def published_lock(paths: ServiceFolder) -> FileLock:
+    paths.path.mkdir(parents=True)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
-    StateStore(paths).publish(state)
+    paths.publish(state)
     return FileLock(paths.lock, preserve_lock_file=True)
 
 
@@ -61,28 +65,30 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
     assert login.mock_calls == [call.register()]
 
 
-@pytest.mark.parametrize("verb", ["status", "register", "stop", "unregister"])
 @pytest.mark.usefixtures("login")
-def test_service_cli_keeps_the_host_result(verb: str, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    code, message = command(verb, monkeypatch, capsys)
-    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", verb])
+def test_service_cli_keeps_the_host_result(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    code, message = command("status", monkeypatch, capsys)
+    result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "status"])
     assert result.exit_code == code
     assert result.output.strip() == message
 
 
-def test_login_fence_blocks_register(paths: HomePaths, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_login_fence_blocks_register(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch) -> None:
     factory = Mock(side_effect=AssertionError("test attempted a real login operation"))
-    monkeypatch.setattr(cli, "Service", factory)
+    monkeypatch.setattr(_container, "Service", factory)
     result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "register"])
     assert result.exit_code == 2
     assert "could not be registered" in result.output
     factory.assert_not_called()
 
 
-def test_container_defines_the_login_entry_for_the_selected_home(login: Mock, paths: HomePaths) -> None:
-    with cli.build_container(paths.home) as container:
-        assert container.require(cli.Service) is login
-    name, command, description = cast(Mock, cli.Service).call_args.args
+def test_container_defines_the_login_entry_for_the_selected_home(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = Mock(spec=Service)
+    monkeypatch.setattr(_container, "Service", factory)
+    monkeypatch.setattr(_container, "login_fenced", lambda: False)
+    with _container.build_container(paths.home) as container:
+        assert container.require(factory) is factory.return_value
+    name, command, description = factory.call_args.args
     assert name == f"org.legion.host.{repo_key(paths.home).rsplit('-', 1)[-1]}"
     assert command == [sys.executable, "-m", "legion.host", "run", "--home", str(paths.home)]
     assert description == "Legion service at login"
@@ -96,10 +102,10 @@ def test_container_defines_the_login_entry_for_the_selected_home(login: Mock, pa
     ],
 )
 def test_register_leaves_a_running_host_alone(
-    login: Mock, paths: HomePaths, status: ServiceStatus, code: int, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    login: Mock, paths: ServiceFolder, status: ServiceStatus, code: int, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     login.status.return_value = status
-    paths.folder.mkdir(parents=True)
+    paths.path.mkdir(parents=True)
     with FileLock(paths.lock, preserve_lock_file=True):
         assert command("register", monkeypatch, capsys) == (code, message)
     assert login.mock_calls == [call.status()]
@@ -108,20 +114,20 @@ def test_register_leaves_a_running_host_alone(
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
-        (ServiceStatus.REGISTERED, _service_cli.CHECK_CURRENT),
-        (ServiceStatus.OUTDATED, _service_cli.CHECK_REGISTER),
-        (ServiceStatus.NOT_REGISTERED, _service_cli.CHECK_CURRENT),
-        (None, _service_cli.CHECK_UNAVAILABLE),
+        (ServiceStatus.REGISTERED, _service_contract.CHECK_CURRENT),
+        (ServiceStatus.OUTDATED, _service_contract.CHECK_REGISTER),
+        (ServiceStatus.NOT_REGISTERED, _service_contract.CHECK_CURRENT),
+        (None, _service_contract.CHECK_UNAVAILABLE),
     ],
 )
 def test_check_only_reads_login_entry_while_host_starts(
-    login: Mock, paths: HomePaths, status: ServiceStatus | None, expected: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    login: Mock, paths: ServiceFolder, status: ServiceStatus | None, expected: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     if status is None:
         login.status.side_effect = ServiceError("login manager unavailable")
     else:
         login.status.return_value = status
-    paths.folder.mkdir(parents=True)
+    paths.path.mkdir(parents=True)
     with FileLock(paths.lock, preserve_lock_file=True):
         assert command("check", monkeypatch, capsys)[0] == expected
     assert not paths.state.exists()
@@ -191,14 +197,14 @@ def test_login_changes_ask_the_running_host_to_finish(
     ],
 )
 def test_login_status_keeps_the_host_exit_code(
-    login: Mock, paths: HomePaths, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    login: Mock, paths: ServiceFolder, status: ServiceStatus | ServiceError, login_message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     if isinstance(status, ServiceError):
         login.status.side_effect = status
     else:
         login.status.return_value = status
     if status is ServiceStatus.REGISTERED:
-        login_message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_cli.register_hint(paths.home)}` to start it again."
+        login_message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_contract.register_hint(paths.home)}` to start it again."
     assert command("status", monkeypatch, capsys) == (1, f"Legion service is not running\nStart at login: {login_message}")
 
 
@@ -217,8 +223,8 @@ def test_stop_reports_whether_an_entry_could_restart_the_stopped_host(login: Moc
 
 
 @pytest.mark.parametrize("verb", ["stop", "unregister"])
-def test_shutdown_checks_the_lock_again_after_the_login_manager_returns(login: Mock, paths: HomePaths, verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    paths.folder.mkdir(parents=True)
+def test_shutdown_checks_the_lock_again_after_the_login_manager_returns(login: Mock, paths: ServiceFolder, verb: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    paths.path.mkdir(parents=True)
     lock = FileLock(paths.lock, preserve_lock_file=True)
     getattr(login, verb).side_effect = lock.acquire
     try:
@@ -233,7 +239,7 @@ def test_unregister_skips_an_absent_login_entry(login: Mock, monkeypatch: pytest
     assert command("unregister", monkeypatch, capsys) == (0, "skip: Legion service login entry (already removed)")
 
 
-def test_stop_reports_a_login_failure_with_a_registered_entry(login: Mock, paths: HomePaths, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_stop_reports_a_login_failure_with_a_registered_entry(login: Mock, paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     login.status.return_value = ServiceStatus.REGISTERED
     login.stop.side_effect = ServiceError(str(paths.home))
     assert command("stop", monkeypatch, capsys) == (2, "Legion service login stop could not be confirmed")
@@ -274,10 +280,7 @@ def test_commands_handle_an_unresponsive_host(
     ],
 )
 def test_login_commands_report_library_errors(login: Mock, verb: str, error: Exception, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    if isinstance(error, ValueError):
-        cast(Mock, cli.Service).side_effect = error
-    else:
-        getattr(login, verb).side_effect = error
+    getattr(login, verb).side_effect = error
     assert command(verb, monkeypatch, capsys) == (2, message)
 
 

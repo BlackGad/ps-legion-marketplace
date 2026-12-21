@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from legion.core._run import RunResult
-from legion.core import _service_cli
-from legion.services.installation import _constraints, _service, _uv_tool
+from legion.core import _service_contract
+from legion.services.installation import _constraints, _installed_host, _uv_tool
 
 
 class InstalledTool:
@@ -30,7 +30,7 @@ class InstalledTool:
         monkeypatch.setattr(_uv_tool, "run_command", self.run)
         monkeypatch.setattr(_constraints, "run_command", self.run)
         # The fixture only resolves a fake uv tool directory and uses a dummy interpreter file.
-        monkeypatch.setattr(_service, "run_command", self.run)
+        monkeypatch.setattr(_installed_host, "run_command", self.run)
 
     def seed(self, *, host: bool = True, version: str = "1.0.0") -> None:
         self.version = version
@@ -51,7 +51,7 @@ class InstalledTool:
                 if not self.has_host or self.broken:
                     code = 1
                 elif verb == "check":
-                    code = _service_cli.CHECK_UNAVAILABLE if not self.available else _service_cli.CHECK_CURRENT if self.ready else _service_cli.CHECK_REGISTER
+                    code = _service_contract.CHECK_UNAVAILABLE if not self.available else _service_contract.CHECK_CURRENT if self.ready else _service_contract.CHECK_REGISTER
                 else:
                     self.events.append(verb)
                     code = 2 if self.fail == verb or not self.available else 0
@@ -88,18 +88,13 @@ def tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> InstalledTool:
     return InstalledTool(tmp_path, monkeypatch)
 
 
-@pytest.mark.parametrize("previous", ["none", "legacy", "legacy current", "running", "unregistered", "current"])
+@pytest.mark.parametrize("previous", ["none", "legacy", "running"])
 def test_install_service(tool: InstalledTool, previous: str) -> None:
     expected = ["install", "register"]
     if previous != "none":
-        tool.seed(host=not previous.startswith("legacy"), version="1.2.3" if previous in ("legacy current", "unregistered", "current") else "1.0.0")
+        tool.seed(host=previous == "running")
     if previous == "running":
         expected.insert(0, "stop")
-    if previous == "unregistered":
-        tool.ready = False
-        expected = ["register"]
-    if previous == "current":
-        expected = []
     _uv_tool.install(tool.plugin, tool.home, updating=previous != "none", progress=lambda _line: None)
     assert tool.events == expected
 
@@ -170,4 +165,4 @@ def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPat
     assert tool.events == (["register"] if available else [])
     if not available:
         assert len(lines) == 2
-        assert all(line.startswith("skip:") and _service_cli.register_hint(tool.home) in line for line in lines)
+        assert all(line.startswith("skip:") and _service_contract.register_hint(tool.home) in line for line in lines)

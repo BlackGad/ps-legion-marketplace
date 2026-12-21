@@ -56,12 +56,12 @@ from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
-from legion.core._service_cli import CHECK_CURRENT, CHECK_REGISTER, CHECK_UNAVAILABLE
+from legion.core._service_contract import CHECK_CURRENT, CHECK_REGISTER, CHECK_UNAVAILABLE
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
     _knowledge_hub,
-    _service,
+    _installed_host,
     _tool_install,
     _user_path,
     _uv_tool,
@@ -513,7 +513,7 @@ def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatc
 def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
-    monkeypatch.setattr(_uv_tool, "InstallationService", Mock(side_effect=AssertionError("worker invoked the service")))
+    monkeypatch.setattr(_uv_tool, "InstalledHost", Mock(side_effect=AssertionError("worker invoked the service")))
     monkeypatch.chdir(lifecycle.home)
     (lifecycle.home / "BlackGad/ps-legion-marketplace").mkdir(parents=True)
     git = lifecycle.bin_dir / ("git.exe" if sys.platform == "win32" else "git")
@@ -3487,7 +3487,7 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
         return RunResult(exit_code=code, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
-    monkeypatch.setattr(_service, "run_command", service_command)
+    monkeypatch.setattr(_installed_host, "run_command", service_command)
     args = (verb, "--source", str(lifecycle.source))
     before = len(calls(uv_log))
     output = lifecycle.invoke(*args, answer="y\n").output
