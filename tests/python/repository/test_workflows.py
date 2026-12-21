@@ -51,11 +51,13 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
 def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
     assert run_gate() == 0
-    assert [command[9] for command in calls] == ["ruff", "ruff", "pyright", "pytest"]
-    assert calls[0][10] == "check"
-    assert calls[1][10:12] == ["format", "--check"]
-    assert calls[2][10:] == ["--project", "pyproject.toml"]
-    assert calls[3][10:] == ["-m", "not integration"]
+    uv = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
+    assert all(command[: len(uv)] == uv for command in calls)
+    lint, formatting, types, unit = (command[len(uv) :] for command in calls)
+    assert lint[:2] == ["ruff", "check"]
+    assert formatting[:3] == ["ruff", "format", "--check"]
+    assert types == ["pyright", "--project", "pyproject.toml"]
+    assert unit == ["pytest", "-m", "not integration"]
     assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
     assert all(env["LEGION_TEST_PWSH"] == pwsh for env in environments)
     assert capsys.readouterr().out.splitlines() == [
@@ -330,7 +332,7 @@ def test_integration_process_matrix_and_gate() -> None:
     assert selected
     assert len(selected) == len(set(selected))
     assert all((REPO / path).is_file() for path in selected)
-    assert "uv run --project plugins/legion --frozen --extra mcp --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
+    assert "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
     assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]

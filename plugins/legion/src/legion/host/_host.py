@@ -1,9 +1,9 @@
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
-from secrets import compare_digest
-from typing import Literal
+from typing import Literal, Optional, Protocol
 
 import httpx
 from filelock import FileLock
@@ -17,12 +17,6 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
-from starlette.applications import Starlette
-from starlette.middleware import Middleware
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
@@ -70,83 +64,121 @@ class Result(BaseModel):
     message: str
 
 
-type Door = Callable[[int, Callable[[], None]], Starlette]
-type Serve = Callable[[Door, Callable[[int], None]], None]
+class Clock(Protocol):
+    def __call__(self) -> datetime: ...
 
 
-def _door(state: ServiceState, stop: Callable[[], None]) -> Starlette:
-    address = state.address
-    authorization = state.authorization.encode("ascii")
-
-    async def guard(request: Request, next_request: RequestResponseEndpoint) -> Response:
-        supplied = request.headers.getlist("authorization")
-        if "origin" in request.headers or request.headers.getlist("host") != [address] or len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), authorization):
-            return Response(status_code=403)
-        return await next_request(request)
-
-    async def status(_request: Request) -> Response:
-        return JSONResponse(state.health.model_dump(mode="json"))
-
-    async def shutdown(_request: Request) -> Response:
-        stop()
-        return Response(status_code=204)
-
-    return Starlette(
-        routes=[Route("/status", status), Route("/stop", shutdown, methods=["POST"])],
-        middleware=[Middleware(BaseHTTPMiddleware, dispatch=guard)],
-    )
+class KeySource(Protocol):
+    def __call__(self) -> str: ...
 
 
-class Host:
-    def __init__(self, home: Path, *, lookup_start: Callable[[int], datetime | None] = process_started_at) -> None:
+class Log(Protocol):
+    def __call__(self, message: str, /) -> None: ...
+
+
+class Runner(Protocol):
+    def handle_interrupts(self) -> AbstractContextManager[None]: ...
+
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None], /) -> None: ...
+
+
+class HomePaths:
+    def __init__(self, home: Path) -> None:
         self.home = resolve_directory(home)
         self.folder = self.home / ".legion" / "service"
         self.state = self.folder / "state.json"
-        self.lock_path = self.folder / "service.lock"
-        self.log_path = self.folder / "service.log"
+        self.lock = self.folder / "service.lock"
+        self.log = self.folder / "service.log"
+
+    def check(self) -> None:
+        for path in (self.state, self.lock, self.log, self.log.with_suffix(".log.1")):
+            if not owner_path_safe(path, self.home):
+                raise OSError("service path contains a link")
+
+
+class StateStore:
+    def __init__(self, paths: HomePaths) -> None:
+        self.path = paths.state
+
+    def read(self) -> ServiceState:
+        return ServiceState.model_validate_json(self.path.read_bytes())
+
+    def publish(self, state: ServiceState) -> None:
+        data = state.model_dump(mode="json", exclude={"key"})
+        data["key"] = state.key.get_secret_value()
+        retry_busy(lambda: atomic_write_bytes(self.path, json.dumps(data).encode("utf-8"), keep_mode=False), lambda error: error)
+
+    def remove(self) -> None:
+        retry_busy(lambda: self.path.unlink(missing_ok=True), lambda error: error)
+
+
+class ServiceLock:
+    def __init__(self, paths: HomePaths) -> None:
+        self.path = paths.lock
+
+    def acquire(self, *, timeout: float = 0) -> FileLock:
+        return FileLock(self.path, timeout=timeout, mode=0o600, fallback_to_soft=False, preserve_lock_file=True)
+
+    def held(self) -> bool:
+        if not self.path.exists():
+            return False
+        try:
+            with self.acquire():
+                return False
+        except LockTimeout:
+            return True
+
+
+class Host:
+    def __init__(
+        self,
+        paths: HomePaths,
+        clock: Clock,
+        key_source: KeySource,
+        log: Log,
+        state: StateStore,
+        lock: ServiceLock,
+        runner: Runner,
+        *,
+        lookup_start: Callable[[int], Optional[datetime]] = process_started_at,
+    ) -> None:
+        self.paths = paths
+        self.clock = clock
+        self.key_source = key_source
+        self.log = log
+        self.state = state
+        self.lock = lock
+        self.runner = runner
         self.lookup_start = lookup_start
 
-    def run(
-        self,
-        *,
-        process: ProcessInfo,
-        version: str,
-        clock: Callable[[], datetime],
-        key_source: Callable[[], str],
-        log: Callable[[str], None],
-        serve: Serve,
-    ) -> Result:
+    def run(self, *, process: ProcessInfo, version: str) -> Result:
         try:
-            self._check_paths()
-            self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with self._lock():
-                self._remove_state()
-                try:
-                    health = Health(pid=process.pid, process_started_at=process.started_at, started_at=clock(), version=version)
-                    key = SecretStr(key_source())
+            with self.runner.handle_interrupts():
+                self.paths.check()
+                self.paths.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # A status or stop command can briefly hold the lock while probing it.
+                with self.lock.acquire(timeout=1):
+                    self.state.remove()
+                    try:
+                        health = Health(pid=process.pid, process_started_at=process.started_at, started_at=self.clock(), version=version)
+                        key = SecretStr(self.key_source())
 
-                    def make_state(port: int) -> ServiceState:
-                        return ServiceState(port=port, health=health, key=key)
+                        def make_state(port: int) -> ServiceState:
+                            return ServiceState(port=port, health=health, key=key)
 
-                    def door(port: int, stop: Callable[[], None]) -> Starlette:
-                        return _door(make_state(port), stop)
-
-                    def ready(port: int) -> None:
-                        state = make_state(port)
-                        data = state.model_dump(mode="json", exclude={"key"})
-                        data["key"] = key.get_secret_value()
-                        retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False), lambda error: error)
-                        log("Legion service started")
-
-                    serve(door, ready)
-                finally:
-                    self._remove_state()
-                log("Legion service stopped")
+                        self.runner.serve(make_state, self._ready)
+                    finally:
+                        self.state.remove()
+                    self.log("Legion service stopped")
         except LockTimeout:
             return Result(code=1, message="Legion service is already running")
         except (OSError, ValidationError):
             return Result(code=1, message="Legion service could not run")
         return Result(code=0, message="Legion service stopped")
+
+    def _ready(self, state: ServiceState) -> None:
+        self.state.publish(state)
+        self.log("Legion service started")
 
     def status(self, client: httpx.Client) -> Result:
         return self._contact(client, stopping=False)
@@ -161,18 +193,18 @@ class Host:
         )
         silent = Result(code=2, message="Legion service is running but does not answer")
         try:
-            self._check_paths()
-            if not self._running():
+            self.paths.check()
+            if not self.lock.held():
                 return stopped
             try:
                 return self._request(client, stopping=stopping)
             except (OSError, ValueError, httpx.HTTPError):
-                return silent if self._running() else stopped
+                return silent if self.lock.held() else stopped
         except OSError:
             return Result(code=2, message="Legion service state is unavailable")
 
     def _request(self, client: httpx.Client, *, stopping: bool) -> Result:
-        state = ServiceState.model_validate_json(self.state.read_bytes())
+        state = self.state.read()
         # A new lock holder may not have removed the previous publication yet.
         started = self.lookup_start(state.health.pid)
         if started is None or not same_start_time(started, state.health.process_started_at):
@@ -186,7 +218,7 @@ class Host:
             if response.status_code != 204:
                 raise ValueError("invalid shutdown reply")
             try:
-                with self._lock(timeout=SHUTDOWN_SECONDS + 2):
+                with self.lock.acquire(timeout=SHUTDOWN_SECONDS + 2):
                     return Result(code=0, message="Legion service stopped")
             except LockTimeout:
                 return Result(code=2, message="Legion service did not stop in time")
@@ -197,23 +229,3 @@ class Host:
         if health != state.health:
             raise ValueError("service publication changed")
         return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
-
-    def _lock(self, *, timeout: float = 0) -> FileLock:
-        return FileLock(self.lock_path, timeout=timeout, mode=0o600, fallback_to_soft=False, preserve_lock_file=True)
-
-    def _running(self) -> bool:
-        if not self.lock_path.exists():
-            return False
-        try:
-            with self._lock():
-                return False
-        except LockTimeout:
-            return True
-
-    def _check_paths(self) -> None:
-        for path in (self.state, self.lock_path, self.log_path, self.log_path.with_suffix(".log.1")):
-            if not owner_path_safe(path, self.home):
-                raise OSError("service path contains a link")
-
-    def _remove_state(self) -> None:
-        retry_busy(lambda: self.state.unlink(missing_ok=True), lambda error: error)

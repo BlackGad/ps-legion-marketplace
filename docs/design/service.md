@@ -12,7 +12,7 @@ The Legion service is one small background program per user and Legion home. It 
 
 ## Lifetime
 
-- The host holds one lock file for as long as it lives. The lock decides whether it runs. The system releases it after a crash, so a leftover state file does not block the next start.
+- The host holds one lock file for as long as it lives. The lock decides whether it runs. The system releases it after a crash, so a leftover state file does not block the next start. Starting waits up to one second for the lock so that a brief status or stop check can release it.
 - After it is ready to answer, it writes `state.json` with its loopback address and port, key, process, start time and version. A clean stop removes the file. A new start clears a leftover before publishing its own state.
 - Stop comes from the command, Ctrl+C or a termination signal. Every way ends the same: finish open requests within a time limit, remove the state file, release the lock.
 - Lock, state file and log are in `<home>/.legion/service/`. The host creates this directory with private permissions. The log rotates at 64 KiB and keeps one previous file.
@@ -21,8 +21,9 @@ The Legion service is one small background program per user and Legion home. It 
 
 - It listens on `127.0.0.1` only, on a port the system picks.
 - Each start makes a new random key. Send it as an `Authorization: Bearer` header with each request. The key is in the private state file and stays out of output and logs.
-- `GET /status` returns the start time, version and process. `POST /stop` asks for shutdown. A request with an `Origin` header or a `Host` header other than `127.0.0.1:<port>` is refused.
+- `GET /status` returns the start time, version and process. `POST /stop` asks for shutdown. Every request, including one for an unknown path, needs the key, a single `Host` header of `127.0.0.1:<port>` and no `Origin` header.
+- The FastAPI app disables the OpenAPI and documentation endpoints. It explicitly disables FastAPI tracing, metrics, OpenTelemetry logs and automatic telemetry configuration.
 
 ## Code
 
-`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. The entry module passes the home, clock, key source, log and server runner to the host logic. It handles the environment, signals, printing and exit. The optional `host` extra declares Starlette and Uvicorn.
+`host/` is an entry point beside `cli/`, `mcp/` and `hook/`. The entry module uses `ps-dependency-injection` to wire the home paths, clock, key source, log, state store, lock, door, server runner and host. The host receives its dependencies through its constructor and owns their lifetime. The entry module handles the environment, signals, printing and exit. The optional `host` extra declares FastAPI and Uvicorn.
