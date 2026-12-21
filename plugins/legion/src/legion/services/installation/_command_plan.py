@@ -3,7 +3,7 @@ from typing import Optional
 
 from legion.core._service_contract import CHECK_REGISTER, CHECK_UNAVAILABLE
 
-from legion.services.installation._installed_host import InstalledHost
+from legion.services.installation._installed_host import NO_HOST, InstalledHost
 
 
 @dataclass(frozen=True)
@@ -31,4 +31,4 @@ class CommandPlan:
 
     @property
     def replace(self) -> bool:
-        return self.installed != self.version
+        return self.installed != self.version or self.service_check == NO_HOST

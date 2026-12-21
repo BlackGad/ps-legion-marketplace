@@ -3507,6 +3507,51 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
     assert QUESTION not in repeat
 
 
+@pytest.mark.parametrize("refresh", [True, False])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, refresh: bool) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    lifecycle.invoke("install", "--yes")
+    if refresh:
+        lifecycle.publish_update()
+        state = read_json(lifecycle.uv)
+        lifecycle.uv.write_text(json.dumps(state | {"version": UPDATED}), encoding="utf-8")
+    tool_python = lifecycle.home / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    tool_python.parent.mkdir(parents=True)
+    tool_python.touch()
+    registrations: list[str] = []
+
+    def service_command(command: str, args: Sequence[str], **_options: object) -> RunResult:
+        if list(args) == ["tool", "dir"]:
+            return RunResult(exit_code=0, output=str(lifecycle.home), error="", timed_out=False)
+        assert command == str(tool_python)
+        verb = args[4]
+        assert verb in ("check", "register")
+        if verb == "register":
+            registrations.append(verb)
+        return RunResult(exit_code=CHECK_CURRENT if registrations else CHECK_REGISTER, output="", error="", timed_out=False)
+
+    monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
+    monkeypatch.setattr(_installed_host, "run_command", service_command)
+    uv_log = lifecycle.uv.with_suffix(".log")
+    before = len(calls(uv_log))
+    preview = lifecycle.invoke("update", "--dry-run").output
+    declined = lifecycle.invoke("update", answer="n\n").output
+    assert registrations == []
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
+
+    output = lifecycle.invoke("update", answer="y\n").output
+    assert registrations == ["register"]
+    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED if refresh else lifecycle.version)
+    assert (RELAUNCH in output) == refresh
+    assert output.splitlines()[-1] == "Legion updated."
+    assert "Start the Legion service now and at every login if needed" in preview
+    ordered(declined, "Start the Legion service now and at every login if needed", QUESTION, "Update declined. Nothing changed.")
+    ordered(output, "Start the Legion service now and at every login if needed", QUESTION)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh runs on macOS and Linux")
 @pytest.mark.integration
 def test_first_install_repairs_the_original_shell_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:

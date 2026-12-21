@@ -41,7 +41,7 @@ Approval plans, questions and results appear on standard output. Automatic finis
 
 ### Legion service
 
-Install and update start the Legion service and set it to start at login. If registration needs a desktop login or a systemd user session, Legion finishes installing and prints the command to try later, including `--home` for a custom home. A repeat with the same installation skips registration while login start is unavailable. If only the service needs work, approving registration leaves your Legion sessions open. Worker and container installs omit the service.
+Install and update start the Legion service and set it to start at login. If the owner command lacks the service or its libraries, install and update replace it even at the same version. If registration needs a desktop login or a systemd user session, Legion finishes installing and prints the command to try later, including `--home` for a custom home. A repeat with the same installation skips registration while login start is unavailable. If only registration is needed, approving it leaves your Legion sessions open. Worker and container installs omit the service.
 
 Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again.
 

@@ -1,10 +1,13 @@
+import shutil
 import sys
+import sysconfig
+import venv
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
-from legion.core._run import RunResult
+from legion.core._run import RunResult, run_command
 from legion.core import _service_contract
 from legion.services.installation import _constraints, _installed_host, _uv_tool
 
@@ -21,6 +24,7 @@ class InstalledTool:
         self.events: list[str] = []
         self.version = ""
         self.has_host = False
+        self.bare_python = False
         self.ready = False
         self.available = True
         self.broken = False
@@ -35,6 +39,7 @@ class InstalledTool:
     def seed(self, *, host: bool = True, version: str = "1.0.0") -> None:
         self.version = version
         self.has_host = self.ready = host
+        self.bare_python = False
         self.python.parent.mkdir(parents=True, exist_ok=True)
         self.python.touch()
 
@@ -42,7 +47,10 @@ class InstalledTool:
         output = ""
         code = 0
         if command == str(self.python):
+            if self.bare_python:
+                return run_command(command, args)
             if "-c" in args:
+                assert not self.has_host or self.broken
                 code = 0 if self.has_host else 3
             else:
                 assert args[:4] == ["-I", "-B", "-m", "legion.host"]
@@ -97,6 +105,31 @@ def test_install_service(tool: InstalledTool, previous: str) -> None:
         expected.insert(0, "stop")
     _uv_tool.install(tool.plugin, tool.home, updating=previous != "none", progress=lambda _line: None)
     assert tool.events == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["install", "update", "replace", "uninstall"])
+def test_tool_without_service_libraries(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    environment = tool.python.parent.parent
+    venv.EnvBuilder().create(environment)
+    site = Path(sysconfig.get_path("purelib", vars={"base": str(environment)}))
+    source = Path(_installed_host.__file__).resolve().parents[3]
+    (site / "legion.pth").write_text(f"{source}\n", encoding="utf-8")
+    if action != "uninstall":
+        # The base install carries ps.di but lacks ps.service. Removal also covers a missing ps namespace.
+        shutil.copytree(Path(sysconfig.get_path("purelib")) / "ps/di", site / "ps/di")
+    tool.bare_python = True
+    tool.version = "1.2.3" if action in ("install", "update") else "1.0.0"
+    monkeypatch.setattr(_uv_tool, "reachable", lambda: True)
+
+    if action == "uninstall":
+        if sys.platform == "win32":
+            monkeypatch.setattr(_uv_tool._handover, "start", lambda *_args, **_options: tool.events.append("uninstall"))
+        _uv_tool.uninstall(tool.home)
+        assert tool.events == ["uninstall"]
+    else:
+        _uv_tool.install(tool.plugin, tool.home, updating=action != "install", progress=lambda _line: None)
+        assert tool.events == ["install", "register"]
 
 
 @pytest.mark.parametrize("failure", ["stop", "install", "register"])

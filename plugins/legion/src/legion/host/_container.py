@@ -8,9 +8,10 @@ from ps.service import Service, ServiceError
 from legion.core import _home
 from legion.core._service_contract import login_fenced
 from legion.host._commands import HostCommands
-from legion.host._host import Host, Runner
+from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._result import Result
+from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 

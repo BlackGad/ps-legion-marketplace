@@ -361,7 +361,7 @@ def install(
 
 
 # Updating the shell profile or saved PATH requires the owner's approval.
-def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None], *, register_current: bool = True) -> Result:
+def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None]) -> Result:
     check_home_path(home)
     with _settings_io.writer(home, require_existing=False):
         if settings_path(home).is_file():
@@ -373,7 +373,7 @@ def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[
         instruction = _path_result(uv, version, update_shell=plan.update_shell)
         return Result("not on PATH", (instruction,)) if instruction else Result("installed", (f"legion command {version} installed",))
     service_result = None
-    if register_current and (service := plan.service_to_start) is not None:
+    if (service := plan.service_to_start) is not None:
         service_result = Result("service setup finished", ("Legion service setup finished.",)) if service.register(progress) else Result("skipped", (service.warning,))
     if plan.repair_path:
         instruction = _path_result(uv, version, update_shell=True)

@@ -1,7 +1,6 @@
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import (
-    AbstractContextManager,
     ExitStack,
     contextmanager,
     suppress,
@@ -9,21 +8,15 @@ from contextlib import (
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from secrets import token_hex
-from typing import Protocol
 
 from filelock import Timeout as LockTimeout
 from pydantic import SecretStr, ValidationError
 
 from legion.host._health import Health
 from legion.host._result import STOPPED, Result
+from legion.host._runner import Runner
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
-
-
-class Runner(Protocol):
-    def handle_interrupts(self) -> AbstractContextManager[None]: ...
-
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None], /) -> None: ...
 
 
 class Host:

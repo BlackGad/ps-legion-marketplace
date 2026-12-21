@@ -16,7 +16,13 @@ NO_HOST = 3
 HOST_PROBE = f"""\
 from importlib.util import find_spec
 
-if find_spec("legion.host") is None:
+if (
+    find_spec("legion.host") is None
+    or find_spec("ps") is None
+    or find_spec("ps.service") is None
+    or find_spec("fastapi") is None
+    or find_spec("uvicorn") is None
+):
     raise SystemExit({NO_HOST})
 """
 
@@ -51,9 +57,9 @@ class InstalledHost:
         if not self.python.is_file():
             return None
         result = self._run(self._command(_service_contract.CHECK))
-        if result is not None and result.exit_code in (_service_contract.CHECK_CURRENT, _service_contract.CHECK_REGISTER, _service_contract.CHECK_UNAVAILABLE):
+        if result is not None and result.exit_code in (2, _service_contract.CHECK_CURRENT, _service_contract.CHECK_REGISTER, _service_contract.CHECK_UNAVAILABLE):
             return result.exit_code
-        return None
+        return NO_HOST if self._host_absent() else None
 
     def change_existing(self, verb: str) -> bool:
         try:
@@ -63,8 +69,10 @@ class InstalledHost:
         if not python.is_file():
             return not python.parent.parent.exists()
         result = self._run(self._command(verb))
-        # An installation from before the host has nothing to stop or unregister.
-        return (result is not None and result.exit_code == 0) or self._host_absent()
+        # A management command that ran returns 0 for success or 2 for failure.
+        if result is not None and result.exit_code in (0, 2):
+            return result.exit_code == 0
+        return self._host_absent()
 
     def registration(self) -> ServiceRegistration:
         return {"command": self._command("register"), "warning": self.warning, "timeout": SERVICE_SECONDS}
