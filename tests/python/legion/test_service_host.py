@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 from unittest.mock import Mock
 
 import httpx
@@ -181,9 +180,8 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
 
 def test_container_builds_service_host_for_the_selected_home(tmp_path: Path) -> None:
     with build_container(tmp_path) as container:
-        host: Optional[Host] = container.resolve(Host)
-        assert host is not None
-        assert host is container.resolve(Host)
+        host = container.require(Host)
+        assert host is container.require(Host)
         assert host.paths.state == tmp_path / ".legion/service/state.json"
         assert host.state.path == host.paths.state
         assert host.lock.path == host.paths.lock

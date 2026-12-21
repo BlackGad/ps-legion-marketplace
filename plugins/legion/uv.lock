@@ -526,7 +526,7 @@ requires-dist = [
     { name = "filelock", specifier = ">=4.3.1,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.30,<2" },
-    { name = "ps-dependency-injection", specifier = ">=0.2.32,<0.3" },
+    { name = "ps-dependency-injection", specifier = ">=0.2.38,<0.3" },
     { name = "psutil", specifier = ">=7,<8" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
@@ -612,11 +612,11 @@ wheels = [
 
 [[package]]
 name = "ps-dependency-injection"
-version = "0.2.32"
+version = "0.2.38"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b3/13/7db520a2d694850a703c8dee703579a2314de913f99e3189685328455d0b/ps_dependency_injection-0.2.32.tar.gz", hash = "sha256:f7f82c803db9d8d0046532902204944047fab5f1c4dd67b4b08660c6c32d5f70", size = 6498, upload-time = "2026-08-07T13:40:41.512Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/95/c610d60f46b6d8dcaa126e98904625cab8ccfdf7320699b62fbcf25f7088/ps_dependency_injection-0.2.38.tar.gz", hash = "sha256:6096093661158f71a9b406711df46f8ba610e87bcf7f7fa9be12cfd1a38fa8f5", size = 12572, upload-time = "2026-12-21T10:56:56.59Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/a9/ed7264d398a5ed6a13aee1d8e95818c1db23ee8365543ee0523ef690b546/ps_dependency_injection-0.2.32-py3-none-any.whl", hash = "sha256:a2b51fb1e692e4c9b4311e090e819c38a00d1dd0a64db0a1818a1580aa14cc64", size = 7577, upload-time = "2026-08-07T13:40:42.294Z" },
+    { url = "https://files.pythonhosted.org/packages/14/43/c98fa0f663206098012e08f10703a051b61a490ec5909db49ae55558b09f/ps_dependency_injection-0.2.38-py3-none-any.whl", hash = "sha256:b4d22557546439334de50e0145f9f4e112933d244867844aaf03249cfda235a3", size = 10000, upload-time = "2026-12-21T10:56:57.597Z" },
 ]
 
 [[package]]

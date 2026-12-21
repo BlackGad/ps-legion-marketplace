@@ -134,8 +134,7 @@ def main() -> int:
     parser.add_argument("command", choices=("run", "status", "stop"))
     args = parser.parse_args()
     try:
-        host = build_container(legion_home(selected_home(None))).resolve(Host)
-        assert host is not None
+        host = build_container(legion_home(selected_home(None))).require(Host)
         if args.command == "run":
             result = host.run(pid=os.getpid(), version=version("legion"))
         else:
