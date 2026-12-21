@@ -7,6 +7,7 @@ dependencies = [
     "click>=8.1,<9",
     "filelock>=4.3.1,<5",
     "httpx>=0.28,<1",
+    "ps-dependency-injection>=0.2.38,<0.3",
     "pydantic>=2.11,<3",
     "psutil>=7,<8",
     "tomlkit>=0.15.3,<0.16",
@@ -17,6 +18,7 @@ dependencies = [
 legion = "legion.cli:main"
 
 [project.optional-dependencies]
+host = ["fastapi>=0.168.3,<1", "uvicorn>=0.54,<1"]
 mcp = ["mcp>=1.30,<2"]
 
 [dependency-groups]
