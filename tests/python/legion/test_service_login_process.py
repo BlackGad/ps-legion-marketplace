@@ -32,7 +32,7 @@ def host_command(env: dict[str, str], command: str) -> subprocess.CompletedProce
 
 
 def windows_host_processes(env: dict[str, str]) -> bool:
-    powershell = Path(env["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    powershell = Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     script = """
 $ErrorActionPreference = 'Stop'
 $pattern = [regex]::Escape(' -m legion.host run --home "' + $env:LEGION_HOME + '"') + '( |$)'
