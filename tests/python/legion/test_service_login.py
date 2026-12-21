@@ -12,11 +12,9 @@ from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
 from legion.core._home import repo_key
-from legion.core._run import RunResult
 from legion.core import _service_cli
 from legion.cli import main
 from legion.host import __main__ as cli
-from legion.host import _commands
 from legion.host._host import (
     Health,
     HomePaths,
@@ -119,7 +117,6 @@ def test_register_leaves_a_running_host_alone(
 def test_check_only_reads_login_entry_while_host_starts(
     login: Mock, paths: HomePaths, status: ServiceStatus | None, expected: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(_commands, "run_command", lambda *_args, **_kw: RunResult(exit_code=0, output="", error="", timed_out=False))
     if status is None:
         login.status.side_effect = ServiceError("login manager unavailable")
     else:

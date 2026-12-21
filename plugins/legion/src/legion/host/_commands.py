@@ -1,5 +1,4 @@
 import os
-import sys
 from collections.abc import Callable
 from importlib.metadata import version
 from typing import Optional
@@ -7,7 +6,6 @@ from typing import Optional
 import httpx
 from ps.service import Service, ServiceError, ServiceStatus
 
-from legion.core._run import CommandTimeoutError, run_command
 from legion.core import _service_cli
 from legion.host._host import (
     ALREADY_STOPPED,
@@ -51,13 +49,6 @@ class HostCommands:
     def check(self) -> Result:
         self.host.paths.check()
         status = self._login_status()
-        # ps.service reads the launch agent file even when the GUI domain is absent.
-        if status is not None and sys.platform == "darwin":
-            try:
-                if run_command("/bin/launchctl", ["print", f"gui/{os.getuid()}"], timeout=5).exit_code:
-                    status = None
-            except (OSError, CommandTimeoutError):
-                status = None
         if status is None:
             return Result(code=_service_cli.CHECK_UNAVAILABLE, message="Legion service login start is unavailable")
         if status is not ServiceStatus.OUTDATED and self.host.lock.held():
