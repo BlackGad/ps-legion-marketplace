@@ -20,6 +20,17 @@ While the lock is held and the state file is missing, both commands ask you to t
 - Lock, state file and log are in `<home>/.legion/service/`. On POSIX the state file is private to the user. The host refuses a service directory owned by another user or writable by the group or others. On Windows the directory inherits the access rules of the Legion home, which is private when it is inside the user profile.
 - The log rotates at 64 KiB and keeps one previous file. Log write failures leave the run result unchanged.
 
+## Start at login
+
+Not built.
+
+- `python -m legion.host register` adds the host to the user's own login start and starts it. `unregister` stops it and removes the entry. Both are safe to repeat and need no administrator rights.
+- Windows uses a Task Scheduler task, macOS a LaunchAgent, Linux a systemd user unit. Without a systemd user session on Linux, `register` says so and changes nothing.
+- The host runs without a window and without a time limit, on battery too, and ends with the login session.
+- After a crash the system starts it again. Several fast crashes in a row end the attempts. A stop on request stays stopped until the next login.
+- The entry belongs to one Legion home. Another home has its own entry, so they do not disturb each other.
+- `status` also says whether the host starts at login.
+
 ## The local door
 
 - It listens on `127.0.0.1` only, on a port the system picks.
