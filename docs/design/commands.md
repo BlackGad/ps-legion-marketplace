@@ -331,6 +331,9 @@ after the owner's yes.
 
 ### One look
 
+[Console output](console.md) describes how one engine draws the text,
+with and without colour, and the interactive pages.
+
 | Rule | Example |
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
