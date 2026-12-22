@@ -129,7 +129,7 @@ class MailIndex:
             (letter_id, os.path.normcase(str(destination.repository)), destination.guardian, cutoff),
         ).fetchone()
         if row is None:
-            raise PostError("Letter not found in this mailbox")
+            raise PostError("Letter not found in this mailbox", code="missing")
         return row
 
     def deliver(self, letter_id: str, session: str, at: float) -> None:

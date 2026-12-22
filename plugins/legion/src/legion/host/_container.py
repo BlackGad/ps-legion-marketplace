@@ -1,4 +1,6 @@
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -14,12 +16,20 @@ from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
+from legion.services.post import Post, register_post
 
 
 def build_container(home: Path) -> DI:
     container = DI()
     container.register(ServiceFolder).factory(ServiceFolder, home)
-    container.register(Runner).implementation(ServerRunner)
+
+    @contextmanager
+    def open_post() -> Iterator[Post]:
+        with DI() as resources:
+            register_post(resources, home)
+            yield resources.require(Post)
+
+    container.register(Runner).factory(ServerRunner, home=home, open_post=open_post)
     container.register(Host).implementation(Host)
     container.register(HostClient).implementation(HostClient)
     digest = _home.repo_key(home).rsplit("-", 1)[-1]

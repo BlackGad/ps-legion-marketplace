@@ -47,10 +47,14 @@ class MailStore:
                 self._index.close()
                 raise
         except (OSError, sqlite3.Error):
-            raise PostError("Post storage is unavailable") from None
+            raise PostError("Post storage is unavailable", code="unavailable") from None
 
     def __enter__(self) -> Self:
         return self
+
+    @property
+    def available(self) -> bool:
+        return not (self._closed or self._failed)
 
     def __exit__(self, *_error: object) -> None:
         with self._lock:
@@ -64,15 +68,15 @@ class MailStore:
     @contextmanager
     def _operation(self) -> Iterator[float]:
         with self._lock:
-            if self._closed or self._failed:
-                raise PostError("Post storage is unavailable")
+            if not self.available:
+                raise PostError("Post storage is unavailable", code="unavailable")
             try:
                 cutoff = self._clock() - _RETENTION_SECONDS
                 self._cleanup(cutoff)
                 yield cutoff
             except (OSError, sqlite3.Error):
                 self._failed = True
-                raise PostError("Post storage is unavailable") from None
+                raise PostError("Post storage is unavailable", code="unavailable") from None
 
     def _repeat(self, source: Mailbox, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, cutoff: float) -> str | None:
         row = self._index.repeat(source, message_id)
@@ -83,19 +87,19 @@ class MailStore:
             return None
         saved = self._index.envelope(row)
         if not saved.destination.matches(destination) or saved.reply_to != reply_to or row["manifest_digest"] != digest:
-            raise PostError("This message ID already names a different letter")
+            raise PostError("This message ID already names a different letter", code="conflict")
         return saved.letter_id
 
     def send(self, source: Mailbox, destination: Mailbox, message_id: str, manifest: Manifest, streams: Iterable[PartStream], *, reply_to: str | None = None) -> str:
         _check_reference(message_id, "message ID")
         source, destination = source.resolved(), destination.resolved()
         if reply_to is not None and not re.fullmatch(r"[0-9a-f]{32}", reply_to):
-            raise PostError("Letter not found in this mailbox")
+            raise PostError("Letter not found in this mailbox", code="missing")
         manifest = manifest.ordered()
         data = manifest.model_dump_json().encode("utf-8")
         size = len(data) + sum(part.size for part in manifest.parts)
         if size > MAX_PACK_BYTES:
-            raise PostError("Post pack exceeds 64 MiB")
+            raise PostError("Post pack exceeds 64 MiB", code="oversized")
         digest = hashlib.sha256(data).hexdigest()
         letter_id = uuid4().hex
         with self._operation() as cutoff:
@@ -122,7 +126,7 @@ class MailStore:
                 stage = None
             return letter_id
         except OSError:
-            raise PostError("Could not stage the letter pack") from None
+            raise PostError("Could not stage the letter pack", code="unavailable") from None
         finally:
             with self._lock:
                 try:
@@ -130,7 +134,7 @@ class MailStore:
                         self._files.remove(stage)
                 except OSError:
                     self._failed = True
-                    raise PostError("Could not clean up the letter staging folder") from None
+                    raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
                 finally:
                     self._release(source, letter_id)
 
@@ -183,7 +187,7 @@ class MailStore:
         with self._operation() as cutoff:
             row = self._index.addressed(mailbox, letter_id, cutoff)
             if row["delivered_at"] is None:
-                raise PostError("Confirm delivery before handling the letter")
+                raise PostError("Confirm delivery before handling the letter", code="conflict")
             if row["handled_at"] is None:
                 manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
                 self._files.read_parts(row["letter_id"], manifest, collect=False)

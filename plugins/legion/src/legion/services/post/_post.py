@@ -9,6 +9,9 @@ from legion.services.post._part_stream import PartStream
 
 
 class Post(Protocol):
+    @property
+    def available(self) -> bool: ...
+
     def send(self, source: Mailbox, destination: Mailbox, message_id: str, manifest: Manifest, streams: Iterable[PartStream], *, reply_to: str | None = None) -> str: ...
 
     def pending(self, mailbox: Mailbox, *, after: int = 0, limit: int = 100) -> list[Envelope]: ...

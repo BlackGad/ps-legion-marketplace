@@ -52,7 +52,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         if os.name != "nt":
             assert stat.S_IMODE(state.stat().st_mode) == 0o600
         shutdowns: list[bool] = []
-        with TestClient(make_app(publication, lambda: shutdowns.append(True)), base_url="http://127.0.0.1:9090") as client:
+        with TestClient(make_app(publication, lambda: shutdowns.append(True), home=tmp_path), base_url="http://127.0.0.1:9090") as client:
             headers = {"Authorization": host.folder.read().authorization}
             assert client.get("/unknown").status_code == 403
             assert client.get("/unknown", headers=headers).status_code == 404
@@ -157,11 +157,11 @@ def test_run_waits_for_a_brief_lock_holder(host: Host) -> None:
         assert running.result(timeout=2).code == 0
 
 
-def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
-    app = make_app(state, lambda: None)
+    app = make_app(state, lambda: None, home=tmp_path)
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

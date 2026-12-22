@@ -1,14 +1,18 @@
 from collections.abc import Callable
+from concurrent.futures import Executor
+from pathlib import Path
 from secrets import compare_digest
 
 from fastapi import FastAPI, Request, Response
 from starlette.middleware.base import RequestResponseEndpoint
 
 from legion.host._health import Health
+from legion.host._post_door import PostDoor
 from legion.host._service_state import ServiceState
+from legion.services.post import Post
 
 
-def make_app(state: ServiceState, stop: Callable[[], None]) -> FastAPI:
+def make_app(state: ServiceState, stop: Callable[[], None], *, home: Path, post: Post | None = None, workers: Executor | None = None) -> FastAPI:
     app = FastAPI(
         openapi_url=None,
         docs_url=None,
@@ -17,6 +21,7 @@ def make_app(state: ServiceState, stop: Callable[[], None]) -> FastAPI:
     )
     address = state.address
     authorization = state.authorization.encode("ascii")
+    PostDoor(home, post, workers).mount(app)
 
     @app.middleware("http")
     async def guard(request: Request, next_request: RequestResponseEndpoint) -> Response:
@@ -27,7 +32,7 @@ def make_app(state: ServiceState, stop: Callable[[], None]) -> FastAPI:
 
     @app.get("/status", response_model=Health)
     async def status() -> Health:
-        return state.health
+        return state.health.model_copy(update={"post_available": post is not None and post.available})
 
     @app.post("/stop", status_code=204, response_class=Response)
     async def shutdown() -> Response:

@@ -8,7 +8,7 @@ from legion.core._home import resolve_directory, same_path
 
 # The caller has already verified the address.
 class Mailbox(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     repository: Path
     guardian: str = Field(pattern=r"^[a-z][a-z0-9-]*$")

@@ -43,7 +43,7 @@ Approval plans, questions and results appear on standard output. Automatic finis
 
 Install and update start the Legion service and set it to start at login where available. If the owner command lacks the service or its libraries, install and update replace it even at the same version. A Mac without a desktop login or a Linux host without a systemd user session reports login start as unavailable. Legion prints one skip line and skips registration while login start is unavailable. If registration fails after the availability check, Legion prints the command to try later, including `--home` for a custom home. If only registration is needed, approving it leaves your Legion sessions open. Worker and container installs omit the service.
 
-Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal.
+Run `legion service status` to check the service and its login entry. While the service is answering, status also shows `Post: available` or `Post: unavailable`. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal.
 
 ### Running sessions and the stop event
 

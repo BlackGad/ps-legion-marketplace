@@ -24,7 +24,8 @@ class HostClient:
             health = Health.model_validate_json(response.content)
         except (OSError, ValueError, httpx.HTTPError):
             return self._unanswered(stopped)
-        return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
+        post = "available" if health.post_available else "unavailable"
+        return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})\nPost: {post}")
 
     def stop(self) -> Result:
         state = self._published_state(ALREADY_STOPPED)
