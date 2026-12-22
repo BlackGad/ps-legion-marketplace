@@ -24,7 +24,7 @@ class Host:
         self.folder = folder
         self.runner = runner
 
-    def run(self, *, pid: int, version: str, managed: bool = False) -> Result:
+    def run(self, *, pid: int, version: str) -> Result:
         try:
             with self.runner.handle_interrupts():
                 if not self.folder.prepare():
@@ -42,7 +42,7 @@ class Host:
                         key = SecretStr(token_hex(32))
 
                         def make_state(port: int) -> ServiceState:
-                            return ServiceState(port=port, health=health, key=key, managed=managed)
+                            return ServiceState(port=port, health=health, key=key)
 
                         self.runner.serve(make_state, ready)
                     finally:

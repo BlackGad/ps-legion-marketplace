@@ -28,8 +28,8 @@ class HostCommands:
         self.folder = folder
         self.service = service
 
-    def run(self, *, managed: bool = False) -> Result:
-        return self.host.run(pid=os.getpid(), version=version("legion"), managed=managed)
+    def run(self) -> Result:
+        return self.host.run(pid=os.getpid(), version=version("legion"))
 
     def status(self) -> Result:
         with httpx.Client(timeout=1, trust_env=False) as client:
@@ -66,7 +66,7 @@ class HostCommands:
                 if status is ServiceStatus.NOT_REGISTERED:
                     return Result(code=_service_contract.COMMAND_FAILED, message="Stop the running Legion service before registering login start")
             if status is ServiceStatus.OUTDATED:
-                stopped = self._stop(service)
+                stopped = self._stop_login(service)
                 if stopped.code != 0:
                     return stopped
             service.register()
@@ -78,45 +78,46 @@ class HostCommands:
 
     def stop(self) -> Result:
         self.folder.check()
-        return self._stop()
+        if self._login_status() not in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
+            return self.client.stop()
+        return self._stop_login()
 
-    def _stop(self, service: Optional[Service] = None) -> Result:
+    def _stop_login(self, service: Optional[Service] = None) -> Result:
         was_running = self.folder.held()
         try:
             (service if service is not None else self.service()).stop()
         except (ServiceError, ValueError):
             return Result(code=_service_contract.COMMAND_FAILED, message="Legion service login stop could not be confirmed")
         stopped = self._finish_shutdown(was_running)
-        if stopped is ALREADY_STOPPED and self._login_status() in (ServiceStatus.REGISTERED, ServiceStatus.OUTDATED):
+        if stopped is ALREADY_STOPPED:
             return Result(code=0, message="skip: Legion service (already stopped, any pending restart is cancelled)")
         return stopped
 
     def unregister(self) -> Result:
         self.folder.check()
-        was_running = self.folder.held()
-        try:
-            removed = self.service().unregister()
-        except (ServiceError, ValueError):
-            if was_running and not self.folder.held():
-                return Result(code=_service_contract.COMMAND_FAILED, message="Legion service stopped but could not be removed from login start")
+        status = self._login_status()
+        if status is None:
             return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be removed from login start")
-        stopped = self._finish_shutdown(was_running)
+        if status is ServiceStatus.NOT_REGISTERED:
+            stopped = self.client.stop()
+        else:
+            was_running = self.folder.held()
+            try:
+                removed = self.service().unregister()
+            except (ServiceError, ValueError):
+                if was_running and not self.folder.held():
+                    return Result(code=_service_contract.COMMAND_FAILED, message="Legion service stopped but could not be removed from login start")
+                return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be removed from login start")
+            stopped = self._finish_shutdown(was_running)
+            if stopped.code == 0 and removed:
+                return Result(code=0, message="Legion service removed from login start")
         if stopped.code != 0:
             return stopped
-        if removed:
-            return Result(code=0, message="Legion service removed from login start")
         if stopped is STOPPED:
             return Result(code=0, message="Legion service stopped (login entry already removed)")
         return Result(code=0, message="skip: Legion service login entry (already removed)")
 
     def _finish_shutdown(self, was_running: bool) -> Result:
-        stopped = STOPPED if was_running else ALREADY_STOPPED
-        if was_running and self.folder.held():
-            # The manager confirmed its job is down. A terminal host can still hold the lock.
-            with httpx.Client(timeout=1, trust_env=False) as client:
-                stopped = self.client.stop(client)
-            if stopped.code != 0:
-                return stopped
         if self.folder.held():
             return Result(code=_service_contract.COMMAND_FAILED, message="Legion service did not stop in time")
-        return stopped
+        return STOPPED if was_running else ALREADY_STOPPED

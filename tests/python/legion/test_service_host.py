@@ -42,8 +42,7 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
 
 
-@pytest.mark.parametrize("managed", [False, True])
-def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, managed: bool) -> None:
+def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner) -> None:
     state = tmp_path / ".legion/service/state.json"
 
     def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
@@ -70,8 +69,8 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert client.get("/redoc", headers=headers).status_code == 404
             assert client.get("/openapi.json", headers=headers).status_code == 404
             assert client.head("/status", headers=headers).status_code == 405
-            assert client.post("/stop", headers=headers).status_code == (404 if managed else 204)
-            assert shutdowns == ([] if managed else [True])
+            assert client.post("/stop", headers=headers).status_code == 204
+            assert shutdowns == [True]
 
             def request_to_door(request: httpx.Request) -> httpx.Response:
                 return client.request(request.method, request.url, headers=request.headers)
@@ -82,7 +81,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
                 assert "version 1.2.3, PID 42" in status.message
 
     runner.serve = serve
-    result = host.run(pid=42, version="1.2.3", managed=managed)
+    result = host.run(pid=42, version="1.2.3")
     assert result.code == 0
     assert not state.exists()
     log = host.folder.log.read_text(encoding="utf-8")
@@ -101,7 +100,7 @@ def test_status_and_stop_ignore_state_without_a_held_lock(tmp_path: Path, host: 
 
     with httpx.Client(transport=httpx.MockTransport(unexpected_request)) as client:
         assert host_client.status(client).code == 1
-        assert host_client.stop(client).message == "skip: Legion service (already stopped)"
+        assert host_client.stop().message == "skip: Legion service (already stopped)"
     assert state.exists()
 
 
@@ -109,7 +108,7 @@ def test_status_and_stop_say_to_try_again_during_start(host: Host) -> None:
     host.folder.path.mkdir(parents=True)
     host_client = HostClient(host.folder)
     with FileLock(host.folder.lock, preserve_lock_file=True), httpx.Client() as client:
-        for result in (host_client.status(client), host_client.stop(client)):
+        for result in (host_client.status(client), host_client.stop()):
             assert result.code == 2
             assert result.message == "Legion service is starting. Try again."
 

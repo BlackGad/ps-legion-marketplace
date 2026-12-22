@@ -34,30 +34,7 @@ def python_executable() -> str:
 
 
 def command(env: dict[str, str], verb: str) -> subprocess.CompletedProcess[str]:
-    if verb == "stop":
-        # The subprocess tests a terminal host with no login job. Keep the real manager fenced.
-        code = """
-from unittest.mock import Mock
-from ps.di import Priority
-from ps.service import Service, ServiceStatus
-from legion.host import _container
-from legion.host.__main__ import main
-build_container = _container.build_container
-
-def fake_login(home):
-    container = build_container(home)
-    manager = Mock(spec=Service)
-    manager.status.return_value = ServiceStatus.NOT_REGISTERED
-    container.register(Service, priority=Priority.HIGH).factory(lambda: manager)
-    return container
-
-_container.build_container = fake_login
-raise SystemExit(main())
-"""
-        arguments = ["-c", code, verb]
-    else:
-        arguments = ["-m", "legion.host", verb]
-    return subprocess.run([python_executable(), *arguments], env=env, capture_output=True, text=True, timeout=15, check=False)
+    return subprocess.run([python_executable(), "-m", "legion.host", verb], env=env, capture_output=True, text=True, timeout=15, check=False)
 
 
 @contextmanager
@@ -118,7 +95,9 @@ with httpx.Client(trust_env=False, timeout=3) as client:
         visible = stdout + stderr + started.stdout + started.stderr + stopped.stdout + stopped.stderr + refused.stderr + log
         if old_key in visible:
             pytest.fail("service key appeared in visible output")
-    assert command(service_env, "stop").stdout.strip() == "skip: Legion service (already stopped)"
+    stopped = command(service_env, "stop")
+    assert stopped.returncode == 0
+    assert stopped.stdout.strip() == "skip: Legion service (already stopped)"
 
     with running_host(service_env) as second:
         if json.loads(state.read_bytes())["key"] == old_key:

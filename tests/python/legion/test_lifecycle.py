@@ -3527,30 +3527,40 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
     assert QUESTION not in repeat
 
 
-@pytest.mark.parametrize("refresh", [True, False])
+@pytest.mark.parametrize("scenario", ["current", "refresh", "unavailable", pytest.param("detached", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows handover"))])
 @pytest.mark.usefixtures("recorded_tool_commands")
-def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, refresh: bool) -> None:
+def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
     lifecycle.invoke("install", "--yes")
+    refresh = scenario != "current"
+    unavailable = scenario in ("unavailable", "detached")
     if refresh:
         lifecycle.publish_update()
+    if scenario == "refresh":
         state = read_json(lifecycle.uv)
         lifecycle.uv.write_text(json.dumps(state | {"version": UPDATED}), encoding="utf-8")
+    handover = Mock()
+    if scenario == "detached":
+        monkeypatch.setattr(_uv_tool, "running_from_tool", lambda _uv: True)
+        monkeypatch.setattr(_uv_tool._handover, "start", handover)
     tool_python = lifecycle.home / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     tool_python.parent.mkdir(parents=True)
     tool_python.touch()
-    registrations: list[str] = []
+    changes: list[str] = []
 
     def service_command(command: str, args: Sequence[str], **_options: object) -> RunResult:
         if list(args) == ["tool", "dir"]:
             return RunResult(exit_code=0, output=str(lifecycle.home), error="", timed_out=False)
         assert command == str(tool_python)
         verb = args[4]
-        assert verb in ("check", "register")
-        if verb == "register":
-            registrations.append(verb)
-        return RunResult(exit_code=CHECK_CURRENT if registrations else CHECK_REGISTER, output="", error="", timed_out=False)
+        assert verb in ("check", "stop", "register")
+        if verb != "check":
+            changes.append(verb)
+            code = 0
+        else:
+            code = CHECK_UNAVAILABLE if unavailable else CHECK_CURRENT if changes else CHECK_REGISTER
+        return RunResult(exit_code=code, output="", error="", timed_out=False)
 
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
     monkeypatch.setattr(_installed_host, "run_command", service_command)
@@ -3558,13 +3568,22 @@ def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypa
     before = len(calls(uv_log))
     preview = lifecycle.invoke("update", "--dry-run").output
     declined = lifecycle.invoke("update", answer="n\n").output
-    assert registrations == []
+    assert changes == []
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
 
     output = lifecycle.invoke("update", answer="y\n").output
-    assert registrations == ["register"]
-    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
+    assert changes == (["stop"] if unavailable else ["register"])
+    assert any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:]) == (scenario == "unavailable")
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED if refresh else lifecycle.version)
+    if unavailable:
+        if scenario == "detached":
+            handover.assert_called_once()
+            assert handover.call_args.kwargs["register"] is None
+        for display in (preview, declined, output):
+            assert display.splitlines().count("skip: Legion service login start is unavailable") == 1
+            assert "Start the Legion service" not in display
+            assert "Starting the Legion service" not in display
+        return
     assert (RELAUNCH in output) == refresh
     assert output.splitlines()[-1] == "Legion updated."
     assert "Start the Legion service now and at every login if needed" in preview

@@ -128,6 +128,7 @@ def test_windows_manager_allows_twenty_seconds_after_ctrl_break(tmp_path: Path, 
     probe.write_text(
         f"""
 import signal
+from os import getpid
 from pathlib import Path
 from time import sleep
 
@@ -138,7 +139,7 @@ def stop(sig, frame):
     raise SystemExit(0)
 
 signal.signal(signal.SIGBREAK, stop)
-Path({str(ready)!r}).touch()
+Path({str(ready)!r}).write_text(str(getpid()), encoding="utf-8")
 while True:
     sleep(0.1)  # wait-ok: remain available for CTRL_BREAK
 """,
@@ -148,8 +149,9 @@ while True:
     service = Service(name, [sys.executable, str(probe)])
     try:
         service.register()
-        eventually(ready.is_file, "Windows service probe to start")
+        pid = int(eventually(lambda: ready.is_file() and ready.read_text(encoding="utf-8"), "Windows service probe to publish its PID"))
         service.stop()
+        assert not psutil.pid_exists(pid)  # wait-ok: stop must return after process exit
         assert signalled.is_file()
         assert finished.is_file() is (delay < 20)
     finally:

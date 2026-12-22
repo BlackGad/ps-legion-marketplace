@@ -43,6 +43,7 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT, PackagedToolsError
+from legion.core._service_contract import CHECK_UNAVAILABLE
 from legion.core._settings_models import (
     Agent,
     CatalogTool,
@@ -701,6 +702,8 @@ def _command_step(home: Path, installed_root: Callable[[], Path | None], plan: C
         applied = plan
         if conditional and _uv_tool.plugin_version(root) != plan.version:
             applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell)
+            if plan.service_check == CHECK_UNAVAILABLE:
+                applied = replace(applied, service_check=CHECK_UNAVAILABLE)
         outcome = _uv_tool.apply_command(root, home, applied, say)
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."

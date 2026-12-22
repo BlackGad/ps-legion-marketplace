@@ -43,14 +43,14 @@ Approval plans, questions and results appear on standard output. Automatic finis
 
 Install and update start the Legion service and set it to start at login where available. If the owner command lacks the service or its libraries, install and update replace it even at the same version. A Mac without a desktop login or a Linux host without a systemd user session reports login start as unavailable. Legion prints one skip line and skips registration while login start is unavailable. If registration fails after the availability check, Legion prints the command to try later, including `--home` for a custom home. If only registration is needed, approving it leaves your Legion sessions open. Worker and container installs omit the service.
 
-Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again.
+Run `legion service status` to check the service and its login entry. `legion service stop` stops it until login or until you run `legion service register`. `legion service unregister` also removes the login entry. The next install or update registers it again where login start is available. If you start a copy by hand while a login entry exists, stop that copy in its terminal.
 
 ### Running sessions and the stop event
 
 1. Save your work, close Legion, and run `legion update` from a separate terminal. Windows refuses updates from a registered session. Uninstall and purge first reconcile dispatches and refuse while any are active. Their plans show the session stop step. Only an approved removal waits for sessions.
 2. Review the plan for each active dispatch, account and start time. Update shows progress before planning, slow checks and changes. A dry run shows checks and the plan. Tool commands default to three minutes. If a step times out, the result names what could not finish. Earlier steps may have succeeded. Retry `legion update`.
 3. On Windows, check the reported replacement or removal log at `<home>/.legion/temp/uv-tool.log` before restarting. `legion status` also reports failed command operations. Close any remaining sessions holding files and retry.
-4. Legion stops the service before replacing the command and tries to start it again even if replacement fails. If Legion cannot confirm the stop, it keeps the installed command. When the update ends with a relaunch reminder, relaunch open Legion sessions. Run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
+4. Legion stops the service before replacing the command and tries to start it again where login start is available, even if replacement fails. If Legion cannot confirm the stop, it keeps the installed command. When the update ends with a relaunch reminder, relaunch open Legion sessions. Run `legion` in the repository to load updated skills. A knowledge hub repair alone needs no relaunch. Resume or rerun stopped work from the handoff. Bootstrap commands for update and removal are under [installer parameters](#installer-parameters).
 
 #### What the stop event waits for
 
