@@ -248,7 +248,7 @@ A Guardian can have several sessions. Post records the sending session with each
 
 | Letter | Session |
 | --- | --- |
-| The result of [delegated](guardians.md#finding-the-right-guardian) work | The one that has the first letter now. If none has it, the result waits with it |
+| The result of [delegated](guardians.md#finding-the-right-guardian) work linked to an open first letter | The session that has the first letter now. If nobody has it, the result waits with it. Without a first letter, use the ordinary reply rule below |
 | Any other reply, from the owner or from a Guardian | The one that sent the message it answers |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Any session of that Guardian |
@@ -256,7 +256,7 @@ A Guardian can have several sessions. Post records the sending session with each
 
 If a talk topic has no last writer yet, any session of the Guardian takes the letter without asking. If the named session is closed or not known, another session of the Guardian can take it after asking the owner.
 
-A reply to a message that Post no longer keeps counts as "another message", and Post says so in the letter. A bare answer in it, such as "yes", answers nothing, and the session asks again.
+If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again.
 
 ## One worker per letter
 
@@ -280,7 +280,7 @@ stateDiagram-v2
 - **If the letter has a [way back](#the-way-back), send the answer first, then settle.** A stop between the two can repeat an answer, but it does not lose one. A letter without a way back is settled when the work is done.
 - When a letter is delegated, the letter to the other Guardian is linked to it. The first letter stays open until the result is there. Taking over the first letter or the result takes over both, with one question.
 
-The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove one, which settles it, or give it to a Guardian. That releases it from its session and lets it wait for that Guardian. For another Guardian it becomes information without a way back through the topic it came from.
+The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove a letter, which settles it, or give it to a Guardian. Giving either the open first letter or its result moves both together with one confirmation. Release them from their session and let them wait for the chosen Guardian. If the result arrives later, it follows the first letter. The delegate keeps its own work request. Each letter given to a different Guardian becomes information and loses its way back through the topic it came from.
 
 ## Letters left for a repository
 
@@ -508,7 +508,7 @@ A message is not an order if it was [written](#when-a-topic-changes) before the 
 **Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
 
 - This session has the letter.
-- The right that came with the letter is still alive.
+- The letter is still an order. Its original right is still alive and belongs to this session's Guardian.
 - The topic allows that repository. A topic for shop cannot approve a merge in blog, or an action outside any repository. A topic for any repository can.
 
 If the topic does not allow the repository, the Guardian says so and asks in a topic that does, or in its session on the computer. If Post cannot check, the action is refused.
