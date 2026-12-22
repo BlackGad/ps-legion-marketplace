@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.53.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.52.0...v0.53.0) (2026-12-22)
+
+
+### Features
+
+* **service:** add an empty Legion service host ([#484](https://github.com/BlackGad/ps-legion-marketplace/issues/484)) ([b85128b](https://github.com/BlackGad/ps-legion-marketplace/commit/b85128b42dd8678d03302edc3e17da3ee851a1ba))
+* **service:** keep the service safe during updates ([#489](https://github.com/BlackGad/ps-legion-marketplace/issues/489)) ([ff0c43f](https://github.com/BlackGad/ps-legion-marketplace/commit/ff0c43f79ba487b115fcfdc1ae00c353e9729dec))
+* **service:** start at login and return after a crash ([#486](https://github.com/BlackGad/ps-legion-marketplace/issues/486)) ([5fabb35](https://github.com/BlackGad/ps-legion-marketplace/commit/5fabb35b4d1526c78a2d1608827deebee98dbcc3))
+* **service:** start at login with ps-service ([#488](https://github.com/BlackGad/ps-legion-marketplace/issues/488)) ([eee27ee](https://github.com/BlackGad/ps-legion-marketplace/commit/eee27ee8cbce207e85c028666055f7a39c20b9fa))
+
+
+### Fixes
+
+* **dispatch:** name attachments in member briefs ([#482](https://github.com/BlackGad/ps-legion-marketplace/issues/482)) ([c87916f](https://github.com/BlackGad/ps-legion-marketplace/commit/c87916f3d72b470146bd09c85be639b088112b25))
+
+
+### Refactoring
+
+* **service:** one job per file ([#490](https://github.com/BlackGad/ps-legion-marketplace/issues/490)) ([d5b41f8](https://github.com/BlackGad/ps-legion-marketplace/commit/d5b41f8a68858e7e04b8905e810c5d911b16a8e2))
+
+
+### Tests
+
+* **hook:** control the turn-end budget in tests ([#483](https://github.com/BlackGad/ps-legion-marketplace/issues/483)) ([4eea1ec](https://github.com/BlackGad/ps-legion-marketplace/commit/4eea1ecc51ca3a0cbf887cee12ea28dd65739dc1))
+
 ## [0.52.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.51.0...v0.52.0) (2026-12-20)
 
 
