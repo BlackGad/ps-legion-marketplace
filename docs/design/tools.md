@@ -440,8 +440,8 @@ from legion.services.limits.limit_probes import Measurement, ProbeError
 
 LABEL = "Quill"
 ICON = "Q"
-BAR_WINDOWS = (None, None, None)
-BAR_SCOPES = {}
+TABLE_WINDOWS = [[], [], []]
+WINDOW_SCOPES = {}
 ARGUMENTS = ("--version",)
 FRAMED = False
 
@@ -749,8 +749,8 @@ from `legion.services.limits.limit_probes`.
 | Export | Called | Contract |
 | --- | --- | --- |
 | `LABEL, ICON: str` | Status and limits view | Short name and one-character icon. |
-| `BAR_WINDOWS: tuple` | Status bars | Three entries (short window, week, month), each a tuple of row window names or `None`. Example: `(("5h",), ("weekly",), None)`. |
-| `BAR_SCOPES: dict` | Status bars | Limit IDs to allowed windows, `None` for all windows of that ID. Rows without a limit ID always pass; `{}` keeps only those. `BAR_WINDOWS` then picks the bars. |
+| `TABLE_WINDOWS: list` | Default limits table | Three sequences of row window names for 5 hours, Week and Month. For example, `[["5h"], ["weekly"], []]` shows a short and weekly window. |
+| `WINDOW_SCOPES: dict` | Default limits table | Limit IDs map to allowed windows. A value of `None` allows every window for that ID. Rows without a limit ID always pass. `TABLE_WINDOWS` then selects the windows to display. |
 | `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command. A local probe runs in a scratch folder with the account's profile selected and identity prefixes cleared. |
 | `FRAMED: bool` | Probe | `True` for `Content-Length` framed JSON, `False` for one JSON object per line. |
 | `read_pipe(pipe) -> Measurement` | Probe | `pipe.send(obj)` and `pipe.receive()` exchange JSON on standard output; error output is discarded. Raise `ProbeError(reason)`. |

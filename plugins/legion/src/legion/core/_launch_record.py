@@ -91,13 +91,29 @@ def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
-def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
+def _read_launch(home: Path, launch_id: str) -> dict[str, object]:
     if not LAUNCH_ID_PATTERN.fullmatch(launch_id):
-        return None
+        return {}
     try:
         data = json.loads(launch_path(home, launch_id).read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("launchId") != launch_id:
-            return None
+        if isinstance(data, dict) and data.get("launchId") == launch_id:
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def read_launch_account(home: Path, launch_id: str) -> str:
+    if LAUNCH_ID_PATTERN.fullmatch(launch_id) and owner_path_safe(launch_path(home, launch_id), home):
+        account = _read_launch(home, launch_id).get("account")
+        if isinstance(account, str):
+            return account
+    return ""
+
+
+def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
+    try:
+        data = _read_launch(home, launch_id)
         tool, account, guardian, repo = (data.get(key) for key in ("tool", "account", "guardian", "repo"))
         if not (isinstance(tool, str) and isinstance(account, str) and isinstance(guardian, str) and isinstance(repo, str)):
             return None

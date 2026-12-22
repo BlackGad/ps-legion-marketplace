@@ -70,7 +70,7 @@ from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.installation import _update
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
-from legion.services.limits import AccountLimits, bars_lines, check_account
+from legion.services.limits import AccountLimits, check_account, table_lines
 from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import (
     LimitRow,
@@ -289,9 +289,7 @@ def test_catalog(sample: Agent, tmp_path: Path) -> None:
 
 def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
-    lines = bars_lines([report])
-    assert "  🟩 sample   ████░ 70" in lines
-    assert "🟩 Sample Studio" in lines[-1].strip().split(" · ")
+    assert [cell.strip() for cell in table_lines([report])[3].split("│")[1:-1]] == ["🟩 fixture-sample", "70%    not started", "–", "–", "–"]
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])

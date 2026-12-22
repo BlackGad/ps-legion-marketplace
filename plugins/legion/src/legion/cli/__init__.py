@@ -540,14 +540,15 @@ def status(context: click.Context, as_json: bool) -> None:
 @click.pass_context
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
     from legion.cli._answer import exit_with_error, print_answer
+    from legion.core._launch_record import LAUNCH_ID, read_launch_account
     from legion.core._plugin import PackagedToolsError
     from legion.services.dispatch._remote_run import probe_worker_account
     from legion.services.limits.limit_probes import LimitsError
     from legion.services.limits import (
-        bars_lines,
         configured_accounts,
         limits as limits_report,
         report_lines,
+        table_lines,
     )
 
     _select_home(context, context.obj, as_json=as_json)
@@ -564,15 +565,25 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
                 accounts = tuple(agent.id for agent in configured)
 
         reports = limits_report(context.obj, accounts, progress=_limit_check_progress, remote_probe=probe_worker_account)
-        lines = [] if as_json else report_lines(reports) if details else bars_lines(reports)
+        if as_json:
+            print_answer([report.model_dump(mode="json") for report in reports])
+            return
+        if details:
+            lines = report_lines(reports)
+        else:
+            columns = None
+            if sys.stdout.isatty():
+                with suppress(OSError, ValueError):
+                    columns = os.get_terminal_size(sys.stdout.fileno()).columns
+            session = read_launch_account(_home.legion_home(context.obj), os.environ.get(LAUNCH_ID, ""))
+            table = "\n".join(table_lines(reports, session=session, columns=columns))
+            click.echo(table.encode("utf-8") if hasattr(sys.stdout, "buffer") else table)
+            return
     except (LimitsError, PackagedToolsError) as error:
         if as_json:
             exit_with_error(context, str(error))
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
-    if as_json:
-        print_answer([report.model_dump(mode="json") for report in reports])
-        return
     for line in lines:
         click.echo(line)
 

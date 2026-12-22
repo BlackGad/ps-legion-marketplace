@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
 LABEL = "Codex"
 ICON = "🔵"
-BAR_WINDOWS = (("5h",), ("7d",), None)
-BAR_SCOPES = {"codex": None}
+TABLE_WINDOWS = [["5h"], ["7d"], []]
+WINDOW_SCOPES = {"codex": None}
 ARGUMENTS = ("app-server", "--listen", "stdio://")
 FRAMED = False
 CODEX_BUCKET = re.compile(r"codex|fast|gpt[-_][0-9]{1,2}(?:[._][0-9]{1,2})?(?:[-_](?:codex|mini|nano|pro|spark)){0,3}")
