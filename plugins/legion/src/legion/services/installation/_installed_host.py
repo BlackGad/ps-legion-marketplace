@@ -21,6 +21,7 @@ if (
     or find_spec("ps") is None
     or find_spec("ps.service") is None
     or find_spec("fastapi") is None
+    or find_spec("python_multipart") is None
     or find_spec("uvicorn") is None
 ):
     raise SystemExit({NO_HOST})

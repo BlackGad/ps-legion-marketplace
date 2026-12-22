@@ -58,6 +58,10 @@ class Host:
     def _logging(self) -> Iterator[logging.Logger]:
         log = logging.getLogger("legion.host")
         with ExitStack() as scope:
+            # The multipart parser's diagnostics can include bytes from a malformed request.
+            parser_log = logging.getLogger("python_multipart.multipart")
+            scope.callback(setattr, parser_log, "disabled", parser_log.disabled)
+            parser_log.disabled = True
             with suppress(OSError):
                 handler = RotatingFileHandler(self.folder.log, maxBytes=64 * 1024, backupCount=1, encoding="utf-8")
                 handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))

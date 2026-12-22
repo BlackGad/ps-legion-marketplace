@@ -4,7 +4,7 @@ Post carries letters between mailboxes. A mailbox belongs to **one Guardian in o
 
 The [Legion service](service.md) supplies one local host per user and Legion home. The owner installer enables it, including start at login where available. Worker and container installs omit it. The running host serves health and shutdown. [Channels](channels.md) and the [Guardian inbox](coordination.md#dispatches-handoff-inbox-and-notes) describe the tools sessions use.
 
-**Built.** The Python mailbox store for verified Guardian addresses. Service, channel and session connections are future work.
+**Built.** The Python mailbox store and private local HTTP operations for verified Guardian addresses. Channel and session integration are future work.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ Post uses plain code to check the sender, save the pack, route it and record wha
 
 ## Addresses and access
 
-**Built.** Address identity and mailbox scope for callers that have verified the addresses. Launch proof, owner administration and channel rights are future work.
+**Built.** Address identity, mailbox scope and local launch proof. Owner administration and channel rights are future work.
 
 A Guardian is a personality with a list of possible channels. Jobs belong to that Guardian. Any number of sessions can work as that Guardian, including in the same repository. There is no Guardian lease, exclusive session, takeover step or refusal because a Guardian is awake. No session reserves a mailbox. Only a channel is exclusive. Its paired destination can be active in one place at a time. A mailbox can have several channels.
 
@@ -36,7 +36,7 @@ A Guardian is a personality with a list of possible channels. Jobs belong to tha
 | Channel | Bring mail from its paired source or carry mail to its paired destination, within its rights |
 | Member, unverified session, container or SSH worker | No Post access |
 
-An internal send names the destination Guardian and local repository explicitly. Check the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
+An internal send names the destination Guardian and local repository explicitly. Post checks the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
 
 Use the resolved repository root and Guardian ID as the address. Use `resolve_directory` and `same_path` for path identity. The repository key helps find the record. The full resolved identity must match. Two aliases for one root reach the same mailbox. Two clones with the same name stay separate. A changed assignment cannot redirect stored letters. Moving a repository gives it a different address. Post leaves the original mailbox intact for owner inspection.
 
@@ -50,7 +50,7 @@ Apply the address check to every operation, including lookups by letter ID, repl
 
 ## What travels
 
-**Built.** Manifest and part-stream validation for internal information letters. The caller supplies the verified addresses. Multipart transport and route-derived authority are future work.
+**Built.** Multipart transport and validation for internal information letters. The host derives the sender and authority.
 
 One letter has one destination. It carries the sender's stable message ID, an optional ID of the letter it answers, text and every attachment together. Post supplies its own letter ID, verified source, destination, time, authority and delivery record. A reply is a new letter. Quoting or forwarding an owner command between Guardians produces information only.
 
@@ -61,7 +61,7 @@ One letter has one destination. It carries the sender's stable message ID, an op
 
 ## Saving a letter
 
-**Built.** Private pack storage, SQLite visibility, internal repeat checks, quotas, retention and startup recovery. The caller holds the host lock. Host startup and fault reporting are future work.
+**Built.** Private pack storage, SQLite visibility, internal repeat checks, quotas, retention and startup recovery. The host holds the lock and reports whether Post is available.
 
 Post owns `<home>/.legion/service/post/`. Only the running service writes there. A single SQLite database keeps addresses, envelope and delivery facts, sender IDs and a digest for detecting changed repeats. The text, file manifest and attachment bytes live together on disk beside it. **Attachments never enter SQL.** A generated letter ID locates the pack. No sender path enters storage as a file location. Check storage paths for links and reparse points before resolving them, including database side files. Restrict access to the owner.
 
@@ -99,7 +99,7 @@ Recovery holds the host lock and runs SQLite's full integrity check before using
 
 ## Reading and handling
 
-**Built.** Pending pages, verified fetch and repeatable delivery and handling confirmations. Session and client integration is future work.
+**Built.** Pending pages, verified fetch and repeatable delivery and handling confirmations over local HTTP. Session and client integration are future work.
 
 | State | Evidence | Appears as pending |
 | --- | --- | --- |
@@ -115,6 +115,20 @@ Two sessions can fetch the same letter. The first delivery confirmation records 
 If a session exits after delivery, another session at that address sees the letter as delivered and unfinished. It can inspect the work and finish it without waiting for a timeout. Post can record settlement once. It cannot guarantee that two readers never act on the same text. Check the result of a real-world action before repeating it.
 
 On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
+
+### Internal HTTP operations
+
+Every operation needs the host guard and a single `Legion-Launch-Id` header. The service rechecks the launch before saving an upload. Acknowledgements derive their session reference from that same proof and return the recorded envelope.
+
+| Operation | Request and result |
+| --- | --- |
+| `POST /post/letters` | Send a `multipart/form-data` pack. The `metadata` field is JSON with `destination` (`repository` and `guardian`), `message_id`, `manifest` and optional `reply_to`. Name each file field by its part ID. The JSON receipt contains `letter_id`. |
+| `GET /post/letters` | List pending envelopes. Optional `after` and `limit` select a page. |
+| `GET /post/letters/{letter_id}` | Fetch a verified multipart pack with JSON `envelope` and `manifest` fields and file fields named by part ID. |
+| `POST /post/letters/{letter_id}/delivered` | Confirm delivery by ID with an empty body. |
+| `POST /post/letters/{letter_id}/handled` | Confirm handling by ID with an empty body. |
+
+The door admits two uploads at a time. It checks the declared length and counts bytes before handing chunks to the parser, with a wire limit of 64 MiB plus 64 KiB for framing. The form stays in memory up to that limit while Post stages the validated pack in private storage. Post applies the 64 MiB logical pack limit, part checks and storage quotas. A missing or foreign letter gives HTTP 404. An unavailable store gives HTTP 503. The host keeps parser diagnostics, letter data and credentials out of its logs.
 
 ## Pairing and authority
 
@@ -178,7 +192,7 @@ Use a dedicated test bot to verify topic routing, incoming and outgoing file lim
 
 ## Service boundary and extension
 
-**Built.** The Python contract and lazy singleton registration in the Post package. The running host does not load Post yet.
+**Built.** The Python contract and lazy singleton registration in the Post package. The running host opens one store under its lock and closes it after Post's workers finish.
 
 Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
 

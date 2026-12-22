@@ -501,6 +501,7 @@ dependencies = [
 host = [
     { name = "fastapi" },
     { name = "ps-service" },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 mcp = [
@@ -531,6 +532,7 @@ requires-dist = [
     { name = "ps-service", marker = "extra == 'host'", specifier = ">=0.2.57,<0.3" },
     { name = "psutil", specifier = ">=7,<8" },
     { name = "pydantic", specifier = ">=2.11,<3" },
+    { name = "python-multipart", marker = "extra == 'host'", specifier = ">=0.0.34,<1" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
     { name = "truststore", specifier = ">=0.10,<1" },
     { name = "uvicorn", marker = "extra == 'host'", specifier = ">=0.54,<1" },

@@ -4,8 +4,10 @@ import signal
 import socket
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import partial
+from pathlib import Path
 from types import FrameType
 from typing import Optional
 
@@ -14,13 +16,16 @@ import uvicorn
 from legion.host._door import make_app
 from legion.host._service_state import LOOPBACK, ServiceState
 from legion.host._uvicorn_server import Server
+from legion.services.post import Post, PostError
 
 
 SHUTDOWN_SECONDS = 3
 
 
 class ServerRunner:
-    def __init__(self) -> None:
+    def __init__(self, home: Path, open_post: Callable[[], AbstractContextManager[Post]]) -> None:
+        self.home = home
+        self.open_post = open_post
         self.server: Optional[Server] = None
         self.interrupted = False
 
@@ -44,14 +49,20 @@ class ServerRunner:
             self.server.should_exit = True
 
     def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ExitStack() as resources:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             listener.bind((LOOPBACK, 0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
+            try:
+                post = resources.enter_context(self.open_post())
+            except PostError:
+                post = None
+                logging.getLogger("legion.host").info("Post storage is unavailable")
+            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             config = uvicorn.Config(
-                make_app(state, self._stop),
+                make_app(state, self._stop, home=self.home, post=post, workers=workers),
                 host=LOOPBACK,
                 port=port,
                 lifespan="off",

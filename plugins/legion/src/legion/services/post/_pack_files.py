@@ -104,7 +104,7 @@ class PackFiles:
             stage.rename(self.root / f"pack-{letter_id}")
             _sync_directory(self.root)
         except OSError:
-            raise PostError("Could not publish the letter pack") from None
+            raise PostError("Could not publish the letter pack", code="unavailable") from None
 
     def read_manifest(self, letter_id: str, digest: str) -> Manifest:
         folder = self.root / f"pack-{letter_id}"
