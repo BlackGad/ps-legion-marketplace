@@ -29,7 +29,7 @@ flowchart LR
 
 The first three are one drawing. An interactive page is that drawing plus a pointer, keys and actions. Text without colour is that drawing with the colours left out: the same words, signs and columns in the same places. So a table that is fixed once is fixed everywhere.
 
-JSON does not come from the drawing. It is the data of the same view. Neither form can show a fact that the other one does not have.
+JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
 ## How a view becomes output
 
@@ -127,7 +127,7 @@ Some characters take two columns, such as `❗` and many Asian letters. The engi
 
 `--json` gives a program the data of the view in [the answer](commands.md#the-answer) that every command shares. **Built** for the commands listed there.
 
-- Every command that shows something has `--json`. Commands that change something print text only.
+- Every command that shows something has `--json`. Ordinary commands that change something print text only. The shell route to the MCP tools always answers in JSON.
 - The data is the same as the matching MCP tool returns.
 - It holds the values behind the drawing: a full time with its zone instead of `[in 4 hrs]`, and no marks such as `❗`.
 - `--no-color` and `--width` have no effect on it.
@@ -139,7 +139,7 @@ Each interactive page that shows something has a command with the same view:
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with `--json` |
-| Channels | `legion channel list` | **Built**, with `--json` |
+| Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
 | Sessions | `legion session list` | Not built |
 | Guardians | `legion guardian list` | Not built |
 
@@ -149,12 +149,27 @@ A page that only asks something, such as pairing a channel, has no such command 
 
 An interactive page needs a person at a terminal. Without one, `legion` does not wait for a key that will never come. It stops with an error that names the command to use instead.
 
+| Page | Shows | Keys and actions |
+| --- | --- | --- |
+| Start | New session, selected at first. The latest sessions from any folder: ID, Guardian, title, account, last used. Then Guardians, Channels, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row continues a session on another account |
+| New session | First the Guardian, then the account | A Guardian can be created here |
+| Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
+| One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
+| Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
+| One channel | Its topics, its settings, its key | Add, rename and remove topics, check, test, change the key |
+| One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
+
+- The start page shows eight sessions, pinned ones first, and a row that shows all.
+- A repository is entered as an absolute folder. Tab completes it, and it must exist. There is no list of repositories and no search for them.
+- Rights grow only here. A command can prepare or remove, but it never asks and opens no page.
+
 Pages follow the same rules everywhere:
 
 - Actions stand in the section of the thing they act on.
 - Side actions form their own group, with an empty row around it. Back or Exit stands alone at the end.
 - Actions that remove something form their own group.
-- Esc goes one step back. On the first page it asks "Leave Legion?". Choosing Exit leaves at once.
+- Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
+- The keys that work on the selected row are always visible at the bottom, also when the list scrolls.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - Pages use their own screen, so the terminal looks as before when `legion` ends.
 
@@ -166,7 +181,7 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## What must stay true
 
-- The same view gives the same facts in every form.
+- A value that several forms show is the same in all of them.
 - Only the engine draws. No service, command or page builds its own borders, columns or colour codes.
 - Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine removes control characters, so such a text cannot recolour or clear the terminal or fake a line.
 - No form contains a token. A new key is shown once on its page, and there is no command or JSON that shows it again.

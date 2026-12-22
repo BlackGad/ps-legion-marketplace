@@ -331,8 +331,8 @@ after the owner's yes.
 
 ### One look
 
-[Console output](console.md) describes how one engine draws the text,
-with and without colour, and the interactive pages.
+[Console output](console.md) is the approved design for one engine that
+draws this text and the interactive pages. It is not built.
 
 | Rule | Example |
 | --- | --- |

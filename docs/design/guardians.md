@@ -79,10 +79,10 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 | --- | --- |
 | Nothing named | The recent sessions, and the Guardians with their duties. Nothing changes |
 | A Guardian | A new session of this Guardian, and its context |
-| A session | That session continues, and its context |
+| A session | That session continues, or a copy of it starts, and its context. See [New, or continue](#new-or-continue) |
 | A new title | The calling session is renamed. Nothing else changes |
 
-The model starts only what the owner named. Calling it again for the same session changes nothing and returns the context again. A chat stays with its Guardian. Another Guardian needs another chat.
+The model starts only what the owner named. A session that was deleted cannot be continued, and the answer says so. A chat stays with its Guardian. Another Guardian needs another chat.
 
 The answer also names what this app cannot do, for example that a waiting letter cannot wake the chat.
 
@@ -98,7 +98,13 @@ The `overseer` tool returns a short session ID, and every later call to Legion c
 | The environment of the process | For Legion's hooks in a tool that the console opened. They know the session without the model |
 | The model | In an app without hooks. If it loses the ID, the owner says "start overseer" again |
 
-The ID says which session is calling. It is not a password: any program of the same user could ask for one, as it could run `legion`. This is why pairing a channel and allowing orders are possible only for a person in the console, and why [members](members.md) are refused.
+The ID says which session is calling. Lists show it, so it is not a password. It protects against mistakes:
+
+- Where the process or the app gives other evidence, such as the environment of a tool that the console opened or the ID of the chat, that evidence must match the session. A call that names another session is refused.
+- Without such evidence the ID alone counts. A Guardian uses only the ID that it got for its own chat.
+- It does not protect against a program of the same user. Such a program could also run `legion`. This is why pairing a channel, allowing orders and deleting are possible only for a person in the console.
+
+[Members](members.md) are refused before Legion reads anything else, in the MCP server and in the shell. This includes the list of sessions.
 
 If the `overseer` tool is missing or fails, the chat says so and does not act as a Guardian. An assistant with the right name but without its rules and notes would be worse than none.
 
@@ -107,16 +113,19 @@ If the `overseer` tool is missing or fails, the chat says so and does not act as
 | Start | What comes along |
 | --- | --- |
 | A new session | The Guardian's context |
-| Continue in the same chat | The context, and the whole conversation, which the tool keeps itself |
-| Continue in another chat, tool or account | The context, and a copy of that session's handoff part |
+| Continue in the same chat | The same session. The context, and the whole conversation, which the tool keeps itself |
+| Continue in another chat, tool or account | A new session. The context, and a copy of that session's handoff part |
+
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. In all other cases Legion starts a copy. In a reopened desktop chat without an ID this costs nothing, because the conversation is still there. If a session is still running in a tool that the console opened, `legion` says so before it opens it a second time.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 
-Continuing elsewhere creates a new session that remembers where it came from. The first one keeps working with its own handoff part, so neither has to be locked. Lists show the two as one line with the newest first.
+Continuing elsewhere creates a new session that remembers where it came from. The first one keeps working with its own handoff part, so neither has to be locked. Lists show the newest one. "Show all" also shows the older one and says where it continued. Each keeps its own ID, title and actions.
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
 A session records its Guardian, tool, account, folder, title and, where the tool gives one, the ID of the chat. With that ID Legion recognises a reopened chat. The folder does not bind the Guardian to a repository.
+
 ### Naming, pinning and deleting
 
 A new session has no title and shows as "no work yet". When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
@@ -167,7 +176,7 @@ sequenceDiagram
         L->>H: personal notes for shop, topics, waiting letters
         L-->>G: what shop adds
     else Not sealed
-        L-->>G: no .legion here, and the topics for this place
+        L-->>G: no .legion here, the topics and the waiting letters
     end
     Note over G: Works in shop
 ```
@@ -181,7 +190,7 @@ The path can be any folder inside the repository. A linked worktree counts as it
 | Fixed boundaries and safety defaults | In full |
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
-| Handoff | The short "Now" of this session. One line for each of the five latest other sessions |
+| Handoff | The short "Now" of this session. One line for each of the five latest other sessions, and how to read any of them in full |
 | Other Guardians | One line each: name and duties |
 | What to send | One line per topic that asks for something: ID and text |
 | Skills | Names only |
@@ -189,7 +198,7 @@ The path can be any folder inside the repository. A linked worktree counts as it
 | What a place adds | How much |
 | --- | --- |
 | Personal overrides and notes for this repository | In full |
-| Repository rules | In full. A rules file the tool may have loaded itself, such as `AGENTS.md`, is only named |
+| Repository rules | In full. A rules file such as `AGENTS.md` is only named when the tool was opened in this repository and loads that file itself |
 | What to send | The list for this Guardian in this repository. It takes the place of the base list for work here |
 | Repository mailbox | The number of waiting letters and one line for each of the first five |
 | Goals and backlog | A pointer to the tools that read them |
@@ -201,11 +210,11 @@ When two texts disagree, the higher one wins:
 3. Overrides, the repository's before the global ones
 4. Safety defaults
 5. Personal notes for the repository
-6. The owner's global notes
-7. The Guardian's notes
+6. The Guardian's notes
+7. The owner's global notes
 8. Repository rules
 
-Tone and message format follow the Guardian's character.
+The narrower note wins over the wider one. Tone and message format follow the Guardian's character.
 
 ### Keeping it small
 
@@ -217,19 +226,21 @@ A long context costs quota on every read and hides what matters. Each line must 
 | One line | Things it chooses from | "stone: reviewer, release news" |
 | A count or a pointer | Things it may need later | "3 letters wait here" |
 
-- Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them.
+- Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them. The Guardian reads the rest before it decides something from that list.
 - Limits apply when text is entered: 120 characters for a duty and 200 for "What to send". Nothing is cut later without the owner seeing it.
-- Legion never shortens the owner's own text. Above 48 KiB it warns and names the largest parts. **Built** for the single context answer.
+- Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes. **Built** for the single context answer.
 
 ### When it is read again
+
+Legion remembers for each session what was read to the end: the base context, and each place on its own. Reading one place does not count for another. Before a Guardian writes goals, backlog or notes of a repository, or starts members there, it must have read that place.
 
 The owner's text and the lists change at different speeds, so they are treated differently.
 
 | What changed | What happens |
 | --- | --- |
 | Notes, character, duties or rules | The Guardian reads that answer again before it ends its turn |
-| Topics, letters, other Guardians or the handoff | No reread. Post returns the current topic list when it changes, and the other lists are read when they are needed |
-| The tool shortened its conversation | The start hook repeats the session ID. The Guardian reads the base context again, and the place it works in |
+| Topics, letters, other Guardians or the handoff | No reread. Post refuses a message that was judged by an old topic list and returns the current one. The other lists are read when they are needed |
+| The tool shortened its conversation | The start hook repeats the session ID. The Guardian reads the base context again, and the place it works in. In an app without hooks the owner says "start overseer" again |
 
 ## Finding the right Guardian
 
@@ -284,7 +295,7 @@ If the other Guardian has no open session, the letter waits.
 
 ## Sealing a repository
 
-A Guardian can read any folder without preparation. Before its first change in a repository without `.legion`, it offers to create the folder, because rules, notes, goals and letters for that project need a home.
+A Guardian can read any folder without preparation. Before its first change in a repository without `.legion`, it offers to create the folder, because rules, notes and goals of that project need a home. Letters are kept by Post, so they can wait for a repository without `.legion` too.
 
 ```mermaid
 sequenceDiagram
@@ -323,7 +334,7 @@ The Guardian picks the place and tells the owner where it wrote it. The owner ca
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
-- Removing one first shows what goes with it: character, notes, duties, handoff and sessions. It is refused while a session is open.
+- Removing one first shows what goes with it: character, notes, duties, handoff and sessions. It is refused while a tool that the console opened still runs as this Guardian. For a chat in another app Legion cannot know, so the question names those sessions.
 - Topics that named only this Guardian become unused. They do not widen to "any Guardian".
 - Its unfinished letters stay for the owner to look at. Repositories are not touched.
 
@@ -334,7 +345,3 @@ The Guardian picks the place and tells the owner where it wrote it. The owner ca
 - Members get their own fixed context and none of this one. See [the member boundary](members.md).
 - The context names places and tools. It never contains keys, tokens or credential paths.
 - If a part cannot be read, the context says so by name. A missing part never looks like an empty one.
-
-## Growing later
-
-Notes grow with time. The next step is a short and a long memory: recent and often used lessons in full, older ones folded into one-line hints that a Guardian opens when it needs them. The three forms under [Keeping it small](#keeping-it-small) are the base for it.
