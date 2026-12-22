@@ -55,10 +55,12 @@ def main(args: list[str]) -> int:
 
 def install(state_file: Path, operands: list[str]) -> None:
     spec, flag, constraints, reinstall = operands
-    assert spec.endswith("[mcp]")
+    location, separator, extra = spec.rpartition("[")
+    assert separator
+    assert extra in ("mcp]", "mcp,host]")
     assert (flag, reinstall) == ("--constraints", "--reinstall")
     assert "fake-dependency==1.0.0" in Path(constraints).read_text(encoding="utf-8")
-    root = Path(spec.removesuffix("[mcp]"))
+    root = Path(location)
     version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
     state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
     bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])

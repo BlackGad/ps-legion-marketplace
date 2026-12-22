@@ -23,6 +23,8 @@ Before the first Guardian exists, `legion status` tells the owner how to add an 
 
 When install or status reports that the installed command is unavailable on PATH, follow the printed instructions. If an account blocks `legion install --no-knowledge`, knowledge stays on. Fix or remove the named account and repeat the command.
 
+The install plan includes starting the Legion service at login when setup is needed and login start is available. If the command lacks the service or its libraries, the plan includes replacing the command even at the same version. Legion prints one skip line when login start is unavailable. If Legion prints a service registration warning, tell the owner to run the retry command from their login session. It includes `--home` for a custom home. If only registration is needed, their open sessions stay open. Uninstall stops if it cannot remove an existing service from login start.
+
 ### Retry a Windows CLI install
 
 When winget is unavailable or the default install fails and Legion offers alternatives, use the selected tool skill for supported methods and exceptions. Ask the owner whether to stop or choose a method. Preview the chosen method with `legion tool install --tool <tool> --method <method>` without downloading anything. Show what the preview will do and retry with the same method and `--yes` only after the owner's explicit yes. A refusal stops the install and any account setup waiting on it for this session. Ask before installing any prerequisite. Recheck installation as the tool guide describes.

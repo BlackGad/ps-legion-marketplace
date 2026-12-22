@@ -500,6 +500,8 @@ dependencies = [
 [package.optional-dependencies]
 host = [
     { name = "fastapi" },
+    { name = "ps-service" },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 mcp = [
@@ -527,8 +529,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.30,<2" },
     { name = "ps-dependency-injection", specifier = ">=0.2.38,<0.3" },
+    { name = "ps-service", marker = "extra == 'host'", specifier = ">=0.2.57,<0.3" },
     { name = "psutil", specifier = ">=7,<8" },
     { name = "pydantic", specifier = ">=2.11,<3" },
+    { name = "python-multipart", marker = "extra == 'host'", specifier = ">=0.0.34,<1" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
     { name = "truststore", specifier = ">=0.10,<1" },
     { name = "uvicorn", marker = "extra == 'host'", specifier = ">=0.54,<1" },
@@ -617,6 +621,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/92/95/c610d60f46b6d8dcaa126e98904625cab8ccfdf7320699b62fbcf25f7088/ps_dependency_injection-0.2.38.tar.gz", hash = "sha256:6096093661158f71a9b406711df46f8ba610e87bcf7f7fa9be12cfd1a38fa8f5", size = 12572, upload-time = "2026-12-21T10:56:56.59Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/14/43/c98fa0f663206098012e08f10703a051b61a490ec5909db49ae55558b09f/ps_dependency_injection-0.2.38-py3-none-any.whl", hash = "sha256:b4d22557546439334de50e0145f9f4e112933d244867844aaf03249cfda235a3", size = 10000, upload-time = "2026-12-21T10:56:57.597Z" },
+]
+
+[[package]]
+name = "ps-service"
+version = "0.2.57"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/55/6b/13eb9de78da2a08517543f034f40fbadedc9f209554c29060f7f993731e6/ps_service-0.2.57.tar.gz", hash = "sha256:889085eeef458159704e2a6c8002fcfe969c541995fca59949f0de7440a2d45f", size = 13380, upload-time = "2026-12-21T20:43:11.734Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/a3/393a600bff5e8a435c4bd073b8f63e15ec7922d1abc7d12bce426eae8e6f/ps_service-0.2.57-py3-none-any.whl", hash = "sha256:1e66980302fa6d484fef955e54eb540edc5ab6a788668a01052c193e2fd1e50a", size = 18578, upload-time = "2026-12-21T20:43:15.186Z" },
 ]
 
 [[package]]
