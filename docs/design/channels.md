@@ -591,7 +591,7 @@ one. A menu warning does not stop the launch.
 
 ## Not built
 
-Nothing here designs these; a later design for a common post decides them.
+The [Post design](post.md) describes the common mail service and its mailbox store.
 
 - Several channels in one session: a launch can attach the arguments and
   folders of several kinds, but the receipt, the tools and receiver
@@ -606,8 +606,7 @@ Nothing here designs these; a later design for a common post decides them.
   with such a kind but loses what arrives while its receiver is not
   running.
 - A credential source other than the file in the channel folder.
-- A common post for every sender, including outside senders and
-  broadcasts, in place of the two roads.
+- Common [Post](post.md) routing for channels, broadcasts and Guardian sessions.
 
 ## Related designs
 

@@ -59,6 +59,7 @@ The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `h
 | Package | Role |
 | --- | --- |
 | `host/` | Service lifetime, per-user login start, local HTTP door and health. [Service design](docs/design/service.md) |
+| `services/post/` | Private letter packs and mailbox state for verified addresses. [Post design](docs/design/post.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 
