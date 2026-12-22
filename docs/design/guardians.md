@@ -116,7 +116,7 @@ If the `overseer` tool is missing or fails, the chat says so and does not act as
 | Continue in the same chat | The same session. The context, and the whole conversation, which the tool keeps itself |
 | Continue in another chat, tool or account | A new session. The context, and a copy of that session's handoff part |
 
-It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. In all other cases Legion starts a copy. In a reopened desktop chat without an ID this costs nothing, because the conversation is still there. If a session is still running in a tool that the console opened, `legion` says so before it opens it a second time.
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. In all other cases Legion starts a copy. In a reopened desktop chat without an ID this costs nothing, because the conversation is still there. If a session is still running in a tool that the console opened, `legion` says so and does not open it a second time. The owner can start a copy instead.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 
@@ -149,7 +149,7 @@ The tool's own list of chats can show another title. Where a tool accepts a name
 Check these in each real app before relying on them:
 
 - It loads Legion's MCP tools and instructions.
-- It sends the ID of the chat with each call. Without it, a reopened chat continues only while the model still knows its session ID.
+- It sends the ID of the chat with each call. Without it, a reopened chat works on while the model still knows its session ID. After that, "start overseer" gives it a copy.
 - It shares its conversations with the same tool in the terminal. If so, moving between them can keep the whole conversation.
 
 ## How the context is built
@@ -232,7 +232,7 @@ A long context costs quota on every read and hides what matters. Each line must 
 
 ### When it is read again
 
-Legion remembers for each session what was read to the end: the base context, and each place on its own. Reading one place does not count for another. Before a Guardian writes goals, backlog or notes of a repository, or starts members there, it must have read that place.
+Legion remembers for each session what was read to the end: the base context, and each place on its own. Reading one place does not count for another. If the text changes between two pages, the reading starts again. Before a Guardian writes goals, backlog or notes of a repository, or starts members there, it must have read that place.
 
 The owner's text and the lists change at different speeds, so they are treated differently.
 

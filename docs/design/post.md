@@ -52,7 +52,7 @@ A repository is an absolute folder on this computer that the owner enters. A new
 | Only outgoing | Follow the work |
 | Only incoming | Leave messages for a repository |
 
-If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. It does not turn into another purpose.
+If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. It does not turn into another purpose. Messages that still wait for it fail, and their senders are told.
 
 ## Who gets a message
 
@@ -130,7 +130,7 @@ An answer goes back the way the letter came:
 
 | The letter came from | The answer goes to |
 | --- | --- |
-| A talk topic | That topic, if it still belongs to this Guardian |
+| A talk topic | That topic, if it still belongs to this Guardian and still allows the repository of the letter |
 | Another Guardian | That Guardian's mailbox |
 | A topic for leaving messages | Nowhere. That topic only takes messages in, and Post says so |
 
@@ -158,7 +158,7 @@ If the way back is gone, Post says so and sends nothing. It does not choose anot
 
 A new text gets a new ID, even for a small correction. A long session may still remember the old meaning, and with the old ID it would judge by that. An ID is not used a second time, for any topic.
 
-Every change to a text gives the list a new version: a new topic, a new text, a removed text or a removed topic. A message with an old version is refused as a whole, so it does not reach half of its topics. A Guardian therefore learns about a change with its next message, without reading the context again.
+The version covers every topic that this Guardian can reach from this place, also those without a text. Adding, removing or widening a topic changes it, as does a new or removed text. A message with an old version is refused as a whole, so it does not reach half of its topics. A Guardian therefore learns about a change with its next message, without reading the context again.
 
 ### Duties and "What to send"
 
@@ -220,7 +220,7 @@ stateDiagram-v2
 ```
 
 - Reading is not taking. The [context](guardians.md#what-is-in-it) of a repository shows how many letters wait, and any Guardian there can read them.
-- A Guardian takes the letter before it asks the owner about it, so two Guardians do not ask the same question.
+- A Guardian takes the letter before it asks the owner about it, so two Guardians do not ask the same question. If one of its duties fits, it takes the letter and does not ask.
 - Taking moves the letter into the Guardian's own mailbox. If two try at once, the first one gets it and the other is told. If its session ends, the letter is still in that Guardian's mail.
 - Putting back adds a note with the Guardian's name and reason. That Guardian is not offered the letter again, in any of its sessions.
 - The letter keeps its first sender and stays information, whoever takes it.
@@ -235,7 +235,7 @@ If the letter fits none of the Guardian's duties, it asks the owner once:
 | Do it, and add the duty | The Guardian takes it and gets the new duty |
 | Put it back | It waits for another Guardian, with the note |
 
-If the owner does not answer, the Guardian puts the letter back. When every Guardian has passed, `legion` shows that a letter needs the owner.
+If the owner does not answer, the Guardian puts the letter back, and the note says that the owner was asked. Another Guardian takes it if its duty fits, and otherwise does not ask again. A late answer goes to the Guardian that asked, which takes the letter if it still waits. When every Guardian has passed, `legion` shows that a letter needs the owner.
 
 ## Addresses and access
 
@@ -339,7 +339,7 @@ Two sessions can fetch the same letter. The first delivery confirmation verifies
 
 If a session exits after delivery, another session at that address sees the letter as delivered and unfinished. It can inspect the work and finish it without waiting for a timeout. Post can record settlement once. It cannot guarantee that two readers never act on the same text. Check the result of a real-world action before repeating it.
 
-**Not built.** A session confirms receipt before it acts, and only the session that Post recorded acts on the letter. Another session of the same Guardian sees who has it and leaves it alone. If the recorded session was closed or deleted, the other one asks the owner before it takes over. Every open session of the Guardian may get the notice that mail waits.
+**Not built.** A session confirms receipt before it acts, and only the session that Post recorded acts on the letter. Another session of the same Guardian sees who has it and leaves it alone. If the recorded session was closed or deleted, the other one asks the owner before it takes over. Post then records the new session next to the first one. If two try, only one is recorded. Every open session of the Guardian may get the notice that mail waits.
 
 On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
 
@@ -437,7 +437,7 @@ An order counts as the owner's own word, including the approval of a merge. A ta
 3. Ask for a typed `yes`. Anything else leaves it off.
 4. Choosing another Guardian for the topic turns it off again.
 
-The right is recorded with each letter when it arrives. A message that was written before the right was given is information, even if it arrives later. For Telegram, the time of the message decides. Before acting on an order, Post checks that this same right still holds. This check comes directly before the protected action, not only when the letter is read. A right that was taken away turns its unfinished orders into information, and a new right does not revive them. If it cannot be checked, the order is refused. Text, files and forwarded messages cannot raise a letter to an order. Letters between Guardians are always information.
+The right is recorded with each letter when it arrives. A message that was written before the right was given is information, even if it arrives later. For Telegram, the time of the message decides. An own program states when the message was written, and a message without that time is information. Before acting on an order, Post checks that this same right still holds. This check comes directly before the protected action, not only when the letter is read. A right that was taken away turns its unfinished orders into information, and a new right does not revive them. If it cannot be checked, the order is refused. Text, files and forwarded messages cannot raise a letter to an order. Letters between Guardians are always information.
 
 The owner is told on the computer when a right changes.
 
@@ -528,10 +528,11 @@ Stopping a key also ends every open line and unfinished call that uses it. While
 
 | Path | Key | Where the key is kept |
 | --- | --- | --- |
-| `/channel` | The key of that program | A fingerprint in Post |
+| `/channel` and everything under it | The key of that program | A fingerprint in Post |
 | Everything else | The service's own key, new at each start | The state file of the service, readable by this user |
 
 - The key is checked before a message is read. One key is not tried in place of the other.
+- Each call of a program is also checked against its abilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
 - Limits for rate, number and size apply per channel.
 - Pairing, changes of rights and refusals are recorded without message text or keys.
@@ -545,7 +546,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- **Use it for one thing** removes all topics of a bot from Legion and gives the whole bot one purpose, after a yes that lists them.
+- **Use it for one thing** removes all topics of a bot from Legion and gives the whole bot one purpose, after a yes that lists them. Messages that wait for a removed topic fail. They do not go to the new purpose.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 

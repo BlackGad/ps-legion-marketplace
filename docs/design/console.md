@@ -156,7 +156,7 @@ An interactive page needs a person at a terminal. Without one, `legion` does not
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
-| One channel | Its topics, its settings, its key | Add, rename and remove topics, check, test, change the key |
+| One channel | Its topics, its settings, its key, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 
 - The start page shows eight sessions, pinned ones first, and a row that shows all.
