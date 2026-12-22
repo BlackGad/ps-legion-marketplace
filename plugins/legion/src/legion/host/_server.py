@@ -12,24 +12,11 @@ from typing import Optional
 import uvicorn
 
 from legion.host._door import make_app
-from legion.host._host import LOOPBACK, SHUTDOWN_SECONDS, ServiceState
+from legion.host._service_state import LOOPBACK, ServiceState
+from legion.host._uvicorn_server import Server
 
 
-class Server(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config, ready: Callable[[], None]) -> None:
-        super().__init__(config)
-        self.ready = ready
-
-    @contextmanager
-    def capture_signals(self) -> Iterator[None]:
-        # Keep the runner's handlers installed through state cleanup and lock release.
-        yield
-
-    async def startup(self, sockets: Optional[list[socket.socket]] = None) -> None:
-        await super().startup(sockets)
-        if self.started and not self.should_exit:
-            self.ready()
-            print("Legion service started", flush=True)
+SHUTDOWN_SECONDS = 3
 
 
 class ServerRunner:

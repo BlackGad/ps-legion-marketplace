@@ -21,6 +21,7 @@ class StepResult:
     result: str
     summary: str | None = None
     ready: bool = True
+    loads_skills: bool = True
 
 
 @dataclass
@@ -194,13 +195,13 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
             if step.stop_on_failure:
                 break
         else:
-            if isinstance(outcome, StepResult):
-                if outcome.result == "scheduled":
-                    scheduled = outcome.summary
-                outcome = outcome.result
-            changed = outcome not in ("already done", "off", "skipped", "skipped (no successful plugin copy)")
+            if isinstance(outcome, str):
+                outcome = StepResult(outcome)
+            if outcome.result == "scheduled":
+                scheduled = outcome.summary
+            changed = outcome.result not in ("already done", "off", "skipped", "skipped (no successful plugin copy)")
             updated = updated or changed
-            relaunch = relaunch or (changed and step.loads_skills)
+            relaunch = relaunch or (changed and step.loads_skills and outcome.loads_skills)
     _finish_update(results, updated, relaunch, scheduled)
     return results
 

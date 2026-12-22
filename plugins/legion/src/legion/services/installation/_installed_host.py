@@ -6,7 +6,7 @@ from typing import Optional
 
 from legion.core._home import resolve_directory
 from legion.core._run import CommandTimeoutError, RunResult, run_command
-from legion.core import _service_cli
+from legion.core import _service_contract
 from legion.services.installation._handover import ServiceRegistration
 
 START_SERVICE = "Start the Legion service now and at every login"
@@ -16,12 +16,18 @@ NO_HOST = 3
 HOST_PROBE = f"""\
 from importlib.util import find_spec
 
-if find_spec("legion.host") is None:
+if (
+    find_spec("legion.host") is None
+    or find_spec("ps") is None
+    or find_spec("ps.service") is None
+    or find_spec("fastapi") is None
+    or find_spec("uvicorn") is None
+):
     raise SystemExit({NO_HOST})
 """
 
 
-class InstallationService:
+class InstalledHost:
     def __init__(self, uv: str, home: Path) -> None:
         self.uv = uv
         self.home = home
@@ -50,8 +56,13 @@ class InstallationService:
     def check(self) -> Optional[int]:
         if not self.python.is_file():
             return None
-        result = self._run(self._command(_service_cli.CHECK))
-        if result is not None and result.exit_code in (_service_cli.CHECK_CURRENT, _service_cli.CHECK_REGISTER, _service_cli.CHECK_UNAVAILABLE):
+        result = self._run(self._command(_service_contract.CHECK))
+        if result is not None and result.exit_code in (
+            _service_contract.COMMAND_FAILED,
+            _service_contract.CHECK_CURRENT,
+            _service_contract.CHECK_REGISTER,
+            _service_contract.CHECK_UNAVAILABLE,
+        ):
             return result.exit_code
         return NO_HOST if self._host_absent() else None
 
@@ -63,14 +74,16 @@ class InstallationService:
         if not python.is_file():
             return not python.parent.parent.exists()
         result = self._run(self._command(verb))
-        return (result is not None and result.exit_code == 0) or self._host_absent()
+        if result is not None and result.exit_code in (0, _service_contract.COMMAND_FAILED):
+            return result.exit_code == 0
+        return self._host_absent()
 
     def registration(self) -> ServiceRegistration:
         return {"command": self._command("register"), "warning": self.warning, "timeout": SERVICE_SECONDS}
 
     @property
     def warning(self) -> str:
-        return f"Legion could not start the service at login, so try `{_service_cli.register_hint(self.home)}` later."
+        return f"Legion could not start the service at login, so try `{_service_contract.register_hint(self.home)}` later."
 
     def register(self, progress: Callable[[str], None]) -> bool:
         progress("Starting the Legion service...")

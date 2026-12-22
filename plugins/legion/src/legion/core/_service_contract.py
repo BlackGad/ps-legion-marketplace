@@ -8,6 +8,7 @@ SERVICE_COMMANDS = ("status", "register", "stop", "unregister")
 SERVICE_FOLDER = Path(".legion/service")
 CHECK = "check"
 CHECK_CURRENT = 0
+COMMAND_FAILED = 2
 CHECK_REGISTER = 10
 CHECK_UNAVAILABLE = 11
 

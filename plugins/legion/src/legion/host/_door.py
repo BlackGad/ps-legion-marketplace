@@ -4,7 +4,8 @@ from secrets import compare_digest
 from fastapi import FastAPI, Request, Response
 from starlette.middleware.base import RequestResponseEndpoint
 
-from legion.host._host import Health, ServiceState
+from legion.host._health import Health
+from legion.host._service_state import ServiceState
 
 
 def make_app(state: ServiceState, stop: Callable[[], None]) -> FastAPI:

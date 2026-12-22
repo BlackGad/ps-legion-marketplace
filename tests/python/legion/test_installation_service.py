@@ -1,12 +1,15 @@
+import shutil
 import sys
+import sysconfig
+import venv
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
-from legion.core._run import RunResult
-from legion.core import _service_cli
-from legion.services.installation import _constraints, _service, _uv_tool
+from legion.core._run import RunResult, run_command
+from legion.core import _service_contract
+from legion.services.installation import _constraints, _installed_host, _uv_tool
 
 
 class InstalledTool:
@@ -21,6 +24,7 @@ class InstalledTool:
         self.events: list[str] = []
         self.version = ""
         self.has_host = False
+        self.bare_python = False
         self.ready = False
         self.available = True
         self.broken = False
@@ -30,11 +34,12 @@ class InstalledTool:
         monkeypatch.setattr(_uv_tool, "run_command", self.run)
         monkeypatch.setattr(_constraints, "run_command", self.run)
         # The fixture only resolves a fake uv tool directory and uses a dummy interpreter file.
-        monkeypatch.setattr(_service, "run_command", self.run)
+        monkeypatch.setattr(_installed_host, "run_command", self.run)
 
     def seed(self, *, host: bool = True, version: str = "1.0.0") -> None:
         self.version = version
         self.has_host = self.ready = host
+        self.bare_python = False
         self.python.parent.mkdir(parents=True, exist_ok=True)
         self.python.touch()
 
@@ -42,7 +47,10 @@ class InstalledTool:
         output = ""
         code = 0
         if command == str(self.python):
+            if self.bare_python:
+                return run_command(command, args)
             if "-c" in args:
+                assert not self.has_host or self.broken
                 code = 0 if self.has_host else 3
             else:
                 assert args[:4] == ["-I", "-B", "-m", "legion.host"]
@@ -51,10 +59,10 @@ class InstalledTool:
                 if not self.has_host or self.broken:
                     code = 1
                 elif verb == "check":
-                    code = _service_cli.CHECK_UNAVAILABLE if not self.available else _service_cli.CHECK_CURRENT if self.ready else _service_cli.CHECK_REGISTER
+                    code = _service_contract.CHECK_UNAVAILABLE if not self.available else _service_contract.CHECK_CURRENT if self.ready else _service_contract.CHECK_REGISTER
                 else:
                     self.events.append(verb)
-                    code = 2 if self.fail == verb or not self.available else 0
+                    code = _service_contract.COMMAND_FAILED if self.fail == verb or not self.available else 0
                     if verb == "register" and code == 0:
                         self.ready = True
         else:
@@ -88,20 +96,40 @@ def tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> InstalledTool:
     return InstalledTool(tmp_path, monkeypatch)
 
 
-@pytest.mark.parametrize("previous", ["none", "legacy", "legacy current", "running", "unregistered", "current"])
+@pytest.mark.parametrize("previous", ["none", "legacy", "running"])
 def test_install_service(tool: InstalledTool, previous: str) -> None:
     expected = ["install", "register"]
     if previous != "none":
-        tool.seed(host=not previous.startswith("legacy"), version="1.2.3" if previous in ("legacy current", "unregistered", "current") else "1.0.0")
+        tool.seed(host=previous == "running")
     if previous == "running":
         expected.insert(0, "stop")
-    if previous == "unregistered":
-        tool.ready = False
-        expected = ["register"]
-    if previous == "current":
-        expected = []
     _uv_tool.install(tool.plugin, tool.home, updating=previous != "none", progress=lambda _line: None)
     assert tool.events == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["install", "update", "replace", "uninstall"])
+def test_tool_without_service_libraries(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    environment = tool.python.parent.parent
+    venv.EnvBuilder().create(environment)
+    site = Path(sysconfig.get_path("purelib", vars={"base": str(environment)}))
+    source = Path(_installed_host.__file__).resolve().parents[3]
+    (site / "legion.pth").write_text(f"{source}\n", encoding="utf-8")
+    if action != "uninstall":
+        # The base install carries ps.di but lacks ps.service. Removal also covers a missing ps namespace.
+        shutil.copytree(Path(sysconfig.get_path("purelib")) / "ps/di", site / "ps/di")
+    tool.bare_python = True
+    tool.version = "1.2.3" if action in ("install", "update") else "1.0.0"
+    monkeypatch.setattr(_uv_tool, "reachable", lambda: True)
+
+    if action == "uninstall":
+        if sys.platform == "win32":
+            monkeypatch.setattr(_uv_tool._handover, "start", lambda *_args, **_options: tool.events.append("uninstall"))
+        _uv_tool.uninstall(tool.home)
+        assert tool.events == ["uninstall"]
+    else:
+        _uv_tool.install(tool.plugin, tool.home, updating=action != "install", progress=lambda _line: None)
+        assert tool.events == ["install", "register"]
 
 
 @pytest.mark.parametrize("failure", ["stop", "install", "register"])
@@ -170,4 +198,4 @@ def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPat
     assert tool.events == (["register"] if available else [])
     if not available:
         assert len(lines) == 2
-        assert all(line.startswith("skip:") and _service_cli.register_hint(tool.home) in line for line in lines)
+        assert all(line.startswith("skip:") and _service_contract.register_hint(tool.home) in line for line in lines)

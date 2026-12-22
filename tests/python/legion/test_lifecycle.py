@@ -56,12 +56,17 @@ from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
 from legion.core._settings_models import Agent, Worker
-from legion.core._service_cli import CHECK_CURRENT, CHECK_REGISTER, CHECK_UNAVAILABLE
+from legion.core._service_contract import (
+    CHECK_CURRENT,
+    CHECK_REGISTER,
+    CHECK_UNAVAILABLE,
+    COMMAND_FAILED,
+)
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
     _knowledge_hub,
-    _service,
+    _installed_host,
     _tool_install,
     _user_path,
     _uv_tool,
@@ -513,7 +518,7 @@ def test_update_uses_only_the_user_scope_plugin(lifecycle: Lifecycle, monkeypatc
 def test_worker_apply_installs_then_skips_without_asking(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
-    monkeypatch.setattr(_uv_tool, "InstallationService", Mock(side_effect=AssertionError("worker invoked the service")))
+    monkeypatch.setattr(_uv_tool, "InstalledHost", Mock(side_effect=AssertionError("worker invoked the service")))
     monkeypatch.chdir(lifecycle.home)
     (lifecycle.home / "BlackGad/ps-legion-marketplace").mkdir(parents=True)
     git = lifecycle.bin_dir / ("git.exe" if sys.platform == "win32" else "git")
@@ -3464,6 +3469,9 @@ def test_repeat_needs_no_approval(lifecycle: Lifecycle, verb: str) -> None:
 def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, verb: str, login: str) -> None:
     lifecycle.enable("claude")
     lifecycle.install()
+    stamp = lifecycle.home / ".legion/version"
+    if verb == "install":
+        stamp.write_bytes(b"0.0.1\n")
     tool_python = lifecycle.home / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     tool_python.parent.mkdir(parents=True)
     tool_python.touch()
@@ -3483,28 +3491,85 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
                 else:
                     assert args[4] == "register"
                     count_at_register.append(len(calls(uv_log)))
-                    code = 2 if login == "failed" else 0
+                    code = COMMAND_FAILED if login == "failed" else 0
         return RunResult(exit_code=code, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
-    monkeypatch.setattr(_service, "run_command", service_command)
+    monkeypatch.setattr(_installed_host, "run_command", service_command)
     args = (verb, "--source", str(lifecycle.source))
     before = len(calls(uv_log))
     output = lifecycle.invoke(*args, answer="y\n").output
-    assert calls(uv_log)[before:].count(["tool", "list"]) == 1
+    uv_calls = calls(uv_log)[before:]
+    assert not any(args[:2] == ["tool", "install"] for args in uv_calls)
+    if verb == "update":
+        assert uv_calls.count(["tool", "list"]) == 1
     assert "Relaunch" not in output
     if login == "unavailable":
         assert "skip: Legion could not start the service at login" in output
         assert not count_at_register
     else:
         assert "Start the Legion service now and at every login" in output
-        assert count_at_register == [len(calls(uv_log))]
+        if verb == "install":
+            assert len(count_at_register) == 1
+            assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+            ordered(output, "Record the installed Legion version", "Start the Legion service now and at every login", QUESTION, "Results:")
+            rows = output.split("Results:", 1)[1].splitlines()
+            assert any(row.strip().startswith("legion command ") and row.endswith(" already done") for row in rows)
+            service_result = "skipped" if login == "failed" else "started"
+            assert any(row.strip().startswith("Legion service ") and row.endswith(f" {service_result}") for row in rows)
+        else:
+            assert count_at_register == [len(calls(uv_log))]
         if login == "failed":
             assert "could not start the service" in output
             return
     repeat = lifecycle.invoke(*args, answer="").output
     assert "Start the Legion service now and at every login" not in repeat
     assert QUESTION not in repeat
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_marketplace_update_registers_the_service(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, refresh: bool) -> None:
+    lifecycle.enable("claude")
+    monkeypatch.setenv("FAKE_CLI_MARKETPLACE_CHECKOUT", str(lifecycle.source))
+    lifecycle.invoke("install", "--yes")
+    if refresh:
+        lifecycle.publish_update()
+        state = read_json(lifecycle.uv)
+        lifecycle.uv.write_text(json.dumps(state | {"version": UPDATED}), encoding="utf-8")
+    tool_python = lifecycle.home / "legion" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    tool_python.parent.mkdir(parents=True)
+    tool_python.touch()
+    registrations: list[str] = []
+
+    def service_command(command: str, args: Sequence[str], **_options: object) -> RunResult:
+        if list(args) == ["tool", "dir"]:
+            return RunResult(exit_code=0, output=str(lifecycle.home), error="", timed_out=False)
+        assert command == str(tool_python)
+        verb = args[4]
+        assert verb in ("check", "register")
+        if verb == "register":
+            registrations.append(verb)
+        return RunResult(exit_code=CHECK_CURRENT if registrations else CHECK_REGISTER, output="", error="", timed_out=False)
+
+    monkeypatch.setattr(_uv_tool, "login_fenced", lambda: False)
+    monkeypatch.setattr(_installed_host, "run_command", service_command)
+    uv_log = lifecycle.uv.with_suffix(".log")
+    before = len(calls(uv_log))
+    preview = lifecycle.invoke("update", "--dry-run").output
+    declined = lifecycle.invoke("update", answer="n\n").output
+    assert registrations == []
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
+
+    output = lifecycle.invoke("update", answer="y\n").output
+    assert registrations == ["register"]
+    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
+    lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), UPDATED if refresh else lifecycle.version)
+    assert (RELAUNCH in output) == refresh
+    assert output.splitlines()[-1] == "Legion updated."
+    assert "Start the Legion service now and at every login if needed" in preview
+    ordered(declined, "Start the Legion service now and at every login if needed", QUESTION, "Update declined. Nothing changed.")
+    ordered(output, "Start the Legion service now and at every login if needed", QUESTION)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh runs on macOS and Linux")

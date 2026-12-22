@@ -67,7 +67,7 @@ from legion.services.installation import (
     _uv_tool,
 )
 from legion.services.installation._command_plan import CommandPlan
-from legion.services.installation._service import START_SERVICE
+from legion.services.installation._installed_host import START_SERVICE
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import (
@@ -490,8 +490,8 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     if updating and (plan.replace or conditional):
         for warning in _uv_tool.dispatch_stop_warnings(home):
             click.echo(warning, err=True)
-    if plan.notice:
-        changes.notices.append(plan.notice)
+    if notice := plan.notice:
+        changes.notices.append(notice)
 
     def installed_root() -> Path | None:
         if roots or fallback:
@@ -502,17 +502,19 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
 
 
 def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected_root: Path, installed_root: Callable[[], Path | None], *, conditional: bool, finishing: bool) -> None:
-    service_line = f"{START_SERVICE} if the command is replaced" if conditional and not plan.start_service else START_SERVICE
+    service = plan.service_to_start
     replaces_command = plan.replace or conditional
     stamp = not (plan.updating or finishing or changes.failures)
     if replaces_command or (stamp and not _version_recorded(home, plan.version)):
         lines = [_command_description(plan, conditional=conditional, stamp=stamp)]
         if replaces_command:
-            lines.append(service_line)
+            lines.append(f"{START_SERVICE} if needed" if conditional else START_SERVICE)
         if changes.dry_run and not plan.updating:
             lines.extend(_uv_tool.preview_command(expected_root, plan))
-        applied = plan if replaces_command else replace(plan, start_service=False)
-        changes.steps.append(_command_step(home, installed_root, applied, lines, conditional=conditional))
+        command_plan = plan if replaces_command else replace(plan, service_check=None)
+        changes.steps.append(_command_step(home, installed_root, command_plan, lines, conditional=conditional))
+        if replaces_command:
+            return
     elif not plan.updating:
         changes.current_targets.add(COMMAND_TARGET)
         changes.notices.append(f"skip: legion command {plan.version} (already done)")
@@ -520,12 +522,12 @@ def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected
             changes.notices.append(notice)
         if not changes.failures:
             changes.notices.append("skip: version record (already done)")
-    if plan.start_service and not replaces_command and (service := plan.service) is not None:
+    if service is not None:
 
         def start(say: Say) -> str:
             return "started" if service.register(say) else "skipped"
 
-        changes.steps.append(Step(service_line, "Legion service", home, start, progress="Applying service registration...", loads_skills=False))
+        changes.steps.append(Step(START_SERVICE, "Legion service", home, start, progress="Applying service registration...", loads_skills=False))
 
 
 def _command_description(plan: CommandPlan, *, conditional: bool, stamp: bool) -> str:
@@ -696,14 +698,16 @@ def _command_step(home: Path, installed_root: Callable[[], Path | None], plan: C
         root = installed_root()
         if root is None:
             return StepResult("skipped (no successful plugin copy)", ready=False)
-        version = _uv_tool.plugin_version(root) if conditional else plan.version
-        outcome = _uv_tool.apply_command(root, home, replace(plan, version=version), say)
+        applied = plan
+        if conditional and _uv_tool.plugin_version(root) != plan.version:
+            applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell)
+        outcome = _uv_tool.apply_command(root, home, applied, say)
         if outcome.state == "scheduled":
             result = "scheduled" if plan.updating else f"replacement scheduled. See {home / _uv_tool.HANDOVER_LOG}."
             return StepResult(result, outcome.lines[-1], ready=False)
         if outcome.state == "not on PATH" or (outcome.state == "already done" and not plan.updating):
             say(outcome.lines[-1])
-        return StepResult(f"installed ({version})" if outcome.state == "installed" else outcome.state)
+        return StepResult(f"installed ({applied.version})" if outcome.state == "installed" else outcome.state, loads_skills=applied.replace)
 
     return Step("\n  ".join(lines), COMMAND_TARGET, home, run, progress=None if plan.updating else lines[0])
 

@@ -20,7 +20,7 @@ from legion.core import _home, _plugin, _self_replacement
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._plugin import DEFAULT_SOURCE
-from legion.core._service_cli import SERVICE_COMMANDS
+from legion.core._service_contract import SERVICE_COMMANDS
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
     JsonObject,
@@ -132,7 +132,7 @@ def main(context: click.Context, home: Optional[Path]) -> None:
 @click.pass_context
 def service(context: click.Context, command: str) -> None:
     try:
-        from legion.host.__main__ import execute
+        from legion.host._container import execute
     except ModuleNotFoundError:
         raise click.ClickException("The Legion service is unavailable in this installation.") from None
 
