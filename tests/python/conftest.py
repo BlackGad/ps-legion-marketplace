@@ -157,6 +157,7 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         monkeypatch.delenv(name, raising=False)
     # Saved PATH writes land in a fence file; the process PATH is restored after the test.
     monkeypatch.setenv("LEGION_TEST_USER_PATH_FILE", str(fence.user_path_file))
+    monkeypatch.setenv("LEGION_TEST_NO_LOGIN_START", "1")
     monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
     if sys.platform == "win32":
         monkeypatch.setattr(winreg, "SetValueEx", refuse_registry_write)

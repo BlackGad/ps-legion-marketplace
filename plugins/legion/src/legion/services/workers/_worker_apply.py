@@ -104,7 +104,7 @@ def _install_legion(home: Path, uv: str, bin_folder: Path, receipt_file: Path, b
     if not shutil.which("legion", path=str(bin_folder)):
         # A stale receipt must not make the missing pinned launcher look current.
         receipt_file.unlink(missing_ok=True)
-    result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt)
+    result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt, worker=True)
     after = _uv_tool.installed_version(uv, updating=True)
     if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT):
         raise _uv_tool.UvToolError("worker Legion command was not installed")
