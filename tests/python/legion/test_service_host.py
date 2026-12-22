@@ -42,7 +42,8 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
 
 
-def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner) -> None:
+@pytest.mark.parametrize("managed", [False, True])
+def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, managed: bool) -> None:
     state = tmp_path / ".legion/service/state.json"
 
     def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
@@ -69,8 +70,8 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert client.get("/redoc", headers=headers).status_code == 404
             assert client.get("/openapi.json", headers=headers).status_code == 404
             assert client.head("/status", headers=headers).status_code == 405
-            assert client.post("/stop", headers=headers).status_code == 204
-            assert shutdowns == [True]
+            assert client.post("/stop", headers=headers).status_code == (404 if managed else 204)
+            assert shutdowns == ([] if managed else [True])
 
             def request_to_door(request: httpx.Request) -> httpx.Response:
                 return client.request(request.method, request.url, headers=request.headers)
@@ -81,7 +82,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
                 assert "version 1.2.3, PID 42" in status.message
 
     runner.serve = serve
-    result = host.run(pid=42, version="1.2.3")
+    result = host.run(pid=42, version="1.2.3", managed=managed)
     assert result.code == 0
     assert not state.exists()
     log = host.folder.log.read_text(encoding="utf-8")
@@ -113,9 +114,8 @@ def test_status_and_stop_say_to_try_again_during_start(host: Host) -> None:
             assert result.message == "Legion service is starting. Try again."
 
 
-@pytest.mark.parametrize("verb", ["status", "stop"])
-def test_contact_command_exits_two_when_interrupted(verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(sys, "argv", ["legion.host", verb])
+def test_status_exits_two_when_interrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["legion.host", "status"])
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     monkeypatch.setattr(httpx, "Client", Mock(side_effect=KeyboardInterrupt))
     assert main() == 2

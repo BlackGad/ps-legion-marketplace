@@ -149,13 +149,21 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         assert _uv_tool.handover_failure(tmp_path) is None
 
 
-@pytest.mark.parametrize(("install_exit", "register_exit"), [(0, 0), (0, 2), (2, 0), (2, 2)])
-def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exit: int, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("install_exit", "check_exit", "register_exit"), [(0, 10, 0), (0, 10, 2), (2, 10, 0), (2, 10, 2), (0, 11, 0)])
+def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exit: int, check_exit: int, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     log = tmp_path / "handover.log"
     stopped = tmp_path / "stop"
     stopped.touch()
     warning = "Try legion service register later."
-    register = {"command": ["installed-python", "-m", "legion.host", "register"], "warning": warning, "timeout": 45}
+    skip = "skip: Legion service login start is unavailable"
+    register = {
+        "check": ["installed-python", "-m", "legion.host", "check"],
+        "command": ["installed-python", "-m", "legion.host", "register"],
+        "unavailable_code": 11,
+        "skip": skip,
+        "warning": warning,
+        "timeout": 45,
+    }
     install = ["uv", "tool", "install", "legion"]
     monkeypatch.setattr(sys, "argv", ["handover", json.dumps([[], 10, [str(stopped)], [], install, str(log), None, 0, "1.2.3", register])])
     commands: list[list[str]] = []
@@ -166,12 +174,16 @@ def test_handover_registers_after_uv_even_on_failure(tmp_path: Path, install_exi
             return subprocess.CompletedProcess(arguments, install_exit)
         assert not stopped.exists()
         assert "Legion updated." not in log.read_text(encoding="utf-8")
-        return subprocess.CompletedProcess(arguments, register_exit)
+        return subprocess.CompletedProcess(arguments, check_exit if arguments == register["check"] else register_exit)
 
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == install_exit
-    assert commands == [install, register["command"]]
+    expected = [install, register["check"]]
+    if check_exit != 11:
+        expected.append(register["command"])
+    assert commands == expected
     lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines.count(skip) == (1 if check_exit == 11 else 0)
     assert (warning in lines) is bool(register_exit)
     assert (lines[-1] == "Legion updated.") is (install_exit == 0)
 

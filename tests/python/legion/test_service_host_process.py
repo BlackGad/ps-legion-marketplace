@@ -34,12 +34,36 @@ def python_executable() -> str:
 
 
 def command(env: dict[str, str], verb: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([python_executable(), "-m", "legion.host", verb], env=env, capture_output=True, text=True, timeout=15, check=False)
+    if verb == "stop":
+        # The subprocess tests a terminal host with no login job. Keep the real manager fenced.
+        code = """
+from unittest.mock import Mock
+from ps.di import Priority
+from ps.service import Service, ServiceStatus
+from legion.host import _container
+from legion.host.__main__ import main
+build_container = _container.build_container
+
+def fake_login(home):
+    container = build_container(home)
+    manager = Mock(spec=Service)
+    manager.status.return_value = ServiceStatus.NOT_REGISTERED
+    container.register(Service, priority=Priority.HIGH).factory(lambda: manager)
+    return container
+
+_container.build_container = fake_login
+raise SystemExit(main())
+"""
+        arguments = ["-c", code, verb]
+    else:
+        arguments = ["-m", "legion.host", verb]
+    return subprocess.run([python_executable(), *arguments], env=env, capture_output=True, text=True, timeout=15, check=False)
 
 
 @contextmanager
 def running_host(env: dict[str, str]) -> Iterator[subprocess.Popen[str]]:
-    with subprocess.Popen([python_executable(), "-m", "legion.host", "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    with subprocess.Popen([python_executable(), "-m", "legion.host", "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags) as process:
         try:
 
             def ready() -> bool:
@@ -120,12 +144,11 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
         assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX signals can target just the host process")
-@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.parametrize("signal_name", ["CTRL_BREAK_EVENT"] if sys.platform == "win32" else ["SIGTERM", "SIGINT", "SIGHUP"])
 def test_service_stops_cleanly_on_signal(service_env: dict[str, str], tmp_path: Path, signal_name: str) -> None:
     state = tmp_path / ".legion/service/state.json"
     with running_host(service_env) as process:
-        process.send_signal(signal.Signals[signal_name])
+        process.send_signal(getattr(signal, signal_name))
         assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after sending a signal
         assert not state.exists()
 

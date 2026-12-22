@@ -29,9 +29,11 @@ def make_app(state: ServiceState, stop: Callable[[], None]) -> FastAPI:
     async def status() -> Health:
         return state.health
 
-    @app.post("/stop", status_code=204, response_class=Response)
-    async def shutdown() -> Response:
-        stop()
-        return Response(status_code=204)
+    if not state.managed:
+
+        @app.post("/stop", status_code=204, response_class=Response)
+        async def shutdown() -> Response:
+            stop()
+            return Response(status_code=204)
 
     return app

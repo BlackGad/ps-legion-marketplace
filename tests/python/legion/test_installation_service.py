@@ -143,7 +143,18 @@ def test_install_service_failure(tool: InstalledTool, failure: str) -> None:
     else:
         with pytest.raises(_uv_tool.UvToolError, match="could not confirm" if failure == "stop" else "uv tool install exited"):
             _uv_tool.install(tool.plugin, tool.home, updating=True, progress=lines.append)
-    assert tool.events == (["stop", "register"] if failure == "stop" else ["stop", "install", "register"])
+    assert tool.events == (["stop"] if failure == "stop" else ["stop", "install", "register"])
+
+
+def test_install_skips_registration_when_the_new_host_reports_no_login_session(tool: InstalledTool, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool.available = False
+    monkeypatch.setattr(_uv_tool, "reachable", lambda: True)
+    lines: list[str] = []
+    assert _uv_tool.install(tool.plugin, tool.home, progress=lines.append).state == "installed"
+    assert _uv_tool.install(tool.plugin, tool.home, progress=lines.append).state == "already done"
+    assert tool.events == ["install"]
+    assert lines.count(_service_contract.SKIP_LOGIN_START) == 2
+    assert all("service register" not in line for line in lines)
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -198,4 +209,4 @@ def test_repeat_service_setup(tool: InstalledTool, monkeypatch: pytest.MonkeyPat
     assert tool.events == (["register"] if available else [])
     if not available:
         assert len(lines) == 2
-        assert all(line.startswith("skip:") and _service_contract.register_hint(tool.home) in line for line in lines)
+        assert lines == [_service_contract.SKIP_LOGIN_START, _service_contract.SKIP_LOGIN_START]

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from legion.core._service_contract import CHECK_REGISTER, CHECK_UNAVAILABLE
+from legion.core._service_contract import CHECK_REGISTER, CHECK_UNAVAILABLE, SKIP_LOGIN_START
 
 from legion.services.installation._installed_host import NO_HOST, InstalledHost
 
@@ -26,7 +26,7 @@ class CommandPlan:
     @property
     def notice(self) -> Optional[str]:
         if self.service is not None and self.service_check == CHECK_UNAVAILABLE:
-            return f"skip: {self.service.warning}"
+            return SKIP_LOGIN_START
         return None
 
     @property

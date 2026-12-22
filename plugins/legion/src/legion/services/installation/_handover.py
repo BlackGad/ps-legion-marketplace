@@ -30,7 +30,10 @@ UPDATE_INSTALL_SECONDS = 180
 
 
 class ServiceRegistration(TypedDict):
+    check: list[str]
     command: list[str]
+    unavailable_code: int
+    skip: str
     warning: str
     timeout: int
 
@@ -218,13 +221,16 @@ def main() -> int:
 
 
 def _register_service(register: ServiceRegistration, stream: TextIO, flags: int) -> None:
-    try:
-        result = subprocess.run(register["command"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"])
-        if result.returncode == 0:
-            return
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    print(register["warning"], file=stream, flush=True)
+    def run(command: list[str]) -> int | None:
+        try:
+            return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"]).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    if run(register["check"]) == register["unavailable_code"]:
+        print(register["skip"], file=stream, flush=True)
+    elif run(register["command"]) != 0:
+        print(register["warning"], file=stream, flush=True)
 
 
 if __name__ == "__main__":

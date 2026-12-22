@@ -15,6 +15,7 @@ class ServiceState(pydantic.BaseModel):
     port: int = pydantic.Field(ge=1, le=65535)
     health: Health
     key: pydantic.SecretStr
+    managed: bool = False
 
     @pydantic.field_validator("key")
     @classmethod

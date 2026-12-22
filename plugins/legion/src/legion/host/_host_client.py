@@ -30,6 +30,8 @@ class HostClient:
         state = self._published_state(ALREADY_STOPPED)
         if isinstance(state, Result):
             return state
+        if state.managed:
+            return self._unanswered(ALREADY_STOPPED, "Legion service did not stop in time")
         try:
             response = client.post(f"http://{state.address}/stop", headers={"Authorization": state.authorization})
             response.raise_for_status()

@@ -507,7 +507,7 @@ def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected
     stamp = not (plan.updating or finishing or changes.failures)
     if replaces_command or (stamp and not _version_recorded(home, plan.version)):
         lines = [_command_description(plan, conditional=conditional, stamp=stamp)]
-        if replaces_command:
+        if replaces_command and plan.notice is None:
             lines.append(f"{START_SERVICE} if needed" if conditional else START_SERVICE)
         if changes.dry_run and not plan.updating:
             lines.extend(_uv_tool.preview_command(expected_root, plan))

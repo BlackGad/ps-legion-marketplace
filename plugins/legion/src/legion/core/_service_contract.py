@@ -11,6 +11,7 @@ CHECK_CURRENT = 0
 COMMAND_FAILED = 2
 CHECK_REGISTER = 10
 CHECK_UNAVAILABLE = 11
+SKIP_LOGIN_START = "skip: Legion service login start is unavailable"
 
 
 def login_fenced() -> bool:

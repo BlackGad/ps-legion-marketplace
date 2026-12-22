@@ -3505,7 +3505,7 @@ def test_service_only_plan_keeps_the_installed_command(lifecycle: Lifecycle, mon
         assert uv_calls.count(["tool", "list"]) == 1
     assert "Relaunch" not in output
     if login == "unavailable":
-        assert "skip: Legion could not start the service at login" in output
+        assert output.splitlines().count("skip: Legion service login start is unavailable") == 1
         assert not count_at_register
     else:
         assert "Start the Legion service now and at every login" in output

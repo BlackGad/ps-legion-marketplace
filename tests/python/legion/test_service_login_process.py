@@ -8,8 +8,10 @@ from time import monotonic
 
 import psutil
 import pytest
+from ps.service import Service
 from waiting import eventually
 
+from legion.core._home import repo_key
 from legion.host.__main__ import main
 
 if sys.platform != "win32":
@@ -92,6 +94,12 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         repeated = host_command(env, "register")
         assert repeated.returncode == 0, repeated.stdout
         assert repeated.stdout.startswith("skip: "), repeated.stdout
+        stopped = host_command(env, "stop")
+        assert stopped.returncode == 0, stopped.stdout
+        assert not (log.parent / "state.json").exists()
+        assert log.read_text(encoding="utf-8").splitlines()[-1].endswith("Legion service stopped")
+        assert host_command(env, "register").returncode == 0
+        eventually(healthy_pid, "register starts the host after a clean stop")
     finally:
         first_error = sys.exception()
         try:
@@ -107,6 +115,45 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
     status = host_command(env, "status")
     assert status.returncode == 1
     assert "Start at login: disabled" in status.stdout
+
+
+@hosted_login
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Task Scheduler sends CTRL_BREAK to the child process group")
+@pytest.mark.parametrize("delay", [18, 25])
+def test_windows_manager_allows_twenty_seconds_after_ctrl_break(tmp_path: Path, delay: int) -> None:
+    probe = tmp_path / "probe.py"
+    ready = tmp_path / "ready"
+    signalled = tmp_path / "signalled"
+    finished = tmp_path / "finished"
+    probe.write_text(
+        f"""
+import signal
+from pathlib import Path
+from time import sleep
+
+def stop(sig, frame):
+    Path({str(signalled)!r}).touch()
+    sleep({delay})  # wait-ok: exercise the manager's shutdown allowance
+    Path({str(finished)!r}).touch()
+    raise SystemExit(0)
+
+signal.signal(signal.SIGBREAK, stop)
+Path({str(ready)!r}).touch()
+while True:
+    sleep(0.1)  # wait-ok: remain available for CTRL_BREAK
+""",
+        encoding="utf-8",
+    )
+    name = f"org.legion.test.{repo_key(tmp_path).rsplit('-', 1)[-1]}"
+    service = Service(name, [sys.executable, str(probe)])
+    try:
+        service.register()
+        eventually(ready.is_file, "Windows service probe to start")
+        service.stop()
+        assert signalled.is_file()
+        assert finished.is_file() is (delay < 20)
+    finally:
+        service.unregister()
 
 
 @hosted_login

@@ -393,9 +393,11 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
     stop_running(home, updating=updating)
     folder: Optional[Path] = None
     handed_over = False
+    service_stopped = False
     try:
         if service is not None and not service.change_existing("stop"):
             raise UvToolError("Legion could not confirm that the service stopped, so the command was left in place.")
+        service_stopped = service is not None
         progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
         folder = _write_constraints(uv, plugin_root, plan.extras, updating=updating)
         command = _install_command(uv, plugin_root, plan.extras, str(folder / "constraints.txt"))
@@ -431,8 +433,8 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
             finally:
                 if folder is not None:
                     shutil.rmtree(folder, ignore_errors=True)
-                if service is not None:
-                    service.register(progress)
+                if service is not None and service_stopped:
+                    service.register(progress, after_replacement=True)
     return None
 
 
