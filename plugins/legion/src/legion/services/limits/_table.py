@@ -46,7 +46,10 @@ def _window(row: LimitRow | None, now: datetime, narrow: bool) -> str:
     if row is None:
         return _MISSING
     if not row.left.endswith("%"):
-        return row.status if row.status == "unlimited" else row.left
+        label = row.status if row.status == "unlimited" else row.left
+        if label == "unknown" and row.reset_at is not None:
+            return f"{label} {_reset(row.reset_at, now, narrow)}"
+        return label
     mark = "❗" if _low(row.left) else "  "
     reset = "not started" if row.reset_at is None else _reset(row.reset_at, now, narrow)
     return f"{row.left:>4} {mark} {reset}"
@@ -71,6 +74,11 @@ def _windows(report: "AccountLimits", display: ModuleType, now: datetime, narrow
     return [_window(next((windows[name] for name in names if name in windows), None), now, narrow) for names in display.TABLE_WINDOWS]
 
 
+def _unknown_cells(report: "AccountLimits") -> list[str]:
+    reason = report.display_reason or next(("deployment headroom unknown" for row in report.rows if row.status.startswith("pay per use")), "no limit readout")
+    return ["unknown", reason, ""]
+
+
 def _block(accounts: dict[str, "AccountLimits"], now: datetime, session: str, narrow: bool) -> list[list[str]]:
     first = next(iter(accounts.values()))
     report = next((item for item in accounts.values() if item.state == "current"), first)
@@ -81,8 +89,7 @@ def _block(accounts: dict[str, "AccountLimits"], now: datetime, session: str, na
         label += f" ▶{running}"
     paid = _paid(next((row for row in report.rows if row.window == "paid"), None))
     if report.state == "unknown":
-        reason = report.display_reason or next(("deployment headroom unknown" for row in report.rows if row.status.startswith("pay per use")), "no limit readout")
-        cells = ["unknown", reason, ""]
+        cells = _unknown_cells(report)
     elif report.state == "unlimited":
         cells = [report.rows[0].status, "", ""]
     else:
@@ -90,7 +97,9 @@ def _block(accounts: dict[str, "AccountLimits"], now: datetime, session: str, na
     rows = [[label, *cells, paid]]
     for mate in report.pool or []:
         if mate != report.account:
-            rows.append([f"   ↳ {mate}" + (" ◀" if mate == session else ""), "", "", "", ""])
+            mate_report = accounts.get(mate)
+            mate_cells = _unknown_cells(mate_report) if mate_report is not None and mate_report.state == "unknown" else ["", "", ""]
+            rows.append([f"   ↳ {mate}" + (" ◀" if mate == session else ""), *mate_cells, ""])
     if report.reset_at is not None:
         rows.append(["", f"out until {_reset(report.reset_at, now, narrow)}", "", "", ""])
     return rows

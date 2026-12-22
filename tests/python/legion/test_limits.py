@@ -350,6 +350,17 @@ def test_cli_limits_shows_reset_dates_only_when_the_table_fits(bench: Bench, cap
     assert lines[-1].endswith(" · left, reset time [in how long] · ◀ this session · ❗ below 25%")
 
 
+def test_limits_table_shows_reset_for_a_window_without_a_percentage() -> None:
+    reset = datetime.now(UTC) + timedelta(minutes=30)
+    report = AccountLimits(account="claude-a", tool="claude", running=0, state="current", rows=[LimitRow(window="five_hour", reset_at=reset)])
+
+    full = table_cells(table_lines([report]))[1][1]
+    narrow = table_cells(table_lines([report], columns=40))[1][1]
+    assert full.startswith("unknown ")
+    assert full.endswith(f"{reset.astimezone():%H:%M} [in 30 mins]")
+    assert narrow == "unknown [in 30 mins]"
+
+
 def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     pool = ["codex-a", "codex-b", "codex-c"]
     reports = [
@@ -420,7 +431,7 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
         ["🟠 claude-b", "64%    not started", "68%    not started", "–", "–"],
         ["🔵 codex-d", "–", "95%    not started", "–", "no credits"],
         ["🔵 codex-a", "55%    not started", "82%    not started", "–", "12.5 credits"],
-        ["↳ codex-b", "", "", "", ""],
+        ["↳ codex-b", "unknown", "worker unreachable", "", ""],
         ["↳ codex-c", "", "", "", ""],
         ["⚫ copilot-a", "–", "–", "0% ❗ not started", "91%"],
     ]
@@ -441,7 +452,7 @@ def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, c
     assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a"]) == 0
     assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
         ["🔵 codex-b ▶3", "unknown", "worker unreachable", "", "–"],
-        ["↳ codex-a", "", "", "", ""],
+        ["↳ codex-a", "unknown", "check timed out", "", ""],
         ["⚫ copilot-a", "unknown", "unreadable reply", "", "–"],
     ]
 
@@ -455,7 +466,7 @@ def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsy
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--id", "codex-c", "--id", "codex-b"]) == 0
     assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
         ["🔵 codex-b ▶3", "60%    not started", "–", "–", "–"],
-        ["↳ codex-a", "", "", "", ""],
+        ["↳ codex-a", "unknown", "worker unreachable", "", ""],
         ["↳ codex-c", "", "", "", ""],
     ]
 
