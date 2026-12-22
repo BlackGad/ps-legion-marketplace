@@ -15,7 +15,7 @@ from legion.services.post._part import (
 )
 
 
-_EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?P<scheme>cid|file):(?P<target>[^\s<>()\[\]"'`]*)""")
+_EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?:file:[/\\]|cid:(?P<target>[^\s<>()\[\]"'`]+))""")
 
 
 class Manifest(BaseModel):
@@ -30,9 +30,10 @@ class Manifest(BaseModel):
         if len(ids) != len(self.parts):
             raise ValueError("Duplicate part ID in the manifest")
         for match in _EXPLICIT.finditer(self.text):
-            if match["scheme"].lower() == "file":
+            target = match["target"]
+            if target is None:
                 raise ValueError("Use a web link or a cid reference to a part in the letter")
-            if match["target"].rstrip(".,;!?") not in ids:
+            if (part_id := target.rstrip(".,;!?")) and part_id not in ids:
                 raise ValueError("Text refers to a missing or invalid part ID")
         return self
 

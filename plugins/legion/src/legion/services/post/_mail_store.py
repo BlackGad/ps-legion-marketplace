@@ -41,7 +41,7 @@ class MailStore:
             self._index = MailIndex(self._files.index())
             try:
                 for row in self._index.incoming():
-                    self._discard_incoming(row["letter_id"], row["part_count"])
+                    self._discard_pack(row["letter_id"], row["part_count"])
                 self._cleanup(self._clock() - _RETENTION_SECONDS)
             except BaseException:
                 self._index.close()
@@ -63,12 +63,15 @@ class MailStore:
 
     def _cleanup(self, cutoff: float, *, letter_id: str | None = None) -> None:
         for expired in self._index.expire(cutoff, letter_id=letter_id):
-            with suppress(OSError):
-                self._files.discard(expired)
+            self._discard_pack(expired)
 
-    def _discard_incoming(self, letter_id: str, part_count: int) -> None:
-        self._files.discard_incoming(letter_id, part_count)
-        self._index.forget_incoming(letter_id)
+    def _discard_pack(self, letter_id: str, part_count: int | None = None) -> None:
+        with suppress(OSError):
+            if part_count is None:
+                self._files.discard(letter_id)
+            else:
+                self._files.discard_incoming(letter_id, part_count)
+                self._index.forget_incoming(letter_id)
 
     @contextmanager
     def _operation(self) -> Iterator[float]:
@@ -135,8 +138,8 @@ class MailStore:
                     # On shutdown or an index fault, let recovery read the committed state.
                     if not self._closed and not self._failed:
                         try:
-                            self._discard_incoming(letter_id, part_count)
-                        except (OSError, sqlite3.Error):
+                            self._discard_pack(letter_id, part_count)
+                        except sqlite3.Error:
                             self._failed = True
                             raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
 

@@ -117,13 +117,28 @@ def test_acceptance_is_complete_and_original_file_is_independent(tmp_path: Path)
         assert b"post-test-attachment" not in (storage(tmp_path) / "index.sqlite3").read_bytes()
 
 
-@pytest.mark.parametrize("text", ["[local](file:///local)", "[missing](cid:none)", "cid:none", 'href="FILE:///local"'])
+@pytest.mark.parametrize("text", ["[local](file:///local)", "[missing](cid:none)", "cid:none", 'href="FILE:///local"', "file:///C:/x", r"file:\\server\x"])
 def test_rejects_links_outside_the_pack(text: str) -> None:
     with pytest.raises(ValidationError, match=r"web link|missing or invalid"):
         Manifest(text=text)
 
 
-@pytest.mark.parametrize("text", ["handlers[name](request)", "[x](#heading)", "[relative](../a)", '<img src="/a">', "[read][r]\n\n[r]:\r\n  https://example.org/notes"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "handlers[name](request)",
+        "[x](#heading)",
+        "[relative](../a)",
+        '<img src="/a">',
+        "[read][r]\n\n[r]:\r\n  https://example.org/notes",
+        "Changed file: a.py",
+        "```yaml\nfile: x\n```",
+        "give file:line evidence",
+        "every `cid:` names a part",
+        "The part reference starts with cid:",
+        "The part reference starts with cid:.",
+    ],
+)
 def test_accepts_ordinary_text_without_parsing_link_markup(text: str) -> None:
     assert Manifest(text=text).text == text
 
@@ -501,32 +516,48 @@ def test_expiry_preserves_pack_with_unexpected_file(tmp_path: Path) -> None:
         assert extra.read_bytes() == b"unrelated"
 
 
-@pytest.mark.parametrize("reopen", [False, True])
-def test_expiry_keeps_post_available_when_a_pack_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reopen: bool) -> None:
+@pytest.mark.parametrize("cleanup", ["expiry", "startup expiry", "failed upload"])
+def test_cleanup_keeps_post_available_when_a_pack_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup: str) -> None:
     mailbox = address(tmp_path)
     clock = Clock()
     manifest = Manifest(text="Letter")
+    root = storage(tmp_path)
+    unlink = Path.unlink
+
+    def locked(path: Path, missing_ok: bool = False) -> None:
+        if path.parent.parent == root and path.name == "manifest.json":
+            raise PermissionError("Test file lock")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    letter = None
     with MailStore(tmp_path, clock=clock) as post:
-        letter = post.send(mailbox, mailbox, "id", manifest, [])
-        post.confirm_delivery(mailbox, letter, "reader")
-        post.confirm_handling(mailbox, letter, "reader")
-        packed_manifest = storage(tmp_path) / f"pack-{letter}" / "manifest.json"
-        unlink = Path.unlink
-
-        def locked(path: Path, missing_ok: bool = False) -> None:
-            if path == packed_manifest:
-                raise PermissionError("Test file lock")
-            unlink(path, missing_ok=missing_ok)
-
-        monkeypatch.setattr(Path, "unlink", locked)
-        clock.now += 7 * _DAY
-        if not reopen:
+        if cleanup == "failed upload":
+            with pytest.raises(PostError, match="does not match"):
+                post.send(mailbox, mailbox, "id", manifest_with(b"abc"), [PartStream(part_id="file", chunks=[b"abd"])])
+            with closing(sqlite3.connect(root / "index.sqlite3")) as database:
+                (incoming,) = database.execute("SELECT letter_id FROM letters WHERE state = 'incoming'").fetchone()
+            packed_manifest = root / f"stage-{incoming}" / "manifest.json"
+        else:
+            letter = post.send(mailbox, mailbox, "id", manifest, [])
+            post.confirm_delivery(mailbox, letter, "reader")
+            post.confirm_handling(mailbox, letter, "reader")
+            packed_manifest = root / f"pack-{letter}" / "manifest.json"
+            clock.now += 7 * _DAY
+        if cleanup != "startup expiry":
             assert post.pending(mailbox) == []
             assert post.available
     with MailStore(tmp_path, clock=clock) as post:
         assert post.pending(mailbox) == []
         assert post.send(mailbox, mailbox, "id", manifest, []) != letter
         assert packed_manifest.is_file()
+    if cleanup == "failed upload":
+        monkeypatch.setattr(Path, "unlink", unlink)
+        with MailStore(tmp_path, clock=clock) as post:
+            assert len(post.pending(mailbox)) == 1
+        assert not packed_manifest.parent.exists()
+        with closing(sqlite3.connect(root / "index.sqlite3")) as database:
+            assert database.execute("SELECT 1 FROM letters WHERE state = 'incoming'").fetchall() == []
 
 
 @pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible"])
@@ -574,6 +605,16 @@ def test_rebuilds_an_empty_index_without_reusing_a_cursor(tmp_path: Path) -> Non
         assert [item.letter_id for item in reopened.pending(mailbox, after=sequence)] == [letter]
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
         assert "obsolete" not in {row[1] for row in db.execute("PRAGMA table_info(letters)")}
+
+
+def test_initializes_an_index_without_tables(tmp_path: Path) -> None:
+    root = storage(tmp_path)
+    root.mkdir(mode=0o700, parents=True)
+    (root / "index.sqlite3").touch()
+    mailbox = address(tmp_path)
+    with MailStore(tmp_path, clock=Clock()) as post:
+        letter = post.send(mailbox, mailbox, "id", Manifest(text="Letter"), [])
+        assert [item.letter_id for item in post.pending(mailbox)] == [letter]
 
 
 def test_refuses_a_linked_database_side_file(tmp_path: Path) -> None:
