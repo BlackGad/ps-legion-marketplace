@@ -72,29 +72,30 @@ sequenceDiagram
     participant F as Private pack folder
     participant D as SQLite
     S->>P: Submit one pack with a stable message ID
+    P->>D: Register the incoming letter and its pack ID
     P->>F: Stage, validate and finish writing every part
     P->>F: Rename the complete folder into place
-    P->>D: Commit one visible mailbox entry
+    P->>D: Commit the letter as pending
     P-->>S: Accepted with letter ID
 ```
 
-The database decides what is visible. Stage on the same filesystem, flush and close the files, publish under a fresh ID, then commit. A failed write gives no acceptance. No database transaction waits on a sender or receiver. A source may advance its position only after acceptance.
+Post registers a letter on arrival, before writing its pack. The incoming row records the address, IDs and expected layout of its private stage. Stage on the same filesystem, flush and close the files, then publish under the registered ID. On full transfer the index commits the letter as pending and assigns its mailbox cursor, making it visible. A failed write gives no acceptance and Post removes the unfinished pack and its incoming row. No database transaction waits on a sender or receiver. A source may advance its position only after acceptance.
 
-A unique entry for the verified source and its message ID decides concurrent retries. For internal mail the source is the sending mailbox, so a replacement session can retry. For a channel include its pairing and the provider's message scope. An identical repeat returns the same receipt and discards the extra copy. A changed destination, text, reply or file under that ID is a conflict. A retry never changes the recorded authority. Compare the logical contents independently of multipart boundaries.
+A unique stored entry for the verified source and its message ID decides concurrent retries. For internal mail the source is the sending mailbox, so a replacement session can retry. For a channel include its pairing and the provider's message scope. An identical repeat returns the same receipt and discards the extra copy. A changed destination, text, reply or file under that ID is a conflict. A retry never changes the recorded authority. Compare the logical contents independently of multipart boundaries.
 
 | Interruption | Recovery |
 | --- | --- |
-| Upload or publication stops before commit | No visible letter. Retry with the same sender ID |
+| Upload or publication stops before the pending commit | Use the incoming row to clear its stage or renamed pack before deleting the row. The sender can retry with the same ID |
 | Commit succeeds but the reply is lost | Retry returns the saved ID, with one mailbox entry |
-| Restart leaves files without a row | With the host lock held, open and validate the index first. Remove only positively identified Post staging or unreferenced pack folders before admitting writes |
-| A row lacks a complete pack | Keep the record and surface the damage. Do not report delivery |
+| Restart finds files without a row | Leave them in place |
+| A stored row lacks a complete pack | Keep the record and surface the damage. Do not report delivery |
 | The index is missing beside existing packs, unreadable or incompatible | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
 Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders, so an interruption can leave only unreferenced files. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
 The store assumes a local filesystem and one writer process under the host lock. Within that process, uploads reserve their declared pack bytes and one letter slot until publication or cleanup. A repeat recognized at admission needs no staging and uses the receipt retained at that point. Fetch verifies and returns the complete pack in memory, within the pack limit. A page holds at most 100 envelopes.
 
-Recovery first runs SQLite's full integrity check. Recovery and expiry require a generated folder name, its matching ownership marker and a valid manifest. They preserve the whole folder for inspection if any of those checks fail or if the folder contains anything beyond the marker, manifest and expected part files. The Windows publication path uses a same-volume rename and file flushes. Recovery surfaces a missing pack if a power loss loses the directory update after the index commits.
+Recovery holds the host lock and runs SQLite's full integrity check before using incoming rows to find unfinished files. An incoming row defines both possible folder names and the expected part files, so cleanup can remove partial uploads even if the manifest is missing or incomplete. Expiry checks the stored manifest before deleting a pack. Both paths preserve folders with links or unexpected entries. The Windows publication path uses a same-volume rename and file flushes. Recovery surfaces a missing pack if a power loss loses the directory update after the index commits.
 
 ## Reading and handling
 
@@ -102,7 +103,8 @@ Recovery first runs SQLite's full integrity check. Recovery and expiry require a
 
 | State | Evidence | Appears as pending |
 | --- | --- | --- |
-| Saved | Post committed the complete letter | Yes |
+| Incoming | Post registered the letter and is receiving its pack | No |
+| Pending | Post committed the complete letter | Yes |
 | Delivered | A recipient explicitly confirmed receipt of the complete pack | Yes |
 | Handled | A recipient explicitly confirmed the work is settled | No |
 

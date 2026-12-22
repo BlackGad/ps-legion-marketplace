@@ -69,6 +69,28 @@ def test_guardian_exchanges_a_pack_via_the_door(tmp_path: Path, client: TestClie
     assert client.get(LETTERS, headers=recipient).json() == []
 
 
+def test_publish_failure_refuses_the_letter_and_allows_retry(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = mailbox(tmp_path, "repo")
+    headers = {LAUNCH_HEADER: launch(tmp_path, repo)}
+    rename = Path.rename
+
+    def fail_after_rename(path: Path, target: Path) -> Path:
+        published = rename(path, target)
+        if path.name.startswith("stage-") and published.name.startswith("pack-"):
+            raise OSError("simulated publication failure")
+        return published
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", fail_after_rename)
+        refused = client.post(LETTERS, data=pack(repo), files=PARTS, headers=headers)
+
+    assert refused.status_code == 503
+    assert client.get(LETTERS, headers=headers).json() == []
+    retry = client.post(LETTERS, data=pack(repo), files=PARTS, headers=headers)
+    assert retry.status_code == 200
+    assert [letter["letter_id"] for letter in client.get(LETTERS, headers=headers).json()] == [retry.json()["letter_id"]]
+
+
 @pytest.mark.parametrize("mode", ["missing", "expired", "mismatched", "member", "pairing", "generic"])
 def test_door_requires_live_guardian_proof(tmp_path: Path, client: TestClient, mode: str) -> None:
     repo = mailbox(tmp_path, "repo")

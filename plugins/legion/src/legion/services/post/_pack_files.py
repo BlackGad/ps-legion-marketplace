@@ -1,6 +1,5 @@
 import hashlib
 import os
-import re
 import stat
 from collections.abc import Iterable
 from pathlib import Path
@@ -20,9 +19,7 @@ from legion.services.post._part_stream import PartStream
 
 
 _INDEX_NAME = "index.sqlite3"
-_MARKER = ".post-pack"
 _MANIFEST = "manifest.json"
-_FOLDER = re.compile(r"(stage|pack)-([0-9a-f]{32})")
 _BLOCK = 128 * 1024
 
 
@@ -67,22 +64,18 @@ class PackFiles:
             raise PostError("Post index is missing beside stored packs")
         return database
 
-    def stage(self, letter_id: str, manifest: bytes) -> Path:
+    def staging_path(self, letter_id: str) -> Path:
         folder = self.root / f"stage-{letter_id}"
-        folder.mkdir(mode=0o700)
-        try:
-            with (folder / _MARKER).open("xb") as marker:
-                marker.write(letter_id.encode("ascii"))
-                marker.flush()
-                os.fsync(marker.fileno())
-            with (folder / _MANIFEST).open("xb") as output:
-                output.write(manifest)
-                output.flush()
-                os.fsync(output.fileno())
-        except OSError:
-            self.remove(folder)
-            raise
+        if folder.exists(follow_symlinks=False) or (self.root / f"pack-{letter_id}").exists(follow_symlinks=False):
+            raise PostError("Post letter folder already exists")
         return folder
+
+    def stage(self, folder: Path, manifest: bytes) -> None:
+        folder.mkdir(mode=0o700)
+        with (folder / _MANIFEST).open("xb") as output:
+            output.write(manifest)
+            output.flush()
+            os.fsync(output.fileno())
 
     def receive(self, manifest: Manifest, streams: Iterable[PartStream], folder: Path | None) -> None:
         remaining = {part.part_id: index for index, part in enumerate(manifest.parts)}
@@ -106,9 +99,12 @@ class PackFiles:
             raise PostError(f"Missing part {next(iter(remaining))}")
 
     def publish(self, stage: Path, letter_id: str) -> None:
-        _sync_directory(stage)
-        stage.rename(self.root / f"pack-{letter_id}")
-        _sync_directory(self.root)
+        try:
+            _sync_directory(stage)
+            stage.rename(self.root / f"pack-{letter_id}")
+            _sync_directory(self.root)
+        except OSError:
+            raise PostError("Could not publish the letter pack", code="unavailable") from None
 
     def read_manifest(self, letter_id: str, digest: str) -> Manifest:
         folder = self.root / f"pack-{letter_id}"
@@ -148,36 +144,32 @@ class PackFiles:
                 raise PostError(f"Letter pack has a missing or damaged part {part.part_id}") from None
         return parts
 
-    def recover(self, referenced: set[str]) -> None:
-        for entry in self.root.iterdir():
-            match = _FOLDER.fullmatch(entry.name)
-            if match and (match[1] == "stage" or match[2] not in referenced):
-                self.remove(entry)
+    def discard_incoming(self, letter_id: str, part_count: int) -> None:
+        for prefix in ("stage", "pack"):
+            self._remove(self.root / f"{prefix}-{letter_id}", part_count)
 
     def discard(self, letter_id: str) -> None:
-        self.remove(self.root / f"pack-{letter_id}")
-
-    def remove(self, folder: Path) -> None:
-        match = _FOLDER.fullmatch(folder.name)
-        if match is None or is_reparse(folder) or not folder.is_dir():
+        folder = self.root / f"pack-{letter_id}"
+        if is_reparse(folder):
             return
-        marker = folder / _MARKER
         try:
-            if not _regular(marker):
-                return
-            with marker.open("rb") as stream:
-                if stream.read(33) != match[2].encode("ascii"):
-                    return
-            manifest_path = folder / _MANIFEST
-            manifest = self._read_manifest(manifest_path)
-        except (FileNotFoundError, ValueError):
+            manifest = self._read_manifest(folder / _MANIFEST)
+        except (FileNotFoundError, NotADirectoryError, ValueError):
             return
-        expected = {f"part-{index:02}" for index in range(len(manifest.parts))}
-        files = [path for path in folder.iterdir() if path.name not in {_MARKER, _MANIFEST}]
+        self._remove(folder, len(manifest.parts))
+
+    def _remove(self, folder: Path, part_count: int) -> None:
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            return
+        if is_reparse_stat(info) or not stat.S_ISDIR(info.st_mode):
+            return
+        expected = {_MANIFEST, *(f"part-{index:02}" for index in range(part_count))}
+        files = list(folder.iterdir())
         if any(path.name not in expected or not _regular(path) for path in files):
             return
         for path in files:
             path.unlink()
-        manifest_path.unlink()
-        marker.unlink()
         folder.rmdir()
+        _sync_directory(self.root)

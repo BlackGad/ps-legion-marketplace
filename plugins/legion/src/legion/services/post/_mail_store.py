@@ -34,14 +34,14 @@ class MailStore:
     def __init__(self, home: Path, *, clock: Callable[[], float] = time) -> None:
         self._clock = clock
         self._lock = Lock()
-        self._uploads: dict[Mailbox, dict[str, int]] = {}
         self._closed = False
         self._failed = False
         try:
             self._files = PackFiles(home)
             self._index = MailIndex(self._files.index())
             try:
-                self._files.recover(self._index.referenced_packs())
+                for row in self._index.incoming():
+                    self._discard_incoming(row["letter_id"], row["part_count"])
                 self._cleanup(self._clock() - _RETENTION_SECONDS)
             except BaseException:
                 self._index.close()
@@ -64,6 +64,10 @@ class MailStore:
     def _cleanup(self, cutoff: float, *, letter_id: str | None = None) -> None:
         for expired in self._index.expire(cutoff, letter_id=letter_id):
             self._files.discard(expired)
+
+    def _discard_incoming(self, letter_id: str, part_count: int) -> None:
+        self._files.discard_incoming(letter_id, part_count)
+        self._index.forget_incoming(letter_id)
 
     @contextmanager
     def _operation(self) -> Iterator[float]:
@@ -102,59 +106,44 @@ class MailStore:
             raise PostError("Post pack exceeds 64 MiB", code="oversized")
         digest = hashlib.sha256(data).hexdigest()
         letter_id = uuid4().hex
+        part_count = len(manifest.parts)
+        stage = None
         with self._operation() as cutoff:
             repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
             if repeat is None:
                 if reply_to is not None:
                     self._index.addressed(source, reply_to, cutoff)
-                self._reserve(source, letter_id, size)
+                self._index.check_capacity(source, size)
+                stage = self._files.staging_path(letter_id)
+                self._index.register(letter_id, source, destination, message_id, reply_to, digest, size, part_count)
         if repeat is not None:
             self._files.receive(manifest, streams, None)
             return repeat
 
-        stage = None
+        assert stage is not None
         try:
-            stage = self._files.stage(letter_id, data)
+            self._files.stage(stage, data)
             self._files.receive(manifest, streams, stage)
             with self._operation() as cutoff:
                 repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
                 if repeat is not None:
                     return repeat
                 self._files.publish(stage, letter_id)
-                self._index.save(letter_id, source, destination, message_id, reply_to, self._clock(), digest, size)
-                self._release(source, letter_id)
+                self._index.accept(letter_id, self._clock())
                 stage = None
             return letter_id
         except OSError:
             raise PostError("Could not stage the letter pack", code="unavailable") from None
         finally:
-            with self._lock:
-                try:
-                    if stage is not None:
-                        self._files.remove(stage)
-                except OSError:
-                    self._failed = True
-                    raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
-                finally:
-                    self._release(source, letter_id)
-
-    def _reserve(self, source: Mailbox, letter_id: str, size: int) -> None:
-        uploads = self._uploads.get(source, {})
-        self._index.check_capacity(
-            source,
-            source_count=len(uploads) + 1,
-            source_size=sum(uploads.values()) + size,
-            home_count=sum(len(upload) for upload in self._uploads.values()) + 1,
-            home_size=sum(sum(upload.values()) for upload in self._uploads.values()) + size,
-        )
-        self._uploads.setdefault(source, {})[letter_id] = size
-
-    def _release(self, source: Mailbox, letter_id: str) -> None:
-        uploads = self._uploads.get(source)
-        if uploads is not None:
-            uploads.pop(letter_id, None)
-            if not uploads:
-                del self._uploads[source]
+            if stage is not None:
+                with self._lock:
+                    # On shutdown or an index fault, let recovery read the committed state.
+                    if not self._closed and not self._failed:
+                        try:
+                            self._discard_incoming(letter_id, part_count)
+                        except (OSError, sqlite3.Error):
+                            self._failed = True
+                            raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
 
     def pending(self, mailbox: Mailbox, *, after: int = 0, limit: int = _MAX_PAGE) -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= _MAX_PAGE:
