@@ -4,28 +4,25 @@ import signal
 import socket
 import sys
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import partial
-from pathlib import Path
 from types import FrameType
 from typing import Optional
 
 import uvicorn
 
 from legion.host._door import make_app
+from legion.host._post_door import PostDoor
 from legion.host._service_state import LOOPBACK, ServiceState
 from legion.host._uvicorn_server import Server
-from legion.services.post import Post, PostError
 
 
 SHUTDOWN_SECONDS = 3
 
 
 class ServerRunner:
-    def __init__(self, home: Path, open_post: Callable[[], AbstractContextManager[Post]]) -> None:
-        self.home = home
-        self.open_post = open_post
+    def __init__(self, open_door: Callable[[], AbstractContextManager[PostDoor]]) -> None:
+        self.open_door = open_door
         self.server: Optional[Server] = None
         self.interrupted = False
 
@@ -55,14 +52,9 @@ class ServerRunner:
             listener.bind((LOOPBACK, 0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
-            try:
-                post = resources.enter_context(self.open_post())
-            except PostError:
-                post = None
-                logging.getLogger("legion.host").info("Post storage is unavailable")
-            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
+            post = resources.enter_context(self.open_door())
             config = uvicorn.Config(
-                make_app(state, self._stop, home=self.home, post=post, workers=workers),
+                make_app(state, self._stop, post),
                 host=LOOPBACK,
                 port=port,
                 lifespan="off",
