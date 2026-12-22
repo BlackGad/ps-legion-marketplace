@@ -4,6 +4,8 @@ A Guardian is an assistant with a name. The owner starts `legion`, picks a Guard
 
 **Not built**, unless a section says otherwise.
 
+The pages can be tried in a [playable demo](demo/README.md) with invented data.
+
 ## Who owns what
 
 ```mermaid
