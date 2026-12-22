@@ -12,9 +12,7 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import JSONResponse, StreamingResponse
 
-from legion.core._home import guardian_profile, owner_path_safe
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
-from legion.core._validate import project_issues
 from legion.host._post_form import PostForm
 from legion.host._post_submission import PostSubmission
 from legion.services.post import (
@@ -25,8 +23,7 @@ from legion.services.post import (
     Post,
     PostError,
 )
-from legion.services.post._part import PART_ID
-from legion.services.repository._repository import PROJECT_FILE, RepositoryError, require_registered_guardian
+from legion.services.repository._repository import RepositoryError, require_registered_guardian
 
 
 _LETTERS = "/post/letters"
@@ -34,7 +31,7 @@ _CHUNK_BYTES = 64 * 1024
 
 
 class PostDoor:
-    def __init__(self, home: Path, post: Post | None, workers: Executor | None) -> None:
+    def __init__(self, home: Path, post: Post | None, workers: Executor) -> None:
         self.home = home
         self.post = post
         self.workers = workers
@@ -79,16 +76,6 @@ class PostDoor:
     def _mailbox(launch: GuardianLaunch) -> Mailbox:
         return Mailbox(repository=launch.repo, guardian=launch.guardian)
 
-    def _destination(self, address: Mailbox) -> Mailbox:
-        try:
-            destination = address.resolved()
-            project = destination.repository / PROJECT_FILE
-            if guardian_profile(self.home, destination.guardian).is_file() and owner_path_safe(project, destination.repository) and not project_issues(project):
-                return destination
-        except (OSError, ValueError, RecursionError):
-            pass
-        raise PostError("Post needs a known destination Guardian and repository")
-
     def _work[T](self, operation: Callable[[], T]) -> asyncio.Future[T]:
         return asyncio.get_running_loop().run_in_executor(self.workers, operation)
 
@@ -125,7 +112,7 @@ class PostDoor:
                 streams = [PartStream(part_id=name, chunks=iter(lambda upload=upload: upload.file.read(_CHUNK_BYTES), b"")) for name, upload in form.multi_items() if isinstance(upload, UploadFile)]
             except (ValidationError, ValueError):
                 raise PostError("Invalid Post metadata or part ID") from None
-            destination = self._destination(submission.destination)
+            destination = submission.destination.known(self.home)
             launch = self._verify(identifier)
             return self._require_post().send(self._mailbox(launch), destination, submission.message_id, submission.manifest, streams, reply_to=submission.reply_to)
         finally:
@@ -151,7 +138,6 @@ class PostDoor:
                 yield value.model_dump_json().encode("utf-8")
                 yield b"\r\n"
             for part_id, data in letter.parts.items():
-                assert re.fullmatch(PART_ID, part_id)
                 yield f'--{boundary}\r\nContent-Disposition: form-data; name="{part_id}"; filename="part"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode("ascii")
                 yield data
                 yield b"\r\n"

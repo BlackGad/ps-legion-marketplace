@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,8 +31,8 @@ def state() -> ServiceState:
 
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState) -> Iterator[FastAPI]:
-    with MailStore(tmp_path) as post:
-        yield make_app(state, lambda: None, home=tmp_path, post=post)
+    with MailStore(tmp_path) as post, ThreadPoolExecutor(max_workers=2) as workers:
+        yield make_app(state, lambda: None, home=tmp_path, post=post, workers=workers)
 
 
 @pytest.fixture
@@ -116,7 +117,9 @@ def test_door_rejects_bad_headers_and_forged_authority(tmp_path: Path, client: T
     assert client.post(LETTERS, headers={**headers, "Content-Type": "multipart/form-data; boundary=b", "Content-Length": "bad"}).status_code == 400
     request = client.build_request("POST", LETTERS, files=PARTS, data=pack(repo))
     boundary = request.headers["content-type"]
-    assert client.post(LETTERS, content=request.read()[:-10], headers={**headers, "Content-Type": boundary}).status_code == 400
+    part = PARTS["note"]
+    truncated = request.read().split(part, 1)[0] + part[:1]
+    assert client.post(LETTERS, content=truncated, headers={**headers, "Content-Type": boundary}).status_code == 400
     assert client.get(LETTERS, headers=headers).json() == []
 
 
@@ -162,10 +165,14 @@ def test_door_rechecks_launch_after_reading_the_upload(tmp_path: Path, app: Fast
 def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceState) -> None:
     repo = mailbox(tmp_path, "repo")
     stopped = []
+    headers = {"Authorization": state.authorization}
     post = MailStore(tmp_path)
     with post:
         pass
-    with TestClient(make_app(state, lambda: stopped.append(True), home=tmp_path, post=post), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+    with (
+        ThreadPoolExecutor(max_workers=1) as workers,
+        TestClient(make_app(state, lambda: stopped.append(True), home=tmp_path, post=post, workers=workers), base_url=f"http://{state.address}", headers=headers) as client,
+    ):
         assert client.get(LETTERS, headers={LAUNCH_HEADER: launch(tmp_path, repo)}).status_code == 503
         health = client.get("/status")
         assert health.status_code == 200

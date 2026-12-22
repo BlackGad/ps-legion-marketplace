@@ -12,7 +12,7 @@ from legion.host._service_state import ServiceState
 from legion.services.post import Post
 
 
-def make_app(state: ServiceState, stop: Callable[[], None], *, home: Path, post: Post | None = None, workers: Executor | None = None) -> FastAPI:
+def make_app(state: ServiceState, stop: Callable[[], None], *, home: Path, post: Post | None, workers: Executor) -> FastAPI:
     app = FastAPI(
         openapi_url=None,
         docs_url=None,

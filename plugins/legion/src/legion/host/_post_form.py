@@ -20,8 +20,6 @@ class PostForm(MultiPartParser):
 
     def __init__(self, request: Request) -> None:
         super().__init__(request.headers, self._bounded_body(request), max_files=MAX_FILES, max_fields=1, max_part_size=MAX_PACK_BYTES)
-        self.complete = False
-        self.header_bytes = 0
 
     @staticmethod
     async def _bounded_body(request: Request) -> AsyncGenerator[bytes, None]:
@@ -46,34 +44,6 @@ class PostForm(MultiPartParser):
             if int(lengths[0]) > MAX_REQUEST_BYTES:
                 raise HTTPException(413, "Post request is too large")
         try:
-            form = await super().parse()
+            return await super().parse()
         except (MultiPartException, ClientDisconnect):
             raise HTTPException(400, "Invalid Post multipart form") from None
-        if not self.complete:
-            await form.close()
-            raise HTTPException(400, "Incomplete Post multipart form")
-        return form
-
-    def on_part_begin(self) -> None:
-        self.header_bytes = 0
-        super().on_part_begin()
-
-    def _count_header(self, size: int) -> None:
-        self.header_bytes += size
-        if self.header_bytes > 4096:
-            raise MultiPartException("Post part headers are too large")
-
-    def on_header_field(self, data: bytes, start: int, end: int) -> None:
-        self._count_header(end - start)
-        super().on_header_field(data, start, end)
-
-    def on_header_value(self, data: bytes, start: int, end: int) -> None:
-        self._count_header(end - start)
-        super().on_header_value(data, start, end)
-
-    def on_header_end(self) -> None:
-        self._count_header(3)
-        super().on_header_end()
-
-    def on_end(self) -> None:
-        self.complete = True

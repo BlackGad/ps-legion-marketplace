@@ -60,10 +60,6 @@ class ServerRunner:
             except PostError:
                 post = None
                 logging.getLogger("legion.host").info("Post storage is unavailable")
-            # The multipart parser's diagnostics can include bytes from a malformed request.
-            parser_log = logging.getLogger("python_multipart.multipart")
-            resources.callback(setattr, parser_log, "disabled", parser_log.disabled)
-            parser_log.disabled = True
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             config = uvicorn.Config(
                 make_app(state, self._stop, home=self.home, post=post, workers=workers),

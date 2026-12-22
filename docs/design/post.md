@@ -36,7 +36,7 @@ A Guardian is a personality with a list of possible channels. Jobs belong to tha
 | Channel | Bring mail from its paired source or carry mail to its paired destination, within its rights |
 | Member, unverified session, container or SSH worker | No Post access |
 
-An internal send names the destination Guardian and local repository explicitly. Check the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
+An internal send names the destination Guardian and local repository explicitly. Post checks the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
 
 Use the resolved repository root and Guardian ID as the address. Use `resolve_directory` and `same_path` for path identity. The repository key helps find the record. The full resolved identity must match. Two aliases for one root reach the same mailbox. Two clones with the same name stay separate. A changed assignment cannot redirect stored letters. Moving a repository gives it a different address. Post leaves the original mailbox intact for owner inspection.
 

@@ -1,3 +1,4 @@
+import logging
 import os
 import stat
 import sys
@@ -52,7 +53,10 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         if os.name != "nt":
             assert stat.S_IMODE(state.stat().st_mode) == 0o600
         shutdowns: list[bool] = []
-        with TestClient(make_app(publication, lambda: shutdowns.append(True), home=tmp_path), base_url="http://127.0.0.1:9090") as client:
+        with (
+            ThreadPoolExecutor(max_workers=1) as workers,
+            TestClient(make_app(publication, lambda: shutdowns.append(True), home=tmp_path, post=None, workers=workers), base_url="http://127.0.0.1:9090") as client,
+        ):
             headers = {"Authorization": host.folder.read().authorization}
             assert client.get("/unknown").status_code == 403
             assert client.get("/unknown", headers=headers).status_code == 404
@@ -121,15 +125,19 @@ def test_status_exits_two_when_interrupted(tmp_path: Path, monkeypatch: pytest.M
     assert capsys.readouterr().out.strip() == "Legion service command was interrupted"
 
 
-def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner) -> None:
+def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     host.folder.log.mkdir(parents=True)
+    parser_log = logging.getLogger("python_multipart.multipart")
+    monkeypatch.setattr(parser_log, "disabled", False)
 
     def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
+        assert parser_log.disabled
         ready(make_state(9090))
         assert host.folder.state.exists()
 
     runner.serve = serve
     assert host.run(pid=42, version="1.2.3").code == 0
+    assert not parser_log.disabled
     assert not host.folder.state.exists()
 
 
@@ -161,7 +169,8 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
-    app = make_app(state, lambda: None, home=tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        app = make_app(state, lambda: None, home=tmp_path, post=None, workers=workers)
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False
