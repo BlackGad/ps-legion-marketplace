@@ -49,22 +49,7 @@ class InstalledTool:
         if command == str(self.python):
             if self.bare_python:
                 return run_command(command, args)
-            if "-c" in args:
-                assert not self.has_host or self.broken
-                code = 0 if self.has_host else 3
-            else:
-                assert args[:4] == ["-I", "-B", "-m", "legion.host"]
-                assert args[5:] == ["--home", str(self.home)]
-                verb = args[4]
-                if not self.has_host or self.broken:
-                    code = 1
-                elif verb == "check":
-                    code = _service_contract.CHECK_UNAVAILABLE if not self.available else _service_contract.CHECK_CURRENT if self.ready else _service_contract.CHECK_REGISTER
-                else:
-                    self.events.append(verb)
-                    code = _service_contract.COMMAND_FAILED if self.fail == verb or not self.available else 0
-                    if verb == "register" and code == 0:
-                        self.ready = True
+            code = self.run_host(args)
         else:
             assert command == "uv"
             match list(args):
@@ -89,6 +74,28 @@ class InstalledTool:
                 case _:
                     pytest.fail(f"Unexpected uv arguments {args}")
         return RunResult(exit_code=code, output=output, error="", timed_out=False)
+
+    def run_host(self, args: Sequence[str]) -> int:
+        if "-c" in args:
+            assert not self.has_host or self.broken
+            return 0 if self.has_host else 3
+        assert args[:4] == ["-I", "-B", "-m", "legion.host"]
+        assert args[5:] == ["--home", str(self.home)]
+        verb = args[4]
+        if not self.has_host or self.broken:
+            return 1
+        if verb == "check":
+            if not self.available:
+                return _service_contract.CHECK_UNAVAILABLE
+            return _service_contract.CHECK_CURRENT if self.ready else _service_contract.CHECK_REGISTER
+        self.events.append(verb)
+        if not self.available and verb == "register":
+            return _service_contract.CHECK_UNAVAILABLE
+        if self.fail == verb or not self.available:
+            return _service_contract.COMMAND_FAILED
+        if verb == "register":
+            self.ready = True
+        return 0
 
 
 @pytest.fixture
@@ -152,7 +159,7 @@ def test_install_skips_registration_when_the_new_host_reports_no_login_session(t
     lines: list[str] = []
     assert _uv_tool.install(tool.plugin, tool.home, progress=lines.append).state == "installed"
     assert _uv_tool.install(tool.plugin, tool.home, progress=lines.append).state == "already done"
-    assert tool.events == ["install"]
+    assert tool.events == ["install", "register"]
     assert lines.count(_service_contract.SKIP_LOGIN_START) == 2
     assert all("service register" not in line for line in lines)
 

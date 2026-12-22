@@ -1,10 +1,13 @@
 import asyncio
 import hashlib
+import logging
 import re
-from collections.abc import AsyncIterator, Callable
-from concurrent.futures import Executor
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import Executor, ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import partial
 from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -37,6 +40,22 @@ class PostDoor:
         self.workers = workers
         self.uploads = asyncio.Semaphore(2)
 
+    @classmethod
+    @contextmanager
+    def open(cls, home: Path, open_post: Callable[[], AbstractContextManager[Post]]) -> Iterator[Self]:
+        with ExitStack() as resources:
+            try:
+                post = resources.enter_context(open_post())
+            except PostError:
+                post = None
+                logging.getLogger("legion.host").info("Post storage is unavailable")
+            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
+            yield cls(home, post, workers)
+
+    @property
+    def available(self) -> bool:
+        return self.post is not None and self.post.available
+
     def mount(self, app: FastAPI) -> None:
         app.add_exception_handler(PostError, self._refused)
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
@@ -68,8 +87,9 @@ class PostDoor:
         return launch
 
     def _require_post(self) -> Post:
-        if self.post is None or not self.post.available:
+        if not self.available:
             raise PostError("Post storage is unavailable", code="unavailable")
+        assert self.post is not None
         return self.post
 
     @staticmethod
@@ -102,22 +122,23 @@ class PostDoor:
         work.exception()
 
     def _send(self, identifier: str, form: FormData) -> str:
-        uploads = [item for _, item in form.multi_items() if isinstance(item, UploadFile)]
+        uploads = form.multi_items()
         try:
             metadata = [value for value in form.getlist("metadata") if isinstance(value, str)]
             if len(metadata) != 1:
                 raise PostError("Post needs one metadata field")
             try:
                 submission = PostSubmission.model_validate_json(metadata[0])
-                streams = [PartStream(part_id=name, chunks=iter(lambda upload=upload: upload.file.read(_CHUNK_BYTES), b"")) for name, upload in form.multi_items() if isinstance(upload, UploadFile)]
+                streams = [PartStream(part_id=name, chunks=iter(lambda upload=upload: upload.file.read(_CHUNK_BYTES), b"")) for name, upload in uploads if isinstance(upload, UploadFile)]
             except (ValidationError, ValueError):
                 raise PostError("Invalid Post metadata or part ID") from None
             destination = submission.destination.known(self.home)
             launch = self._verify(identifier)
             return self._require_post().send(self._mailbox(launch), destination, submission.message_id, submission.manifest, streams, reply_to=submission.reply_to)
         finally:
-            for upload in uploads:
-                upload.file.close()
+            for _, upload in uploads:
+                if isinstance(upload, UploadFile):
+                    upload.file.close()
 
     async def pending(self, request: Request) -> list[Envelope]:
         return await self._work(partial(self._pending, self._identifier(request), request.query_params.get("after", "0"), request.query_params.get("limit", "100")))

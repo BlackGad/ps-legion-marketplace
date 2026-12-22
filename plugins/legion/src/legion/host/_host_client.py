@@ -13,17 +13,18 @@ class HostClient:
     def __init__(self, folder: ServiceFolder) -> None:
         self.folder = folder
 
-    def status(self, client: httpx.Client) -> Result:
-        stopped = Result(code=1, message="Legion service is not running")
-        state = self._published_state(stopped)
-        if isinstance(state, Result):
-            return state
-        try:
-            response = client.get(f"http://{state.address}/status", headers={"Authorization": state.authorization})
-            response.raise_for_status()
-            health = Health.model_validate_json(response.content)
-        except (OSError, ValueError, httpx.HTTPError):
-            return self._unanswered(stopped)
+    def status(self) -> Result:
+        with httpx.Client(timeout=1, trust_env=False) as client:
+            stopped = Result(code=1, message="Legion service is not running")
+            state = self._published_state(stopped)
+            if isinstance(state, Result):
+                return state
+            try:
+                response = client.get(f"http://{state.address}/status", headers={"Authorization": state.authorization})
+                response.raise_for_status()
+                health = Health.model_validate_json(response.content)
+            except (OSError, ValueError, httpx.HTTPError):
+                return self._unanswered(stopped)
         post = "available" if health.post_available else "unavailable"
         return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})\nPost: {post}")
 

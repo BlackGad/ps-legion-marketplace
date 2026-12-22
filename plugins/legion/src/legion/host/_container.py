@@ -1,6 +1,7 @@
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -12,6 +13,7 @@ from legion.core._service_contract import COMMAND_FAILED, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import Host
 from legion.host._host_client import HostClient
+from legion.host._post_door import PostDoor
 from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
@@ -29,7 +31,7 @@ def build_container(home: Path) -> DI:
             register_post(resources, home)
             yield resources.require(Post)
 
-    container.register(Runner).factory(ServerRunner, home=home, open_post=open_post)
+    container.register(Runner).factory(ServerRunner, open_door=partial(PostDoor.open, home, open_post))
     container.register(Host).implementation(Host)
     container.register(HostClient).implementation(HostClient)
     digest = _home.repo_key(home).rsplit("-", 1)[-1]

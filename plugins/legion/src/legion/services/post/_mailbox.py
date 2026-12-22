@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Self
 
@@ -7,7 +8,6 @@ from legion.core._home import (
     guardian_profile,
     owner_path_safe,
     resolve_directory,
-    same_path,
 )
 from legion.core._validate import project_issues
 from legion.services.post._error import PostError
@@ -36,5 +36,11 @@ class Mailbox(BaseModel):
             pass
         raise PostError("Post needs a known destination Guardian and repository")
 
-    def matches(self, other: "Mailbox") -> bool:
-        return self.guardian == other.guardian and same_path(self.repository, other.repository)
+    @property
+    def key(self) -> str:
+        return f"{self.guardian}@{os.path.normcase(str(self.repository))}"
+
+    @classmethod
+    def from_key(cls, key: str) -> Self:
+        guardian, repository = key.split("@", 1)
+        return cls(repository=Path(repository), guardian=guardian)

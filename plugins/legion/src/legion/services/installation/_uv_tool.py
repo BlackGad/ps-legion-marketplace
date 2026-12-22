@@ -434,7 +434,7 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
                 if folder is not None:
                     shutil.rmtree(folder, ignore_errors=True)
                 if restart_service is not None:
-                    restart_service.register(progress, after_replacement=True)
+                    restart_service.register(progress)
     return None
 
 

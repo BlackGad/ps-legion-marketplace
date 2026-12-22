@@ -2,7 +2,7 @@ import hashlib
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Lock
 from time import time
@@ -41,7 +41,7 @@ class MailStore:
             self._index = MailIndex(self._files.index())
             try:
                 for row in self._index.incoming():
-                    self._discard_incoming(row["letter_id"], row["part_count"])
+                    self._discard_pack(row["letter_id"], row["part_count"])
                 self._cleanup(self._clock() - _RETENTION_SECONDS)
             except BaseException:
                 self._index.close()
@@ -63,11 +63,15 @@ class MailStore:
 
     def _cleanup(self, cutoff: float, *, letter_id: str | None = None) -> None:
         for expired in self._index.expire(cutoff, letter_id=letter_id):
-            self._files.discard(expired)
+            self._discard_pack(expired)
 
-    def _discard_incoming(self, letter_id: str, part_count: int) -> None:
-        self._files.discard_incoming(letter_id, part_count)
-        self._index.forget_incoming(letter_id)
+    def _discard_pack(self, letter_id: str, part_count: int | None = None) -> None:
+        with suppress(OSError):
+            if part_count is None:
+                self._files.discard(letter_id)
+            else:
+                self._files.discard_incoming(letter_id, part_count)
+                self._index.forget_incoming(letter_id)
 
     @contextmanager
     def _operation(self) -> Iterator[float]:
@@ -89,10 +93,9 @@ class MailStore:
         if row["handled_at"] is not None and row["handled_at"] <= cutoff:
             self._cleanup(cutoff, letter_id=row["letter_id"])
             return None
-        saved = self._index.envelope(row)
-        if not saved.destination.matches(destination) or saved.reply_to != reply_to or row["manifest_digest"] != digest:
+        if row["destination"] != destination.key or row["reply_to"] != reply_to or row["manifest_digest"] != digest:
             raise PostError("This message ID already names a different letter", code="conflict")
-        return saved.letter_id
+        return row["letter_id"]
 
     def send(self, source: Mailbox, destination: Mailbox, message_id: str, manifest: Manifest, streams: Iterable[PartStream], *, reply_to: str | None = None) -> str:
         _check_reference(message_id, "message ID")
@@ -107,20 +110,15 @@ class MailStore:
         digest = hashlib.sha256(data).hexdigest()
         letter_id = uuid4().hex
         part_count = len(manifest.parts)
-        stage = None
         with self._operation() as cutoff:
             repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
-            if repeat is None:
-                if reply_to is not None:
-                    self._index.addressed(source, reply_to, cutoff)
-                self._index.check_capacity(source, size)
-                stage = self._files.staging_path(letter_id)
-                self._index.register(letter_id, source, destination, message_id, reply_to, digest, size, part_count)
-        if repeat is not None:
-            self._files.receive(manifest, streams, None)
-            return repeat
-
-        assert stage is not None
+            if repeat is not None:
+                return repeat
+            if reply_to is not None:
+                self._index.addressed(source, reply_to, cutoff)
+            self._index.check_capacity(source, size)
+            stage = self._files.staging_path(letter_id)
+            self._index.register(letter_id, source, destination, message_id, reply_to, digest, size, part_count)
         try:
             self._files.stage(stage, data)
             self._files.receive(manifest, streams, stage)
@@ -140,8 +138,8 @@ class MailStore:
                     # On shutdown or an index fault, let recovery read the committed state.
                     if not self._closed and not self._failed:
                         try:
-                            self._discard_incoming(letter_id, part_count)
-                        except (OSError, sqlite3.Error):
+                            self._discard_pack(letter_id, part_count)
+                        except sqlite3.Error:
                             self._failed = True
                             raise PostError("Could not clean up the letter staging folder", code="unavailable") from None
 
@@ -178,8 +176,6 @@ class MailStore:
             if row["delivered_at"] is None:
                 raise PostError("Confirm delivery before handling the letter", code="conflict")
             if row["handled_at"] is None:
-                manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
-                self._files.read_parts(row["letter_id"], manifest, collect=False)
                 self._index.handle(letter_id, session, self._clock())
                 row = self._index.addressed(mailbox, letter_id, cutoff)
             return self._index.envelope(row)
