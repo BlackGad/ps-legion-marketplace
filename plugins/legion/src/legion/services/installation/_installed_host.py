@@ -79,13 +79,28 @@ class InstalledHost:
         return self._host_absent()
 
     def registration(self) -> ServiceRegistration:
-        return {"command": self._command("register"), "warning": self.warning, "timeout": SERVICE_SECONDS}
+        return {
+            "check": self._command(_service_contract.CHECK),
+            "command": self._command("register"),
+            "unavailable_code": _service_contract.CHECK_UNAVAILABLE,
+            "skip": _service_contract.SKIP_LOGIN_START,
+            "warning": self.warning,
+            "timeout": SERVICE_SECONDS,
+        }
 
     @property
     def warning(self) -> str:
         return f"Legion could not start the service at login, so try `{_service_contract.register_hint(self.home)}` later."
 
-    def register(self, progress: Callable[[str], None]) -> bool:
+    def register(self, progress: Callable[[str], None], *, after_replacement: bool = False) -> bool:
+        if after_replacement:
+            try:
+                result = self._run(self._command(_service_contract.CHECK))
+            except (OSError, CommandTimeoutError):
+                result = None
+            if result is not None and result.exit_code == _service_contract.CHECK_UNAVAILABLE:
+                progress(_service_contract.SKIP_LOGIN_START)
+                return False
         progress("Starting the Legion service...")
         try:
             result = self._run(self._command("register"))

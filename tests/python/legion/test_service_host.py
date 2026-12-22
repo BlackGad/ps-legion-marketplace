@@ -100,7 +100,7 @@ def test_status_and_stop_ignore_state_without_a_held_lock(tmp_path: Path, host: 
 
     with httpx.Client(transport=httpx.MockTransport(unexpected_request)) as client:
         assert host_client.status(client).code == 1
-        assert host_client.stop(client).message == "skip: Legion service (already stopped)"
+        assert host_client.stop().message == "skip: Legion service (already stopped)"
     assert state.exists()
 
 
@@ -108,14 +108,13 @@ def test_status_and_stop_say_to_try_again_during_start(host: Host) -> None:
     host.folder.path.mkdir(parents=True)
     host_client = HostClient(host.folder)
     with FileLock(host.folder.lock, preserve_lock_file=True), httpx.Client() as client:
-        for result in (host_client.status(client), host_client.stop(client)):
+        for result in (host_client.status(client), host_client.stop()):
             assert result.code == 2
             assert result.message == "Legion service is starting. Try again."
 
 
-@pytest.mark.parametrize("verb", ["status", "stop"])
-def test_contact_command_exits_two_when_interrupted(verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(sys, "argv", ["legion.host", verb])
+def test_status_exits_two_when_interrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["legion.host", "status"])
     monkeypatch.setenv("LEGION_HOME", str(tmp_path))
     monkeypatch.setattr(httpx, "Client", Mock(side_effect=KeyboardInterrupt))
     assert main() == 2

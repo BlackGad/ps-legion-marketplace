@@ -39,7 +39,8 @@ def command(env: dict[str, str], verb: str) -> subprocess.CompletedProcess[str]:
 
 @contextmanager
 def running_host(env: dict[str, str]) -> Iterator[subprocess.Popen[str]]:
-    with subprocess.Popen([python_executable(), "-m", "legion.host", "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    with subprocess.Popen([python_executable(), "-m", "legion.host", "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags) as process:
         try:
 
             def ready() -> bool:
@@ -94,7 +95,9 @@ with httpx.Client(trust_env=False, timeout=3) as client:
         visible = stdout + stderr + started.stdout + started.stderr + stopped.stdout + stopped.stderr + refused.stderr + log
         if old_key in visible:
             pytest.fail("service key appeared in visible output")
-    assert command(service_env, "stop").stdout.strip() == "skip: Legion service (already stopped)"
+    stopped = command(service_env, "stop")
+    assert stopped.returncode == 0
+    assert stopped.stdout.strip() == "skip: Legion service (already stopped)"
 
     with running_host(service_env) as second:
         if json.loads(state.read_bytes())["key"] == old_key:
@@ -120,12 +123,11 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
         assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX signals can target just the host process")
-@pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.parametrize("signal_name", ["CTRL_BREAK_EVENT"] if sys.platform == "win32" else ["SIGTERM", "SIGINT", "SIGHUP"])
 def test_service_stops_cleanly_on_signal(service_env: dict[str, str], tmp_path: Path, signal_name: str) -> None:
     state = tmp_path / ".legion/service/state.json"
     with running_host(service_env) as process:
-        process.send_signal(signal.Signals[signal_name])
+        process.send_signal(getattr(signal, signal_name))
         assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after sending a signal
         assert not state.exists()
 

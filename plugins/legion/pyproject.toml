@@ -18,7 +18,7 @@ dependencies = [
 legion = "legion.cli:main"
 
 [project.optional-dependencies]
-host = ["fastapi>=0.168.3,<1", "ps-service>=0.2.52,<0.3", "uvicorn>=0.54,<1"]
+host = ["fastapi>=0.168.3,<1", "ps-service>=0.2.57,<0.3", "uvicorn>=0.54,<1"]
 mcp = ["mcp>=1.30,<2"]
 
 [dependency-groups]

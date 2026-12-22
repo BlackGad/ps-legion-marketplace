@@ -26,12 +26,13 @@ class HostClient:
             return self._unanswered(stopped)
         return Result(code=0, message=f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})")
 
-    def stop(self, client: httpx.Client) -> Result:
+    def stop(self) -> Result:
         state = self._published_state(ALREADY_STOPPED)
         if isinstance(state, Result):
             return state
         try:
-            response = client.post(f"http://{state.address}/stop", headers={"Authorization": state.authorization})
+            with httpx.Client(timeout=1, trust_env=False) as client:
+                response = client.post(f"http://{state.address}/stop", headers={"Authorization": state.authorization})
             response.raise_for_status()
             if response.status_code != 204:
                 return self._unanswered(ALREADY_STOPPED)
