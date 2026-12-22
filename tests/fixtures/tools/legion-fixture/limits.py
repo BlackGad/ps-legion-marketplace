@@ -9,8 +9,8 @@ from legion.services.limits.limit_probes._stdio import Stdio
 
 LABEL = "Sample Studio"
 ICON = "🟩"
-BAR_WINDOWS = (("meter",), None, None)
-BAR_SCOPES = {"studio": None}
+TABLE_WINDOWS = [["meter"], [], []]
+WINDOW_SCOPES = {"studio": None}
 ARGUMENTS = ("meter", "--json")
 FRAMED = False
 PROBE_IDENTITY_PREFIXES = ("SAMPLE_PROBE_",)

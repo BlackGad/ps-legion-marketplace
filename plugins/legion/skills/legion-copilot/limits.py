@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 LABEL, ICON = "Copilot", "⚫"
-BAR_WINDOWS = (("session",), ("weekly",), ("included",))
-BAR_SCOPES = {"account": None}
+TABLE_WINDOWS = [["session"], ["weekly"], ["included"]]
+WINDOW_SCOPES = {"account": None}
 ARGUMENTS = ("--headless", "--no-auto-update", "--stdio")
 FRAMED = True
 COPILOT_BUDGETS = {"chat", "completions", "premium_interactions", "session", "weekly"}
