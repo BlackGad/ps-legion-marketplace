@@ -371,6 +371,16 @@ The Guardian saves its handoff part at the end of each piece of work and before 
 
 For the other places, the Guardian picks one and tells the owner where it wrote it. The owner can change the character, notes and duties in `legion`. Adding a duty from a conversation needs the owner's yes.
 
+### Keeping notes short
+
+Notes grow with every rule, and each session reads them in full. A new rule is saved as one short line. When the owner's or a Guardian's notes pass a size limit, Legion warns and the Guardian offers once to compact them. After a no, it offers again only when they have grown much further.
+
+| Legion, always the same | A strong model |
+| --- | --- |
+| Copies the notes and keeps the old file | Works only on the copies |
+| Shows the owner every removed rule with its reason, and asks | Removes what was replaced, has expired, is said twice or stands elsewhere. Every rule that still holds stays |
+| Replaces the file after a yes, unless it changed since the copy | Turns contradictions into questions for the owner |
+
 ## Changing and removing a Guardian
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
