@@ -18,7 +18,7 @@ dependencies = [
 legion = "legion.cli:main"
 
 [project.optional-dependencies]
-host = ["fastapi>=0.168.3,<1", "uvicorn>=0.54,<1"]
+host = ["fastapi>=0.168.3,<1", "ps-service>=0.2.57,<0.3", "python-multipart>=0.0.34,<1", "uvicorn>=0.54,<1"]
 mcp = ["mcp>=1.30,<2"]
 teams = [
     "microsoft-teams-apps==2.2.1; sys_platform != 'win32' or platform_machine != 'ARM64'",

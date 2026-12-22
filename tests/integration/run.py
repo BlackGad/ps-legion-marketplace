@@ -359,6 +359,7 @@ class Runner:
                 "USERPROFILE": str(home),
                 "NO_COLOR": "1",
                 "LEGION_TEST_USER_PATH_FILE": str(self.work / "user-path.txt"),
+                "LEGION_TEST_NO_LOGIN_START": "1",
                 "PSModuleAnalysisCachePath": str(self.work / "ps-module-cache"),
                 "UV_TOOL_DIR": str(self.tool_dir),
                 "UV_TOOL_BIN_DIR": str(self.uv.parent),
@@ -961,7 +962,7 @@ asyncio.run(main())
         commands = help_text.partition("Start work:\n")[2]
         verbs = [line.split()[0] for line in commands.splitlines() if line.startswith("  ")]
         require(
-            verbs == ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "account", "remote", "container", "channel", "mcp"],
+            verbs == ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"],
             f"Unexpected owner commands in help: {verbs}",
         )
         self.state["snapshot"] = self.home_snapshot()

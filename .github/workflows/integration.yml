@@ -151,6 +151,7 @@ jobs:
         env:
           PROCESS_SHARD: ${{ matrix.shard }}
           PYTEST_WORKERS: ${{ matrix.workers }}
+          LEGION_TEST_LOGIN_START: '1'
         run: |
           $contained = @(
             'tests/python/legion/test_contained.py'

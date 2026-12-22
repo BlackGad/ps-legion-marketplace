@@ -84,17 +84,18 @@ def list_tools(state_file: Path, *, show_extras: bool, color: bool) -> int:
 
 def install(state_file: Path, operands: list[str]) -> None:
     spec, flag, constraints, reinstall = operands
-    source, _, extras = spec.rpartition("[")
-    assert extras in ("mcp]", "mcp,teams]")
+    location, separator, extra = spec.rpartition("[")
+    assert separator
+    assert extra in ("mcp]", "mcp,host]", "mcp,host,teams]")
     assert (flag, reinstall) == ("--constraints", "--reinstall")
     pins = Path(constraints).read_text(encoding="utf-8")
     assert "fake-dependency==1.0.0" in pins
-    assert ("keyring==25.7.0" in pins) == (extras == "mcp,teams]")
-    root = Path(source)
+    selected = extra[:-1].split(",")
+    assert ("keyring==25.7.0" in pins) == ("teams" in selected)
+    root = Path(location)
     version = json.loads((root / "plugin.json").read_text(encoding="utf-8"))["version"]
     tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
     tool.mkdir(parents=True, exist_ok=True)
-    selected = extras[:-1].split(",")
     requirement = ", ".join(('name = "legion"', f"extras = {json.dumps(selected)}", f"directory = {json.dumps(str(root), ensure_ascii=False)}"))
     (tool / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{{ {requirement} }}]\n", encoding="utf-8")
     state_file.write_text(json.dumps({"version": version, "source": str(root), "extras": selected}), encoding="utf-8")

@@ -14,6 +14,6 @@
   },
   "channels": [{"server": "teams", "displayName": "Teams"}],
   "name": "legion",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod."
 }
