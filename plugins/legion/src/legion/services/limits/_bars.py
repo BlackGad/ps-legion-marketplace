@@ -16,8 +16,9 @@ _COLUMN_WIDTH = 9  # Five cells, a space and up to three digits.
 def _window_cells(report: "AccountLimits", display: ModuleType) -> list[str]:
     windows: dict[str, LimitRow] = {}
     scopes = display.BAR_SCOPES
+    scope = display.bar_scope(report.rows) if hasattr(display, "bar_scope") else None
     for row in report.rows:
-        if row.limit_id is None or (row.limit_id in scopes and (scopes[row.limit_id] is None or row.window in scopes[row.limit_id])):
+        if row.limit_id == scope or (row.limit_id in scopes and (scopes[row.limit_id] is None or row.window in scopes[row.limit_id])):
             windows.setdefault(row.window, row)
 
     cells = []

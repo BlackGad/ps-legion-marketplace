@@ -1,5 +1,6 @@
 # Assemble Legion context from local sources without writing or delivering it.
 
+import json
 import re
 import stat
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from legion.core._home import (
     repository_notes_path,
     settings_path,
 )
-from legion.core._plugin import NAME_PATTERN, packaged_skills
+from legion.core._plugin import NAME_PATTERN, packaged_skills, skill_file
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -150,9 +151,11 @@ def _section(heading: str, *parts: str) -> str:
     return f"## {heading}\n\n{body}".rstrip("\n")
 
 
-def _require_packaged_tool(tool: str) -> None:
-    if tool not in packaged_skills():
+def _require_packaged_tool(tool: str) -> Path:
+    folder = packaged_skills().get(tool)
+    if folder is None:
         raise ValueError("Context pack requires a valid tool")
+    return folder
 
 
 def container_member_skill_dirs(tool: str) -> tuple[PurePosixPath, PurePosixPath]:
@@ -167,7 +170,9 @@ def build_member_pack(tool: str, *, contained: bool = False) -> str:
         paths = ", ".join(f"`{directory / 'SKILL.md'}`" for directory in container_member_skill_dirs(tool))
         skills = f"Read now: {paths}."
     else:
-        _require_packaged_tool(tool)
+        folder = _require_packaged_tool(tool)
+        if "plugin" not in json.loads(skill_file(folder, "tool.json").read_bytes()):
+            return f"{_FIXED_HEADER}\n\n" + skill_file(folder, "review.md").read_text(encoding="utf-8")
         skills = f"Load now: `legion-member`, `legion-{tool}`."
     sections = [
         f"{_FIXED_HEADER} If still unclear, ask the overseer.",

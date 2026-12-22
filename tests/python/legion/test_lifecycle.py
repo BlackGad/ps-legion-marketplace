@@ -32,6 +32,7 @@ from click.testing import CliRunner, Result
 from app_fakes import make_link
 from dispatch_fakes import reserve
 import fake_cli
+import fake_agy
 import fake_uv
 from fake_cli import (
     CONFIG,
@@ -51,6 +52,7 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._home import create_guardian
+from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
@@ -1068,7 +1070,7 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         monkeypatch.setattr(_tool_install, "sys", SimpleNamespace(platform="linux"))
     elif scenario in ("linux", "macos"):
         monkeypatch.setattr(_tool_install, "current_platform", lambda: scenario)
-    for tool in CONFIG:
+    for tool in packaged_skills():
         skill = Path("skills") / f"legion-{tool}"
         (plugin / skill).mkdir(parents=True)
         (plugin / skill / "SKILL.md").touch()
@@ -1110,6 +1112,15 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
     elif scenario in ("linux", "macos"):
         assert "skip: copilot (not installed)\nprepare copilot\ninstall copilot\n" in output
         assert "install.ps1" not in output
+
+
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_install_with_only_agy_on_path(lifecycle: Lifecycle) -> None:
+    fake_agy.install(lifecycle.bin_dir)
+    output = lifecycle.install().output
+    assert "skip: agy" not in output
+    assert "Antigravity CLI" not in output
+    ordered(output, FIRST_ACCOUNT, lifecycle.add_form, INSTALL_DONE)
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -2008,6 +2019,67 @@ with _stop_event.registered(home):
     assert not lifecycle.outlander("claude").exists()
 
 
+@pytest.mark.parametrize(
+    ("banner", "timed_out"),
+    [(None, False), ("", False), ("1.5.29", False), ("1.5", False), ("1.5.30\nwarning", False), ("1.5.30", True), ("1.5.30\n", False)],
+)
+def test_agy_version_floor(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, banner: str | None, timed_out: bool) -> None:
+    if banner is not None:
+        fake_agy.install(lifecycle.bin_dir)
+    result = RunResult(exit_code=0, output=banner or "", error="", timed_out=timed_out)
+    probe = Mock(return_value=result)
+    monkeypatch.setattr(_tool_version, "run_command", probe)
+    if banner == "1.5.30\n":
+        assert "account signin agy1" in lifecycle.add("agy").output
+        probe.assert_called_once()
+        _, _, timeout, env, cwd = probe.call_args.args
+        assert timeout == 60
+        assert None not in env
+        assert env["HOME"] == str(cwd)
+        return
+
+    output = lifecycle.invoke("account", "add", "agy", "--yes", code=1).output
+    expected = "cannot read the Antigravity CLI version on local"
+    if banner is None:
+        expected = "and ask how to install agy"
+    elif banner == "1.5.29":
+        expected = "Antigravity CLI 1.5.29 is older than 1.5.30"
+    assert expected in output
+    assert not lifecycle.settings.exists()
+    save_settings(lifecycle.home, settings_for(agent("agy1", lifecycle.account("agy"), "agy")))
+    assert expected in lifecycle.invoke("account", "signin", "agy1", code=1).output
+    assert not (lifecycle.home / "fake-agy.log").exists()
+
+
+@pytest.mark.integration
+def test_agy_add_repeat_skips(lifecycle: Lifecycle) -> None:
+    fake_agy.install(lifecycle.bin_dir)
+    args = ("account", "add", "agy")
+    preview = lifecycle.invoke(*args, answer="n\n").output
+    ordered(preview, "account add agy agy1 --approval", QUESTION)
+    assert not lifecycle.settings.exists()
+    approval = re.search(r"--approval ([0-9a-f]{64})", preview)
+    assert approval is not None
+    approved = ("--approval", approval[1], "--yes")
+    assert "plan changed" in lifecycle.invoke(*args, "other", *approved, code=1).output
+    assert not lifecycle.settings.exists()
+    lifecycle.invoke(*args, "agy1", *approved)
+    assert "skip: account agy1 (already done)" in lifecycle.invoke(*args, "agy1", *approved).output
+    folder = lifecycle.account("agy")
+    assert read_json(lifecycle.settings)["agents"] == [{"id": "agy1", "tool": "agy", "configDir": str(folder)}]
+    before = lifecycle.settings.read_bytes()
+    for words in (args, (*args, "agy1")):
+        output = lifecycle.invoke(*words).output
+        assert "skip: account agy1 (already done)" in output
+        assert QUESTION not in output
+    refused = lifecycle.invoke(*args, "other", code=1).output
+    assert "only one agy" in refused
+    assert QUESTION not in refused
+    assert "--approval" not in refused
+    assert lifecycle.settings.read_bytes() == before
+    assert not folder.parent.exists()
+
+
 @pytest.mark.integration
 def test_add_chooses_a_fresh_folder(lifecycle: Lifecycle) -> None:
     lifecycle.enable("codex")
@@ -2319,6 +2391,16 @@ def test_add_reports_plugin_failure_and_exits_one(lifecycle: Lifecycle, monkeypa
     assert read_json(lifecycle.settings)["agents"][0]["id"] == "claude1"
     assert not (plugin_root("claude", folder) / "plugin.json").exists()
     assert not lifecycle.uv.exists()
+
+
+def test_install_skips_agy_maintenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    settings = tmp_path / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True)
+    agent = {"id": "reviewer", "tool": "agy", "configDir": "~/.legion/agents/reviewer"}
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [agent], "channels": [], "knowledgeEnabled": True}), encoding="utf-8")
+    changes = _lifecycle.plan(tmp_path, "install", dry_run=True)
+    assert all("reviewer" not in step.target and "agy" not in step.target for step in changes.steps)
 
 
 @pytest.mark.integration
@@ -3744,7 +3826,8 @@ def test_catalog_accepts_legacy_installer(lifecycle: Lifecycle) -> None:
     # The 0.23.1 installer rejects unknown plugin fields in a checkout catalog.
     catalog = read_json(lifecycle.source / "plugins/legion/tools.json")
     for tool in catalog["tools"]:
-        assert "adoptRewrite" not in tool["plugin"]
+        if "plugin" in tool:
+            assert "adoptRewrite" not in tool["plugin"]
     lifecycle.install()
 
 

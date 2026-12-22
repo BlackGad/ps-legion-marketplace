@@ -138,6 +138,33 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(tmp_path, monkeypatch)
 
 
+@pytest.mark.parametrize("platform", ["linux", "macos"])
+def test_agy_manual_recipe(bench: Bench, platform: str) -> None:
+    item = recipe("agy")
+    assert item.check == ["agy", "--version"]
+    assert _tool_install.install_hints("agy", platform) == [item.linux.docs]
+    assert bench.run("agy", platform, yes=True) == 0
+    assert f"install instructions: {item.linux.docs}" in bench.text()
+    assert bench.commands == []
+    assert bench.requests == []
+
+
+def test_agy_version_check_filters_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_cli(tmp_path, "agy")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("AGY_OVERRIDE", "fixture")
+
+    def check(_program: str, arguments: list[str], *, env: dict[str, str], timeout: int) -> RunResult:
+        assert arguments == ["--version"]
+        assert timeout > 0
+        assert None not in env
+        assert "AGY_OVERRIDE" not in env
+        return RunResult(exit_code=0, output="1.5.30", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_install, "run_command", check)
+    assert _tool_install.installed_version(recipe("agy")) == "1.5.30"
+
+
 # --- descriptor data ---
 
 

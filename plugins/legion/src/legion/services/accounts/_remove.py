@@ -10,6 +10,7 @@ from legion.core._settings_models import (
 from legion.services.accounts._accounts import AccountError, _find
 from legion.services.dispatch import _journal
 from legion.services.limits import _pool
+from legion.services.limits._summary import forget_reading
 from legion.services.workers import WorkerError, _setup
 
 
@@ -63,6 +64,8 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
         else:
             if worker.alias is not None:
                 line = _remove_on_worker(home, agent, worker.alias, worker, forget)
+            elif not agent.has_profile:
+                line = f"Removed account {account}. Your {agent.tool} login is unchanged."
             else:
                 if worker.kind == "container" and (unsettled := _journal.unsettled(home, account=account)):
                     raise AccountError(f"account {account} has container runs to settle: {', '.join(unsettled)}.")
@@ -72,4 +75,6 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
         _settings_io.save_locked(home, settings)
         if worker is not None:
             _pool.forget(home, agent, worker)
+            if not agent.has_profile:
+                forget_reading(home, agent, worker)
         return [line]

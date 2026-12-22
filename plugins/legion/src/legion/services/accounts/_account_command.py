@@ -52,7 +52,10 @@ class AccountCommand:
         tool = self.tool
         inherited = launch_environment() if base is None else base
         if probe is not None:
-            return tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe, account_probe=True) | {tool.config_env: self.set_env[tool.config_env]}
+            environment = tool_environment({**inherited, **self.set_env}, tool, clear=self.clear_env, probe=probe, account_probe=True)
+            if tool.config_env is not None:
+                environment[tool.config_env] = self.set_env[tool.config_env]
+            return environment
         scratch = None
         if (policy := tool.identity_environment) is not None and policy.directory:
             assert self.home is not None
@@ -82,7 +85,8 @@ def account_command(agent: Agent, home: Path, *, channels: Mapping[str, Path] | 
             raise LauncherError(link_refusal(path))
         environment[state.variable] = str(folder)
     if agent.provider is None:
-        folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, {tool.config_env: str(folder), **environment}, tool, clear, home=home)
+        if tool.config_env is not None:
+            environment[tool.config_env] = str(full_path(home_path(agent.config_dir, home)))
+        return AccountCommand(program, prefix, environment, tool, clear, home=home)
     variables, removed, file, notice = launch(agent, home, tool, token_check)
     return AccountCommand(program, prefix, variables | environment, tool, [*clear, *removed], file, notice, home)

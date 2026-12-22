@@ -87,5 +87,7 @@ def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWo
         raise LauncherError(f"account {agent.id}: its registered command does not exist; restore it or correct `command` in personalisation.json", program_missing=True)
     stock = stock_command(tool)
     if stock is None:
+        if tool.plugin is None:
+            raise StockProgramMissingError(tool.id, f"{_owner_command(home)} and ask how to install {tool.id}")
         raise StockProgramMissingError(tool.id, f"{_owner_command(home)} " + ("install" if registered else f"account add {tool.id}"))
     return stock

@@ -1,6 +1,6 @@
 # Set up, add or remove accounts
 
-Use [legion-overseer](../../legion-overseer/SKILL.md) to read account settings and existing workers and to dispatch work.
+Use [legion-overseer](../../legion-overseer/SKILL.md) to read account settings and existing workers and to dispatch work. For Antigravity, follow the [local reviewer setup](../../legion-agy/SKILL.md).
 
 “Secured”, “isolated”, “sandboxed”, “safe” and “contained” mean a local container. “Simple”, “generic”, “default” and an unqualified account request mean local. “Remote” or “add my spare PC” means SSH. Ask for the tool or worker alias if unclear. Use a unique account ID that does not conflict with an installed command. Configure an account's CLI program through its tool skill.
 

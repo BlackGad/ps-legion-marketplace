@@ -1,4 +1,5 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 SKILLS = REPO / "plugins" / "legion" / "skills"
 TOOL_CASES = json.loads((FIXTURES / "tools" / "schema-cases.json").read_text(encoding="utf-8"))
 COPILOT = SKILLS / "legion-copilot" / "tool.json"
+AGY = SKILLS / "legion-agy" / "tool.json"
 
 
 def issue_lines(model: type[PersonalisationSettings] | type[ProjectSettings], text: str) -> list[str]:
@@ -79,6 +81,50 @@ def problems(error: pytest.ExceptionInfo[ValidationError]) -> list[str]:
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/tool.json")), FIXTURES / "tools" / "legion-fourth" / "tool.json"], ids=lambda path: path.parent.name)
 def test_every_tool_descriptor_is_accepted(path: Path) -> None:
     assert ToolDescriptor.model_validate_json(path.read_text(encoding="utf-8")).schema_version == 1
+
+
+def test_agy_reviewer_descriptor() -> None:
+    tool = ToolDescriptor.model_validate_json(AGY.read_bytes())
+    assert tool.roles == ["member"]
+    assert tool.plugin is None
+    assert tool.signin_args == ["login"]
+    assert tool.minimum_member_version == "1.5.30"
+    assert tool.identity_environment is not None
+    assert tool.identity_environment.prefixes == ["GEMINI_", "GOOGLE_", "AGY_"]
+    assert tool.member_resume is None
+    assert tool.version_check_args == []
+
+
+def test_descriptors_with_and_without_plugins() -> None:
+    schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
+    plugin = json.loads(COPILOT.read_bytes())
+    worker: dict[str, JsonValue] = json.loads(AGY.read_bytes()) | {"id": "reviewer"}
+    for valid in (plugin, worker):
+        ToolDescriptor.model_validate(valid)
+        schema.validate(valid)
+
+    def reject(data: Mapping[str, JsonValue]) -> None:
+        with pytest.raises(ValidationError):
+            ToolDescriptor.model_validate(data)
+        assert not schema.is_valid(data)
+
+    member = {key: value for key, value in plugin.items() if key != "overseerArgs"} | {"roles": ["member"]}
+    ToolDescriptor.model_validate(member)
+    schema.validate(member)
+    reject({**worker, "roles": ["overseer"]})
+    reject(worker | {"inboxQueueArgs": []})
+    reject({**worker, "loginStatusArgs": ["login", "--status"]})
+    for key in ("hooks", "install"):
+        reject({name: value for name, value in worker.items() if name != key})
+    for key in ("plugin", "configEnv", "overseerArgs"):
+        reject({name: value for name, value in plugin.items() if name != key})
+        reject(worker | {key: plugin[key]})
+        reject(worker | {key: None})
+    for key in ("overseerNameArgs", "memberResume", "loginFiles", "foundry", "identityEnvironment"):
+        reject(worker | {key: plugin[key]})
+    for key in ("configVariable", "directory"):
+        partial: dict[str, JsonValue] = {"prefixes": [], key: plugin["identityEnvironment"][key]}
+        reject(worker | {"identityEnvironment": partial})
 
 
 @pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)
@@ -219,6 +265,13 @@ def personalisation(agents: list[dict[str, JsonValue]], workers: list[dict[str, 
 def schema_problems(data: dict[str, JsonValue]) -> int:
     schema = json.loads(generated_schemas()["personalisation.schema.json"])
     return len(list(Draft7Validator(schema).iter_errors(data)))
+
+
+@pytest.mark.parametrize("account", [LOCAL_ACCOUNT | {"command": "custom"}, LOCAL_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, LOCAL_ACCOUNT | {"worker": "container"}, REMOTE_ACCOUNT])
+def test_agy_requires_stock_local_registration(account: dict[str, JsonValue]) -> None:
+    data = personalisation([account | {"tool": "agy"}])
+    assert "requires a local account without command or provider" in issue_lines(PersonalisationSettings, json.dumps(data))[0]
+    assert schema_problems(data)
 
 
 def test_remote_account_and_its_worker_are_accepted_without_a_folder() -> None:

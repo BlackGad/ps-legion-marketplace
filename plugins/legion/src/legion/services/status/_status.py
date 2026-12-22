@@ -38,15 +38,18 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
         return [], [NO_ACCOUNTS]
     rows = []
     for agent in report.accounts:
+        folder = ""
         if agent.placement == "ssh":
             detail = f"worker {agent.worker}"
         elif agent.placement == "container":
             detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
+        elif agent.config_dir is None and agent.tool != "unknown":
+            detail = "login checked at dispatch"
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
             if show_folder and agent.local_login_file_present is False:
                 detail += ", sign-in needed"
-        folder = (agent.config_dir or "unknown") if show_folder and agent.placement == "local" else ""
+            folder = (agent.config_dir or "unknown") if show_folder else ""
         rows.append([agent.id, agent.tool, agent.placement, detail, folder])
     return report.accounts, list_lines("accounts", rows)
 

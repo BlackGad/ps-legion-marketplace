@@ -617,6 +617,52 @@
     }
   },
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "roles": {
+            "contains": {
+              "const": "overseer"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "overseerArgs"
+        ]
+      }
+    }
+  ],
+  "else": {
+    "properties": {
+      "configEnv": false,
+      "overseerArgs": false,
+      "inboxQueueArgs": false,
+      "overseerNameArgs": false,
+      "memberResume": false,
+      "allowRules": false,
+      "accountSettings": false,
+      "identityEnvironment": {
+        "properties": {
+          "configVariable": false,
+          "directory": false
+        }
+      },
+      "loginFiles": {
+        "maxProperties": 0
+      },
+      "foundry": {
+        "type": "null"
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "plugin"
+    ]
+  },
   "properties": {
     "schemaVersion": {
       "const": 1,
@@ -760,15 +806,18 @@
     "schemaVersion",
     "id",
     "command",
-    "configEnv",
     "signinArgs",
     "loginFiles",
     "foundry",
     "roles",
-    "plugin",
     "hooks",
     "install"
   ],
+  "then": {
+    "required": [
+      "configEnv"
+    ]
+  },
   "type": "object",
   "title": "legion tool descriptor"
 }

@@ -96,7 +96,7 @@ def _manifest_version(text: str) -> str:
 
 def stale_skills(tool: str, environment: Mapping[str, str]) -> tuple[str, str] | None:
     descriptor = load_tool_descriptor(tool)
-    if descriptor is None or not (variable := descriptor.plugin.root_env) or not (value := environment.get(variable)):
+    if descriptor is None or descriptor.plugin is None or not (variable := descriptor.plugin.root_env) or not (value := environment.get(variable)):
         return None
     try:
         root = Path(value)

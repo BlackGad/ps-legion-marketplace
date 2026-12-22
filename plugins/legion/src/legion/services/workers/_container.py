@@ -240,6 +240,7 @@ def _account_run(container: _contained.Container, folder: Path, *, tty: bool) ->
 
 def _run_signin(container: _contained.Container, tool: ToolDescriptor, folder: Path) -> None:
     environment = tool_environment({"HOME": "/home/member", "PATH": "/usr/local/bin:/usr/bin:/bin", "TERM": "xterm"}, tool, guest=True)
+    assert tool.config_env is not None
     environment[tool.config_env] = GUEST_ACCOUNT
     command = [
         *_account_run(container, folder, tty=True),

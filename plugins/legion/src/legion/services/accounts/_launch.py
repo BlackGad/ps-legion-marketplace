@@ -26,11 +26,12 @@ from legion.core._launch_record import (
 from legion.core._line_stream import LineStream
 from legion.core._run import (
     _cmd_line,
+    _native_command,
 )
 from legion.core._settings_models import Agent
 from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
-from legion.services.accounts._account_command import account_command
+from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry import provider_file
 from legion.services.foundry._az import AzAccessToken, check_token
@@ -146,6 +147,14 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
     return code, session_id
 
 
+def signin_without_profile(command: AccountCommand) -> int:
+    environment = command.environment()
+    environment.pop(LAUNCH_ID, None)
+    line = _native_command(str(command.program), [*command.prefix, *command.tool.signin_args])
+    with subprocess.Popen(line, env=environment) as child:
+        return _wait(child)
+
+
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
 # While it runs, this process is registered for the stop event. When the program prints a session id, it is repeated
 # on stderr at the end, so the overseer can record it and resume the session later.
@@ -181,6 +190,8 @@ def run_account_result(
     agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
+    if not agent.has_profile:
+        raise LauncherError(f"Account {agent.id} cannot run directly. To sign in, run legion account signin {agent.id}.")
     command = account_command(agent, home, channels=channels, token_check=token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)

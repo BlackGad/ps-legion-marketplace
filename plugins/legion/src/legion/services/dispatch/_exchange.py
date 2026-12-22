@@ -186,6 +186,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n"
         )
+        if get_tool(request["tool"]).plugin is None:
+            header = ""
         if attachments:
             names = ", ".join(f"`{path.name}`" for path in attachments)
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
@@ -193,7 +195,9 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
         member_pack = build_member_pack(request["tool"], contained=contained)
-        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}---\n\n".encode() + brief.read_bytes())
+        if header:
+            header += "---\n\n"
+        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}".encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
@@ -479,6 +483,11 @@ def _read_outcome(result: Result) -> Outcome:
 def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
+    if has_stderr and get_tool(tool).plugin is None:
+        with stderr.open("rb") as stream:
+            reason = stream.readline(_DIAGNOSTIC_BYTES).decode("utf-8", errors="replace").strip()
+        if reason and reason.isprintable():
+            return reason
     if has_stderr and (unavailable_model := getattr(load_limits(tool), "unavailable_model", None)):
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)

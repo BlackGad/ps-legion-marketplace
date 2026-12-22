@@ -49,6 +49,7 @@ another way to meet the same need first; otherwise the tool cannot take
 that role today. See
 [If it does not fit](#if-it-does-not-fit). The same rules hold for every
 form of tool, including a desktop app.
+For the exception to the profile and plugin requirements, see [Member](#member).
 
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
@@ -108,7 +109,7 @@ built. It must keep what the plugin gives:
 - uninstall removes them and nothing else.
 
 Hooks and the MCP server are optional for such a tool, as in the table
-above. Until this is built, `plugin` is required in `tool.json`.
+above. Only a [reviewer](#member) that needs no installed skills can omit `plugin`.
 
 ### One fixed profile
 
@@ -152,7 +153,7 @@ distinct values from `overseer` and `member`. The Guardian launcher offers
 only accounts whose tool declares `overseer`, including for pairing.
 Dispatch refuses a tool without `member` before it prepares fresh or
 resumed work. Plain `legion run` serves setup and diagnostics whatever the
-roles.
+roles, provided the tool uses a plugin.
 
 ### Overseer
 
@@ -220,9 +221,9 @@ as `saved` on the next launch.
 | --- | --- |
 | Headless execution | The process runs one task and exits without prompts, and the supervisor can stop it. |
 | Staged brief, role variables and attachments | They give the member its task and boundaries. |
-| Read Legion skills and repository rules | The member follows the task workflow within its scope. |
+| Follow member instructions and repository rules | A reviewer-only tool without a plugin puts its instructions in the skill's `review.md`. Legion prepends its fixed boundaries and includes the instructions in the staged brief. Other members read the installed skills. |
 | Work in the private checkout with the selected account | Reviews preserve the checkout; builds write and commit within scope. |
-| Write the staged report | Legion collects the report from the assigned path. |
+| Provide the staged report | Legion collects the report from the assigned path. For a reviewer without a plugin, Legion writes the Markdown answer returned by `collect(stdout, stderr)` in the skill's `plan.py`. |
 | Exit status | Legion uses it with the stop and quota results to settle the run. |
 
 | Optional | Without it |
@@ -280,7 +281,10 @@ back to a fresh run silently.
 
 ## Accounts
 
-An account is the owner's login in one tool. It has its own profile
+A reviewer without a plugin shares the local login and supports only fresh
+reviews. Register it once per settings file. It has no separate profile.
+
+A plugin account is the owner's login in one tool. It has its own profile
 folder and one place where it runs: this machine, a container or an SSH
 worker. One tool can have many accounts side by side, for example two
 logins on two subscriptions.
@@ -299,8 +303,8 @@ check and no channels.
 
 **Signing in.** The owner signs in, in their own terminal, where the
 account runs. Legion prints the sign-in command: on this machine it
-opens the tool bare with the account's profile; in a container or on a
-worker it runs `signinArgs`. Legion leaves the login to the tool. It does
+opens a plugin tool bare with the account's profile. Other sign-ins
+use `signinArgs`. Legion leaves the login to the tool. It does
 not copy, store or print a login, and never answers the tool's questions
 about where to keep one. A quota check may use the account's own login to
 ask its provider for usage. A local status row shows `sign-in needed`
@@ -494,8 +498,8 @@ Shared checklist:
 - [ ] **Launch modes.** Export `INTERACTIVE_MODES` and
   `NONINTERACTIVE_MODES` from `plan.py`; both may be empty.
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
-  `{}` when no file proves a sign-in. Not built: a sign-in check on this
-  machine other than the quota check.
+  `{}` when no file proves a sign-in. For a local reviewer without a plugin,
+  see `local_preflight` in [limits.py exports](#limitspy-exports).
 - [ ] **Quota** *(optional)*. Read the real reply in `read_pipe`; raise
   `ProbeError("not signed in")` when it shows a signed-out account. The
   probe sees standard output only: for a tool that reports sign-in on its
@@ -588,11 +592,9 @@ if __name__ == "__main__":
 ```
 
 - [ ] **Plan.** See [The member plan](#the-member-plan). Not built: a plan
-  that chooses the working directory, or one that sees the task kind or
-  attachments; it gets only the listed request fields.
+  that chooses the working directory.
 - [ ] **Report.** A real run writes the report at the given path and
-  exits. Not built: turning the tool's own result envelope into the
-  report after exit.
+  exits.
 - [ ] **Exit status.** A refused action must give a nonzero exit. Not
   supported: a tool that exits 0 after failing.
 - [ ] **Resume** *(optional)*. `resume` carries the session ID recorded
@@ -651,12 +653,14 @@ Run from the repository root:
 
 The [schema](../../plugins/legion/schemas/tool.schema.json) is the
 authority. Roles: **O** overseer, **M** member, **O, M** both.
+For a [reviewer without a plugin](#member), omit `plugin`, `configEnv`,
+overseer options and `memberResume`. Use empty `loginFiles` and null `foundry`.
 
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
 | `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
 | `roles` | Required | O, M | Nonempty list of distinct roles. |
-| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
+| `signinArgs` | Required | O, M | Sign-in arguments for containers, workers and local reviewers without a plugin. `[]` starts the tool bare. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before reopening a run. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `overseerArgs` | Required for `overseer` | O | Arguments that open the interactive session; `[]` for the default. |
@@ -713,9 +717,10 @@ only `SYSTEMROOT` in its environment and a 10 second limit. Standard input:
 
 ```json
 {"brief": "/abs/run/brief.md", "report": "/abs/run/out/report.md", "worktree": "/abs/run/repo",
- "run": "/abs/run", "model": null, "resume": null}
+ "run": "/abs/run", "mode": "review", "model": null, "resume": null}
 ```
 
+With attachments, `inbox` names their directory.
 For a container, `member_skills` also lists the two absolute skill
 directories in the image. A plan can grant access to them if its tool
 requires it.
@@ -727,7 +732,7 @@ Standard output:
  "fallback": "/abs/run/out/report.md"}
 ```
 
-- `args` exclude the executable. The process starts in `worktree`.
+- `args` exclude the executable. Reviewers without a plugin start in empty `out/`. Other members start in `worktree`.
 - `stdin` is `"brief"` (pipe the brief) or `"none"`.
 - `fallback` is `report`, `report + ".stdout.md"` (the captured output) or
   `report + ".last.md"` (a file the tool writes its last answer to).
@@ -756,6 +761,7 @@ from `legion.services.limits.limit_probes`.
 | `read_pipe(pipe) -> Measurement` | Probe | `pipe.send(obj)` and `pipe.receive()` exchange JSON on standard output; error output is discarded. Raise `ProbeError(reason)`. |
 | `PROBE_IDENTITY_PREFIXES: tuple[str, ...]` | Probe | Extra prefixes to clear. |
 | `probe_command(command, deadline) -> list[str]` | Probe | Gets the `AccountCommand` and a monotonic deadline; returns words to run instead of `command + ARGUMENTS`, such as a helper script. |
+| `local_preflight(agent, home)` | Local reviewer without a plugin | The skill can check sign-in before quota or staging. Return `None` to proceed or a refusal message to stop the run. |
 | `local_provider(profile) -> bool` | Limits | True means a local model: no probe, shown as "local · no limit". |
 | `stderr_hit(line, now, zone, previous) -> Hit \| None` | Member error lines | A limit hit, `Hit(reset_at, terminal=True)`. |
 | `OUTPUT_STREAM: str` | Member output | Name of a skill module whose `OutputStream` class follows `OutputReader` in [the skill loader](../../plugins/legion/src/legion/core/_skill_limits.py): it reads output lines, may set `session_id`, and reports a terminal `Hit`, which fails the run even with exit 0. |

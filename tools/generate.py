@@ -92,14 +92,9 @@ def render_tools_index(skills: Path) -> str:
         if tool.id in tools:
             raise ValueError(f"duplicate tool id '{tool.id}': {path}")
         tools[tool.id] = tool
-        entries[tool.id] = {
-            "id": tool.id,
-            "command": tool.command,
-            "configEnv": tool.config_env,
-            "plugin": source["plugin"],
-            "hooks": {"hint": tool.hooks.hint},
-            "installHint": tool.install.hint,
-        }
+        entry = entries[tool.id] = {"id": tool.id, "command": tool.command}
+        if tool.plugin is not None:
+            entry.update(configEnv=tool.config_env, plugin=source["plugin"], hooks={"hint": tool.hooks.hint}, installHint=tool.install.hint)
         # Descriptor errors (including duplicate IDs) take precedence over skill layout errors.
         if skill_error is None:
             try:
@@ -120,6 +115,8 @@ def _hook_outputs(plugin: Path, catalog: bytes) -> dict[Path, bytes | None]:
     hooks = plugin / "hooks"
     copies: dict[Path, bytes | None] = dict.fromkeys(sorted(hooks.glob("*.json")))
     for tool in from_json(catalog)["tools"]:
+        if "plugin" not in tool:
+            continue
         root_env = tool["plugin"].get("rootEnv")
         templates = plugin / "skills" / f"legion-{tool['id']}" / "hooks"
         for template in sorted(templates.glob("*.json")):
@@ -155,8 +152,6 @@ def main(check: bool) -> None:
             if not copy.is_file() or copy.read_text(encoding="utf-8") != script:
                 outputs.append((copy, script.encode(), f"bootstrap copy {name}"))
         outputs.extend(((scripts, script_index, "repository tools index"), (index, content, "tools index")))
-        if not check:
-            _schemas.main(PLUGIN_ROOT / "schemas")
         for path, data, label in outputs:
             if path.is_file() and path.read_bytes() == data:
                 if path == index:
@@ -169,6 +164,8 @@ def main(check: bool) -> None:
             else:
                 atomic_write_bytes(path, data, keep_mode=False, add_mode=0o644)
             click.echo(f"{'removed' if data is None else 'updated'}: {label}")
+        if not check:
+            _schemas.main(PLUGIN_ROOT / "schemas")
     except (OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
 

@@ -9,6 +9,10 @@
   },
   "tools": [
     {
+      "id": "agy",
+      "command": "agy"
+    },
+    {
       "id": "claude",
       "command": "claude",
       "configEnv": "CLAUDE_CONFIG_DIR",

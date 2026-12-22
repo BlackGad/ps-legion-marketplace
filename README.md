@@ -58,6 +58,8 @@ The plan, the decisions and the next step live in your repository, not in one ch
 
 Each result gets a fresh pair of eyes: a separate member reviews it before the work lands. By default, when you have an eligible account with another provider, the review goes there, so the blind spots of one model are caught by another. Otherwise, a separate account on the same provider reviews it.
 
+You can also get a read-only review from Google's Antigravity CLI on your machine.
+
 ![Work moves from Plan to Dispatch, Build, Review and finally Merge, which the owner approves.](docs/images/d3-flow.png)
 
 ### You decide what matters
@@ -128,7 +130,7 @@ These are things you can run into. Your flow may go differently from what you ex
 
 Legion grows with the way I work. Next on the road:
 
-- **More tools and models:** OpenCode, Google's Antigravity CLI, and local models through Ollama or LM Studio.
+- **More tools and models:** OpenCode and local models through Ollama or LM Studio.
 - **More channels:** Zoom Team Chat and Slack next to Telegram, with one way of talking across all of them.
 - **A dashboard:** running members, pull requests, checks and limits at a glance.
 - **Work around the clock:** tasks queued for the moment a subscription's limit resets.

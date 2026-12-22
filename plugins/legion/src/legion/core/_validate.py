@@ -178,7 +178,8 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
     names: set[str] = set()
     prefixes: list[str] = []
     for tool in load_descriptors(ToolDescriptor, "tool.json"):
-        names.add(tool.config_env)
+        if tool.config_env is not None:
+            names.add(tool.config_env)
         if account_probe:
             prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
         if policy := tool.identity_environment:
