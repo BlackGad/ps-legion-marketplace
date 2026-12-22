@@ -54,7 +54,7 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`) on top of `services/` (installation, accounts, repository, strategy, channels, Post, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only. The [service host](docs/design/service.md) owns the live [Post](docs/design/post.md) store under its process lock.
+The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`) on top of `services/` (installation, accounts, repository, strategy, channels, Post, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers.
 
 | Package | Role |
 | --- | --- |

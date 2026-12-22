@@ -77,7 +77,7 @@ class PackFiles:
             output.flush()
             os.fsync(output.fileno())
 
-    def receive(self, manifest: Manifest, streams: Iterable[PartStream], folder: Path | None) -> None:
+    def receive(self, manifest: Manifest, streams: Iterable[PartStream], folder: Path) -> None:
         remaining = {part.part_id: index for index, part in enumerate(manifest.parts)}
         try:
             iterator = iter(streams)
@@ -93,8 +93,7 @@ class PackFiles:
             index = remaining.pop(stream.part_id, None)
             if index is None:
                 raise PostError(f"Unexpected or duplicate part {stream.part_id}")
-            target = folder / f"part-{index:02}" if folder is not None else None
-            stream.receive(manifest.parts[index], target)
+            stream.receive(manifest.parts[index], folder / f"part-{index:02}")
         if remaining:
             raise PostError(f"Missing part {next(iter(remaining))}")
 

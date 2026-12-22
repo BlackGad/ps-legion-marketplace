@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from pydantic import SecretStr
 
 from legion.host._door import make_app
 from legion.host._health import Health
+from legion.host._post_door import PostDoor
 from legion.host._service_state import ServiceState
 from legion.services.post import MailStore
 
@@ -31,8 +31,8 @@ def state() -> ServiceState:
 
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState) -> Iterator[FastAPI]:
-    with MailStore(tmp_path) as post, ThreadPoolExecutor(max_workers=2) as workers:
-        yield make_app(state, lambda: None, home=tmp_path, post=post, workers=workers)
+    with PostDoor.open(tmp_path, lambda: MailStore(tmp_path)) as post:
+        yield make_app(state, lambda: None, post)
 
 
 @pytest.fixture
@@ -166,12 +166,12 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
     repo = mailbox(tmp_path, "repo")
     stopped = []
     headers = {"Authorization": state.authorization}
-    post = MailStore(tmp_path)
-    with post:
+    with MailStore(tmp_path):
         pass
+    (tmp_path / ".legion/service/post/index.sqlite3").write_bytes(b"damaged index")
     with (
-        ThreadPoolExecutor(max_workers=1) as workers,
-        TestClient(make_app(state, lambda: stopped.append(True), home=tmp_path, post=post, workers=workers), base_url=f"http://{state.address}", headers=headers) as client,
+        PostDoor.open(tmp_path, lambda: MailStore(tmp_path)) as post,
+        TestClient(make_app(state, lambda: stopped.append(True), post), base_url=f"http://{state.address}", headers=headers) as client,
     ):
         assert client.get(LETTERS, headers={LAUNCH_HEADER: launch(tmp_path, repo)}).status_code == 503
         health = client.get("/status")

@@ -60,7 +60,7 @@ def part(data: bytes, part_id: str) -> Part:
 
 def test_offline_mailbox_uses_guardian_and_full_resolved_repository(tmp_path: Path) -> None:
     source = address(tmp_path, "a", "sender")
-    destination = address(tmp_path, "b/clone")
+    destination = address(tmp_path, "b@repo/clone")
     destination.repository.mkdir(parents=True)
     alias = address(tmp_path, "alias")
     if sys.platform == "win32":
@@ -68,7 +68,7 @@ def test_offline_mailbox_uses_guardian_and_full_resolved_repository(tmp_path: Pa
     else:
         alias.repository.symlink_to(destination.repository, target_is_directory=True)
     other_clone = address(tmp_path, "c/clone")
-    other_guardian = address(tmp_path, "b/clone", "someone")
+    other_guardian = address(tmp_path, "b@repo/clone", "someone")
     try:
         with MailStore(tmp_path, clock=Clock()) as post:
             letter = post.send(source, alias, "id", Manifest(text="Hello"), [])
@@ -117,16 +117,14 @@ def test_acceptance_is_complete_and_original_file_is_independent(tmp_path: Path)
         assert b"post-test-attachment" not in (storage(tmp_path) / "index.sqlite3").read_bytes()
 
 
-@pytest.mark.parametrize(
-    "text", ["[local](file:///local)", "[relative](../a)", "[missing](cid:none)", "cid:none", "[link][ref]\n\n[ref]: notes.md", "[read][r]\n\n[r]:\n  ../notes.md", '<img src="/a">']
-)
+@pytest.mark.parametrize("text", ["[local](file:///local)", "[missing](cid:none)", "cid:none", 'href="FILE:///local"'])
 def test_rejects_links_outside_the_pack(text: str) -> None:
     with pytest.raises(ValidationError, match=r"web link|missing or invalid"):
         Manifest(text=text)
 
 
-def test_accepts_multiline_https_reference() -> None:
-    text = "[read][r]\n\n[r]:\r\n  https://example.org/notes"
+@pytest.mark.parametrize("text", ["handlers[name](request)", "[x](#heading)", "[relative](../a)", '<img src="/a">', "[read][r]\n\n[r]:\r\n  https://example.org/notes"])
+def test_accepts_ordinary_text_without_parsing_link_markup(text: str) -> None:
     assert Manifest(text=text).text == text
 
 
@@ -222,8 +220,7 @@ def test_repeat_uses_logical_content_and_source_address(tmp_path: Path) -> None:
         original = post.send(source, destination, "id", manifest, streams())
         reordered = Manifest(text=manifest.text, parts=list(reversed(manifest.parts)))
         assert post.send(source, destination, "id", reordered, list(reversed(streams()))) == original
-        with pytest.raises(PostError, match="does not match"):
-            post.send(source, destination, "id", manifest, [PartStream(part_id="b", chunks=[b"a"])])
+        assert post.send(source, destination, "id", manifest, [PartStream(part_id="b", chunks=[b"a"])]) == original
         with pytest.raises(PostError, match="different letter"):
             post.send(source, address(tmp_path, "elsewhere"), "id", manifest, streams())
         with pytest.raises(PostError, match="different letter"):
@@ -409,9 +406,9 @@ def test_indexed_mail_capacity_counts_pending_letters(tmp_path: Path, count: int
         pass
     with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as database, database:
         database.executemany(
-            """INSERT INTO letters (letter_id, source_repo, source_guardian, destination_repo, destination_guardian, message_id, state, saved_at, manifest_digest, size, part_count)
-               VALUES (?, ?, 'sender', ?, 'recipient', ?, 'pending', 100, 'digest', ?, 0)""",
-            ((f"{index:032x}", os.path.normcase(str(source.repository)) if limit == "source" else f"source-{index}", str(destination.repository), str(index), size) for index in range(count)),
+            """INSERT INTO letters (letter_id, source, destination, message_id, state, saved_at, manifest_digest, size, part_count)
+               VALUES (?, ?, ?, ?, 'pending', 100, 'digest', ?, 0)""",
+            ([f"{index:032x}", source.key if limit == "source" else f"sender@source-{index}", destination.key, str(index), size] for index in range(count)),
         )
     with MailStore(tmp_path, clock=clock) as post, pytest.raises(PostError, match=f"{limit} capacity"):
         post.send(source, destination, "too-many", Manifest(text="Overflow"), [])
@@ -504,6 +501,34 @@ def test_expiry_preserves_pack_with_unexpected_file(tmp_path: Path) -> None:
         assert extra.read_bytes() == b"unrelated"
 
 
+@pytest.mark.parametrize("reopen", [False, True])
+def test_expiry_keeps_post_available_when_a_pack_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reopen: bool) -> None:
+    mailbox = address(tmp_path)
+    clock = Clock()
+    manifest = Manifest(text="Letter")
+    with MailStore(tmp_path, clock=clock) as post:
+        letter = post.send(mailbox, mailbox, "id", manifest, [])
+        post.confirm_delivery(mailbox, letter, "reader")
+        post.confirm_handling(mailbox, letter, "reader")
+        packed_manifest = storage(tmp_path) / f"pack-{letter}" / "manifest.json"
+        unlink = Path.unlink
+
+        def locked(path: Path, missing_ok: bool = False) -> None:
+            if path == packed_manifest:
+                raise PermissionError("Test file lock")
+            unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", locked)
+        clock.now += 7 * _DAY
+        if not reopen:
+            assert post.pending(mailbox) == []
+            assert post.available
+    with MailStore(tmp_path, clock=clock) as post:
+        assert post.pending(mailbox) == []
+        assert post.send(mailbox, mailbox, "id", manifest, []) != letter
+        assert packed_manifest.is_file()
+
+
 @pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible"])
 def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault: str) -> None:
     mailbox = address(tmp_path)
@@ -512,19 +537,43 @@ def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault:
     with MailStore(tmp_path, clock=clock) as post:
         letter = post.send(mailbox, mailbox, "id", Manifest(text="Keep"), [])
     index = root / "index.sqlite3"
+    original_index = None
     if fault == "missing":
         index.unlink()
     elif fault == "damaged":
         index.write_bytes(b"bad database")
     else:
         with closing(sqlite3.connect(index)) as connection, connection:
-            connection.execute("PRAGMA user_version = 2")
+            connection.execute("PRAGMA user_version = 99")
+        original_index = index.read_bytes()
     pack = root / f"pack-{letter}"
     original = (pack / "manifest.json").read_bytes()
     with pytest.raises(PostError, match=r"Post (storage|index)"):
         MailStore(tmp_path, clock=clock)
     assert (pack / "manifest.json").read_bytes() == original
     assert index.exists() == (fault != "missing")
+    if original_index is not None:
+        assert index.read_bytes() == original_index
+
+
+def test_rebuilds_an_empty_index_without_reusing_a_cursor(tmp_path: Path) -> None:
+    mailbox = address(tmp_path)
+    clock = Clock()
+    manifest = Manifest(text="Letter")
+    with MailStore(tmp_path, clock=clock) as post:
+        letter = post.send(mailbox, mailbox, "first", manifest, [])
+        sequence = post.confirm_delivery(mailbox, letter, "reader").sequence
+        post.confirm_handling(mailbox, letter, "reader")
+        clock.now += 7 * _DAY
+        assert post.pending(mailbox) == []
+    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
+        db.execute("PRAGMA user_version = 99")
+        db.execute("ALTER TABLE letters ADD COLUMN obsolete TEXT")
+    with MailStore(tmp_path, clock=clock) as reopened:
+        letter = reopened.send(mailbox, mailbox, "second", manifest, [])
+        assert [item.letter_id for item in reopened.pending(mailbox, after=sequence)] == [letter]
+    with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db:
+        assert "obsolete" not in {row[1] for row in db.execute("PRAGMA table_info(letters)")}
 
 
 def test_refuses_a_linked_database_side_file(tmp_path: Path) -> None:
@@ -539,7 +588,7 @@ def test_refuses_a_linked_database_side_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("delivered", [False, True])
-def test_missing_part_stays_pending_after_reopen(tmp_path: Path, delivered: bool) -> None:
+def test_missing_part_prevents_first_delivery_but_allows_handling_after_delivery(tmp_path: Path, delivered: bool) -> None:
     mailbox = address(tmp_path)
     clock = Clock()
     with MailStore(tmp_path, clock=clock) as post:
@@ -550,12 +599,13 @@ def test_missing_part_stays_pending_after_reopen(tmp_path: Path, delivered: bool
     with MailStore(tmp_path, clock=clock) as post:
         with pytest.raises(PostError, match="damaged part file"):
             post.fetch(mailbox, letter)
-        confirm = post.confirm_handling if delivered else post.confirm_delivery
-        with pytest.raises(PostError, match="damaged part file"):
-            confirm(mailbox, letter, "session")
-        pending = post.pending(mailbox)
-        assert pending[0].handled_at is None
-        assert (pending[0].delivered_at is not None) == delivered
+        if delivered:
+            assert post.confirm_handling(mailbox, letter, "reader").handled_by == "reader"
+            assert post.pending(mailbox) == []
+        else:
+            with pytest.raises(PostError, match="damaged part file"):
+                post.confirm_delivery(mailbox, letter, "session")
+            assert post.pending(mailbox)[0].delivered_at is None
 
 
 def test_registration_is_lazy_singleton_and_closes_the_store(tmp_path: Path) -> None:

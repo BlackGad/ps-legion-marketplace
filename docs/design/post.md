@@ -6,6 +6,8 @@ The [Legion service](service.md) supplies one local host per user and Legion hom
 
 **Built.** The Python mailbox store and private local HTTP operations for verified Guardian addresses. Channel and session integration are future work.
 
+Post replaces the Guardian inbox and queue in `services/channels/_inbox.py` and `_queue.py` once sessions use Post. The current sessions still use those modules.
+
 ```mermaid
 flowchart LR
     A["Guardian in project A"] -->|closed pack| P
@@ -38,13 +40,13 @@ A Guardian is a personality with a list of possible channels. Jobs belong to tha
 
 An internal send names the destination Guardian and local repository explicitly. Post checks the Guardian profile and repository setup. Accept a letter for an offline recipient. Refuse an incomplete or unknown address. Never guess from the current folder, repository name, a running session or a default Guardian.
 
-Use the resolved repository root and Guardian ID as the address. Use `resolve_directory` and `same_path` for path identity. The repository key helps find the record. The full resolved identity must match. Two aliases for one root reach the same mailbox. Two clones with the same name stay separate. A changed assignment cannot redirect stored letters. Moving a repository gives it a different address. Post leaves the original mailbox intact for owner inspection.
+Use the resolved repository root and Guardian ID as the address. Post stores one key per end of the letter, `guardian@repository`, with the full repository path normalized for the platform. The launch check uses the repository key to find the record. The full resolved identity must match. Two aliases for one root reach the same mailbox. Two clones with the same name stay separate. A changed assignment cannot redirect stored letters. Moving a repository gives it a different address. Post leaves the original mailbox intact for owner inspection.
 
 ### How a session proves its address
 
 The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post checks it against the live registration and matching Guardian launch receipt in the host's home. The tool, Guardian and repository key must agree. The receipt supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
 
-Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The service cannot infer the caller from its own environment. Keep the member refusal in the client and require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
+Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. `require_registered_guardian` also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
 
 Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
 
@@ -55,7 +57,7 @@ Apply the address check to every operation, including lookups by letter ID, repl
 One letter has one destination. It carries the sender's stable message ID, an optional ID of the letter it answers, text and every attachment together. Post supplies its own letter ID, verified source, destination, time, authority and delivery record. A reply is a new letter. Quoting or forwarding an owner command between Guardians produces information only.
 
 - Send a single multipart pack with a manifest and all file bytes, also between Guardians. The manifest gives each file a unique part ID, display name, byte count and digest. Text can refer to a part with `cid:` and its ID. Web links and repository plus commit names can provide context. Nothing outside the pack supplies a required file.
-- Refuse missing, extra, duplicate, truncated or mismatched parts, unresolved references and local or relative links. Describe the offending part safely to the sender. Sending instructions also forbid paths in prose, which a parser cannot reliably identify. The store checks inline Markdown links, reference definitions, HTML link attributes and explicit file and cid references. Renderers must apply their own link rules. Post never follows text, fetches links or opens a sender's path.
+- Refuse missing, extra, duplicate, truncated or mismatched parts, `cid:` references without a matching part, and `file:` references. The door gives a general error for invalid metadata or part IDs. Pack validation can name the affected part. Senders include every required file in the pack. Renderers apply their own link rules. Post never follows text, fetches links or opens a sender's path.
 - Count bytes and parts as they arrive. Enforce limits even without a declared length. Stream into private storage under generated names. Display names are inert text. Refuse path components, links and unsafe storage locations. Never execute or unpack a file.
 - A receiver checks the whole pack before presenting it or acknowledging delivery. If a part is unreadable or damaged, give a clear failure naming the part and leave the letter unsettled. Deleting or changing an original after acceptance has no effect.
 
@@ -79,9 +81,9 @@ sequenceDiagram
     P-->>S: Accepted with letter ID
 ```
 
-Post registers a letter on arrival, before writing its pack. The incoming row records the address, IDs and expected layout of its private stage. Stage on the same filesystem, flush and close the files, then publish under the registered ID. On full transfer the index commits the letter as pending and assigns its mailbox cursor, making it visible. A failed write gives no acceptance and Post removes the unfinished pack and its incoming row. No database transaction waits on a sender or receiver. A source may advance its position only after acceptance.
+After the door reads the whole upload, it gives the letter to the store. The store registers a new letter on arrival there, before writing its pack. A connection that breaks during upload leaves no incoming row. The incoming row records the address, IDs and expected layout of its private stage. Stage on the same filesystem, flush and close the files, then publish under the registered ID. The index commits the complete letter as pending and assigns its mailbox cursor, making it visible. A failed write gives no acceptance and Post removes the unfinished pack and its incoming row. No database transaction waits on a sender or receiver. A source may advance its position only after acceptance.
 
-A unique stored entry for the verified source and its message ID decides concurrent retries. For internal mail the source is the sending mailbox, so a replacement session can retry. For a channel include its pairing and the provider's message scope. An identical repeat returns the same receipt and discards the extra copy. A changed destination, text, reply or file under that ID is a conflict. A retry never changes the recorded authority. Compare the logical contents independently of multipart boundaries.
+A unique stored entry for the sending mailbox and its message ID decides concurrent retries, so a replacement session can retry. A changed destination, reply or manifest under that ID is a conflict. A repeat recognized at admission returns the original receipt without reading the part streams or staging a second copy. Compare the logical manifest independently of multipart boundaries.
 
 | Interruption | Recovery |
 | --- | --- |
@@ -89,11 +91,12 @@ A unique stored entry for the verified source and its message ID decides concurr
 | Commit succeeds but the reply is lost | Retry returns the saved ID, with one mailbox entry |
 | Restart finds files without a row | Leave them in place |
 | A stored row lacks a complete pack | Keep the record and surface the damage. Do not report delivery |
-| The index is missing beside existing packs, unreadable or incompatible | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
+| The index format changes and the index holds no letters | Recreate the letter schema in one transaction and keep the last assigned cursor |
+| The index is missing beside existing packs, unreadable, or incompatible while it still holds letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
-Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders, so an interruption can leave only unreferenced files. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
+Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
-The store assumes a local filesystem and one writer process under the host lock. Within that process, uploads reserve their declared pack bytes and one letter slot until publication or cleanup. A repeat recognized at admission needs no staging and uses the receipt retained at that point. Fetch verifies and returns the complete pack in memory, within the pack limit. A page holds at most 100 envelopes.
+The store assumes a local filesystem and one writer process under the host lock. Within that process, uploads reserve their declared pack bytes and one letter slot until publication or cleanup. Fetch verifies and returns the complete pack in memory, within the pack limit. A page holds at most 100 envelopes.
 
 Recovery holds the host lock and runs SQLite's full integrity check before using incoming rows to find unfinished files. An incoming row defines both possible folder names and the expected part files, so cleanup can remove partial uploads even if the manifest is missing or incomplete. Expiry checks the stored manifest before deleting a pack. Both paths preserve folders with links or unexpected entries. The Windows publication path uses a same-volume rename and file flushes. Recovery surfaces a missing pack if a power loss loses the directory update after the index commits.
 
@@ -110,7 +113,7 @@ Recovery holds the host lock and runs SQLite's full integrity check before using
 
 List pending envelopes in acceptance order, in bounded pages. Continue after the last sequence seen so settling a letter cannot skip its neighbour. Fetch the pack by ID. Neither operation changes state. Only the addressed mailbox can confirm delivery or handling. An empty list means the mailbox has no pending mail. Unavailable storage gives an error.
 
-Two sessions can fetch the same letter. The first delivery confirmation records the receiving session and time. The first valid handling confirmation after delivery records who settled it and when. Each change is one conditional database write. A repeat returns the recorded outcome. No confirmation can move a letter backwards or replace the recorded actor. Use a non-secret session reference for attribution.
+Two sessions can fetch the same letter. The first delivery confirmation verifies the pack and records the receiving session and time. The first valid handling confirmation after delivery records who settled it and when, even if the pack was damaged after delivery. Each change is one conditional database write. A repeat returns the recorded outcome. No confirmation can move a letter backwards or replace the recorded actor. Use a non-secret session reference for attribution.
 
 If a session exits after delivery, another session at that address sees the letter as delivered and unfinished. It can inspect the work and finish it without waiting for a timeout. Post can record settlement once. It cannot guarantee that two readers never act on the same text. Check the result of a real-world action before repeating it.
 
@@ -142,7 +145,8 @@ Every channel starts without permission to command, including Telegram and exter
 | Broadcast | Yes | No | No |
 | Command | No | Yes | Yes |
 | Information source | No | Yes | No |
-| Between Guardians | Only to a mailbox | Yes | No |
+
+Mail between Guardians uses a mailbox route.
 
 1. The owner starts pairing on the computer, selects the mailbox, channel and kind, and supplies any provider credential privately. No channel or session can initiate its own grant.
 2. A short-lived, single-use code crosses the channel. For incoming mail the owner sends it from the intended place and identity. For broadcast the owner reads it at the destination and enters it on the computer.
@@ -159,6 +163,8 @@ Revocation takes effect immediately. Keep the original source and grant record f
 **Not built.**
 
 A channel carries packs. Post owns pairing, routing and rights. A channel reply returns through the originating binding if it allows sending. A new outgoing letter names one permitted route. Never fall back to another channel. Built-in channels use a Python `Protocol`. An external channel is a separate program in any language. It uses HTTP through the same local door. No tool-specific plugin or shared Python package is required.
+
+Identify channel repeats by the pairing and the provider's message scope. A repeat keeps the recorded authority.
 
 | HTTP operation | Meaning for this channel |
 | --- | --- |
@@ -192,7 +198,7 @@ Use a dedicated test bot to verify topic routing, incoming and outgoing file lim
 
 ## Service boundary and extension
 
-**Built.** The Python contract and lazy singleton registration in the Post package. The running host opens one store under its lock and closes it after Post's workers finish.
+**Built.** The Python contract and lazy singleton registration in the Post package. The host container wires the Post door for each run. The door opens its store under the host lock and closes it after its workers finish.
 
 Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
 
@@ -201,5 +207,3 @@ Use the owner's `ps-dependency-injection` (`ps.di`) throughout. The host contain
 Give each class one job and its own file. Use a few cohesive named types for addresses, packs and delivery records. Use `Protocol` contracts at boundaries and named fields for data, never data tuples. Group platform differences by platform. Keep Claude, Codex and Copilot out of Post's routing and storage.
 
 To add a channel, implement the same pack and result operations, enforce its provider limits and prove pairing, denial and replay with a test source. Keep rights checks in Post. To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.
-
----

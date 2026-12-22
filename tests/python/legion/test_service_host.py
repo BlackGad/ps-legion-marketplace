@@ -21,6 +21,7 @@ from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
+from legion.host._post_door import PostDoor
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 
@@ -43,7 +44,7 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
 
 
-def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner) -> None:
+def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     state = tmp_path / ".legion/service/state.json"
 
     def serve(make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
@@ -55,7 +56,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         shutdowns: list[bool] = []
         with (
             ThreadPoolExecutor(max_workers=1) as workers,
-            TestClient(make_app(publication, lambda: shutdowns.append(True), home=tmp_path, post=None, workers=workers), base_url="http://127.0.0.1:9090") as client,
+            TestClient(make_app(publication, lambda: shutdowns.append(True), PostDoor(tmp_path, None, workers)), base_url="http://127.0.0.1:9090") as client,
         ):
             headers = {"Authorization": host.folder.read().authorization}
             assert client.get("/unknown").status_code == 403
@@ -79,10 +80,12 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             def request_to_door(request: httpx.Request) -> httpx.Response:
                 return client.request(request.method, request.url, headers=request.headers)
 
-            with httpx.Client(transport=httpx.MockTransport(request_to_door)) as status_client:
-                status = HostClient(host.folder).status(status_client)
-                assert status.code == 0
-                assert "version 1.2.3, PID 42" in status.message
+            status_client = httpx.Client(transport=httpx.MockTransport(request_to_door))
+            with monkeypatch.context() as patch:
+                patch.setattr(httpx, "Client", Mock(return_value=status_client))
+                status = HostClient(host.folder).status()
+            assert status.code == 0
+            assert "version 1.2.3, PID 42" in status.message
 
     runner.serve = serve
     result = host.run(pid=42, version="1.2.3")
@@ -92,7 +95,7 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
     assert [line.split(" ", 2)[-1] for line in log.splitlines()] == ["Legion service started", "Legion service stopped"]
 
 
-def test_status_and_stop_ignore_state_without_a_held_lock(tmp_path: Path, host: Host) -> None:
+def test_status_and_stop_ignore_state_without_a_held_lock(tmp_path: Path, host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     state = tmp_path / ".legion/service/state.json"
     state.parent.mkdir(parents=True)
     host.folder.lock.touch()
@@ -102,17 +105,18 @@ def test_status_and_stop_ignore_state_without_a_held_lock(tmp_path: Path, host: 
     def unexpected_request(_request: httpx.Request) -> httpx.Response:
         raise AssertionError("an unlocked state file should never be contacted")
 
-    with httpx.Client(transport=httpx.MockTransport(unexpected_request)) as client:
-        assert host_client.status(client).code == 1
-        assert host_client.stop().message == "skip: Legion service (already stopped)"
+    client = httpx.Client(transport=httpx.MockTransport(unexpected_request))
+    monkeypatch.setattr(httpx, "Client", Mock(return_value=client))
+    assert host_client.status().code == 1
+    assert host_client.stop().message == "skip: Legion service (already stopped)"
     assert state.exists()
 
 
 def test_status_and_stop_say_to_try_again_during_start(host: Host) -> None:
     host.folder.path.mkdir(parents=True)
     host_client = HostClient(host.folder)
-    with FileLock(host.folder.lock, preserve_lock_file=True), httpx.Client() as client:
-        for result in (host_client.status(client), host_client.stop()):
+    with FileLock(host.folder.lock, preserve_lock_file=True):
+        for result in (host_client.status(), host_client.stop()):
             assert result.code == 2
             assert result.message == "Legion service is starting. Try again."
 
@@ -170,7 +174,7 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
     with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, home=tmp_path, post=None, workers=workers)
+        app = make_app(state, lambda: None, PostDoor(tmp_path, None, workers))
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

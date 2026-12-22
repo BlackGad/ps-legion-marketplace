@@ -77,9 +77,15 @@ def test_login_fence_blocks_register(paths: ServiceFolder, monkeypatch: pytest.M
     factory = Mock(side_effect=AssertionError("test attempted a real login operation"))
     monkeypatch.setattr(_container, "Service", factory)
     result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "register"])
-    assert result.exit_code == 2
+    assert result.exit_code == 11
     assert "could not be registered" in result.output
     factory.assert_not_called()
+
+
+def test_register_reports_unavailable_login_manager(login: Mock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    login.status.side_effect = ServiceError("login session unavailable")
+    assert command("register", monkeypatch, capsys) == (11, "Legion service could not be registered to start at login")
+    login.register.assert_not_called()
 
 
 def test_container_defines_the_login_entry_for_the_selected_home(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch) -> None:
