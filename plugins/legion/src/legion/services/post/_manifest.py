@@ -19,7 +19,7 @@ from legion.services.post._part import (
 
 
 _INLINE = re.compile(r"\]\(\s*(?:<([^>\n]+)>|([^\s)]*))")
-_REFERENCE = re.compile(r"(?m)^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^>\n]+)>|(\S+))")
+_REFERENCE = re.compile(r"(?m)^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\n]+)>|(\S+))")
 _TAG = re.compile(r"(?i)<[a-z][^<>]*>")
 _HTML = re.compile(r"""(?i)\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
 _EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?:https?://|cid:|file:)[^\s<>()\[\]"'`]*""")
@@ -29,7 +29,7 @@ class Manifest(BaseModel):
     model_config = ConfigDict(frozen=True, hide_input_in_errors=True, extra="forbid")
 
     text: str = Field(max_length=MAX_PACK_BYTES)
-    parts: tuple[Part, ...] = Field(default=(), max_length=MAX_FILES)
+    parts: list[Part] = Field(default_factory=list, max_length=MAX_FILES)
 
     @model_validator(mode="after")
     def check_references(self) -> Self:
@@ -58,4 +58,6 @@ class Manifest(BaseModel):
         raise ValueError("Use a web link or a cid reference to a part in the letter")
 
     def ordered(self) -> Self:
-        return self.model_copy(update={"parts": tuple(sorted(self.parts, key=lambda part: part.part_id))})
+        copy = type(self)(text=self.text, parts=self.parts)
+        copy.parts.sort(key=lambda part: part.part_id)
+        return copy

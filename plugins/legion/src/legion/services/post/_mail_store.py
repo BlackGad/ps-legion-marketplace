@@ -42,7 +42,7 @@ class MailStore:
             self._index = MailIndex(self._files.index())
             try:
                 self._files.recover(self._index.referenced_packs())
-                self._cleanup()
+                self._cleanup(self._clock() - _RETENTION_SECONDS)
             except BaseException:
                 self._index.close()
                 raise
@@ -57,25 +57,29 @@ class MailStore:
             self._closed = True
             self._index.close()
 
-    def _cleanup(self) -> None:
-        for letter_id in self._index.expire(self._clock() - _RETENTION_SECONDS):
-            self._files.discard(letter_id)
+    def _cleanup(self, cutoff: float, *, letter_id: str | None = None) -> None:
+        for expired in self._index.expire(cutoff, letter_id=letter_id):
+            self._files.discard(expired)
 
     @contextmanager
-    def _operation(self) -> Iterator[None]:
+    def _operation(self) -> Iterator[float]:
         with self._lock:
             if self._closed or self._failed:
                 raise PostError("Post storage is unavailable")
             try:
-                self._cleanup()
-                yield
+                cutoff = self._clock() - _RETENTION_SECONDS
+                self._cleanup(cutoff)
+                yield cutoff
             except (OSError, sqlite3.Error):
                 self._failed = True
                 raise PostError("Post storage is unavailable") from None
 
-    def _repeat(self, source: Mailbox, destination: Mailbox, message_id: str, reply_to: str | None, digest: str) -> str | None:
+    def _repeat(self, source: Mailbox, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, cutoff: float) -> str | None:
         row = self._index.repeat(source, message_id)
         if row is None:
+            return None
+        if row["handled_at"] is not None and row["handled_at"] <= cutoff:
+            self._cleanup(cutoff, letter_id=row["letter_id"])
             return None
         saved = self._index.envelope(row)
         if not saved.destination.matches(destination) or saved.reply_to != reply_to or row["manifest_digest"] != digest:
@@ -94,11 +98,11 @@ class MailStore:
             raise PostError("Post pack exceeds 64 MiB")
         digest = hashlib.sha256(data).hexdigest()
         letter_id = uuid4().hex
-        with self._operation():
-            repeat = self._repeat(source, destination, message_id, reply_to, digest)
+        with self._operation() as cutoff:
+            repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
             if repeat is None:
                 if reply_to is not None:
-                    self._index.addressed(source, reply_to)
+                    self._index.addressed(source, reply_to, cutoff)
                 self._reserve(source, letter_id, size)
         if repeat is not None:
             self._files.receive(manifest, streams, None)
@@ -108,8 +112,8 @@ class MailStore:
         try:
             stage = self._files.stage(letter_id, data)
             self._files.receive(manifest, streams, stage)
-            with self._operation():
-                repeat = self._repeat(source, destination, message_id, reply_to, digest)
+            with self._operation() as cutoff:
+                repeat = self._repeat(source, destination, message_id, reply_to, digest, cutoff)
                 if repeat is not None:
                     return repeat
                 self._files.publish(stage, letter_id)
@@ -155,8 +159,8 @@ class MailStore:
             return self._index.pending(mailbox.resolved(), after, limit)
 
     def fetch(self, mailbox: Mailbox, letter_id: str) -> Letter:
-        with self._operation():
-            row = self._index.addressed(mailbox.resolved(), letter_id)
+        with self._operation() as cutoff:
+            row = self._index.addressed(mailbox.resolved(), letter_id, cutoff)
             manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
             parts = self._files.read_parts(row["letter_id"], manifest, collect=True)
             return Letter(envelope=self._index.envelope(row), manifest=manifest, parts=parts)
@@ -164,25 +168,25 @@ class MailStore:
     def confirm_delivery(self, mailbox: Mailbox, letter_id: str, session: str) -> Envelope:
         _check_reference(session, "session reference")
         mailbox = mailbox.resolved()
-        with self._operation():
-            row = self._index.addressed(mailbox, letter_id)
+        with self._operation() as cutoff:
+            row = self._index.addressed(mailbox, letter_id, cutoff)
             if row["delivered_at"] is None:
                 manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
                 self._files.read_parts(row["letter_id"], manifest, collect=False)
                 self._index.deliver(letter_id, session, self._clock())
-                row = self._index.addressed(mailbox, letter_id)
+                row = self._index.addressed(mailbox, letter_id, cutoff)
             return self._index.envelope(row)
 
     def confirm_handling(self, mailbox: Mailbox, letter_id: str, session: str) -> Envelope:
         _check_reference(session, "session reference")
         mailbox = mailbox.resolved()
-        with self._operation():
-            row = self._index.addressed(mailbox, letter_id)
+        with self._operation() as cutoff:
+            row = self._index.addressed(mailbox, letter_id, cutoff)
             if row["delivered_at"] is None:
                 raise PostError("Confirm delivery before handling the letter")
             if row["handled_at"] is None:
                 manifest = self._files.read_manifest(row["letter_id"], row["manifest_digest"])
                 self._files.read_parts(row["letter_id"], manifest, collect=False)
                 self._index.handle(letter_id, session, self._clock())
-                row = self._index.addressed(mailbox, letter_id)
+                row = self._index.addressed(mailbox, letter_id, cutoff)
             return self._index.envelope(row)

@@ -15,7 +15,7 @@ from legion.core._home import (
 from legion.core._service_contract import SERVICE_FOLDER
 from legion.services.post._error import PostError
 from legion.services.post._manifest import Manifest
-from legion.services.post._part import MAX_PACK_BYTES, Part
+from legion.services.post._part import MAX_PACK_BYTES
 from legion.services.post._part_stream import PartStream
 
 
@@ -23,7 +23,6 @@ _INDEX_NAME = "index.sqlite3"
 _MARKER = ".post-pack"
 _MANIFEST = "manifest.json"
 _FOLDER = re.compile(r"(stage|pack)-([0-9a-f]{32})")
-_PART_FILE = re.compile(r"part-(?:0[0-9]|1[0-5])")
 _BLOCK = 128 * 1024
 
 
@@ -39,35 +38,6 @@ def _sync_directory(path: Path) -> None:
 def _regular(path: Path) -> bool:
     info = path.lstat()
     return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not is_reparse_stat(info)
-
-
-def _copy(part: Part, chunks: Iterable[bytes], target: Path | None) -> None:
-    size = 0
-    digest = hashlib.sha256()
-    output = target.open("xb") if target is not None else None
-    try:
-        iterator = iter(chunks)
-        while True:
-            try:
-                chunk = next(iterator)
-            except StopIteration:
-                break
-            except Exception:
-                raise PostError(f"Could not read part {part.part_id}") from None
-            size += len(chunk)
-            if size > part.size:
-                raise PostError(f"Part {part.part_id} exceeds its declared size")
-            digest.update(chunk)
-            if output is not None:
-                output.write(chunk)
-        if size != part.size or digest.hexdigest() != part.digest:
-            raise PostError(f"Part {part.part_id} does not match its size or digest")
-        if output is not None:
-            output.flush()
-            os.fsync(output.fileno())
-    finally:
-        if output is not None:
-            output.close()
 
 
 class PackFiles:
@@ -131,7 +101,7 @@ class PackFiles:
             if index is None:
                 raise PostError(f"Unexpected or duplicate part {stream.part_id}")
             target = folder / f"part-{index:02}" if folder is not None else None
-            _copy(manifest.parts[index], stream.chunks, target)
+            stream.receive(manifest.parts[index], target)
         if remaining:
             raise PostError(f"Missing part {next(iter(remaining))}")
 
@@ -142,17 +112,22 @@ class PackFiles:
 
     def read_manifest(self, letter_id: str, digest: str) -> Manifest:
         folder = self.root / f"pack-{letter_id}"
-        path = folder / _MANIFEST
         try:
-            if is_reparse(folder) or not _regular(path):
+            if is_reparse(folder):
                 raise OSError
-            with path.open("rb") as stream:
-                data = stream.read(MAX_PACK_BYTES + 1)
-            if len(data) > MAX_PACK_BYTES or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError
-            return Manifest.model_validate_json(data)
+            return self._read_manifest(folder / _MANIFEST, digest)
         except (OSError, ValueError):
             raise PostError("Letter pack has a missing or damaged manifest") from None
+
+    @staticmethod
+    def _read_manifest(path: Path, digest: str | None = None) -> Manifest:
+        if not _regular(path):
+            raise ValueError
+        with path.open("rb") as stream:
+            data = stream.read(MAX_PACK_BYTES + 1)
+        if len(data) > MAX_PACK_BYTES or (digest is not None and hashlib.sha256(data).hexdigest() != digest):
+            raise ValueError
+        return Manifest.model_validate_json(data)
 
     def read_parts(self, letter_id: str, manifest: Manifest, *, collect: bool) -> dict[str, bytes]:
         folder = self.root / f"pack-{letter_id}"
@@ -162,22 +137,14 @@ class PackFiles:
             try:
                 if not _regular(path) or path.stat().st_size != part.size:
                     raise OSError
-                digest = hashlib.sha256()
-                size = 0
                 content = bytearray()
                 with path.open("rb") as stream:
-                    while chunk := stream.read(_BLOCK):
-                        size += len(chunk)
-                        if size > part.size:
-                            raise OSError
-                        digest.update(chunk)
+                    for chunk in part.checked_chunks(iter(lambda: stream.read(_BLOCK), b"")):
                         if collect:
                             content.extend(chunk)
-                if size != part.size or digest.hexdigest() != part.digest:
-                    raise OSError
                 if collect:
                     parts[part.part_id] = bytes(content)
-            except OSError:
+            except (OSError, PostError):
                 raise PostError(f"Letter pack has a missing or damaged part {part.part_id}") from None
         return parts
 
@@ -201,12 +168,16 @@ class PackFiles:
             with marker.open("rb") as stream:
                 if stream.read(33) != match[2].encode("ascii"):
                     return
-        except FileNotFoundError:
+            manifest_path = folder / _MANIFEST
+            manifest = self._read_manifest(manifest_path)
+        except (FileNotFoundError, ValueError):
             return
-        files = [path for path in folder.iterdir() if path != marker]
-        if any((path.name != _MANIFEST and not _PART_FILE.fullmatch(path.name)) or not _regular(path) for path in files):
+        expected = {f"part-{index:02}" for index in range(len(manifest.parts))}
+        files = [path for path in folder.iterdir() if path.name not in {_MARKER, _MANIFEST}]
+        if any(path.name not in expected or not _regular(path) for path in files):
             return
         for path in files:
             path.unlink()
+        manifest_path.unlink()
         marker.unlink()
         folder.rmdir()

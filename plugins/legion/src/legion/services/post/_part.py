@@ -1,4 +1,6 @@
+import hashlib
 import re
+from collections.abc import Iterable, Iterator
 
 from pydantic import (
     BaseModel,
@@ -6,6 +8,8 @@ from pydantic import (
     Field,
     field_validator,
 )
+
+from legion.services.post._error import PostError
 
 
 PART_ID = r"[A-Za-z0-9_-]{1,64}"
@@ -27,3 +31,15 @@ class Part(BaseModel):
         if name in (".", "..") or not name.strip() or re.search(r"[/\\:\x00-\x1f\x7f]", name):
             raise ValueError("Use a display name without path components or control characters")
         return name
+
+    def checked_chunks(self, chunks: Iterable[bytes]) -> Iterator[bytes]:
+        size = 0
+        digest = hashlib.sha256()
+        for chunk in chunks:
+            size += len(chunk)
+            if size > self.size:
+                raise PostError(f"Part {self.part_id} exceeds its declared size")
+            digest.update(chunk)
+            yield chunk
+        if size != self.size or digest.hexdigest() != self.digest:
+            raise PostError(f"Part {self.part_id} does not match its size or digest")

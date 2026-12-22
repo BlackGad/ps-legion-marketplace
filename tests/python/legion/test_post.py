@@ -50,7 +50,7 @@ def storage(root: Path) -> Path:
 
 
 def manifest_with(data: bytes, part_id: str = "file") -> Manifest:
-    return Manifest(text=f"See [attachment](cid:{part_id})", parts=(part(data, part_id),))
+    return Manifest(text=f"See [attachment](cid:{part_id})", parts=[part(data, part_id)])
 
 
 def part(data: bytes, part_id: str) -> Part:
@@ -116,10 +116,25 @@ def test_acceptance_is_complete_and_original_file_is_independent(tmp_path: Path)
         assert b"post-test-attachment" not in (storage(tmp_path) / "index.sqlite3").read_bytes()
 
 
-@pytest.mark.parametrize("text", ["[local](file:///local)", "[relative](../a)", "[missing](cid:none)", "cid:none", "[link][ref]\n\n[ref]: notes.md", '<img src="/a">'])
+@pytest.mark.parametrize(
+    "text", ["[local](file:///local)", "[relative](../a)", "[missing](cid:none)", "cid:none", "[link][ref]\n\n[ref]: notes.md", "[read][r]\n\n[r]:\n  ../notes.md", '<img src="/a">']
+)
 def test_rejects_links_outside_the_pack(text: str) -> None:
     with pytest.raises(ValidationError, match=r"web link|missing or invalid"):
         Manifest(text=text)
+
+
+def test_accepts_multiline_https_reference() -> None:
+    text = "[read][r]\n\n[r]:\r\n  https://example.org/notes"
+    assert Manifest(text=text).text == text
+
+
+def test_send_revalidates_mutated_manifest(tmp_path: Path) -> None:
+    mailbox = address(tmp_path)
+    manifest = manifest_with(b"abc")
+    manifest.parts.append(manifest.parts[0])
+    with MailStore(tmp_path, clock=Clock()) as post, pytest.raises(ValidationError, match="Duplicate part"):
+        post.send(mailbox, mailbox, "id", manifest, [])
 
 
 def test_rejects_unsafe_names_duplicate_manifest_ids_and_too_many_parts() -> None:
@@ -127,10 +142,10 @@ def test_rejects_unsafe_names_duplicate_manifest_ids_and_too_many_parts() -> Non
     with pytest.raises(ValidationError, match="display name"):
         Part(part_id="file", display_name="../name", size=0, digest=valid.digest)
     with pytest.raises(ValidationError, match="Duplicate part"):
-        Manifest(text="", parts=(valid, valid))
+        Manifest(text="", parts=[valid, valid])
     with pytest.raises(ValidationError, match="at most 16"):
-        Manifest(text="", parts=tuple(part(b"", f"file-{index}") for index in range(17)))
-    assert Manifest(text="Read [the docs](https://example.org/docs) or https://example.org.").parts == ()
+        Manifest(text="", parts=[part(b"", f"file-{index}") for index in range(17)])
+    assert Manifest(text="Read [the docs](https://example.org/docs) or https://example.org.").parts == []
 
 
 @pytest.mark.parametrize(
@@ -169,14 +184,14 @@ def test_failed_input_stream_leaves_no_letter_and_can_retry(tmp_path: Path) -> N
 
 def test_repeat_uses_logical_content_and_source_address(tmp_path: Path) -> None:
     source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
-    manifest = Manifest(text="See cid:a and cid:b.", parts=(part(b"a", "a"), part(b"b", "b")))
+    manifest = Manifest(text="See cid:a and cid:b.", parts=[part(b"a", "a"), part(b"b", "b")])
 
     def streams() -> list[PartStream]:
         return [PartStream(part_id="b", chunks=[b"b"]), PartStream(part_id="a", chunks=[b"", b"a"])]
 
     with MailStore(tmp_path, clock=Clock()) as post:
         original = post.send(source, destination, "id", manifest, streams())
-        reordered = Manifest(text=manifest.text, parts=tuple(reversed(manifest.parts)))
+        reordered = Manifest(text=manifest.text, parts=list(reversed(manifest.parts)))
         assert post.send(source, destination, "id", reordered, list(reversed(streams()))) == original
         with pytest.raises(PostError, match="does not match"):
             post.send(source, destination, "id", manifest, [PartStream(part_id="b", chunks=[b"a"])])
@@ -185,7 +200,7 @@ def test_repeat_uses_logical_content_and_source_address(tmp_path: Path) -> None:
         with pytest.raises(PostError, match="different letter"):
             post.send(source, destination, "id", Manifest(text="Changed", parts=manifest.parts), streams())
         with pytest.raises(PostError, match="different letter"):
-            post.send(source, destination, "id", Manifest(text=manifest.text, parts=(part(b"c", "a"), part(b"b", "b"))), streams())
+            post.send(source, destination, "id", Manifest(text=manifest.text, parts=[part(b"c", "a"), part(b"b", "b")]), streams())
         with pytest.raises(PostError, match="different letter"):
             post.send(source, destination, "id", manifest, streams(), reply_to=original)
         assert post.send(address(tmp_path, "elsewhere", "sender"), destination, "id", manifest, streams()) != original
@@ -268,12 +283,42 @@ def test_paging_unfinished_delivery_and_seven_day_retention(tmp_path: Path) -> N
         assert post.send(source, destination, "id-1", manifest, []) != first
 
 
+@pytest.mark.parametrize("first_operation", ["fetch", "reply", "retry", "changed retry"])
+def test_retention_applies_beyond_one_cleanup_batch(tmp_path: Path, first_operation: str) -> None:
+    source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
+    clock = Clock()
+    manifest = Manifest(text="Work")
+    with MailStore(tmp_path, clock=clock) as post:
+        settled = []
+        for number in range(65):
+            letter = post.send(source, destination, str(number), manifest, [])
+            post.confirm_delivery(destination, letter, "reader")
+            post.confirm_handling(destination, letter, "reader")
+            settled.append(letter)
+            clock.now += 1
+        letter = settled[-1]
+        clock.now += 7 * _DAY - 1
+        if first_operation == "fetch":
+            with pytest.raises(PostError, match="not found"):
+                post.fetch(destination, letter)
+            assert list(storage(tmp_path).glob("pack-*")) == [storage(tmp_path) / f"pack-{letter}"]
+        elif first_operation == "reply":
+            with pytest.raises(PostError, match="not found"):
+                post.send(destination, source, "reply", manifest, [], reply_to=letter)
+        else:
+            retry = manifest if first_operation == "retry" else Manifest(text="Changed")
+            replacement = post.send(source, destination, "64", retry, [])
+            assert replacement != letter
+            assert not (storage(tmp_path) / f"pack-{letter}").exists()
+            assert [item.letter_id for item in post.pending(destination)] == [replacement]
+
+
 def test_pack_and_in_flight_byte_quotas(tmp_path: Path) -> None:
     source, destination = address(tmp_path, guardian="sender"), address(tmp_path)
     clock = Clock()
     max_part = Part(part_id="file", display_name="file", size=64 * _MIB, digest="0" * 64)
-    manifest = Manifest(text="", parts=(max_part,))
-    reserved = Manifest(text="", parts=(max_part.model_copy(update={"size": 63 * _MIB}),))
+    manifest = Manifest(text="", parts=[max_part])
+    reserved = Manifest(text="", parts=[max_part.model_copy(update={"size": 63 * _MIB})])
 
     def attempt(source: Mailbox, count: int, *, different_sources: bool) -> None:
         next_source = address(tmp_path, f"source-{count}", "sender") if different_sources else source
@@ -336,6 +381,11 @@ def test_recovery_keeps_committed_packs_and_removes_only_owned_orphans(tmp_path:
     unrelated = root / f"pack-{uuid4().hex}"
     unrelated.mkdir()
     (unrelated / "keep").write_text("unrelated", encoding="utf-8")
+    identifier = uuid4().hex
+    marked = root / f"pack-{identifier}"
+    shutil.copytree(pack, marked)
+    (marked / ".post-pack").write_text(identifier, encoding="ascii")
+    (marked / "part-15").write_bytes(b"unrelated")
     (root / "do-not-delete").write_bytes(b"outside the pack")
     with MailStore(tmp_path, clock=clock) as reopened:
         assert send(reopened) == committed
@@ -343,7 +393,16 @@ def test_recovery_keeps_committed_packs_and_removes_only_owned_orphans(tmp_path:
         assert reopened.fetch(destination, committed).parts == {"file": data}
         assert all(not item.exists() for item in recoverable)
         assert (unrelated / "keep").read_text(encoding="utf-8") == "unrelated"
+        assert {entry.name for entry in marked.iterdir()} == {".post-pack", "manifest.json", "part-00", "part-15"}
+        assert (marked / "part-15").read_bytes() == b"unrelated"
         assert (root / "do-not-delete").read_bytes() == b"outside the pack"
+        reopened.confirm_delivery(destination, committed, "reader")
+        reopened.confirm_handling(destination, committed, "reader")
+        (pack / "part-15").write_bytes(b"unrelated")
+        clock.now += 7 * _DAY
+        with pytest.raises(PostError, match="not found"):
+            reopened.fetch(destination, committed)
+        assert {entry.name for entry in pack.iterdir()} == {entry.name for entry in marked.iterdir()}
 
 
 @pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible"])

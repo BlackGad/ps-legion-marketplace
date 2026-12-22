@@ -45,7 +45,7 @@ class MailIndex:
                     db.execute("PRAGMA user_version = 1")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE name IN ('letters', 'pending', 'handled')")}
-                if version != 1 or schema != {_SCHEMA, _PENDING, _HANDLED} or db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                if version != 1 or schema != {_SCHEMA, _PENDING, _HANDLED} or db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise PostError("Post index is damaged or incompatible")
             db.row_factory = sqlite3.Row
         except BaseException:
@@ -96,19 +96,20 @@ class MailIndex:
             self._db.execute(
                 """INSERT INTO letters
                     (letter_id, source_repo, source_guardian, destination_repo, destination_guardian, message_id, reply_to, saved_at, manifest_digest, size)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    letter_id,
-                    os.path.normcase(str(source.repository)),
-                    source.guardian,
-                    os.path.normcase(str(destination.repository)),
-                    destination.guardian,
-                    message_id,
-                    reply_to,
-                    saved_at,
-                    manifest_digest,
-                    size,
-                ),
+                    VALUES (:letter_id, :source_repo, :source_guardian, :destination_repo, :destination_guardian,
+                            :message_id, :reply_to, :saved_at, :manifest_digest, :size)""",
+                {
+                    "letter_id": letter_id,
+                    "source_repo": os.path.normcase(str(source.repository)),
+                    "source_guardian": source.guardian,
+                    "destination_repo": os.path.normcase(str(destination.repository)),
+                    "destination_guardian": destination.guardian,
+                    "message_id": message_id,
+                    "reply_to": reply_to,
+                    "saved_at": saved_at,
+                    "manifest_digest": manifest_digest,
+                    "size": size,
+                },
             )
 
     def pending(self, destination: Mailbox, after: int, limit: int) -> list[Envelope]:
@@ -121,10 +122,11 @@ class MailIndex:
             )
         ]
 
-    def addressed(self, destination: Mailbox, letter_id: str) -> sqlite3.Row:
+    def addressed(self, destination: Mailbox, letter_id: str, cutoff: float) -> sqlite3.Row:
         row = self._db.execute(
-            "SELECT * FROM letters WHERE letter_id = ? AND destination_repo = ? AND destination_guardian = ?",
-            (letter_id, os.path.normcase(str(destination.repository)), destination.guardian),
+            """SELECT * FROM letters WHERE letter_id = ? AND destination_repo = ? AND destination_guardian = ?
+               AND (handled_at IS NULL OR handled_at > ?)""",
+            (letter_id, os.path.normcase(str(destination.repository)), destination.guardian, cutoff),
         ).fetchone()
         if row is None:
             raise PostError("Letter not found in this mailbox")
@@ -138,15 +140,16 @@ class MailIndex:
         with self._db:
             self._db.execute("UPDATE letters SET handled_by = ?, handled_at = ? WHERE letter_id = ? AND delivered_at IS NOT NULL AND handled_at IS NULL", (session, at, letter_id))
 
-    def expire(self, cutoff: float) -> list[str]:
+    def expire(self, cutoff: float, *, letter_id: str | None = None) -> list[str]:
         with (
             self._db,
             closing(
                 self._db.execute(
                     """DELETE FROM letters WHERE sequence IN (
-                    SELECT sequence FROM letters WHERE handled_at <= ? ORDER BY handled_at LIMIT 64
+                    SELECT sequence FROM letters WHERE handled_at <= :cutoff
+                    AND (:letter_id IS NULL OR letter_id = :letter_id) ORDER BY handled_at LIMIT 64
                    ) RETURNING letter_id""",
-                    (cutoff,),
+                    {"cutoff": cutoff, "letter_id": letter_id},
                 )
             ) as deleted,
         ):
