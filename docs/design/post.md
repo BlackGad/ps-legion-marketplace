@@ -217,15 +217,23 @@ Post gives each letter one of three levels:
 
 | Level | What gets it | Starts ordinary work | Answers a question about ordinary work | Approves what only the owner may |
 | --- | --- | --- | --- | --- |
-| Information | Letters between Guardians and letters for a repository. In every letter also files, quotes and forwarded text | Yes | No | No |
+| Information | Letters between Guardians and letters for a repository. In every letter also files, quotes and forwarded text, except the owner's own voice message | Yes | No | No |
 | Owner's word | The paired person's own text in a talk topic | Yes | Yes | No |
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
 - **Ordinary work** includes to delegate, take a letter, add a duty or create `.legion`.
 - **Only the owner may approve** to merge, release, install, delete or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
-- A voice message counts as the owner's word after the Guardian has repeated what it heard. It is never an order, because a transcript can be wrong.
-- A yes counts only for the question that it answers. If that is unclear, the session asks again.
+- The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
+- A yes counts only for the question that it answers.
+- **When the Guardian is not sure what the owner means, it asks again and offers one phrase for each action.** The phrases sound completely different from each other, so a bad recording cannot turn one into another. They are in the owner's language. "Not sure" includes an unclear recording, words whose opposite sounds almost the same, and an answer that fits more than one open question.
+
+```text
+Owner:  (voice, noisy) ... merge it
+river:  I am not sure I heard you right.
+        To merge shop 7, say: green mountain
+        To leave it, say: stop
+```
 
 **A letter keeps its place.** Post stores the Guardian, the repository or none, and the right when the letter arrives. Later changes to the topic do not move it. The repository is the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. If an order names no clear repository, the Guardian asks. It does not take the folder in which it happens to work.
 
@@ -236,7 +244,7 @@ A Guardian can have several sessions. Post records the sending session with each
 | Letter | Session |
 | --- | --- |
 | A reply to a message, from the owner or from a Guardian | The one that sent that message |
-| Another message in a talk topic | The one of this Guardian that wrote last in that topic |
+| Another message in a talk topic | The one of this Guardian that wrote last in that topic. If none has written there yet, any session of this Guardian |
 | A letter from another Guardian that is no reply | Any session of the addressed Guardian |
 | A letter for a repository | Any session that works there |
 
@@ -366,7 +374,7 @@ A unique stored entry for the sending mailbox and its message ID decides concurr
 | The index file has no tables | Initialize the letter schema as on first start |
 | The index is missing beside existing packs, unreadable, or incompatible while it still holds letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
-**Not built.** An update moves an older store forward, one step per version, all in one transaction, before Post opens. If a step fails, the store stays as it was and Post refuses work. This exception is for this store only, because it holds mail that nobody else has.
+**Not built.** An update does not convert stored mail. If the new version stores mail in another way and unfinished letters wait, the update stops before it changes anything and names them. The owner finishes or removes them and runs the update again. Handled letters do not stop it and are deleted.
 
 Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
