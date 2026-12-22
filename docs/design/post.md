@@ -58,7 +58,7 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 | Only outgoing | Follow the work |
 | Only incoming | Leave messages for a repository |
 
-If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. It does not turn into another purpose. Messages that still wait for it fail.
+If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
 
 ## Who gets a message
 
@@ -66,13 +66,13 @@ If the owner later takes an ability away, a purpose that needs it stops and `leg
 
 A Guardian sends one message and does not name topics. Post finds them. Three checks decide, and all three must pass:
 
-| Check | Set by | Decided by | A miss means |
-| --- | --- | --- | --- |
-| Guardian | The owner picks it | Post compares | This topic is not allowed to have it |
-| Repository | The owner enters the path | Post compares | This topic is not allowed to have it |
-| What to send | The owner writes it freely | The Guardian reads it and names its ID | The topic did not ask for it |
+| Check | Set by | Decided by |
+| --- | --- | --- |
+| Guardian | The owner picks it | Post compares |
+| Repository | The owner enters the path | Post compares |
+| What to send | The owner writes it freely | The Guardian reads it and names its ID |
 
-The first two say what is **allowed**. The third says what is **interesting**. A wrong judgement about the text can send too much or too little to a topic, but cannot carry a new message past the first two checks. An answer has [its own way back](#the-way-back).
+The first two say what is **allowed**. The third says what is **interesting**. A wrong judgement about the text cannot carry a new message past the first two checks. An answer has [its own way back](#the-way-back).
 
 Post knows the Guardian from the [session](guardians.md#the-session-id) that sends. The repository is the path the Guardian gives with the message. Post finds the repository of that path and refuses a folder without one, but only the Guardian knows what the message is about.
 
@@ -80,15 +80,7 @@ Post knows the Guardian from the [session](guardians.md#the-session-id) that sen
 
 Free text cannot be compared by code. "Anything that is broken" fits "the build failed" only for someone who understands both. So the Guardian judges the text, and the ID carries its answer back to Post exactly.
 
-1. The owner writes the text for a topic, such as "releases and anything that is broken". Post gives this text a random ID, such as `4f1c`.
-2. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID. The version of the list stands at the end.
-3. The Guardian names every ID that fits its message, or none, and the version of the list it read.
-4. If the list has changed since, Post sends nothing and returns the current list. The Guardian judges again.
-5. Otherwise Post sends the message to those topics, and to every matching topic without a text.
-
-The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. A long list shows the version only at the end of its last page. A list without any text has a version too.
-
-The version matters most when the Guardian names no ID. Without it, a topic added five minutes ago would miss the message, and nobody would notice.
+When the owner writes a text for a topic, Post gives it a random ID, such as `4f1c`. The [context](guardians.md#how-the-context-is-built) lists the texts that this Guardian may use in this place, each with its ID, and the version of the list. With each message the Guardian names that version and every ID that fits, or none.
 
 ```mermaid
 sequenceDiagram
@@ -107,6 +99,10 @@ sequenceDiagram
     P-->>G: accepted for main, shop and releases
     P->>T: deliver
 ```
+
+The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
+
+The version matters most when the Guardian names no ID. Without it, a topic added five minutes ago would miss the message, and nobody would notice.
 
 ### The rule
 
@@ -131,7 +127,6 @@ flowchart TD
 ```
 
 - A message about no repository reaches only topics without a repository filter.
-- Each topic gets a message once, even if several settings match.
 - If no topic matches, the answer says that nobody received it.
 - A letter to a named Guardian needs no list.
 
@@ -145,11 +140,13 @@ An answer goes back the way the letter came:
 
 | The letter came from | The answer goes to |
 | --- | --- |
-| A talk topic | That topic, if it still belongs to this Guardian and still allows the repository of the letter |
-| Another Guardian | That Guardian's mailbox |
-| A topic for leaving messages | Nowhere. That topic only takes messages in, and Post says so |
+| A talk topic | That topic, unless it has [changed](#when-a-topic-changes) since or the owner gave the letter to another Guardian |
+| Another Guardian | That Guardian, or whoever has [the first letter](#which-session-gets-it) now |
+| A topic for leaving messages | Nowhere. That topic only takes messages in |
 
-The repository of the letter decides, not the one that the answer is about: who asks about blog in the shop topic gets the answer there. If the way back is gone, Post says so and sends nothing. It does not choose another topic instead. The Guardian then tells the owner with a new message. An answer reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
+The repository that the answer is about does not matter: who asks about blog in the shop topic gets the answer there. An answer reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
+
+If there is no way back, Post tells the session and sends nothing else by itself. The session tells the owner in its chat or with an ordinary message.
 
 ### Example
 
@@ -171,9 +168,7 @@ The repository of the letter decides, not the one that the answer is about: who 
 
 ### When a text changes
 
-A new text gets a new ID, even for a small correction. A long session may still remember the old meaning, and with the old ID it would judge by that. An ID is not used a second time, for any topic.
-
-Adding, removing or changing a topic changes the version, as does a new or removed text. A Guardian therefore learns about a change with its next message, without reading the context again.
+A new text gets a new ID, even for a small correction, and no ID is used twice. A long session may still remember the old meaning, and with the old ID it would judge by that. Each change of a topic or a text also changes the version, so a Guardian learns about it with its next message.
 
 ### Duties and "What to send"
 
@@ -186,8 +181,6 @@ Both are free text by the owner, for different questions.
 | Read by | Every Guardian, in the list of other Guardians | The Guardian that sends |
 | Result | A question to the owner about delegating | IDs on a message |
 | Used by Post | No | Only its ID |
-
-Post never looks at duties. A Guardian's duty can change without changing who gets its messages.
 
 ## Messages from outside
 
@@ -204,11 +197,13 @@ sequenceDiagram
     P->>P: is this the paired person and place?
     alt Not paired
         P->>P: count it and drop it
+    else Written before the topic changed
+        P-->>W: This topic changed. Please send it again.
     else Talk with a Guardian
         P->>M: Guardian's mailbox, as the owner's word or an order
     else Leave messages for a repository
         P->>M: repository's mailbox, as information
-    else Follow, or no purpose
+    else Follow, stopped or no purpose
         P-->>W: nobody reads this topic
     end
 ```
@@ -217,7 +212,7 @@ Post gives each letter one of three levels:
 
 | Level | What gets it | Starts ordinary work | Answers a question about ordinary work | Approves what only the owner may |
 | --- | --- | --- | --- | --- |
-| Information | Letters between Guardians and letters for a repository. In every letter also files, quotes and forwarded text, except the owner's own voice message | Yes | No | No |
+| Information | Letters between Guardians, letters for a repository and letters that the owner gave to another Guardian. In every letter also files, quotes and forwarded text, except the owner's own voice message | Yes | No | No |
 | Owner's word | The paired person's own text in a talk topic | Yes | Yes | No |
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
@@ -225,7 +220,7 @@ Post gives each letter one of three levels:
 - **Only the owner may approve** to merge, release, install, delete or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
-- A yes counts only for the question that it answers.
+- A yes counts only for the question that it answers, and an approval only for the action that the question or the order names.
 - **When the Guardian is not sure what the owner means, it asks again and offers one phrase for each action.** The phrases sound completely different from each other, so a bad recording cannot turn one into another. They are in the owner's language. "Not sure" includes an unclear recording, words whose opposite sounds almost the same, and an answer that fits more than one open question.
 
 ```text
@@ -235,7 +230,17 @@ river:  I am not sure I heard you right.
         To leave it, say: stop
 ```
 
-**A letter keeps its place.** Post stores the Guardian, the repository or none, and the right when the letter arrives. Later changes to the topic do not move it. The repository is the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. If an order names no clear repository, the Guardian asks. It does not take the folder in which it happens to work.
+Post adds a repository to each letter from a topic: the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. It says what the letter is probably about. It does not decide what [an order](#orders) can approve.
+
+### When a topic changes
+
+A topic changes when its Guardian, repository, purpose or pairing changes. This cuts it off from everything before:
+
+- A message written before the change is not delivered, and neither is a reply to a message from before it. Post tells the writer: "This topic changed. Please send it again."
+- The right to orders ends.
+- A letter that has already arrived stays where it is, but it has no way back through this topic.
+
+For Telegram, the time of the message says when it was written. An own program states the time. Post refuses its message if the time is missing or in the future.
 
 ### Which session gets it
 
@@ -243,12 +248,15 @@ A Guardian can have several sessions. Post records the sending session with each
 
 | Letter | Session |
 | --- | --- |
-| A reply to a message, from the owner or from a Guardian | The one that sent that message |
-| Another message in a talk topic | The one of this Guardian that wrote last in that topic. If none has written there yet, any session of this Guardian |
-| A letter from another Guardian that is no reply | Any session of the addressed Guardian |
+| The result of [delegated](guardians.md#finding-the-right-guardian) work | The one that has the first letter now. If none has it, the result waits with it |
+| Any other reply, from the owner or from a Guardian | The one that sent the message it answers |
+| Another message in a talk topic | The one of this Guardian that wrote last in that topic |
+| Any other letter to a Guardian | Any session of that Guardian |
 | A letter for a repository | Any session that works there |
 
-In the first two cases, that session may be closed or not known. Another session of the Guardian can then take the letter after asking the owner. A reply to a message that Post no longer keeps counts as "another message".
+If a talk topic has no last writer yet, any session of the Guardian takes the letter without asking. If the named session is closed or not known, another session of the Guardian can take it after asking the owner.
+
+A reply to a message that Post no longer keeps counts as "another message", and Post says so in the letter. A bare answer in it, such as "yes", answers nothing, and the session asks again.
 
 ## One worker per letter
 
@@ -269,10 +277,10 @@ stateDiagram-v2
 - Only that session acts on the letter, answers it and settles it. Putting it back releases it.
 - Another session takes over only after the owner agrees. This also holds when Legion cannot tell whether the first session is still open. Post then refuses the first one. No letter is released by a timeout, and no Guardian is locked.
 - Post keeps the first address and the first sender of a letter, whoever has it now. So a repeated send is still recognised.
-- **Send the answer first, then settle.** A stop between the two can repeat an answer, but it does not lose one.
-- A [delegated](guardians.md#finding-the-right-guardian) letter stays open until the result has been sent to where it came from.
+- **If the letter has a [way back](#the-way-back), send the answer first, then settle.** A stop between the two can repeat an answer, but it does not lose one. A letter without a way back is settled when the work is done.
+- When a letter is delegated, the letter to the other Guardian is linked to it. The first letter stays open until the result is there. Taking over the first letter or the result takes over both, with one question.
 
-The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can give one to a Guardian, which releases it from its session and lets it wait for that Guardian, or remove it, which settles it.
+The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove one, which settles it, or give it to a Guardian. That releases it from its session and lets it wait for that Guardian. For another Guardian it becomes information without a way back through the topic it came from.
 
 ## Letters left for a repository
 
@@ -281,23 +289,21 @@ The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished
 Such a letter names no Guardian. The first Guardian that works in the repository and finds it fitting takes it.
 
 - The [context](guardians.md#what-is-in-it) of a repository shows how many letters wait, and any Guardian there can read them.
-- A Guardian takes the letter before it asks the owner about it, so two Guardians do not ask the same question. If one of its duties fits, it takes the letter and does not ask.
+- A Guardian takes the letter before it asks the owner about it, so two Guardians do not ask the same question. If one of its duties fits, it does not ask.
 - Putting back adds a note with the Guardian's name and reason. That Guardian is not offered the letter again, in any of its sessions.
 
 If the letter fits none of the Guardian's duties, it asks the owner once:
 
 | Choice | What happens |
 | --- | --- |
-| Delegate | The Guardian sends a linked letter to the one the owner agrees to, and keeps this one open until the result is there |
-| Do it this once | The Guardian takes it. Its duties stay as they are |
-| Do it, and add the duty | The Guardian takes it and gets the new duty |
+| Delegate | The Guardian sends a linked letter to the one the owner agrees to. The result settles this one |
+| Do it this once | The Guardian does it. Its duties stay as they are |
+| Do it, and add the duty | The Guardian does it and gets the new duty |
 | Put it back | It waits for another Guardian, with the note |
 
-If the owner has not answered when the session goes on with other work, it puts the letter back, and the note says that the owner was asked. Another Guardian takes it if its duty fits, and otherwise does not ask again. A late answer goes to the session that asked. It takes the letter if it still waits, and otherwise tells the owner who has it.
+If the owner has not answered when the session goes on with other work, it puts the letter back, and the note says that the owner was asked. Another Guardian takes it if its duty fits, and otherwise does not ask again. A late answer goes to the session that asked. After "put it back" the letter keeps waiting. After any other choice the session takes it if it still waits, and otherwise tells the owner who has it.
 
 ## Addresses and access
-
-Two kinds of address are described here. The code has the first one.
 
 | | One Guardian in one repository | A Guardian, or a repository |
 | --- | --- | --- |
@@ -374,7 +380,7 @@ A unique stored entry for the sending mailbox and its message ID decides concurr
 | The index file has no tables | Initialize the letter schema as on first start |
 | The index is missing beside existing packs, unreadable, or incompatible while it still holds letters | Preserve the files, refuse Post operations and report the fault through service status. Keep host management available |
 
-**Not built.** An update does not convert stored mail. If the new version stores mail in another way and unfinished letters wait, the update stops before it changes anything and names them. The owner finishes or removes them and runs the update again. Handled letters do not stop it and are deleted.
+**Not built.** An update does not convert stored mail. If the new version stores mail in another way and unfinished letters or outgoing entries wait, the update stops before it changes anything and names them. The owner runs it again when none is left. The update deletes handled letters, finished entries and the receipts that recognise a repeat. So a message written before such an update is not an order.
 
 Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
@@ -421,19 +427,15 @@ The door admits two uploads at a time. It checks the declared length and counts 
 
 **Not built.**
 
-Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time. A paired channel without a purpose carries nothing.
+Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
-| Ability | Meaning |
-| --- | --- |
-| Incoming | It brings messages to Legion |
-| Outgoing | It carries messages from Legion |
-| Topics | It has separate places inside |
+A channel has up to three abilities: **incoming** brings messages to Legion, **outgoing** carries messages from Legion, and **topics** gives it separate places inside.
 
 A built-in channel states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
 
-Removing a topic ends its purpose and its right, and its waiting outgoing messages fail. Removing a channel does this for all its topics and stops its key and open calls. Letters that already arrived stay. The ID of a removed topic or channel is not used again.
+Removing a topic ends its purpose and its right, and its waiting outgoing messages fail. Removing a channel does this for all its topics and stops its key and open calls. Letters that already arrived stay, without a way back. The ID of a removed topic or channel is not used again.
 
 ### A bot
 
@@ -497,13 +499,19 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the channel and the Guardian and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off.
-4. Changing the Guardian, repository, purpose or pairing of the topic turns it off again, as does taking away an ability that it needs. So does a [lost or stolen key](#changing-a-key), for all topics of the channel.
+4. The right ends when [the topic changes](#when-a-topic-changes), when the owner takes away an ability that it needs, and for all topics of a channel when its [key is lost or stolen](#changing-a-key).
 
-Each right has its own ID, and Post records it with each order that arrives.
+Each right has its own ID, and Post records it with each order that arrives. When a right ends, its unfinished orders become information. A new right does not revive them.
 
-- A message that was written before the right was given is not an order, even if it arrives later. For Telegram, the time of the message decides. An own program states when the message was written. If that time is missing, in the future or more than seven days ago, the message is not an order.
-- Directly before the protected action, the session that has the letter asks Post again. Post checks this session, the same right and the repository. If it cannot check, the order is refused. An action outside Legion, such as a merge, needs the same question.
-- A right that ended turns its unfinished orders into information. A new right does not revive them.
+A message is not an order if it was [written](#when-a-topic-changes) before the right was given or more than seven days before it arrives.
+
+**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
+
+- This session has the letter.
+- The right that came with the letter is still alive.
+- The topic allows that repository. A topic for shop cannot approve a merge in blog, or an action outside any repository. A topic for any repository can.
+
+If the topic does not allow the repository, the Guardian says so and asks in a topic that does, or in its session on the computer. If Post cannot check, the action is refused.
 
 The owner is told on the computer when a right changes.
 
@@ -511,14 +519,14 @@ The owner is told on the computer when a right changes.
 
 **Not built.**
 
-Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A slow or broken topic does not hold up the others.
+Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. An answer on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
 The answer to the Guardian lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
-- Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. If not, the entry fails.
+- Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. If a check fails, the entry fails.
 - A temporary failure stays in the queue. An entry that is not delivered within seven days fails.
 - The page of the channel shows failed entries. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
-- A crash between sending and recording can send a message twice. Post passes the letter ID along so that a channel can recognise it.
+- A crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
 - An entry that was delivered or failed is kept for seven days. The pack stays as long as one entry needs it.
 
 ### Calls for an own program
@@ -526,17 +534,13 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the program's name and what may it do? |
-| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised. It can name the message that it answers |
+| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it answers |
 | `GET /channel/letters` | List the entries that wait for this program |
 | `GET /channel/letters/{entry}` | Fetch one complete message |
 | `POST /channel/letters/{entry}/result` | Report that it arrived or failed |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
 
-Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. A program that stays away for more than seven days misses the messages that failed meanwhile.
-
-A program sees only the messages meant for it, and only while it has the ability to receive.
-
-A program with topics names one in each message. Post refuses a topic that the owner has not created.
+Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. A program with topics names one in each message.
 
 ## Keys
 
@@ -548,7 +552,7 @@ Every call from a program carries its key:
 Authorization: Bearer ps-<random text>
 ```
 
-The key alone says which channel is calling. A name inside a message proves nothing. The key is random text rather than a signed token such as JWT, because Post looks up the channel on each call anyway, and a removed key stops working at once.
+The key alone says which channel is calling. A name inside a message proves nothing. Post looks up the key on each call, so a removed key stops working at once.
 
 | The call has | Answer |
 | --- | --- |
@@ -588,7 +592,7 @@ sequenceDiagram
 
 Stopping a key also ends every open line and unfinished call that uses it. While both keys work, the page of the channel shows this and can stop the old one at once. An unused new key expires after a day. The old one then stays, unless it was stopped, and in that case the channel is off until the owner makes another key.
 
-Topics, purposes and waiting messages stay. After "somebody has it, or it is lost", waiting orders become information and the owner allows orders again by hand. For a bot, the owner answers the same question, gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot. A program cannot change its own key, because then a stolen key could lock the owner out.
+Topics, purposes and waiting messages stay. For a bot, the owner answers the same question, gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot. A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
 
@@ -619,7 +623,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- **Use it for one thing** removes all topics of a bot from Legion and gives the whole bot one purpose, after a yes that lists them. Messages that wait for a removed topic fail. They do not go to the new purpose.
+- **Use it for one thing** removes all topics of a bot from Legion and gives the whole bot one purpose, after a yes that lists them.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
@@ -631,8 +635,6 @@ Try topic creation, renaming, file limits and recovery after a stop with a test 
 
 Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/post/`, using `core/` for shared path and launch checks. Reuse the host lock, private service folder, rotating log, FastAPI app and Uvicorn runner. Open Post under the lock before publishing readiness. During shutdown stop admitting work, allow a bounded drain and close storage before releasing the lock. An interrupted upload follows the same recovery rules as a crash.
 
-Use the owner's `ps-dependency-injection` (`ps.di`) throughout. The host container wires constructor dependencies in one place. Shared services are singletons. Per-operation objects are transient. Legion owns FastAPI request middleware and closes request resources. There is no third lifetime. Route handlers request only what they use.
-
-Give each class one job and its own file. Use a few cohesive named types for addresses, packs and delivery records. Use `Protocol` contracts at boundaries and named fields for data, never data tuples. Group platform differences by platform. Keep Claude, Codex and Copilot out of Post's routing and storage.
+The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
 
 To add a channel, implement the same pack and result operations, enforce its provider limits and prove pairing, denial and replay with a test source. Keep rights checks in Post. To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

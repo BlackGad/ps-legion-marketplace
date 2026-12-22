@@ -27,39 +27,15 @@ flowchart LR
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
 
-The first three are one drawing. An interactive page is that drawing plus a pointer, keys and actions. Text without colour is that drawing with the colours left out: the same words, signs and columns in the same places. So a table that is fixed once is fixed everywhere.
+The first three are one drawing. An interactive page adds a pointer, keys and actions. Text without colour has the same words, signs and columns in the same places. So a table that is fixed once is fixed everywhere.
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
 ## How a view becomes output
 
-```mermaid
-sequenceDiagram
-    participant W as Who asks
-    participant C as Command or page
-    participant S as Service
-    participant E as Drawing engine
-    W->>C: legion limits
-    C->>S: read the limits
-    S-->>C: data
-    alt with --json
-        C-->>W: one JSON answer
-    else text
-        C->>E: view, width, colour or not
-        E-->>C: lines
-        C-->>W: lines, then the command ends
-    else page inside legion
-        C->>E: view, width, colour or not
-        E-->>C: lines
-        C-->>W: lines, with keys and Back
-    end
-```
-
 - A service returns data. It never prints and never asks.
 - The engine turns a view into lines. It never reads data and never decides what is true.
-- The command or page chooses the form and owns the keyboard.
-
-With `--json` the engine is not used at all, so a program does not wait for it.
+- The command or page chooses the form and owns the keyboard. For JSON it does not use the engine.
 
 ## The pieces
 
@@ -85,7 +61,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-There is no way to force colour into a file. Text that is saved or sent on stays clean.
+There is no way to force colour into a file.
 
 **Colour is never the only sign.** Each meaning has a word or a mark that remains without it:
 
@@ -98,7 +74,7 @@ There is no way to force colour into a file. Text that is saved or sent on stays
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
 
-Without colour nothing else changes. `legion --no-color` is still fully interactive.
+`legion --no-color` is still fully interactive.
 
 ## Width
 
@@ -152,7 +128,7 @@ An interactive page needs a person at a terminal. Without one, `legion` does not
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Mail with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row continues a session on another account |
+| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Mail with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
 | New session | First the Guardian, then the account | A Guardian can be created here. Without an account, the page shows the command that adds one |
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
@@ -163,7 +139,7 @@ An interactive page needs a person at a terminal. Without one, `legion` does not
 
 - The start page shows eight sessions, pinned ones first, and a row that shows all.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
-- Rights grow only here. A command can prepare a purpose or remove a whole topic, channel or right, but it never asks and opens no page.
+- Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
 
 Pages follow the same rules everywhere:
 
@@ -184,15 +160,12 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## What must stay true
 
-- A value that several forms show is the same in all of them.
-- Only the engine draws. No service, command or page builds its own borders, columns or colour codes.
 - Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine reads no markup in it and removes control characters, so such a text cannot recolour or clear the terminal or fake a line.
-- No form contains a token or the full [call ID](guardians.md#the-session-id) of a session. A new key is shown once on its page, and there is no command or JSON that shows it again.
-- Output that is not for a terminal never contains colour codes.
+- No view contains a token or the [call ID](guardians.md#the-session-id) of a session. A new key is shown once on its page, and there is no command or JSON that shows it again.
 
 ## Libraries
 
-Legion uses Rich to draw and measure, and Questionary for keys and typing. Both are hidden behind the engine and the interactive pages, so the rest of the code does not depend on them. Plain text and pages then share one drawing, and a change of library stays in one place.
+Legion uses Rich to draw and measure, and Questionary for keys and typing. Both are hidden behind the engine and the interactive pages, so the rest of the code does not depend on them.
 
 ## Adding a view
 
