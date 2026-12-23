@@ -804,7 +804,7 @@ def _limit_check_progress(account: str) -> None:
     click.echo(f"Checking limits for {account}...", err=True)
 
 
-@main.command("dismiss", hidden=True, help="Release this repository from the legion: remove what setup added, then .legion/")
+@main.command("dismiss", hidden=True, help="Release this repository from the legion and remove what setup added.")
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:

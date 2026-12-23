@@ -143,7 +143,8 @@ def test_conflicting_add_refuses_and_absent_remove_skips(home: Path, capsys: pyt
     assert settings_path(home).read_bytes() == before
 
 
-def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path) -> None:
+@pytest.mark.parametrize("active", [False, True])
+def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path, active: bool) -> None:
     path = settings_path(home)
     data = json.loads(path.read_text(encoding="utf-8"))
     data["channels"] = [
@@ -151,7 +152,9 @@ def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path) -> None:
         {"id": "valid", "kind": "telegram", "target": "2", "guardian": "other"},
     ]
     path.write_text(json.dumps(data), encoding="utf-8")
-    assert _channel.remove(home, "stale") == "removed: channel stale"
+    channels = frozenset({"stale"}) if active else frozenset()
+    with registered(home, account=("claude", "claude1"), launch_id="a" * 32, guardian="keeper", repo=repo_key(home), session_id="7c1e", channels=channels):
+        assert _channel.remove(home, "stale") == ("removed: channel stale from session 7c1e." if active else "removed: channel stale")
     assert saved_channels(home) == [data["channels"][1]]
 
 
@@ -168,7 +171,7 @@ def wait_for_file(path: Path, child: subprocess.Popen[str]) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("receipt", ["published", "missing"])
-def test_remove_refuses_while_a_session_holds_the_channel(home: Path, capsys: pytest.CaptureFixture[str], receipt: str) -> None:
+def test_remove_names_the_session_and_leaves_it_running(home: Path, capsys: pytest.CaptureFixture[str], receipt: str) -> None:
     repo = home / "active-repo"
     repo.mkdir()
     ready = home / "registered"
@@ -192,10 +195,10 @@ with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardi
             wait_for_file(ready, child)
             assert legion(home, *add_words()) == 0
             assert capsys.readouterr().out == "added: channel my-telegram\n"
-            before = settings_path(home).read_bytes()
-            assert legion(home, *REMOVE) == 1
-            assert capsys.readouterr().err == "Error: channel my-telegram is used by session 7c1e; close it first\n"
-            assert settings_path(home).read_bytes() == before
+            assert legion(home, *REMOVE) == 0
+            assert capsys.readouterr().out == "removed: channel my-telegram from session 7c1e. The tool's receiver can keep reading until the tool closes.\n"
+            assert saved_channels(home) == []
+            assert child.poll() is None
         finally:
             child.communicate(input="x", timeout=10)
     assert legion(home, *REMOVE) == 0
@@ -258,7 +261,7 @@ main(sys.argv[2:], prog_name="legion")
 
 @pytest.mark.integration
 @pytest.mark.parametrize("winner", ["remove", "admission"])
-def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.MonkeyPatch, winner: str) -> None:
+def test_remove_can_follow_admission(home: Path, monkeypatch: pytest.MonkeyPatch, winner: str) -> None:
     assert GIT
     repo = home / "repo"
     subprocess.run([GIT, "init", "--quiet", str(repo)], check=True, timeout=10)
@@ -303,10 +306,9 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
                 check=False,
                 timeout=10,
             )
-            assert result.returncode == 1
-            assert result.stderr.endswith("; close it first\n")
-            assert result.stderr.startswith("Error: channel my-telegram is used by session ")
-            assert saved_channels(home)[0]["id"] == "my-telegram"
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.startswith("removed: channel my-telegram from session ")
+            assert saved_channels(home) == []
         finally:
             release.touch()
             output, errors = launch.communicate(timeout=15)

@@ -11,6 +11,7 @@ from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
+SESSION_LOCK_SECONDS = 2
 
 
 def sessions_folder(home: Path) -> Path:

@@ -37,7 +37,6 @@ from legion.core._launch_record import (
     launch_path,
     publish_launch,
 )
-from legion.core._live_launch import LiveLaunch
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._reads import Reads
 from legion.core._session_store import (
@@ -233,16 +232,7 @@ def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
     return token
 
 
-def _check_requested_channels(home: Path, settings: PersonalisationSettings, guardian: str, channels: tuple[str, ...]) -> None:
-    if channels:
-        busy = {channel: row for row in _stop_event.awake_launches(home) for channel in row.channels}
-        for channel in channels:
-            if holder := busy.get(channel):
-                _owned_channel(settings, channel, guardian)
-                raise OverseerError(f"channel {channel} is used by {holder.session_label}; close it first")
-
-
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: dict[str, LiveLaunch], warnings: list[str]) -> dict[str, Path]:
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, warnings: list[str]) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
@@ -254,15 +244,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             raise OverseerError(CHANNEL_CHANGED)
         state = descriptor.states.get(agent.tool)
         folder = _home.channel_folder(state.folder, channel_id, home) if state is not None else None
-        holder = busy.get(channel_id)
-        if holder is not None:
-            reason = f"channel {channel_id} is used by {holder.session_label}"
-            if channel_id in launch.required_channels:
-                raise OverseerError(f"{reason}; close it first")
-            del launch.channels[kind]
-            if holder.session_id != launch.session_id:
-                warnings.append(f"{reason}; starting without it")
-            continue
         if state is not None and folder is not None:
             if reason := _receivers.check_receiver(folder, descriptor, home):
                 if channel_id in launch.required_channels:
@@ -504,7 +485,6 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     warnings: list[str] = []
     with ExitStack() as registration, ExitStack() as unstarted:
         with FileLock(lock):
-            busy = {channel: row for row in _stop_event.awake_launches(home) for channel in row.channels}
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
                 settings = _settings_io.load(home)
@@ -515,7 +495,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
                 _require_overseer(agent.tool)
-                folders = _admit_channels(settings, agent, launch, home, busy, warnings)
+                folders = _admit_channels(settings, agent, launch, home, warnings)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
                     token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
@@ -728,7 +708,6 @@ def prepare_launch(
         selected = _select(eligible, account or picked_account, required, (), guardian)
         launch = _launch(settings, selected, (), arguments, home, repo=repo, guardian=guardian, pairing=pairing)
     else:
-        _check_requested_channels(home, settings, guardian, channels)
         try:
             selected = _select(settings, account or picked_account, tool, channels, guardian)
         except OverseerError as error:
@@ -785,7 +764,6 @@ def continue_session(
         thread = read_thread(home, session_id)
     planned, words = _session_plan(agent, thread, home)
     resume = bool(thread and planned == thread and words)
-    _check_requested_channels(home, settings, session.guardian, channels)
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
     launch.thread = planned
     launch.new_conversation = not resume

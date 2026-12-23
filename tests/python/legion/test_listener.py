@@ -11,7 +11,7 @@ from launch_fakes import write_guardian_registration
 
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
-from legion.services.channels import _listener, _telegram
+from legion.services.channels import _channel, _listener, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
 
 BOT_KEY = "123456:secret-token"
@@ -96,7 +96,7 @@ def test_listener_rechecks_the_launch_after_a_poll(tmp_path: Path, bot_folder: P
             assert calls == ["getUpdates"]
             assert claim.read_text(encoding="utf-8") == str(os.getpid())
             if loss == "row-removed":
-                (tmp_path / ".legion/configuration/personalisation.json").write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+                assert _channel.remove(tmp_path, "main") == "removed: channel main"
             else:
                 child.kill()
                 child.wait(timeout=5)

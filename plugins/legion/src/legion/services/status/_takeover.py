@@ -17,7 +17,7 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._settings_models import placement, resolve_worker
-from legion.services.channels import _queue
+from legion.services.channels import _channel, _queue
 from legion.services.channels._inbox import has_pending
 from legion.services.limits._summary import limit_summary
 from legion.services.repository._repository import (
@@ -152,8 +152,9 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
     repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
     receipt = takeover_launch(repo, home)
-    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=receipt.channel, session=receipt.session_id or None)
     settings_state, settings, _ = read_settings_state(home)
+    channel = receipt.channel if _channel.launch_binding(settings, receipt) is not None else ""
+    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=channel, session=receipt.session_id or None)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     limits: list[str] = []
     local_accounts = [(agent, resolve_worker(settings, agent.worker)) for agent in settings.agents if placement(agent) == "local"] if settings else []
@@ -190,6 +191,6 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         inbox_pending=has_pending(receipt.guardian, home),
-        channel_pending=_queue.has_pending(home, receipt.guardian, receipt.channel),
+        channel_pending=_queue.has_pending(home, receipt.guardian, channel),
         warnings=dispatch_warnings + handoff_warning,
     )

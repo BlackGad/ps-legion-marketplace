@@ -5,7 +5,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -392,7 +392,11 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
     except CollectError:
         stopped = None
     if stopped == "sealed":
-        raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        request = json.loads(row["request"])
+        target_exists = Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
+        if target_exists:
+            raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        stopped = None  # Keep the sealed result available for manual recovery.
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
     if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
@@ -424,8 +428,13 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
 def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
         repo = _repo(_row(home, id))
-        with _guard.guard(repo):
-            _repository.require_guardian(repo, home)
+
+        # When the checkout is gone, the settlement lock still protects abandonment.
+        def repository_guard():
+            return nullcontext() if abandon and not repo.is_dir() else _guard.guard(repo)
+
+        with repository_guard() as guard:
+            _repository.require_guardian(repo if guard is not None else None, home)
             _journal.reconcile(home, recover_contained=False, dispatch_id=id)
             row = _row(home, id)
         launch = json.loads(row["launch"])
@@ -447,10 +456,12 @@ def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] 
             if state != "finished":
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; {COLLECT_COMMAND} {id} -p abandon true gives it up.")
 
-        with _guard.guard(repo) as guard:
-            caller = _repository.require_guardian(repo, home)
+        with repository_guard() as guard:
+            caller = _repository.require_guardian(repo if guard is not None else None, home)
 
             def note(what: str) -> None:
+                if guard is None:
+                    return
                 warning = _activity.note(repo, home, guard, what, caller.guardian)
                 if warning and warn is not None:
                     warn(warning)

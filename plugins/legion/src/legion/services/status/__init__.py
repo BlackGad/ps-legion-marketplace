@@ -10,6 +10,7 @@ from pydantic import (
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
+from legion.services.channels._channel import launch_binding
 from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
@@ -397,7 +398,8 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if awake:
         for row in sorted(awake_launches(home), key=lambda entry: entry.started, reverse=True):
             if row.guardian in awake and (receipt := read_registered_guardian_launch(home, row.launch_id, row.guardian, row.repository)):
-                awake[row.guardian].append(AwakeSession(id=receipt.session_id or None, repository=str(receipt.repo), channel=receipt.channel or None))
+                channel = receipt.channel if launch_binding(settings, receipt) is not None else None
+                awake[row.guardian].append(AwakeSession(id=receipt.session_id or None, repository=str(receipt.repo), channel=channel))
     guardian_status = [GuardianStatus(id=guardian, sessions=sessions) for guardian, sessions in awake.items()]
     dispatch_repo = repo
     if shutil.which("git") is not None:

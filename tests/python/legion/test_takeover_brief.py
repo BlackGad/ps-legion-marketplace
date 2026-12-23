@@ -205,7 +205,7 @@ def test_context_write_refuses_override_for_nonpersonal_scopes(launched: tuple[P
     [
         ("team", "Private", "Shared mode"),
         ("team", "none", "Shared mode"),
-        ("repo", "none", "Repository mode is unknown. Run legion repository setup or check Git, then retry."),
+        ("repo", "none", "This repository has no Legion setup."),
     ],
 )
 def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, Path], scope: str, mode: str, refusal: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]) -> None:
@@ -664,7 +664,13 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         profile = home / ".legion/guardians" / guardian / "profile.md"
         profile.parent.mkdir(parents=True)
         profile.write_text(f"# {guardian}\n", encoding="utf-8")
-        assert _channel.remove(home, "main") == "removed: channel main"
+        removed = "removed: channel main"
+        if guardian == "peer":
+            removed += ". Unread messages stay saved; add the channel again for keeper to read them."
+        assert _channel.remove(home, "main") == removed
+        brief = read_brief(capsys, "-p", "repo", str(repo))
+        assert brief["launch"]["channel"] == ""
+        assert brief["channel_pending"] is False
         assert _channel.add(home, "main", "telegram", "123", guardian) == "added: channel main"
         launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
         publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
