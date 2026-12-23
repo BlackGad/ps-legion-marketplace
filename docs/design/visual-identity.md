@@ -255,7 +255,7 @@ River · Character ────────────────────�
 - The row of the current choice covers all its lines.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
-### Deleting
+### The danger box
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -272,11 +272,24 @@ River · Character ────────────────────�
 ❯ Type yes to delete:
 ```
 
-- Every deletion uses the same box: a Guardian, a session, a channel, a topic or a duty. The frame, its title and the last line are red.
-- The box names the thing. Below a muted line it lists the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
+```text
+╭─ Allow orders? ──────────────────────────────────────────────╮
+│                                                              │
+│ Channel     @my_test_bot / reviews                           │
+│ Guardian    Stone                                            │
+│ Repository  any repository                                   │
+│                                                              │
+│ Anyone who controls this channel can give orders in your     │
+│ name, including approving a merge or other dangerous work.   │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to allow orders:
+```
+
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic or a duty, and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
-- The person types `yes`. Esc goes back.
-- The word on every page is "Delete".
+- The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
+- The word for a deletion on every page is "Delete".
 
 ### Channels
 

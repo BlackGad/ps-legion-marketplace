@@ -391,7 +391,7 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
-- Deleting a Guardian also deletes its character, notes, duties, handoff and sessions, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#deleting) names the Guardian and its links to channels.
+- Deleting a Guardian also deletes its character, notes, duties, handoff and sessions, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#the-danger-box) names the Guardian and its links to channels.
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
 - Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 

@@ -165,8 +165,7 @@ Pages follow the same rules everywhere:
 - Actions stand in the section of the thing they act on.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Actions that remove something form their own group.
-- A deletion asks in [one box](visual-identity.md#deleting) that names the thing and the links that go with it. The owner types `yes`.
-- A question before a right names the exact thing, with its full Guardian, repository and topic.
+- Every deletion, and the right to give orders, asks in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys are at the bottom when the list scrolls.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
