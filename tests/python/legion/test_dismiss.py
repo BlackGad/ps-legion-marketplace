@@ -8,10 +8,11 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
-import pytest
 import psutil
-from click.testing import CliRunner, Result
+import pytest
+import test_repository
 from cli_runner import run
+from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock
 from launch_fakes import (
@@ -20,8 +21,6 @@ from launch_fakes import (
     register_launch,
     write_guardian_registration,
 )
-import test_repository
-
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.core._context import context_call
@@ -248,7 +247,7 @@ def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("caller", "answer", "approved"), [("owner", "n\n", False), ("guardian", "y\n", True), ("same-guardian", "", True)])
-def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer: str, approved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dismiss_lists_peer_activity_and_asks_once(repo: Path, caller: str, answer: str, approved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     home = repo.parent
     launch = ""
@@ -257,10 +256,12 @@ def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer
         launch = register_launch(home, repo=repo, guardian=guardian, session=True)
         read_contexts(home, launch)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo), session_id="7c1e"):
+    peer = read_guardian_launch(home, register_launch(home, "codex", "codex-a", repo=repo, guardian="peer", session=True))
+    assert peer is not None
+    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id=peer.launch_id):
         result = legion("dismiss", "--yes") if caller == "same-guardian" else legion("dismiss", text=answer)
         assert result.exit_code == 0, result.output
-        assert "Open sessions affected: session 7c1e." in result.output
+        assert f"Sessions affected: session {peer.session_id} (active just now)." in result.output
         assert result.output.count("Apply? [y/N]") == (0 if caller == "same-guardian" else 1)
         assert (repo / ".legion").exists() is not approved
         if approved:
@@ -286,7 +287,7 @@ def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer
     if approved:
         receipt = read_guardian_launch(home, launch)
         assert receipt is not None
-        with _stop_event.registered(home, account=(receipt.tool, receipt.account), launch_id=launch, guardian=receipt.guardian, repo=_home.repo_key(repo), session_id=receipt.session_id):
+        with _stop_event.registered(home, account=(receipt.tool, receipt.account), launch_id=launch):
             handoff = legion("mcp", "overseer", "-p", "session", receipt.call_id, "-p", "handoff", "## Now\nKeep working.", "-p", "tags", '{"handoff.md": "none"}')
             assert handoff.exit_code == 0, handoff.output
             assert "Handoff saved." in handoff.output
@@ -363,7 +364,8 @@ def test_dismiss_checks_for_new_dispatches_at_confirmation(repo: Path, late: str
             def readline(self, size: int = -1, /) -> str:
                 with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
                     if late == "session":
-                        peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo), session_id="7c1e"))
+                        identifier = register_launch(home, "codex", "codex-a", repo=repo, guardian="late-peer", session=True)
+                        peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id=identifier))
                     else:
                         assert reserve(home, "late-dispatch", repo=repo)
                 return super().readline(size)
@@ -387,7 +389,7 @@ def test_dismiss_only_counts_other_launches_in_this_repo(repo: Path, registered_
     if registered_repo == "current":
         read_contexts(home, launch_id)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with _stop_event.registered(home, account=("claude", "owner"), launch_id=launch_id, guardian="fixture-guardian", repo=_home.repo_key(registered_path)):
+    with _stop_event.registered(home, account=("claude", "owner"), launch_id=launch_id):
         result = legion("dismiss", "--yes")
     assert result.exit_code == 0, result.output
     assert not (repo / ".legion").exists()

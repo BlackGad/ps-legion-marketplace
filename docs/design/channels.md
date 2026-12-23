@@ -73,8 +73,8 @@ announced at once):
 Owner messages today arrive by push or by queue and wake, as the kind's
 reference file for the tool says. Guardian messages always go to the inbox,
 whatever the channel kinds, and arrive by wake when the recipient's tool
-has `inboxQueueArgs` and is awake with a recorded conversation; otherwise
-by pull. The skills also tell every session to read at the
+has `inboxQueueArgs` and a launch note with a known conversation. Legion
+chooses the eligible session with the newest activity. Other sessions pull. The skills also tell every session to read at the
 [pull moments](#pull), so a lost wake only delays a message.
 
 ## If it does not fit
@@ -288,13 +288,13 @@ its `from` field.
 | Rule | Protects |
 | --- | --- |
 | No tool takes a channel or a chat. The receipt names the binding; the call uses that row's current target. | A message reaches only the chat the owner bound, whatever text the session reads. |
-| `channel` and `channel_write` need the launch ID of a live Guardian registration with a matching receipt that admitted the binding, and a settings row that still matches it. `inbox` and `inbox_write` need the live registration and receipt. A shell without that launch ID is refused. | Another terminal or another Guardian cannot speak through this Guardian's channel or read its post. |
+| `channel` and `channel_write` need a Guardian launch note that names the binding and a settings row that still matches. `inbox` and `inbox_write` need the caller's launch note. A shell without that launch ID is refused. | Another terminal or another Guardian cannot speak through this Guardian's channel or read its post. |
 | Owner messages only by channel, Guardian messages only by inbox, sender set by Legion. | A peer's message never passes as the owner's approval. |
 | Reads and writes are separate MCP tools: `channel`, `channel_write`, `inbox`, `inbox_write`. | A client's permissions can let a session read freely while sending stays on ask; sending reaches the owner's phone or another Guardian's work. |
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
 | Admission checks the receiver PID files. A live or unverifiable process counts as busy. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
-| `legion channel remove` deletes the binding and names any session using it. | The session stays open. Legion channel reads and sends require a current binding. |
+| `legion channel remove` shows the sessions from launch notes that name the channel, with their last activity, before asking once. The approved removal deletes the binding. | The session stays open. Legion channel reads and sends require a current binding. |
 
 ## When something goes wrong
 

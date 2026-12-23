@@ -74,7 +74,11 @@ def test_running_removes_the_files_of_dead_processes_and_unreadable_files(tmp_pa
             raise psutil.NoSuchProcess(pid)
         return process(pid)
 
-    monkeypatch.setattr(_stop_event, "psutil", SimpleNamespace(Process=inspect, Error=psutil.Error, NoSuchProcess=psutil.NoSuchProcess, STATUS_ZOMBIE=psutil.STATUS_ZOMBIE))
+    monkeypatch.setattr(
+        _stop_event,
+        "psutil",
+        SimpleNamespace(Process=inspect, Error=psutil.Error, AccessDenied=psutil.AccessDenied, NoSuchProcess=psutil.NoSuchProcess, STATUS_ZOMBIE=psutil.STATUS_ZOMBIE),
+    )
     dead = folder / f"{dead_pid}.pid"
     dead.write_text(str(dead_pid), encoding="ascii")
     garbage = folder / "oops.pid"

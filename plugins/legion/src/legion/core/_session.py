@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unicodedata import category
 
@@ -16,6 +16,19 @@ def validate_title(title: str) -> None:
         raise ValueError("Keep call IDs out of session titles.")
 
 
+def activity_text(at: datetime, now: datetime | None = None) -> str:
+    minutes = ((now or datetime.now(UTC)) - at) // timedelta(minutes=1)
+    if minutes < 1:
+        return "active just now"
+    if minutes < 60:
+        return f"active {minutes} min ago"
+    hours = minutes // 60
+    if hours < 24:
+        return f"active {hours} {'hour' if hours == 1 else 'hours'} ago"
+    days = hours // 24
+    return f"active {days} {'day' if days == 1 else 'days'} ago"
+
+
 @dataclass(frozen=True)
 class Session:
     id: str
@@ -24,7 +37,7 @@ class Session:
     account: str
     folder: Path
     created: datetime
-    last_used: datetime
+    last_activity: datetime
     title: str | None = None
     title_by_owner: bool = False
     pinned: bool = False

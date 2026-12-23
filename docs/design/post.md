@@ -328,7 +328,7 @@ Use the resolved repository root and Guardian ID as the address. Post stores one
 
 ### How a session proves its address
 
-The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post checks it against the live registration and matching Guardian launch receipt in the host's home. The tool, Guardian and repository key must agree. The receipt supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
+The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post reads the Guardian launch note in the host's home. The note supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
 
 Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. `require_registered_guardian` also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
 

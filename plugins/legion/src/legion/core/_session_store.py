@@ -1,8 +1,10 @@
 import json
 import re
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
+from os import fstat, utime
 from pathlib import Path
 from uuid import uuid4
 
@@ -42,7 +44,7 @@ def create_session(home: Path, guardian: str, tool: str, account: str, folder: P
         now = datetime.now(UTC)
         session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now)
         save_session(home, session)
-        return session
+        return read_session(home, session_id)
     raise ValueError("no short session IDs available")
 
 
@@ -50,7 +52,8 @@ def save_session(home: Path, session: Session) -> None:
     path = _record_path(home, session.id, "session.json")
     if not path.parent.is_dir():
         raise ValueError(f"session {session.id} is missing")
-    data = asdict(session) | {"folder": str(session.folder), "created": session.created.isoformat(), "last_used": session.last_used.isoformat()}
+    data = asdict(session) | {"folder": str(session.folder), "created": session.created.isoformat()}
+    del data["last_activity"]
     if not session.pinned:
         del data["pinned"]
     atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False)
@@ -63,17 +66,24 @@ def remove_unstarted_session(home: Path, session_id: str) -> None:
     record.parent.rmdir()
 
 
+def touch_session(home: Path, session_id: str) -> None:
+    if session_id:
+        with suppress(OSError, ValueError):
+            utime(_record_path(home, session_id, "session.json"), None)
+
+
 def read_session(home: Path, session_id: str) -> Session:
     try:
-        data = json.loads(_record_path(home, session_id, "session.json").read_bytes())
+        with _record_path(home, session_id, "session.json").open("rb") as record:
+            used_at = datetime.fromtimestamp(fstat(record.fileno()).st_mtime, UTC)
+            data = json.load(record)
         if not isinstance(data, dict) or data.get("id") != session_id:
             raise ValueError
-        guardian, tool, account, folder, created, last_used = [data[key] for key in ("guardian", "tool", "account", "folder", "created", "last_used")]
-        if not all(isinstance(value, str) and value for value in (guardian, tool, account, folder, created, last_used)) or not Path(folder).is_absolute():
+        guardian, tool, account, folder, created = [data[key] for key in ("guardian", "tool", "account", "folder", "created")]
+        if not all(isinstance(value, str) and value for value in (guardian, tool, account, folder, created)) or not Path(folder).is_absolute():
             raise ValueError
         created_at = datetime.fromisoformat(created)
-        used_at = datetime.fromisoformat(last_used)
-        if created_at.tzinfo is None or used_at.tzinfo is None or used_at < created_at:
+        if created_at.tzinfo is None:
             raise ValueError
         title = data.get("title")
         title_by_owner = data.get("title_by_owner", False)
@@ -85,7 +95,7 @@ def read_session(home: Path, session_id: str) -> Session:
         if not isinstance(pinned, bool) or not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
             raise ValueError
         return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned)
-    except (ValueError, OSError, KeyError, RecursionError):
+    except (ValueError, OSError, OverflowError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
 
 
@@ -112,7 +122,7 @@ def list_sessions(home: Path, warn: Callable[[str], None]) -> list[Session]:
         pass
     except OSError:
         warn(f"sessions folder is unreadable; check access to {root}")
-    return sorted(sessions, key=lambda session: (session.last_used, session.id), reverse=True)
+    return sorted(sessions, key=lambda session: (session.last_activity, session.id), reverse=True)
 
 
 def read_thread(home: Path, session_id: str) -> str:

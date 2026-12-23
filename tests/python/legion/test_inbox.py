@@ -19,22 +19,21 @@ from typing import Optional, cast
 from unittest.mock import ANY, MagicMock
 
 import pytest
-
 from launch_fakes import register_launch
-from legion.services.channels import _inbox
-from legion.services.foundry import _az
-from legion.services.foundry._az import AzAccessToken
 from legion.core import _validate
 from legion.core._home import (
     REQUIRED_FILES,
     repo_key,
     settings_path,
 )
-from legion.services.channels._inbox import InboxMessage
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult, _cmd_line
 from legion.core._stop_event import registered
 from legion.hook._hook import mode_text
+from legion.services.channels import _inbox
+from legion.services.channels._inbox import InboxMessage
+from legion.services.foundry import _az
+from legion.services.foundry._az import AzAccessToken
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are .cmd files on Windows only")
 RECIPIENT = "fixture-guardian"
@@ -291,11 +290,11 @@ def test_message_waits_for_sleeping_recipient(inbox_home: Path, repo: Path, fake
 
 def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path, repo: Path, fake_wrapper: Path) -> None:
     home = inbox_home.parent
-    live = register_launch(home, "codex", "codex-a", repo=repo, session=True)
+    live = register_launch(home, "codex", "codex-a", repo=repo, guardian=RECIPIENT, session=True)
     warnings: list[str] = []
     receipt = read_guardian_launch(home, live)
     assert receipt is not None
-    with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo), session_id=receipt.session_id):
+    with registered(home, account=("codex", "codex-a"), launch_id=live):
         identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append)
     assert not warnings
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
@@ -308,11 +307,11 @@ def start_recipient(repo: Path) -> Iterator[Callable[..., None]]:
     with ExitStack() as live:
 
         def start(session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
-            launch = register_launch(home, tool, account, repo=repo, session=True)
+            launch = register_launch(home, tool, account, repo=repo, guardian=RECIPIENT, session=True)
             receipt = read_guardian_launch(home, launch)
             assert receipt is not None
             mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
-            live.enter_context(registered(home, account=(tool, account), launch_id=launch, guardian=RECIPIENT, repo=repo_key(repo), session_id=receipt.session_id))
+            live.enter_context(registered(home, account=(tool, account), launch_id=launch))
 
         yield start
 

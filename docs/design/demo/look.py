@@ -461,7 +461,7 @@ def home(state: State, leave: str) -> str:
 SESSION_KEYS = {"Enter": "continue", "r": "rename", "p": "pin or unpin", "x": "delete"}
 
 
-SESSION_HEADINGS = ["ID", "Guardian", "Working on", "Account", "Last used", ""]
+SESSION_HEADINGS = ["ID", "Guardian", "Working on", "Account", "Last activity", ""]
 
 
 def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, str]], selected: str | None = None, hidden: int = 0) -> str:

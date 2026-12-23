@@ -20,11 +20,6 @@ from pydantic import (
     TypeAdapter,
 )
 
-from legion.services.accounts._accounts import AccountError, get_tool
-from legion.services.accounts._account_command import account_command
-from legion.services.accounts._launchers import LauncherError
-from legion.services.foundry._az import AzAccessToken, check_token
-from legion.services.repository._repository import RepositoryError, read_guardian, require_registered_guardian
 from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
@@ -33,10 +28,15 @@ from legion.core._home import (
     inbox_root,
     resolve_directory,
 )
-from legion.core._launch_record import GuardianLaunch, read_registered_guardian_launch
+from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._run import run_command
+from legion.core._session_store import list_sessions, read_thread
 from legion.core._skill_limits import tool_label
-from legion.core._stop_event import awake_launches
+from legion.services.accounts._account_command import account_command
+from legion.services.accounts._accounts import AccountError, get_tool
+from legion.services.accounts._launchers import LauncherError
+from legion.services.foundry._az import AzAccessToken, check_token
+from legion.services.repository._repository import RepositoryError, calling_guardian, read_guardian
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -154,7 +154,7 @@ def take[M: BaseModel](
 
 
 def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> InboxBatch:
-    folder = _inbox_path(require_registered_guardian(home, "inbox").guardian, home)
+    folder = _inbox_path(calling_guardian(home).guardian, home)
     try:
         messages, more = take(folder, InboxMessage, max_tokens, warn=warn)
     except Timeout:
@@ -172,7 +172,7 @@ def send_to_guardian(
 ) -> InboxReceipt:
     if (guardian is None) == (repo is None):
         raise RepositoryError("Input validation error: inbox_write send takes exactly one of guardian or repo")
-    sender = require_registered_guardian(home, "inbox_write").guardian
+    sender = calling_guardian(home).guardian
     if repo is not None:
         folder = resolve_directory(Path(repo))
         if not folder.is_dir():
@@ -212,10 +212,22 @@ def send(
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
         raise AssertionError("duplicate message ID")
     pointer = f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool."
-    targets = sorted((row for row in awake_launches(home) if row.guardian == recipient and row.session_id), key=lambda row: row.started, reverse=True)
-    for target in targets:
-        launch = read_registered_guardian_launch(home, target.launch_id, recipient, target.repository)
-        if launch is not None and launch.session_id == target.session_id and nudge(launch, pointer, home, warn):
+    targets: dict[str, list[GuardianLaunch]] = {}
+    for launch in session_launches(home):
+        if launch.guardian == recipient:
+            targets.setdefault(launch.session_id, []).append(launch)
+    if not targets:
+        return identifier
+    for session in list_sessions(home, warn):
+        if session.guardian != recipient or session.id not in targets:
+            continue
+        launches = targets[session.id]
+        if len(launches) > 1:
+            # Several windows can share this session. Prefer its recorded conversation.
+            with suppress(ValueError):
+                thread = read_thread(home, session.id)
+                launches.sort(key=lambda launch: launch.thread != thread)
+        if any(nudge(launch, pointer, home, warn) for launch in launches):
             break
     return identifier
 

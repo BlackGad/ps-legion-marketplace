@@ -9,18 +9,14 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import write_guardian_registration
-from rich import console as rich_console
-
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian, save_guardian
-from legion.core._home import guardians_lock, repo_key
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._home import guardians_lock
 from legion.core._output import error_line
 from legion.core._session_store import read_session, save_thread, sessions_folder
-from legion.core._stop_event import registered
 from legion.services import status as status_service
 from legion.services.status import status
+from rich import console as rich_console
 
 pytest_plugins = ["status_parity"]
 
@@ -181,12 +177,12 @@ def write_session(home: Path, identifier: str, folder: Path, last_used: datetime
                 "account": "writer-a",
                 "folder": str(folder),
                 "created": (last_used - timedelta(days=1)).isoformat(),
-                "last_used": last_used.isoformat(),
                 "title": title,
             }
         ),
         encoding="utf-8",
     )
+    os.utime(record, (last_used.timestamp(), last_used.timestamp()))
 
 
 def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -201,9 +197,9 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     output = capsys.readouterr().out
     assert output.index("a100") < output.index("a101")
     assert "no work yet" in output
-    assert "20 min ago" in output
+    assert "active 20 min ago" in output
     assert "writer-a" in output
-    assert "Folder     shop" in output
+    assert ["Folder", "shop"] in [line.split() for line in output.splitlines()]
     assert str(folder) not in output
     assert all(len(line) <= 40 for line in output.splitlines())
     assert "private-conversation" not in output
@@ -216,8 +212,7 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
         "title": None,
         "account": "writer-a",
         "folder": str(folder),
-        "last_used": last_used.isoformat().replace("+00:00", "Z"),
-        "running": False,
+        "last_activity": last_used.isoformat().replace("+00:00", "Z"),
     }
     assert answer["data"][1]["id"] == "a101"
 
@@ -270,38 +265,30 @@ def test_session_list_reads_the_current_guardian_name_and_falls_back_to_id(tmp_p
     assert json.loads(capsys.readouterr().out)["data"][0]["guardian_name"] == "river"
 
 
-def test_lists_match_each_live_registration_and_keep_broken_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_guardian_list_shows_newest_activity_and_keeps_broken_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, folder = tmp_path / "home", tmp_path / "shop"
-    create_guardian(home, Guardian("river", "River", ["Build the shop, including checkout", "Review changes"]), "# River")
+    duties = ["Build the shop, including checkout", "Review changes"]
+    create_guardian(home, Guardian("river", "River", duties), "# River")
     broken = create_guardian(home, Guardian("stone", "Stone", ["Write guides"]), "# Stone")
     broken.with_name("guardian.json").write_text("{", encoding="utf-8")
-    for identifier in ["a100", "a101", "a102", "a103"]:
-        write_session(home, identifier, folder, datetime.now(UTC))
-    for identifier in ["a100", "a101", "a102", "a103"]:
-        publish_launch(launch_path(home, identifier * 8), "example", "writer-a", guardian="river", repo=folder, channel="", session_id=identifier)
-    root = ["--home", str(home)]
-    # The test process and its parent supply two live PIDs without launching a tool.
-    parent = os.getppid()
-    for pid, identifier in [(parent, "a101"), (2147483647, "a102")]:
-        write_guardian_registration(home, folder, pid=pid, tool="example", account="writer-a", launch_id=identifier * 8, guardian="river")
-    with registered(home, account=("example", "writer-a"), launch_id="a100" * 8, guardian="river", repo=repo_key(folder)):
-        assert run([*root, "session", "list", "--json"]) == 0
-        sessions = json.loads(capsys.readouterr().out)["data"]
-        assert {row["id"] for row in sessions if row["running"]} == {"a100", "a101"}
-        assert run([*root, "guardian", "list", "--json"]) == 0
-        guardians = json.loads(capsys.readouterr().out)["data"]
-        assert guardians[0] == {"id": "river", "name": "River", "duties": ["Build the shop, including checkout", "Review changes"], "running_sessions": ["a100", "a101"], "problem": None}
-        assert guardians[1]["id"] == "stone"
-        assert "stone/guardian.json is unreadable" in guardians[1]["problem"]["problem"]
-        assert run([*root, "guardian", "list", "--width", "100"]) == 0
-        output = capsys.readouterr().out
-        assert "Build the shop, including checkout; Review changes" in output
-        assert "a100, a101" in output
-        assert "Fix:" in output
+    newest = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=2, seconds=10)
+    write_session(home, "a100", folder, newest)
+    write_session(home, "a101", folder, newest - timedelta(hours=3))
+    root = ["--home", str(home), "guardian", "list"]
+    assert run([*root, "--json"]) == 0
+    guardians = json.loads(capsys.readouterr().out)["data"]
+    assert guardians[0] == {"id": "river", "name": "River", "duties": duties, "last_activity": newest.isoformat().replace("+00:00", "Z"), "problem": None}
+    assert guardians[1]["id"] == "stone"
+    assert "stone/guardian.json is unreadable" in guardians[1]["problem"]["problem"]
+    assert run([*root, "--width", "100"]) == 0
+    output = capsys.readouterr().out
+    assert "Build the shop, including checkout; Review changes" in output
+    assert "active 2 min ago" in output
+    assert "Fix:" in output
 
 
 def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) - timedelta(minutes=3)
     write_session(tmp_path, "a100", tmp_path, now)
     save_thread(tmp_path, "a100", "private-conversation")
     thread = sessions_folder(tmp_path) / "a100" / "thread.json"
@@ -313,7 +300,7 @@ def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_p
     session = read_session(tmp_path, "a100")
     assert session.title == title
     assert session.title_by_owner is True
-    assert session.last_used == now
+    assert session.last_activity > now
     assert thread.read_bytes() == before
     assert run([*root, "list"]) == 0
     assert title in capsys.readouterr().out
@@ -321,12 +308,12 @@ def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_p
     assert capsys.readouterr().out == "skip: session title (already done)\n"
 
 
-def test_session_rename_refuses_while_launch_admission_holds_the_guard(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_session_rename_succeeds_while_launch_admission_holds_the_guard(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
     with FileLock(guardians_lock(tmp_path)):
-        assert run(["--home", str(tmp_path), "session", "rename", "a100", "New title"]) == 1
-    assert "Try renaming again" in capsys.readouterr().err
-    assert read_session(tmp_path, "a100").title is None
+        assert run(["--home", str(tmp_path), "session", "rename", "a100", "New title"]) == 0
+    assert capsys.readouterr().out == "Renamed session a100.\n"
+    assert read_session(tmp_path, "a100").title == "New title"
 
 
 def test_session_list_warns_about_an_unreadable_record_beside_the_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,4 +1,5 @@
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
 from legion.console import (
@@ -13,6 +14,7 @@ from legion.console import (
 )
 from legion.core._home import resolve_directory
 from legion.core._output import NO_ACCOUNTS
+from legion.core._session import activity_text
 from legion.core._validate import DESCRIPTOR_PROBLEM
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_setup_guidance
@@ -69,13 +71,13 @@ def problem_count(report: StatusReport) -> str:
 
 
 def _guardian_rows(guardians: list[GuardianStatus], home: Path) -> list[list[Cell]]:
+    now = datetime.now(UTC)
     rows = []
     for guardian in guardians:
         if not guardian.sessions:
-            rows.append([Cell(guardian.id), Cell(""), Cell("asleep"), Cell("")])
+            rows.append([Cell(guardian.id), Cell(""), Cell(""), Cell("none"), Cell("")])
         for session in guardian.sessions:
-            state = f"awake in {_display_path(session.repository, home)}"
-            rows.append([Cell(guardian.id), Cell(session.id or ""), Cell(state), Cell(session.channel or "console only")])
+            rows.append([Cell(guardian.id), Cell(session.id), Cell(_display_path(session.repository, home)), Cell(activity_text(session.last_activity, now)), Cell(session.channel or "—")])
     return rows
 
 
@@ -155,7 +157,7 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
         guardian_empty = "None available. See Problems."
     elif not next_step:
         guardian_empty += f" Run {legion} to set one up."
-    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "State", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "Folder", "Last activity", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
     facts = _knowledge_facts(report.knowledge)
     repository = report.repository
     if repository.mode != "none":

@@ -17,8 +17,8 @@ import psutil
 
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
-from legion.core._live_launch import LiveLaunch
+from legion.core._home import owner_path_safe, repo_key, run_folder
+from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -51,8 +51,6 @@ def registered(
     launch_id: str = "",
     guardian: str = "",
     repo: str = "",
-    session_id: str = "",
-    channels: frozenset[str] = frozenset(),
 ) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
@@ -61,7 +59,7 @@ def registered(
     if launch_id:
         contents += f"\n{launch_id}"
     if guardian:
-        contents += f"\n{guardian}\n{repo}\n{session_id}\n{','.join(sorted(channels))}\n{time.monotonic_ns()}"
+        contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
         with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
@@ -110,7 +108,7 @@ def clear_stop(home: Path) -> None:
     stop_path(home).unlink(missing_ok=True)
 
 
-def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] | None:
+def _read_registration(registration: Path, *, for_cleanup: bool = False) -> tuple[psutil.Process, list[str]] | None:
     try:
         lines = registration.read_text(encoding="utf-8").splitlines()
         pid = int(lines[0])
@@ -120,6 +118,9 @@ def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] |
             started = datetime.fromtimestamp(process.create_time(), UTC)
             if (started <= written or _process.same_start_time(started, written)) and still_running(process):
                 return process, lines
+    except (PermissionError, psutil.AccessDenied):
+        if for_cleanup:
+            raise
     except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
         pass
     return None
@@ -142,32 +143,30 @@ def running(home: Path) -> list[int]:
     return [process.pid for process in _registered_processes(home)]
 
 
-def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
+def _live_registrations(home: Path, *, for_cleanup: bool = False) -> Iterator[tuple[psutil.Process, list[str]]]:
     for registration in run_folder(home).glob("*.pid"):
-        if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
+        if owner_path_safe(registration, home) and (entry := _read_registration(registration, for_cleanup=for_cleanup)):
             yield entry
 
 
-def awake_launches(home: Path) -> Iterator[LiveLaunch]:
-    for process, lines in _live_registrations(home):
-        if len(lines) == 9 and lines[3] != "member":
-            with contextlib.suppress(ValueError):
-                yield LiveLaunch(
-                    process=process,
-                    tool=lines[1],
-                    guardian=lines[4],
-                    repository=lines[5],
-                    launch_id=lines[3],
-                    session_id=lines[6],
-                    channels=frozenset(filter(None, lines[7].split(","))),
-                    started=int(lines[8]),
-                )
+def registered_launcher(home: Path, launch: GuardianLaunch) -> psutil.Process | None:
+    # The receiver follows the launcher that owns its lifetime.
+    identity = [launch.launch_id, launch.guardian, repo_key(launch.repo)]
+    return next((process for process, lines in _live_registrations(home) if lines[3:6] == identity and lines[1] == launch.tool), None)
 
 
-def guardian_registration(home: Path, launch_id: str) -> LiveLaunch | None:
-    if not launch_id or launch_id == "member":
-        return None
-    return next((row for row in awake_launches(home) if row.launch_id == launch_id), None)
+def discard_crashed_launches(home: Path) -> None:
+    folder = run_folder(home)
+    if not owner_path_safe(folder, home):
+        return
+    with contextlib.suppress(OSError, psutil.AccessDenied):
+        # Take the notes first. A launcher registers before it publishes its note.
+        notes = [path for path in folder.glob("*.launch") if LAUNCH_ID_PATTERN.fullmatch(path.stem)]
+        live = {lines[3] for _, lines in _live_registrations(home, for_cleanup=True) if len(lines) >= 4}
+        for path in notes:
+            if path.stem not in live:
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
 
 
 def has_registered_ancestor(home: Path) -> bool:

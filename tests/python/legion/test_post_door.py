@@ -7,6 +7,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from legion.core._launch_record import launch_path
+from legion.host._door import make_app
+from legion.host._health import Health
+from legion.host._post_door import PostDoor
+from legion.host._service_state import ServiceState
+from legion.services.post import MailStore
 from post_fixtures import (
     LAUNCH_HEADER,
     LETTERS,
@@ -16,12 +22,6 @@ from post_fixtures import (
     pack,
 )
 from pydantic import SecretStr
-
-from legion.host._door import make_app
-from legion.host._health import Health
-from legion.host._post_door import PostDoor
-from legion.host._service_state import ServiceState
-from legion.services.post import MailStore
 
 
 @pytest.fixture
@@ -92,8 +92,8 @@ def test_publish_failure_refuses_the_letter_and_allows_retry(tmp_path: Path, cli
     assert [letter["letter_id"] for letter in client.get(LETTERS, headers=headers).json()] == [retry.json()["letter_id"]]
 
 
-@pytest.mark.parametrize("mode", ["missing", "expired", "mismatched", "member", "pairing", "generic"])
-def test_door_requires_live_guardian_proof(tmp_path: Path, client: TestClient, mode: str) -> None:
+@pytest.mark.parametrize("mode", ["missing", "member", "pairing", "generic"])
+def test_door_requires_a_guardian_launch_note(tmp_path: Path, client: TestClient, mode: str) -> None:
     repo = mailbox(tmp_path, "repo")
     headers = {} if mode == "missing" else {LAUNCH_HEADER: launch(tmp_path, repo, mode=mode)}
     for verb, path in (("GET", LETTERS), ("GET", f"{LETTERS}/letter"), ("POST", LETTERS), ("POST", f"{LETTERS}/letter/delivered"), ("POST", f"{LETTERS}/letter/handled")):
@@ -152,7 +152,7 @@ def test_door_rechecks_launch_after_reading_the_upload(tmp_path: Path, app: Fast
 
     async def body() -> AsyncIterator[bytes]:
         yield payload[:100]
-        launch(tmp_path, repo)  # Replace the registration while the request is receiving the pack.
+        launch_path(tmp_path, identifier).unlink()
         yield payload[100:]
 
     async def check() -> None:

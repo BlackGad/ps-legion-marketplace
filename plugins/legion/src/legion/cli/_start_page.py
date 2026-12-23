@@ -33,8 +33,6 @@ def _session_group(sessions: list[SessionRow]) -> ActionGroup:
     actions = []
     for session in sessions:
         short_id, *details = session_cells(session, now)
-        if session.running:
-            details[-1] = Cell(f"{details[-1].text} · running")
         actions.append(Action(session.id, short_id, details))
     return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet.", compact_columns=[0, 2, 4])
 

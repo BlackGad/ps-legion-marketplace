@@ -6,10 +6,6 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
-from prompt_toolkit.application import get_app_session
-from prompt_toolkit.input import PipeInput
-from waiting import eventually
-
 from legion.cli._start_page import start_page
 from legion.console import (
     Action,
@@ -20,12 +16,14 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core._home import repo_key
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._session_store import create_session, save_session
 from legion.core._settings_models import Agent
 from legion.core._stop_event import registered
 from legion.services import limits
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from waiting import eventually
 
 
 def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -56,7 +54,7 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
     assert output.index(ids[0]) < output.index(ids[-1])
     assert ids[1] not in output
     if width == 100:
-        assert "Last used" in output
+        assert "Last activity" in output
     else:
         assert f"{ids[0]}  Sample work 0" in output
     assert "Sample work 0" in output
@@ -77,7 +75,7 @@ def test_missing_folder_keeps_selection_and_explains_retry(monkeypatch: pytest.M
     assert "restore its original folder." in output
 
 
-def test_enter_selects_a_running_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     session = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
     launch_id = "1" * 32
     selected = []
@@ -86,11 +84,11 @@ def test_enter_selects_a_running_session(monkeypatch: pytest.MonkeyPatch, tmp_pa
         selected.append(session_id)
         return 0
 
-    with registered(tmp_path, account=(session.tool, session.account), launch_id=launch_id, guardian=session.guardian, repo=repo_key(tmp_path), session_id=session.id):
+    with registered(tmp_path, account=(session.tool, session.account), launch_id=launch_id):
         publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
         with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
             assert start_page(tmp_path, no_color=True, launch=launch, views={}) == 0
-    assert "just now · running" in screen.getvalue()
+    assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
 

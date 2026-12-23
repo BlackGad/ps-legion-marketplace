@@ -234,23 +234,23 @@ def test_post_replays_a_lost_receipt_and_resumes_handling(service_env: dict[str,
                 pytest.fail("private Post data appeared in service output")
 
     with running_host(service_env) as first:
-        peer = launch(tmp_path, source, pid=first.pid)
+        peer = launch(tmp_path, source)
         probe("send", sender=sender, peer=peer)
         stop_and_check(first, sender, peer)
 
     with running_host(service_env) as second:
         letter = probe("retry", sender=sender)
-        recipient = launch(tmp_path, target, pid=second.pid)
+        recipient = launch(tmp_path, target)
         probe("deliver", recipient=recipient, letter=letter)
         stop_and_check(second, sender, recipient)
 
     with running_host(service_env) as third:
-        resumed = launch(tmp_path, target, pid=third.pid)
+        resumed = launch(tmp_path, target)
         probe("handle", recipient=resumed)
         stop_and_check(third, recipient, resumed)
 
     (state.parent / "post/index.sqlite3").write_bytes(b"unreadable Post index")
     with running_host(service_env) as fourth:
-        resumed = launch(tmp_path, target, pid=fourth.pid)
+        resumed = launch(tmp_path, target)
         probe("unavailable", recipient=resumed)
         stop_and_check(fourth, resumed, available=False)
