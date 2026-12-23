@@ -76,7 +76,7 @@ There is no way to force colour into a file.
 | --- | --- | --- |
 | Selected row | Highlighted | `❯` in front |
 | Creates something | Green | `+` in front |
-| Removes something | Red | The word "Remove" or "Delete", in its own group, and a question before it happens |
+| Removes something | Red | The word "Delete", in its own group, and a question before it happens |
 | Low or empty | Yellow or red | `❗`, or the word "empty" |
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
@@ -145,12 +145,12 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` deletes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
+| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `r` and `x` |
+| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `r` and `x` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -165,7 +165,8 @@ Pages follow the same rules everywhere:
 - Actions stand in the section of the thing they act on.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Actions that remove something form their own group.
-- A question before a removal or a right names the exact thing, with its full Guardian, repository and topic.
+- A deletion asks in [one box](visual-identity.md#deleting) that names the thing and the links that go with it. The owner types `yes`.
+- A question before a right names the exact thing, with its full Guardian, repository and topic.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys are at the bottom when the list scrolls.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

@@ -206,7 +206,7 @@ Guardians ───────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [R] Rename · [X] Remove · [Esc] Back
+↑/↓ Move · [Enter] Open · [R] Rename · [X] Delete · [Esc] Back
 ```
 
 ```text
@@ -220,7 +220,7 @@ Guardian ───────────────────────�
                 +6 more lines
   Notes         3 notes
 
-  Remove this Guardian
+  Delete this Guardian
 
 Duties ────────────────────────────────────────────────────────────────
   • developer of the shop: pages, payment and search
@@ -232,7 +232,7 @@ Duties ────────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Change · [R] Rename · [X] Remove · [Esc] Back
+↑/↓ Move · [Enter] Change · [R] Rename · [X] Delete · [Esc] Back
 ```
 
 ```text
@@ -254,6 +254,28 @@ River · Character ────────────────────�
 - The character shows its first three lines and how many more there are.
 - The row of the current choice covers all its lines.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
+
+### Deleting
+
+```text
+╭─ Delete this Guardian? ──────────────────────────────────────╮
+│                                                              │
+│ Guardian    River                                            │
+│                                                              │
+│ ── Will also be deleted ──────────────────────────────────── │
+│                                                              │
+│ Links       @my_test_bot / main                              │
+│             @my_test_bot / reviews                           │
+│                                                              │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to delete:
+```
+
+- Every deletion uses the same box: a Guardian, a session, a channel, a topic or a duty. The frame and its title are red.
+- The box names the thing. Below a muted line it lists the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
+- It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
+- The person types `yes`. Esc goes back.
+- The word on every page is "Delete".
 
 ### Channels
 
