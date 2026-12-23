@@ -9,11 +9,12 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from filelock import FileLock
+from launch_fakes import write_guardian_registration
 from rich import console as rich_console
 
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian, save_guardian
-from legion.core._home import guardians_lock, repo_key, run_folder
+from legion.core._home import guardians_lock, repo_key
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._output import error_line
 from legion.core._session_store import read_session, save_thread, sessions_folder
@@ -282,7 +283,7 @@ def test_lists_match_each_live_registration_and_keep_broken_guardians(tmp_path: 
     # The test process and its parent supply two live PIDs without launching a tool.
     parent = os.getppid()
     for pid, identifier in [(parent, "a101"), (2147483647, "a102")]:
-        (run_folder(home) / f"{pid}.pid").write_text(f"{pid}\nexample\nwriter-a\n{identifier * 8}\nriver\n{repo_key(folder)}", encoding="utf-8")
+        write_guardian_registration(home, folder, pid=pid, tool="example", account="writer-a", launch_id=identifier * 8, guardian="river")
     with registered(home, account=("example", "writer-a"), launch_id="a100" * 8, guardian="river", repo=repo_key(folder)):
         assert run([*root, "session", "list", "--json"]) == 0
         sessions = json.loads(capsys.readouterr().out)["data"]
