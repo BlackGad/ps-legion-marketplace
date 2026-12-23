@@ -1,0 +1,39 @@
+# Telegram
+
+**Not built.** This page says what the skill `legion-telegram` brings to [Post](post.md) as [a channel from a skill](post.md#a-channel-from-a-skill). The general code of Legion contains nothing about Telegram. Today's Telegram channel is described in [Channels](channels.md).
+
+## What the skill brings
+
+| Point | For Telegram |
+| --- | --- |
+| Asks for | The token of a bot, as a secret. Help text: "Make a bot with @BotFather in Telegram and paste its token here." |
+| Check | `getMe` gives the name, the address such as `@my_test_bot` and the mode |
+| Abilities | All four: incoming, outgoing, simple mode and topics mode |
+| Reading | Asks Telegram for new messages. Only one reader per bot is possible |
+| Sending | Text, pictures, voice and files, up to 50 MB from a bot |
+| Commands | All of them |
+
+## Rules
+
+- Only a private chat between the owner and the bot can be paired. In a group, others could read what Legion sends. The part of the chat outside all topics counts as one topic.
+- A corrected message changes nothing in Legion. The bot answers "send it as a new message".
+- A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault it is read again.
+- A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md).
+- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. For a larger file the sender is told this limit.
+- Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
+
+## Commands
+
+| Command | What happens in Telegram |
+| --- | --- |
+| `channel_update` | The display name of the bot changes. Its address cannot change |
+| `mode_update` | `setMySettings` with `has_topics_enabled`, then `getMe` to be sure. The owner does not open Telegram's own settings |
+| `topic_add`, `topic_update` | The topic is created or renamed |
+| `topic_delete` | The topic and its messages stay in Telegram. Someone who writes there is told that nobody reads it |
+| `menu_update` | The list of commands of the bot changes |
+
+The owner can also change the mode in Telegram, and Telegram does not report that. The part reads it with `getMe` at the start and at each check of the channel.
+
+## To try first
+
+Try topic creation, renaming, switching the mode, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.
