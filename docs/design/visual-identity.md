@@ -125,7 +125,10 @@ Sessions ───────────────────────�
   ID     Guardian   Title                     Account    Last activity
   7c1e   River      Fix the login page        ● codex-a  active just now
   a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
+
   Show all
+
+  Continue existing session on another account…
 
 Legion views ──────────────────────────────────────────────────────────
   Guardians
@@ -151,7 +154,7 @@ Legion views ──────────────────────�
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
-| Side action, such as Back or Show all | Muted. Show all stands below its list. A line separates Back or Exit from the group above |
+| Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. A line separates Back or Exit from the group above |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
 | Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |
