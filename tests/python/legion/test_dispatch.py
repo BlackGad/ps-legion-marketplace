@@ -934,16 +934,12 @@ def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, sto
 def test_interrupted_dispatch_command_does_not_reserve_a_run(dispatch: DispatchBench) -> None:
     arguments = dispatch.temp / "start.json"
     arguments.write_text(json.dumps({"action": "start", "request": dispatch.arguments("interrupted")}), encoding="utf-8")
-    # On Windows, Ctrl+C would also reach the test runner, so the command interrupts itself there.
-    script = (
-        "import _thread, sys, threading\n"
-        "from legion.cli import main\n"
-        "def interrupt():\n"
-        "    if sys.stdin.buffer.read(1):\n"
-        "        _thread.interrupt_main()\n"
-        "threading.Thread(target=interrupt, daemon=True).start()\n"
-        "main()\n"
-    )
+    script = "from legion.cli import main\nmain()\n"
+    if sys.platform == "win32":
+        # Ctrl+C would also reach the test runner here, so the command interrupts itself.
+        script = (
+            "import _thread, sys, threading\ndef interrupt():\n    if sys.stdin.buffer.read(1):\n        _thread.interrupt_main()\nthreading.Thread(target=interrupt, daemon=True).start()\n"
+        ) + script
     log = dispatch.temp / "interrupt.stderr"
     with log.open("wb") as stderr, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
         command = [sys.executable, "-c", script, "--home", str(dispatch.home), "mcp", "dispatch", "--input", str(arguments)]
