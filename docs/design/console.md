@@ -154,10 +154,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
-| Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
-| One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and delete topics, switch the mode, check, test, change the key |
-| One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
+| One Guardian | **Not built.** Name, character and notes. Then its duties, then its actions | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
+| Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
+| One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
+| One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
 - **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
@@ -166,10 +166,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 Pages follow the same rules everywhere:
 
-- Actions stand in the section of the thing they act on.
+- What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
+- An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Actions that remove something form their own group.
-- Every deletion, and the right to give orders, asks in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
+- Every deletion, a new key and the right to give orders ask in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are light grey. Only the word for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

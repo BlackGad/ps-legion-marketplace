@@ -61,7 +61,7 @@ The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `h
 | `cli/reports/` | Reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. |
 | `console/` | Measures and draws sections, lists, tables, facts and problems for terminal pages and plain text. The style module supplies colours, borders and marks. Pages group actions and use them for selection, keys and hints. [Console design](docs/design/console.md) |
 | `host/` | Service lifetime, per-user login start, local HTTP door and health. [Service design](docs/design/service.md) |
-| `services/post/` | Private letter packs and mailbox state for verified addresses. [Post design](docs/design/post.md) |
+| `services/post/` | Private letter packs and mailbox state for verified addresses. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 

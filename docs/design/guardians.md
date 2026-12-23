@@ -52,7 +52,7 @@ flowchart LR
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
 | Letter, outgoing entry | Post's database, with the pack on disk | The service |
-| Bot token | The [system's safe](post.md#keys) | The service |
+| Key of a provider | The [system's safe](post.md#keys) | The service |
 
 **Personal notes for a repository** are the owner's own notes about one repository. Only the owner's Guardians see them. They matter when the repository is shared with other people.
 
