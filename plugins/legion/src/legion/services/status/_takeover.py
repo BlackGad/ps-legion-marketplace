@@ -16,8 +16,9 @@ from legion.core._home import (
     legion_home,
     owner_path_safe,
     resolve_directory,
+    same_path,
 )
-from legion.core._launch_record import is_member
+from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _queue
 from legion.services.channels._inbox import has_pending
@@ -26,9 +27,9 @@ from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
     RepositoryMode,
+    calling_guardian,
     code_root,
     repository_mode,
-    require_guardian,
 )
 from legion.services.status import (
     DispatchStatus,
@@ -163,10 +164,17 @@ def overseer_repository(folder: Path, action: str) -> Path:
         return find_repo_root(resolve_directory(folder))
 
 
+def takeover_launch(repo: Path, home: Path) -> GuardianLaunch:
+    launch = calling_guardian(home, repo)
+    if not same_path(launch.repo, repo):
+        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
+    return launch
+
+
 def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str], None] | None = None) -> TakeoverBrief:
     repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
-    receipt = require_guardian(repo, home)
+    receipt = takeover_launch(repo, home)
     launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=receipt.channel)
     settings_state, settings, _ = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []

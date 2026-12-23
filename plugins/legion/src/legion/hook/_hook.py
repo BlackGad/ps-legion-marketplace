@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Optional, TextIO
 
@@ -15,7 +16,7 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_context import READ_CONTEXT, guardian_text
+from legion.core._launch_context import READ_CONTEXT, REREAD_CONTEXT, guardian_text
 from legion.core._launch_record import (
     LAUNCH_ID,
     is_member,
@@ -23,6 +24,7 @@ from legion.core._launch_record import (
     record_thread,
 )
 from legion.core._plugin import PackagedToolsError
+from legion.core._reads import Reads
 
 MEMBER = (
     "legion: you are a legion member. Read the current staged brief named by LEGION_TASK to the end and follow its instructions. "
@@ -59,23 +61,27 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
     if is_member(environment):
         return MEMBER
     repo = find_repo_root(folder)
-    if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
-        return ""
     guardian = NO_GUARDIAN
     update = ""
     if launch_id := environment.get(LAUNCH_ID):
         try:
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
-            if launch is not None and same_path(launch.repo, resolve_directory(repo)):
+            if launch is not None and (launch.session_id or same_path(launch.repo, resolve_directory(repo))):
                 if event:
                     record_thread(home, launch, event)
+                    if launch.session_id and event.get("source") in ("resume", "clear", "compact", "fork", "new"):
+                        with suppress(OSError, ValueError):
+                            Reads(home, launch).reset()
                 guardian = guardian_text(home, launch)
-                return f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}\n{READ_CONTEXT}"
+                instructions = (READ_CONTEXT, REREAD_CONTEXT) if launch.pairing is None else ()
+                return "\n".join(filter(None, (ORCHESTRATED, ASK_PLAINLY, guardian, *instructions)))
         except PackagedToolsError as error:
             update = f"\n{error}"
         except Exception:
             pass  # Keep the session-start guidance if the receipt is unavailable.
+    if not all((repo / ".legion" / name).is_file() for name in REQUIRED_FILES):
+        return ""
     text = f"{ORCHESTRATED}\n{ASK_PLAINLY}\n{guardian}{update}"
     hub = knowledge_hub(configured_home)
     return text if hub is None else f"{text}\n{hub_block(hub).text}"

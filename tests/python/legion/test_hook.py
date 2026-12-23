@@ -110,12 +110,11 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
         monkeypatch.setenv(key, value)
 
     instructions = mode_text(repo, env)
-    assert "context tool or `legion mcp context`" in instructions
+    assert "or `legion mcp context`" in instructions
     assert "Follow next through every page" in instructions
     assert not read_thread(home, receipt.session_id)
     assert run(["mcp", "context"]) == 0
     text = json.loads(capsys.readouterr().out)["data"]
-    assert f"Handoff: {repo / '.legion/state/handoff/fixture-guardian.md'}" in text
     assert MILESTONE not in text
 
     event = {"cwd": str(repo), "session_id": "fixture-thread", "hook_event_name": "SessionStart"}
@@ -126,8 +125,8 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     assert mode_text(repo, env, {**event, "session_id": "another-thread", "source": "clear"}) == instructions
     assert read_thread(home, receipt.session_id) == "another-thread"
     assert mode_text(repo, env | {"LEGION_ROLE": "member", "LEGION_TASK": "brief.md"}) == MEMBER
-    assert "context tool" not in mode_text(repo, env | {"LEGION_TASK": "brief.md"})
-    assert mode_text(foreign, env).endswith(NO_GUARDIAN)
+    assert "Read the base" not in mode_text(repo, env | {"LEGION_TASK": "brief.md"})
+    assert mode_text(foreign, env) == instructions
     launch_path(home, first).unlink()
     assert mode_text(repo, env).endswith(NO_GUARDIAN)
 
@@ -148,13 +147,13 @@ def test_session_start_records_the_tool_conversation(repo: Path, tmp_path: Path,
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     for source in sources:
         thread = f"{source}-thread"
-        assert "context tool" in mode_text(repo, env, event | {id_field: thread, "source": source})
+        assert "Read the base" in mode_text(repo, env, event | {id_field: thread, "source": source})
         assert read_thread(home, receipt.session_id) == thread
         if source == "startup":
             mode_text(repo, env, event | {id_field: "nested-thread", "source": "startup"})
             assert read_thread(home, receipt.session_id) == thread
     bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
-    assert "context tool" in mode_text(repo, env, bad_event)
+    assert "Read the base" in mode_text(repo, env, bad_event)
     assert read_thread(home, receipt.session_id) == f"{sources[-1]}-thread"
 
 
@@ -165,7 +164,17 @@ def test_unwritable_thread_record_keeps_hook_guidance(repo: Path, tmp_path: Path
     assert receipt is not None
     (sessions_folder(home) / receipt.session_id / "thread.json").mkdir()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
-    assert "context tool" in mode_text(repo, env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
+    assert "Read the base" in mode_text(repo, env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
+
+
+def test_unwritable_reads_keep_hook_guidance(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", "codex-a", repo=repo, session=True)
+    receipt = read_guardian_launch(home, launch_id)
+    assert receipt is not None
+    (sessions_folder(home) / receipt.session_id / "reads.json").mkdir()
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+    assert "Read the base" in mode_text(repo, env, {"hook_event_name": "SessionStart", "source": "compact"})
 
 
 @pytest.mark.integration
@@ -319,7 +328,7 @@ def test_hook_imports_no_process_code(repo: Path) -> None:
 import sys
 from pathlib import Path
 from legion.hook._hook import mode_text
-assert mode_text(Path(sys.argv[1]), {"LEGION_HOME": sys.argv[2], "LEGION_LAUNCH_ID": sys.argv[3]}).find("context tool or `legion mcp context`") >= 0
+assert mode_text(Path(sys.argv[1]), {"LEGION_HOME": sys.argv[2], "LEGION_LAUNCH_ID": sys.argv[3]}).find("or `legion mcp context`") >= 0
 banned = {"legion.core._process", "legion.services.repository._repository", "psutil", "pydantic", "click", "filelock", "mcp", "urllib.request", "http.client", "ssl", "httpx", "truststore"}
 assert not banned.intersection(sys.modules), banned.intersection(sys.modules)
 """
@@ -549,7 +558,7 @@ def test_context_instructions_preserve_non_ascii_home_on_cp1252(repo: Path, tmp_
     out.flush()
     text = raw.getvalue().decode("utf-8")
     assert str(home / ".legion/guardians/fixture-guardian/profile.md") in text
-    assert "context tool or `legion mcp context`" in text
+    assert "or `legion mcp context`" in text
 
 
 def test_home_lookup_failure_keeps_mode_guidance(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

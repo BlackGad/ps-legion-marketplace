@@ -4,10 +4,13 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from legion.core._context import overseer_pack
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
 from legion.core._home import repo_key, run_folder
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._session_store import create_session
 
 
@@ -37,10 +40,23 @@ def register_launch(home: Path, tool: str = "claude", account: str = "owner", *,
 
 
 def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *, home: Path | None = None) -> None:
-    # Publish a Guardian launch receipt for the repository and run as that Guardian.
+    home = home or repo.parent
     launch_id = letter * 32
-    publish_launch(launch_path(home or repo.parent, launch_id), "codex", f"codex-{letter}", guardian=f"guardian-{letter}", repo=repo, channel="")
+    guardian, account = f"guardian-{letter}", f"codex-{letter}"
+    session = create_session(home, guardian, "codex", account, repo)
+    publish_launch(launch_path(home, launch_id), "codex", account, guardian=guardian, repo=repo, channel="", session_id=session.id)
+    if repo.is_dir():
+        read_contexts(home, launch_id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
+
+
+def read_contexts(home: Path, launch_id: str) -> None:
+    launch = read_guardian_launch(home, launch_id)
+    assert launch is not None
+    place = find_place(launch.repo, home)
+    reads = Reads(home, launch)
+    reads.record("", overseer_pack(home, launch).read_tag, reads.generation)
+    reads.record(place.key, overseer_pack(home, launch, place).read_tag, reads.generation)
 
 
 # A member cannot run `legion run`; Legion starts a member through this function, so member tests call it the same way.

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -10,7 +11,7 @@ import pytest
 import test_activity
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import register_launch
+from launch_fakes import read_contexts, register_launch
 from launcher_fakes import (
     fake_cli,
     only_on_path,
@@ -29,9 +30,10 @@ local = test_activity.local
 
 def memory_authority(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = repo.parent / "home"
-    launch = register_launch(home, repo=repo, guardian="notes-guardian")
+    launch = register_launch(home, repo=repo, guardian="notes-guardian", session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     test_activity.scan(repo)
+    read_contexts(home, launch)
     return home
 
 
@@ -50,6 +52,7 @@ def test_skipped_remember_logs_nothing(local: Path, monkeypatch: pytest.MonkeyPa
     assert remember(local, home, "Use short summaries", "team").status == "saved"
     before = test_activity.entries(local)
     assert before[-1]["what"] == "notes: saved to team"
+    read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
     assert remember(local, home, "Use short summaries", "team").status == "skipped"
     assert test_activity.entries(local) == before
 

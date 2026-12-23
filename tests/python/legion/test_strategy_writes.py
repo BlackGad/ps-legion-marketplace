@@ -81,16 +81,15 @@ def init_repo(folder: Path) -> None:
 def plain_repo(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = root / "repo"
     repo.mkdir()
-    authorize(repo, monkeypatch)
     write_scaffold(repo)
     seed(repo)
     history(repo / ".legion/state")
+    authorize(repo, monkeypatch)
     return repo
 
 
 def make_repo(root: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = root / "repo"
-    authorize(repo, monkeypatch)
     init_repo(repo)
     owner = owner_of(repo, mode)
     if mode == "private":
@@ -104,6 +103,7 @@ def make_repo(root: Path, mode: Mode, monkeypatch: pytest.MonkeyPatch) -> Path:
     history(repo / ".legion/state")
     git(owner, "add", "-A")
     git(owner, "commit", "--quiet", "-m", "Fixture")
+    authorize(repo, monkeypatch)
     return repo
 
 
@@ -1875,7 +1875,7 @@ def other_launch(repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None
     elif kind == "generic":  # A launch receipt without a Guardian or repository.
         monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo.parent, guardian=""))
     elif kind == "other-repository":
-        authorize(repo.parent / "elsewhere", monkeypatch, "c")
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(repo.parent, repo=repo.parent, session=True))
     else:  # The receipt's own file is gone.
         launch_path(repo.parent, "a" * 32).unlink()
 
@@ -1894,9 +1894,10 @@ def test_write_without_a_guardian_launch_is_refused_through_mcp(shared_repo: Pat
 def test_write_and_repair_without_a_guardian_launch_change_nothing(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     other_launch(shared_repo, monkeypatch, kind)
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")
-    with pytest.raises(StrategyError, match="no Guardian launch for"):
+    message = "Read current context" if kind == "other-repository" else "no Guardian launch for"
+    with pytest.raises(StrategyError, match=message):
         write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent)
-    with pytest.raises(StrategyError, match="no Guardian launch for"):
+    with pytest.raises(StrategyError, match=message):
         repair(shared_repo, shared_repo.parent)
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
     assert not (shared_repo / ".legion/temp/activity.json").exists()

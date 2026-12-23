@@ -111,6 +111,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "expandsRuleImports": {
+          "default": false,
+          "type": "boolean"
+        },
         "threadEvidence": {
           "description": "Conversation evidence (event field, matching values separated by |, and ID field).",
           "items": {

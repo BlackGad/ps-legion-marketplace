@@ -28,7 +28,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#owner-communication). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - Keep the console and channels responsive. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result. If a step must block the session, first tell the owner on the console and every channel, and say when you are back. Never poll in a loop.
-- <a id="follow-pack"></a>Read your launch context in full at every takeover, on resume and after compaction, and follow the pack at every dispatch, resume and review round. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks). The [launch context rule](references/takeover.md#launch-context) says when to read it again.
+- <a id="follow-pack"></a>Read your base context at takeover, on resume and after compaction. Read what each place adds before working there. Follow both texts when you dispatch, resume or review work. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks). The [launch context rule](references/takeover.md#launch-context) says when to read it again.
 
 ## Goal: saving the owner's time
 

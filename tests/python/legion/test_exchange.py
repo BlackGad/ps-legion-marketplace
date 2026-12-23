@@ -57,6 +57,8 @@ def sealed_result(**artifacts: bytes) -> bytes:
 @pytest.mark.parametrize("outside", [False, True])
 def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool) -> None:
     id, token = "task-1", "a" * 32
+    (tmp_path / "repo/.legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     authorize(tmp_path / "repo", monkeypatch)
     output = tmp_path / "wt/.legion/temp"
     output.mkdir(parents=True)

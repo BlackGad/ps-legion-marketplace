@@ -15,7 +15,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
-from launch_fakes import register_launch
+from launch_fakes import read_contexts, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from strategy_fixtures import seed
@@ -23,7 +23,8 @@ from strategy_fixtures import seed
 from legion.core._home import repo_key, settings_path
 from legion.core._stop_event import registered
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._pack import build_pack, read_pack_sources
+from legion.core._pack import build_place_pack
+from legion.core._place import find_place
 from legion.mcp.server import build
 from legion.services.channels import _channel
 from legion.services.repository import _guard
@@ -44,11 +45,12 @@ def launched(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) ->
     for agent in settings["agents"]:
         agent["command"] = str(home / "missing-fixture-agent")
     config.write_text(json.dumps(settings), encoding="utf-8")
-    launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper")
+    launch = register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper", session=True)
     receipt = launch_path(home, launch)
     receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("LEGION_HOME", str(home))
+    read_active(home)
     return repo, home
 
 
@@ -79,11 +81,16 @@ def commit(repo: Path) -> None:
 
 @pytest.fixture
 def private_repo(launched: tuple[Path, Path]) -> Path:
-    repo, _ = launched
+    repo, home = launched
     git(repo, "rm", "--cached", "-r", ".legion")
     git(repo / ".legion", "init", "--quiet")
     git(repo / ".legion", "add", "configuration", "scripts", "state")
+    read_active(home)
     return repo
+
+
+def read_active(home: Path) -> None:
+    read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
 
 
 def context_add(text: str, *args: str) -> list[str]:
@@ -106,6 +113,7 @@ def test_context_write_routes_and_reuses_first_capture(
     path = (repo if scope == "team" else home) / relative_path
     if heading:
         path.write_bytes(b"# Fixture\r\n")
+    read_active(home)
     remembered = "Use українська in reports 📝"
     command = context_add("  " + remembered + "  ", "-p", "scope", scope, "-p", "repo", str(repo))
     assert run(command) == 0
@@ -116,11 +124,12 @@ def test_context_write_routes_and_reuses_first_capture(
     if heading:
         assert saved.startswith(f"# Fixture\r\n\r\n## {heading}\r\n".encode())
         assert saved.endswith(b"\r\n")
+    read_active(home)
     assert run(command) == 0
     assert json.loads(capsys.readouterr().out)["data"]["status"] == "skipped"
     assert path.read_bytes() == saved
 
-    successor = register_launch(home, "claude", "claude-a", repo=repo)
+    successor = register_launch(home, "claude", "claude-a", repo=repo, session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
     assert run(["mcp", "context"]) == 0
     capsys.readouterr()
@@ -142,6 +151,7 @@ def test_context_write_repo_is_personal_and_reuses_resolved_repository_key(launc
     assert b"Personal repository choice" in saved
     assert (repo / ".legion/configuration/workflow.md").read_text(encoding="utf-8") == "fixture"
 
+    read_active(home)
     alias = repo.parent / "alias"
     make_link(alias, repo)
     for location in (Path(), alias, repo / ".legion/configuration"):
@@ -149,7 +159,7 @@ def test_context_write_repo_is_personal_and_reuses_resolved_repository_key(launc
         assert json.loads(capsys.readouterr().out)["data"] == {**receipt, "status": "skipped"}
         assert path.read_bytes() == saved
 
-    successor = register_launch(home, "claude", "claude-a", repo=repo)
+    successor = register_launch(home, "claude", "claude-a", repo=repo, session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", successor)
     assert run(["mcp", "context"]) == 0
     capsys.readouterr()
@@ -162,12 +172,14 @@ def test_context_write_repo_is_personal_and_reuses_resolved_repository_key(launc
 def test_context_write_files_personal_overrides(launched: tuple[Path, Path], scope: str, capsys: pytest.CaptureFixture[str]) -> None:
     _, home = launched
     settings_path(home).with_name("notes.md").write_text("## Working preferences and lessons\n", encoding="utf-8")
+    read_active(home)
     command = context_add("Use the agreed rule", "-p", "scope", scope)
     assert run([*command, "-p", "override", "true"]) == 0
     receipt = json.loads(capsys.readouterr().out)["data"]
     path = Path(receipt["path"])
     saved = path.read_bytes()
     assert re.search(r"(?m)^## Overrides\n\n- \d{4}-\d{2}-\d{2} — Use the agreed rule$", path.read_text(encoding="utf-8"))
+    read_active(home)
     assert run([*command, "-p", "override", "true"]) == 0
     assert json.loads(capsys.readouterr().out)["data"] == {**receipt, "status": "skipped"}
     assert path.read_bytes() == saved
@@ -208,7 +220,9 @@ def test_context_write_refuses_scope_for_repository_mode(launched: tuple[Path, P
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("case", "refusal"), [("role", "member sessions"), ("task", "member sessions"), ("no-launch", "no Guardian"), ("no-receipt", "no Guardian"), ("wrong-repo", "no Guardian")])
+@pytest.mark.parametrize(
+    ("case", "refusal"), [("role", "member sessions"), ("task", "member sessions"), ("no-launch", "no Guardian"), ("no-receipt", "no Guardian"), ("unread-session", "Read current context")]
+)
 def test_context_write_refuses_without_a_guardian_launch(launched: tuple[Path, Path], case: str, refusal: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     if case == "role":
@@ -217,9 +231,8 @@ def test_context_write_refuses_without_a_guardian_launch(launched: tuple[Path, P
         monkeypatch.setenv("LEGION_TASK", "fixture.md")
     elif case == "no-launch":
         monkeypatch.delenv("LEGION_LAUNCH_ID")
-    elif case == "wrong-repo":
-        receipt = launch_path(home, os.environ["LEGION_LAUNCH_ID"])
-        receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()), "repo": str(repo.parent)}), encoding="utf-8")
+    elif case == "unread-session":
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, session=True))
     else:
         launch_path(home, os.environ["LEGION_LAUNCH_ID"]).unlink()
     assert run(context_add("Owner choice")) == 1
@@ -301,6 +314,7 @@ def test_context_write_mcp_saves_for_the_callers_launch(launched: tuple[Path, Pa
 
     notes = settings_path(home).with_name("notes.md")
     notes.write_text("", encoding="utf-8")
+    read_active(home)
     anyio.run(check)
     text = workflow.read_text(encoding="utf-8")
     assert "## Overrides\n" in text
@@ -327,10 +341,11 @@ def test_context_write_mcp_refuses_legion_home_pointing_to_legion_folder(launche
 @pytest.mark.integration
 @pytest.mark.usefixtures("private_repo")
 def test_context_write_keeps_existing_markdown_and_first_date(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
+    repo, home = launched
     workflow = repo / ".legion/configuration/workflow.md"
     initial = "\ufeff## Repository choices\r\n\r\n- 2001-01-01 — Old choice\r\n- Plain choice\r\n\r\n## Delivery\r\n- New choice\r\n\r\n## For every agent\r\n- Existing note\r\n"
     workflow.write_bytes(initial.encode())
+    read_active(home)
     for choice in ("Old choice", "Plain choice"):
         assert run(context_add(choice)) == 0
         assert json.loads(capsys.readouterr().out)["data"]["status"] == "skipped"
@@ -352,11 +367,13 @@ def test_context_write_and_pack_recognize_real_headings_outside_code_blocks(laun
     heading = "## Overrides ###\n\n"
     nested = "### Detail\n- Nested choice\n"
     workflow.write_bytes((example + heading + nested).encode())
+    read_active(home)
     assert run(context_add("Owner choice", "-p", "override", "true")) == 0
     assert json.loads(capsys.readouterr().out)["data"]["status"] == "saved"
     assert re.fullmatch(re.escape(example + heading) + r"- \d{4}-\d{2}-\d{2} — Owner choice\n\n" + re.escape(nested), workflow.read_text(encoding="utf-8"))
 
-    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex")
+    place = find_place(repo, home)
+    pack = build_place_pack(home, place, launch_place=place)
     assert "Owner choice" in pack.text
     assert "Nested choice" in pack.text
 
@@ -381,9 +398,12 @@ def test_context_write_global_serializes_writers_from_two_repositories(launched:
     other_repo.mkdir()
     git(other_repo, "init", "--quiet")
     first_launch = os.environ["LEGION_LAUNCH_ID"]
-    other_launch = register_launch(home, "claude", "claude-a", repo=other_repo)
+    other_launch = register_launch(home, "claude", "claude-a", repo=other_repo, session=True)
     notes = settings_path(home).with_name("notes.md")
     notes.write_text("## Working preferences and lessons\n", encoding="utf-8")
+
+    read_active(home)
+    read_contexts(home, other_launch)
 
     def save(folder: Path, launch: str, choice: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
@@ -394,11 +414,18 @@ def test_context_write_global_serializes_writers_from_two_repositories(launched:
         )
 
     with ThreadPoolExecutor(2) as writers:
-        first = writers.submit(save, repo, first_launch, "First choice")
-        second = writers.submit(save, other_repo, other_launch, "Second choice")
-        for result in (first.result(), second.result()):
-            assert result.returncode == 0, result.stderr.decode()
-            assert json.loads(result.stdout)["data"]["status"] == "saved"
+        inputs = [(repo, first_launch, "First choice"), (other_repo, other_launch, "Second choice")]
+        results = [writers.submit(save, *values) for values in inputs]
+        completed = [result.result() for result in results]
+    assert sorted(result.returncode for result in completed) == [0, 1]
+    for (folder, launch, choice), initial in zip(inputs, completed, strict=True):
+        result = initial
+        if initial.returncode:
+            assert "Read current context" in json.loads(result.stdout)["error"]["message"]
+            read_contexts(home, launch)
+            result = save(folder, launch, choice)
+        assert result.returncode == 0
+        assert json.loads(result.stdout)["data"]["status"] == "saved"
     lines = notes.read_text(encoding="utf-8").splitlines()
     assert {line.split(" — ")[1] for line in lines if line.startswith("- ")} == {"First choice", "Second choice"}
 
@@ -546,10 +573,9 @@ def test_context_holds_owner_text_hub_continuation_and_candidates_path(launched:
     assert run(["mcp", "context"]) == 0
     pack = json.loads(capsys.readouterr().out)["data"]
     assert "Owner note: answer in short lines" in pack
-    assert f"more in {hub / '_index.md'}" in pack
+    assert f"Knowledge hub index: {hub / '_index.md'}" in pack
     assert f"Lesson candidates: {home / '.legion/knowledge-candidates.md'}" in pack
     assert candidates not in pack
-    assert f"Handoff: {handoff}" in pack
     assert "Unreconciled launch" not in pack
 
     monkeypatch.chdir(repo)

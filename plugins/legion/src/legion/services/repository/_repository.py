@@ -1,5 +1,4 @@
 import os
-import re
 import shutil
 from pathlib import Path
 from typing import Literal, Optional
@@ -8,13 +7,13 @@ from pydantic import BaseModel, Field
 
 from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._context import read_prompt, required_reads
 from legion.core._home import (
     REQUIRED_FILES,
     check_guardian_id,
     guardian_profile,
     owner_path_safe,
     resolve_directory,
-    same_path,
 )
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -24,6 +23,7 @@ from legion.core._launch_record import (
     read_registered_guardian_launch,
 )
 from legion.core._plugin import PLUGIN_ROOT
+from legion.core._place import find_place
 from legion.core._run import run_command
 from legion.core._settings_models import ToolDescriptor
 from legion.core._stop_event import guardian_registration
@@ -32,7 +32,7 @@ from legion.core._text import (
     RULES_FILE_CHOICE,
     decode_text,
     encode_text,
-    outside_fences,
+    imports_rules,
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
@@ -153,9 +153,9 @@ def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
         if name not in present:
             continue
         _no_links(repo, repo / name)
-        visible = "\n".join(outside_fences(read_optional(repo / name).splitlines()).values())
+        text = read_optional(repo / name)
         for target in present:
-            if prefix and target != name and re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible):
+            if prefix and target != name and imports_rules(text, prefix, target):
                 imports.add((name, target))
     if len(targets := {target for _, target in imports}) == 1 and len(imports) == len(present) - 1:
         return targets.pop()
@@ -226,11 +226,24 @@ def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None 
     raise RepositoryError(f"{tool} needs a Guardian launch; open this repository through Legion")
 
 
-def require_guardian(repo: Path, home: Path) -> GuardianLaunch:
-    # The launch receipt proves the caller is a Guardian launched for this repository.
+def calling_guardian(home: Path, repo: Path | None = None) -> GuardianLaunch:
     launch = read_guardian_launch(home, requesting_launch_id())
-    if launch is None or not same_path(launch.repo, resolve_directory(repo)):
-        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
+    if launch is None:
+        if repo is not None:
+            raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
+        raise RepositoryError("no Guardian launch; open a Guardian through Legion")
+    return launch
+
+
+def require_guardian(repo: Path | None, home: Path) -> GuardianLaunch:
+    home = resolve_directory(home)
+    launch = calling_guardian(home, repo)
+    try:
+        calls = required_reads(home, launch, [find_place(repo, home)] if repo is not None else [])
+    except ValueError as error:
+        raise RepositoryError(str(error)) from None
+    if calls:
+        raise RepositoryError(read_prompt(calls))
     return launch
 
 
