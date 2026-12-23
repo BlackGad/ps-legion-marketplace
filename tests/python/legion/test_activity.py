@@ -986,7 +986,7 @@ def test_read_that_waited_through_a_dismiss_stays_untagged_and_writes_nothing(di
 
 
 def test_activity_that_waited_through_a_dismiss_is_refused_and_writes_nothing(dismissed_while_waiting: Path) -> None:
-    with pytest.raises(StrategyError, match="this repository is not orchestrated"):
+    with pytest.raises(StrategyError, match=r"This repository has no Legion setup\."):
         read_log(dismissed_while_waiting, TAG)
     assert not (dismissed_while_waiting / HEAD).exists()
     assert not (dismissed_while_waiting / LOG).exists()

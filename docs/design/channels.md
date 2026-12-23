@@ -139,7 +139,8 @@ tool's part is not watched: there is no warning when it stops, and
 `channel` reports the receiver as `stopped` because it cannot see one.
 Admission still checks the receiver files other tools declare for the
 kind in that channel folder. Without `state` there is no channel folder
-to check or watch. The launch registration still reserves the channel.
+to check or watch. Where Legion cannot see the receiver, the integration
+must keep a second reader from using the same bot.
 
 What can go wrong: the part's own access list decides who counts as the
 owner. The owner must approve only the binding's target there, including
@@ -292,16 +293,16 @@ its `from` field.
 | Reads and writes are separate MCP tools: `channel`, `channel_write`, `inbox`, `inbox_write`. | A client's permissions can let a session read freely while sending stays on ask; sending reaches the owner's phone or another Guardian's work. |
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
-| Admission reserves each channel in its launch registration before the receiver starts. A live receiver PID also counts as busy, even if the process details cannot be read. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
+| Admission checks the receiver PID files. A live or unverifiable process counts as busy. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
 | `legion channel remove` deletes the binding and names any session using it. | The session stays open. Legion channel reads and sends require a current binding. |
 
 ## When something goes wrong
 
 | Case | What happens |
 | --- | --- |
-| The owner removes the binding | The Legion listener checks the binding around each poll, exits and releases its PID file. Queued messages and attachments stay on disk and need a matching binding and launch to be read through Legion. A tool's own plugin can keep polling and delivering messages directly until that tool closes. |
+| The owner removes the binding | The Legion listener checks the binding around each poll, exits and releases its PID file. A tool's own plugin can keep polling and delivering messages directly until that tool closes. When unread messages are waiting, removal names the Guardian to use when adding the binding again. The new binding is available when no receiver is live. |
 | The service cannot be reached | The listener retries with growing pauses; messages wait at the service. `channel_write` fails with a plain message and the session tells the owner at the console. Legion does not resend later, so an answer never arrives late and out of place. |
-| The listener stops unexpectedly | The launcher restarts it after five seconds, up to five restarts in any ten minutes, while the same launch stays registered. If the binding is still present, it warns once on the console and tries once to warn the bound chat. |
+| The listener stops unexpectedly | The launcher restarts it after five seconds, up to five restarts in any ten minutes, while the same launch stays registered. It warns once on the console and tries once to warn the bound chat. A settings read that confirms removal of the channel suppresses the warning. |
 | The listener refuses the channel, the credential is rejected, or another program reads the same service account | The listener stops without restarting. If the launch is still registered and no stop was asked for, the launcher gives a short reason on the console and tries once to warn the bound chat. A normal exit stays silent. |
 | A monitored push receiver does not start or stops | One console warning and, for the shipped kind, one try to warn the bound chat; no restart. Close and reopen the session. |
 | A warning to the chat fails | The console shows the reason; the session goes on. |

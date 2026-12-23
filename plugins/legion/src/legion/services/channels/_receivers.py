@@ -257,8 +257,9 @@ def start_receivers(launch: "Launch", repo: Path, home: Path, settings: Personal
 
     def warn(reason: str) -> None:
         with suppress(_settings_io.SettingsError):
-            if binding in _settings_io.load(home).channels:
-                warn_stopped(binding, home, reason)
+            if all(row.id != binding.id for row in _settings_io.load(home).channels):
+                return
+        warn_stopped(binding, home, reason)
 
     def watch() -> None:
         if watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home) and not stopping():

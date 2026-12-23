@@ -398,7 +398,6 @@ def test_context_write_global_serializes_writers_from_two_repositories(launched:
     other_repo = repo.parent / "other"
     other_repo.mkdir()
     git(other_repo, "init", "--quiet")
-    (other_repo / ".legion").mkdir()
     first_launch = os.environ["LEGION_LAUNCH_ID"]
     other_launch = register_launch(home, "claude", "claude-a", repo=other_repo, session=True)
     notes = settings_path(home).with_name("notes.md")
@@ -661,7 +660,10 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         profile = home / ".legion/guardians" / guardian / "profile.md"
         profile.parent.mkdir(parents=True)
         profile.write_text(f"# {guardian}\n", encoding="utf-8")
-        assert _channel.remove(home, "main") == "removed: channel main"
+        removed = "removed: channel main"
+        if guardian == "peer":
+            removed += ". Unread messages stay saved; add the channel again for keeper to read them."
+        assert _channel.remove(home, "main") == removed
         brief = read_brief(capsys, "-p", "repo", str(repo))
         assert brief["launch"]["channel"] == ""
         assert brief["channel_pending"] is False

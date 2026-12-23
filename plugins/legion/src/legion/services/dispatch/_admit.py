@@ -697,9 +697,11 @@ def _require_repository(repo: Path) -> None:
         raise _RefusalError(f"{repo} is not a Git repository")
 
 
-def _require_orchestrated(repo: Path) -> None:
-    if _repository.repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
-        raise _RefusalError("this repository is not orchestrated")
+def _require_orchestrated(repo: Path, *, check_tracked: bool = True) -> None:
+    # Check for dismissal before asking for current reads. Verify the tracked scaffold under the guard.
+    missing = _repository.repository_mode(repo) == "none" if check_tracked else not os.path.lexists(repo / ".legion") and (repo / ".git").exists()
+    if missing:
+        raise _RefusalError(_repository.MISSING_REPOSITORY_SETUP)
 
 
 def close_dispatch(
@@ -834,6 +836,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
         if is_member(os.environ):
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
+        _require_orchestrated(request.repo, check_tracked=False)
         _repository.require_guardian(request.repo, home)
         preflight_error: Exception | None = None
         plan = agent = previous = None

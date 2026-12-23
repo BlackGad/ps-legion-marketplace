@@ -23,7 +23,6 @@ LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
-MISSING_REPOSITORY_SETUP = "This repository has no Legion setup."
 
 
 @dataclass(frozen=True)
@@ -37,11 +36,6 @@ class GuardianLaunch:
     channel_kind: str = ""
     pairing: tuple[str, str] | None = None
     session_id: str = ""
-
-    @property
-    def repository_setup_missing(self) -> bool:
-        # The launcher opens Guardians in Git checkouts and sets up .legion before starting the tool.
-        return (self.repo / ".git").exists() and not (self.repo / ".legion").is_dir()
 
     @property
     def call_id(self) -> str:

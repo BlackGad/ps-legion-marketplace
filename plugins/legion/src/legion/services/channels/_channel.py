@@ -17,6 +17,7 @@ from legion.core._home import (
     guardians_lock,
     home_path,
     link_refusal,
+    message_folder,
     owner_path_safe,
     settings_path,
 )
@@ -31,6 +32,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
+from legion.services.channels._inbox import folder_has_pending
 from legion.services.repository._repository import RepositoryError, require_registered_guardian
 
 
@@ -114,6 +116,8 @@ def remove(home: Path, channel_id: str) -> str:
                 if any((ref := tools.get(row.tool)) and ref.receiver_pid_file and not ref.listener for row in sessions):
                     result += " The tool's receiver can keep reading until the tool closes."
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
+        if folder_has_pending(message_folder(home, binding.guardian, channel_id)):
+            result = result.rstrip(".") + f". Unread messages stay saved; add the channel again for {binding.guardian} to read them."
         return result
 
 

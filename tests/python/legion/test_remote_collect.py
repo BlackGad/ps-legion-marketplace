@@ -262,6 +262,23 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
     assert bench.collect().message == f"collected: dispatch {ID}"
 
 
+@pytest.mark.parametrize("repo_removed", [False, True])
+def test_abandon_discards_a_sealed_result_when_the_output_folder_is_gone(bench: Bench, repo_removed: bool) -> None:
+    bench.claim("lost")
+    bench.seal()
+    bench.output.rmdir()
+    repo = bench.home / "repo"
+    if repo_removed:
+        (repo / ".legion").rmdir()
+        repo.rmdir()
+
+    assert bench.collect(abandon=True).state == "abandoned"
+    assert bench.verbs() == ["stop", "discard"]
+    assert _journal.worktree_conflict(bench.home, "wt") is None
+    assert not bench.output.exists()
+    assert repo.exists() is not repo_removed
+
+
 def test_collect_outlives_ordinary_call_budget(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     bench.claim("lost")
     bench.seal()

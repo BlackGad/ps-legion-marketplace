@@ -1,4 +1,4 @@
-# Releasing a repository: remove what repository setup added outside .legion/, then .legion/ itself.
+# Releasing a repository removes .legion/ and reverses the external setup edits.
 
 import os
 import re
@@ -25,6 +25,7 @@ from legion.core._output import error_line
 from legion.core._run import run_command
 from legion.core._stop_event import awake_launches
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
+from legion.services.dispatch import DispatchError, read_dispatches
 from legion.services.repository._guard import guard
 from legion.services.repository._repository import (
     EXCLUDE_LINE,
@@ -165,12 +166,15 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
             steps.append(_step(f"Remove the legion orchestration section from {name}", name, path, partial(_remove_rules, path, section, history), restores_file=True))
         elif history:
             steps.append(_step(f"Remove recorded setup edits from {name}", name, path, partial(_undo_edits, path, history), restores_file=True))
-    for lane in _lane_worktrees(repo):
-        steps.append(_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)))
-    steps.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
+    removals = [_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)) for lane in _lane_worktrees(repo)]
+    removals.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
     legion = repo / ".legion"
 
     def remove_legion() -> None:
+        # An open member log can block deletion on Windows. Keep the setup records until temp is gone.
+        temp = legion / "temp"
+        if temp.is_dir() and not (temp.is_symlink() or temp.is_junction()):
+            shutil.rmtree(temp, onexc=_force_remove)
         shutil.rmtree(legion, onexc=_force_remove)
         if guard_path is not None:
             try:
@@ -178,8 +182,8 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
             except StrategyError as error:
                 raise RepositoryError(str(error)) from None
 
-    steps.append(_step("Remove .legion/", "legion", legion, remove_legion))
-    return steps
+    removals.append(_step("Remove .legion/", "legion", legion, remove_legion))
+    return removals + steps
 
 
 def _still_orchestrated(legion: Path) -> bool:
@@ -191,19 +195,29 @@ def _still_orchestrated(legion: Path) -> bool:
     return True
 
 
+def _unfinished_dispatches(home: Path, repo: Path) -> dict[str, str]:
+    try:
+        return {row.id: row.state for row in read_dispatches(home, repo=repo, include_finished=True)}
+    except DispatchError as error:
+        raise RepositoryError(str(error)) from None
+
+
 def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
-    caller = require_guardian(repo, home).launch_id if LAUNCH_ID in os.environ else ""
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
+    caller = require_guardian(repo, home).launch_id if LAUNCH_ID in os.environ else ""
 
     key = repo_key(repo)
     peers = sorted({row.session_label for row in awake_launches(home) if row.repository == key and row.launch_id != caller})
     if peers:
         click.echo(f"Open sessions affected: {', '.join(peers)}.")
+    unfinished = _unfinished_dispatches(home, repo)
+    if unfinished:
+        click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them first to keep them.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:
@@ -212,11 +226,17 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if not approve_plan(changes, yes=yes):
         return 0
 
-    with FileLock(guardians_lock(home)), guard(repo, timeout=0) as guard_path:
+    with FileLock(guardians_lock(home)), guard(repo) as guard_path:
         if not _still_orchestrated(legion):
             return 0
+        current = _unfinished_dispatches(home, repo)
+        if added := sorted(current.keys() - unfinished.keys()):
+            raise RepositoryError(f"New dispatches since the preview: {', '.join(added)}. Run dismiss again to review them.")
         changes.steps = _steps(repo, guard_path)
         results = apply_steps(changes, errors=(RepositoryError, OSError))
         if results.failures:
+            running = [id for id, state in current.items() if state in ("starting", "running")]
+            if running and results.failures[-1].target in ("lane", "legion"):
+                click.echo(f"Running dispatches: {', '.join(running)}. Repeat dismiss when they have ended.", err=True)
             click.echo(error_line("Dismiss failed."), err=True)
         return results.exit_code

@@ -389,7 +389,6 @@ def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs:
 @pytest.fixture
 def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     home, repo = make_repo(tmp_path)
-    (repo / ".legion").mkdir()
     monkeypatch.chdir(repo)
     monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time())
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
