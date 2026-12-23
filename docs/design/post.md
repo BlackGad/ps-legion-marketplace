@@ -240,7 +240,7 @@ A topic changes when its Guardian, repository, purpose or pairing changes. This 
 - The right to orders ends.
 - A letter that has already arrived stays where it is, but it has no way back through this topic.
 
-For Telegram, the time of the message says when it was written. An own program states the time. Post refuses its message if the time is missing or in the future.
+For Telegram, the time of the message says when it was written. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time less than a minute ahead, Post counts the time of arrival instead.
 
 ### Which session gets it
 
@@ -252,13 +252,14 @@ A Guardian can have several sessions. Post records the sending session with each
 | --- | --- |
 | The result of [delegated](guardians.md#finding-the-right-guardian) work linked to an open first letter | The session that has the first letter now. If nobody has it, the result waits with it. Without a first letter, use the ordinary reply rule below |
 | Any other reply, from the owner or from a Guardian | The one that sent the message it answers |
+| A message in a thread of an own program that does not say which message it answers | The one that sent the last message in that thread |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Any session of that Guardian |
 | A letter for a repository | Any session that works there |
 
 If a talk topic has no last writer yet, any session of the Guardian takes the letter without asking. If the named session is closed or not known, another session of the Guardian can take it after asking the owner.
 
-If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again.
+If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again. The same is true for a message that names only its thread, because an old question in the thread could be meant.
 
 ## One worker per letter
 
@@ -527,22 +528,49 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 
 - Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. If a check fails, the entry fails.
 - A temporary failure stays in the queue. An entry that is not delivered within seven days fails.
+- When nobody knows whether a message arrived, its entry is unconfirmed. Post does not send it again by itself, and the page of the channel and the sender see it like a failed entry. A later result replaces it.
 - The page of the channel shows failed entries. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
 - A crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
-- An entry that was delivered or failed is kept for seven days. The pack stays as long as one entry needs it.
+- An entry that was delivered, failed or is unconfirmed is kept for seven days. The pack stays as long as one entry needs it.
 
 ### Calls for an own program
 
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the program's name and what may it do? |
-| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it answers |
+| `PUT /channel/capabilities` | Say [what the program can carry](#what-a-program-can-carry) |
+| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
 | `GET /channel/letters` | List the entries that wait for this program |
 | `GET /channel/letters/{entry}` | Fetch one complete message |
-| `POST /channel/letters/{entry}/result` | Report that it arrived or failed |
+| `POST /channel/letters/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. A program with topics names one in each message.
+
+#### What a program can carry
+
+A program says this each time it starts, because a new version can do more. It describes the program and gives it no right. What the program may do stays the [owner's choice](#connecting-a-channel).
+
+- files and images, separately for each direction, and their largest size
+- its text format and the longest text of one message
+- whether it knows replies and threads
+
+A topic can have narrower limits than its channel. Without this call, Post sends only plain text. If a letter has a file that a topic cannot carry, Post tells the Guardian when it sends, so the file does not get lost silently.
+
+The program splits a long text itself, because it knows its own format.
+
+#### Results and message IDs
+
+| Result | Meaning | What Post does |
+| --- | --- | --- |
+| `arrived` | The message is there. The result lists the IDs of all messages that the letter became | Ends the entry |
+| `retry` | Not now, with a time if the program knows one | Offers the entry again after that time |
+| `unconfirmed` | It may have arrived | Does not offer it again. A later result replaces this one |
+| `failed` | It will not arrive | Ends the entry |
+
+One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post stores the IDs of a program as plain text and reads no meaning into them.
+
+`answers` and `thread` are two different facts. Only `answers` ties a message to a question. A program that knows only the thread leaves `answers` out.
 
 ## Keys
 
