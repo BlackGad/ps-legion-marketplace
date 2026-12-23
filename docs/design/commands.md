@@ -331,44 +331,57 @@ after the owner's yes.
 
 ### One look
 
-The default `legion limits` table uses the shared drawing engine described in
-[Console output](console.md). Other commands draw their own text.
+Status, limits, account and channel lists, and the goals and backlog reads use
+the shared drawing engine. The text fits the terminal or a chosen `--width`.
+[Console output](console.md)
 
 | Rule | Example |
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
-| A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
+| Shared console lists have aligned columns when space permits and labelled fields at narrow widths. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
 | A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
+| Status names what is wrong and gives one fix on the next line. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
 
 ```text
 $ legion status
-accounts
-  claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
-  claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1                   ~/.codex-a
-channels
-  my-telegram  telegram  guardian-a  supports: claude, codex
-guardians
-  guardian-a  asleep
-knowledge: on
-repo Private   newest tag: none   handoff: yes
-assigned Guardian: guardian-a
-strategy: no current work | backlog: 0
-problems
-  project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.
+Accounts ────────
+Account   Tool    Placement  Details                         Folder
+claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
+claude-b  claude  container  login file present
+codex-a   codex   local      legion 0.48.1                   ~/.codex-a
+
+Channels ────────
+Channel      Kind      Guardian    Supports
+my-telegram  telegram  guardian-a  claude, codex
+
+Guardians ────────
+Guardian    State   Channel
+guardian-a  asleep
+
+Knowledge          on
+Repository         Private
+Newest tag         none
+Handoff            yes
+Assigned Guardian  guardian-a
+Strategy           no current work
+Backlog            0
+
+Problems ────────
+project.json is reached through a link.
+Fix: Replace the linked file or folder with a real copy at the same path.
 1 problem found.
 ```
 
 ```text
 $ legion account list
-accounts
-  claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1
-  codex-w   codex   ssh        worker build-box
+Accounts ────────
+Account   Tool    Placement  Details
+claude-b  claude  container  login file present
+codex-a   codex   local      legion 0.48.1
+codex-w   codex   ssh        worker build-box
 ```
 
 The update check prints `Checking the stable release...` to standard error.
@@ -411,8 +424,8 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 
 `status` checks the settings file and what it refers to, each Guardian's
 folder and profile, the Guardians that channels name, and this repository's
-project file. Each problem is one plain line
-with its fix, and the problems section ends with the count. A problem names
+project file. Each problem is followed by its fix, and the problems section
+ends with the count. A problem names
 accounts, workers, channels and Guardians by ID and quotes no other value
 from the settings file.
 

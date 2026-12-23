@@ -1,0 +1,164 @@
+from legion.console import (
+    Cell,
+    Facts,
+    ListPiece,
+    Piece,
+    Problem,
+    Section,
+    View,
+)
+from legion.core._output import NO_ACCOUNTS
+from legion.core._validate import DESCRIPTOR_PROBLEM
+from legion.services.installation._tool_install import load_tools
+from legion.services.lifecycle._lifecycle import account_setup_guidance
+from legion.services.status import (
+    AccountStatus,
+    ChannelStatus,
+    GuardianStatus,
+    KnowledgeStatus,
+    StatusReport,
+)
+from legion.services.strategy import StrategySummary
+
+
+def account_list_piece(accounts: list[AccountStatus], *, show_folder: bool = False) -> ListPiece:
+    headers = ["Account", "Tool", "Placement", "Details"]
+    if show_folder:
+        headers.append("Folder")
+    rows = []
+    for agent in accounts:
+        if agent.placement == "ssh":
+            detail = f"worker {agent.worker}"
+        elif agent.placement == "container":
+            detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
+        else:
+            detail = f"legion {agent.legion_version or 'missing'}"
+            if show_folder and agent.local_login_file_present is False:
+                detail += ", sign-in needed"
+        row = [Cell(agent.id, role="account"), Cell(agent.tool), Cell(agent.placement), Cell(detail)]
+        if show_folder:
+            row.append(Cell((agent.config_dir or "unknown") if agent.placement == "local" else ""))
+        rows.append(row)
+    return ListPiece(headers, rows, NO_ACCOUNTS)
+
+
+def channel_list_piece(channels: list[ChannelStatus]) -> ListPiece:
+    rows = [[Cell(channel.id), Cell(channel.kind), Cell(channel.guardian), Cell(", ".join(channel.tools) or "none")] for channel in channels]
+    empty = "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"
+    return ListPiece(["Channel", "Kind", "Guardian", "Supports"], rows, empty)
+
+
+def problem_count(report: StatusReport) -> str:
+    count = len(report.problems)
+    return f"{count} {'problem' if count == 1 else 'problems'} found."
+
+
+def _guardian_rows(guardians: list[GuardianStatus]) -> list[list[Cell]]:
+    rows = []
+    for guardian in guardians:
+        state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+        channel = "console only" if guardian.channel == "" else guardian.channel or ""
+        rows.append([Cell(guardian.id), Cell(state), Cell(channel)])
+    return rows
+
+
+def _knowledge_facts(knowledge: KnowledgeStatus) -> dict[str, str]:
+    facts = {}
+    if knowledge.state != "not asked":
+        facts["Knowledge"] = knowledge.state
+    if knowledge.hub in ("missing", "invalid"):
+        facts["Knowledge hub"] = f"{knowledge.hub}: ~/.legion/knowledge"
+    if knowledge.hub == "ready" and knowledge.hub_repository is False:
+        facts["Knowledge hub"] = "not a git repository: ~/.legion/knowledge"
+    if knowledge.missing_accounts:
+        facts["Wiki plugin missing in"] = ", ".join(knowledge.missing_accounts)
+    return facts
+
+
+def _strategy_facts(strategy: StrategySummary) -> dict[str, str]:
+    position = [name for name in [strategy.goal, strategy.milestone] if name]
+    if strategy.tasks:
+        position.append(f"task{'s' if len(strategy.tasks) > 1 else ''} {', '.join(strategy.tasks)}")
+    facts = {"Strategy": " / ".join(position) or "no current work"}
+    if strategy.waiting:
+        facts["Waiting"] = "; ".join(strategy.waiting)
+    facts["Backlog"] = str(strategy.backlog)
+    return facts
+
+
+def _next_step(report: StatusReport, legion: str) -> list[Piece]:
+    if report.guardians or report.settings.state not in ("ok", "missing") or DESCRIPTOR_PROBLEM in report.problems:
+        return []
+    eligible = [agent for agent in report.accounts if agent.can_lead]
+    if not eligible:
+        tools = [tool for tool in load_tools() if tool.can_lead("local")]
+        guidance = account_setup_guidance(tools, legion=legion, adding_local=bool(report.accounts))
+        pieces: list[Piece] = [Section(guidance.heading), ListPiece.text([guidance.intro])]
+        if guidance.tools:
+            pieces.extend([Section("Tools you can use"), ListPiece(["Tool", "Name", "Availability"], [[Cell(value) for value in row] for row in guidance.tools])])
+        return [*pieces, ListPiece.text(["", *guidance.instructions])]
+    lines = []
+    if not any(agent.local_login_file_present for agent in eligible):
+        lines.extend(["If you haven't signed in yet, run:", "", f"  {legion} account signin {eligible[0].id}"])
+        if len(eligible) > 1:
+            lines.append("Or sign in to another of your accounts.")
+        lines.append("")
+    return [
+        Section("Next: set up your Guardian"),
+        ListPiece.text(
+            [
+                *lines,
+                "Open a terminal in your project folder and run:",
+                "",
+                f"  {legion}",
+                "",
+                "Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.",
+            ]
+        ),
+    ]
+
+
+def status_view(report: StatusReport, *, legion: str = "legion") -> View:
+    pieces: list[Piece] = []
+    if report.accounts:
+        pieces.extend([Section("Accounts"), account_list_piece(report.accounts, show_folder=True)])
+    elif report.settings.state in ("ok", "missing"):
+        pieces.append(account_list_piece([]))
+    else:
+        pieces.append(Facts({"Settings": report.settings.path}))
+    if report.outlanders:
+        rows = [[Cell(row.tool), Cell(row.config_dir), Cell(f"Legion {row.legion_version}" if row.legion_version else "Legion not installed")] for row in report.outlanders]
+        pieces.extend([Section("Also on this computer, outside Legion"), ListPiece(["Tool", "Folder", "Plugin"], rows)])
+    if report.channels:
+        pieces.extend([Section("Channels"), channel_list_piece(report.channels)])
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "State", "Channel"], _guardian_rows(report.guardians), f"No Guardians yet. Run {legion} to set one up.")])
+    facts = _knowledge_facts(report.knowledge)
+    repository = report.repository
+    if repository.mode != "none":
+        facts.update(
+            {
+                "Repository": repository.mode,
+                "Newest tag": repository.newest_tag or "none",
+                "Handoff": "yes" if repository.handoff else "no",
+                "Assigned Guardian": repository.guardian or "none",
+            }
+        )
+    if report.strategy is not None:
+        facts.update(_strategy_facts(report.strategy))
+    if facts:
+        pieces.extend([ListPiece.text([""]), Facts(facts)])
+    if report.dispatches:
+        rows = [
+            [Cell(row.id), Cell(row.task or "untitled"), Cell(row.account, role="account"), Cell(row.mode), Cell(row.state), Cell(row.started or "pending"), Cell(row.report)]
+            for row in report.dispatches
+        ]
+        pieces.extend([Section("Dispatches"), ListPiece(["Dispatch", "Task", "Account", "Mode", "State", "Started", "Report"], rows)])
+    if report.problems:
+        pieces.append(Section("Problems"))
+        for index, problem in enumerate(report.problems):
+            if index:
+                pieces.append(ListPiece.text([""]))
+            pieces.append(Problem(problem["problem"].rstrip(".") + ".", problem["fix"].rstrip(".") + "."))
+        pieces.append(ListPiece.text([problem_count(report)]))
+    pieces.extend(_next_step(report, legion))
+    return View(pieces)

@@ -217,7 +217,7 @@ One rule holds everywhere: when the owner enters a folder, when a Guardian asks 
 
 Any other folder has no topics, letters or project notes. Legion says so in plain words. A Guardian can still work there.
 
-The resolved path is the address of the repository. If the folder moves, its letters and topics stay at the old path. [Mail](console.md#interactive-pages) marks such letters, and a stopped topic asks for the new folder. Another repository that is later put at the old path gets what is still addressed there.
+The resolved path is the address of the repository. If the folder moves, its letters and topics stay at the old path. The [Inbox](console.md#interactive-pages) marks such letters, and a stopped topic asks for the new folder. Another repository that is later put at the old path gets what is still addressed there.
 
 Rules are read from the worktree in which the Guardian works, because two worktrees can hold different rules. A private `.legion` exists only in the main checkout and is read there. Goals and backlog are read there too.
 
@@ -387,7 +387,7 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
 - Removing one first shows what goes with it: character, notes, duties, handoff and sessions. It is refused while a tool that the console opened still runs as this Guardian. For a chat in another app Legion cannot know, so the question names those sessions.
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
-- Its unfinished letters stay, and [Mail](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
+- Its unfinished letters stay, and the [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 
 ## What the Guardian must do
 

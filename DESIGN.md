@@ -58,6 +58,7 @@ The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `h
 
 | Package | Role |
 | --- | --- |
+| `console/` | Measures and draws sections, lists, tables, facts and problems for a terminal or plain text. CLI view builders describe the status, limits and list layouts using service data. The JSON route serializes the service reports directly. [Console design](docs/design/console.md) |
 | `host/` | Service lifetime, per-user login start, local HTTP door and health. [Service design](docs/design/service.md) |
 | `services/post/` | Private letter packs and mailbox state for verified addresses. [Post design](docs/design/post.md) |
 

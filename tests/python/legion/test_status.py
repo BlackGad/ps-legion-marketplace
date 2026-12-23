@@ -22,7 +22,6 @@ from legion.services.dispatch import _journal
 from legion.services.repository import _guard, _repository
 from legion.services.lifecycle import _targets
 from legion.services.installation import _tool_install
-from legion.services.status import _status
 from legion.core import _validate
 from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
 from legion.services.status import status
@@ -63,7 +62,7 @@ def test_status_omits_dispatches_text_when_the_journal_is_missing(parity_home: t
     report = json.loads(capsys.readouterr().out)["data"]
     assert report["dispatches"] == report["recent_dispatches"] == []
     assert run(args) == 0
-    assert "dispatches" not in capsys.readouterr().out.splitlines()
+    assert "Dispatches ────────" not in capsys.readouterr().out.splitlines()
     assert not dispatch_journal(home).exists()
 
 
@@ -114,13 +113,13 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     remote = rows["claude-remote"]
     assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
     assert run(args) == 0
-    assert "  claude-remote  claude   ssh        worker build-box" in capsys.readouterr().out.splitlines()
+    assert any(line.split() == ["claude-remote", "claude", "ssh", "worker", "build-box"] for line in capsys.readouterr().out.splitlines())
 
 
 @pytest.mark.parametrize(("tool", "ready", "read_error"), [("claude", False, False), ("claude", True, False), ("claude", None, True), ("copilot", None, False)])
 @pytest.mark.parametrize("selector", ["container", "container:analysis"])
 def test_status_reports_container_login_without_inspecting_host_plugins_or_channel_tokens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, ready: bool | None, read_error: bool, selector: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, ready: bool | None, read_error: bool, selector: str
 ) -> None:
     home = tmp_path / "home"
     folder = home / ".legion/agents" / f"{tool}-box"
@@ -153,15 +152,16 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
     assert account.legion_version is None
     assert report.warnings == []
     account_line = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[ready]
-    lines = _status.status_lines(report)
-    assert f"  {tool}-box  {tool}  container  {account_line}" in lines
-    assert "Next: add a local account" in lines
-    assert "  legion account add <tool> <name>" in lines
+    assert run(["--home", str(home), "status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert f"{tool}-box  {tool}  container  {account_line}" in lines
+    assert any(line.startswith("Next: add a local account") for line in lines)
+    assert any(line.endswith("account add <tool> <name>") for line in lines)
     assert not any("account signin" in line for line in lines)
 
 
 @pytest.mark.parametrize("local_login", [None, False, True])
-def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_login: bool | None) -> None:
+def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], local_login: bool | None) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
@@ -176,11 +176,12 @@ def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkey
     write(home / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "workers": [{"id": "build-box", "identity": "5b1e" * 8}], "agents": agents, "channels": []}))
     report = status(tmp_path, home)
     assert report.settings.state == "ok", report.problems
-    lines = _status.status_lines(report)
+    assert run(["--home", str(home), "status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
     heading = "Next: add a local account" if local_login is None else "Next: set up your Guardian"
-    assert heading in lines
-    assert [line for line in lines if "account signin" in line] == (["  legion account signin local-a"] if local_login is False else [])
-    assert "  Or sign in to another of your accounts." not in lines
+    assert any(line.startswith(heading) for line in lines)
+    assert [line.split("account signin ", 1)[1] for line in lines if "account signin " in line] == (["local-a"] if local_login is False else [])
+    assert "Or sign in to another of your accounts." not in lines
 
 
 def test_container_status_uses_ready_file_without_presence_only_signin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,9 +254,9 @@ def test_status_reads_active_and_unclosed_dispatches_for_this_repository(parity_
     assert rows == expected
     assert run(args) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "dispatches" in lines
+    assert "Dispatches ────────" in lines
     assert JOURNAL_INTENT not in "\n".join(lines)
-    assert not any(line.startswith("  closed  ") for line in lines)
+    assert not any(line.startswith("closed  ") for line in lines)
     for row in rows:
         assert any(all(value in line for key, value in row.items() if key != "intent") for line in lines)
     assert snapshot(home) == before
@@ -330,7 +331,7 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
     _, home = parity_home
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     assert run(["--home", str(home), "status"]) == 0
-    assert "  main  telegram  keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
+    assert "main     telegram  keeper    claude, codex" in capsys.readouterr().out.splitlines()
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["channels"] == [{"id": "main", "kind": "telegram", "guardian": "keeper", "tools": ["claude", "codex"]}]
 
@@ -349,8 +350,8 @@ def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home:
         assert run(["--home", str(home), "status", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
         assert run(["--home", str(home), "status"]) == 0
-        choice = f"channel {channel}" if channel else "console only"
-        assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
+        choice = channel or "console only"
+        assert f"keeper    awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.integration
@@ -366,11 +367,11 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
     before = path.read_bytes()
     assert run(args) == 0
     output = capsys.readouterr()
-    line = "  personalisation.json: channel rows still use accounts at channels[0] (channel main). Fix: Replace accounts in each channel row with its guardian in personalisation.json."
-    assert output.out.splitlines().count(line) == 1
+    assert output.out.splitlines().count("personalisation.json: channel rows still use accounts at channels[0] (channel main).") == 1
+    assert "Fix: Replace accounts in each channel row with its guardian in personalisation.json." in output.out
     assert output.err == ""
-    assert "repo Shared" in output.out
-    assert "guardians: none" in output.out
+    assert any(line.split() == ["Repository", "Shared"] for line in output.out.splitlines())
+    assert "No Guardians yet." in output.out
     assert run([*args, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["data"]
     assert report.keys() == keys
@@ -380,7 +381,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
 
 
 @pytest.mark.integration
-def test_status_report_matches_status_lines(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     repo, home = parity_home
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
@@ -388,22 +389,17 @@ def test_status_report_matches_status_lines(parity_home: tuple[Path, Path], monk
     report = status(repo, home)
     assert (snapshot(home), snapshot(repo)) == before
     assert report.knowledge.state == "not asked"
-    tool_width = max((len(row.tool) for row in report.outlanders), default=0)
-    folder_width = max((len(row.config_dir) for row in report.outlanders), default=0)
-    assert _status.status_lines(report) == [
-        "accounts",
-        "  claude-a     claude   local      legion missing        ~/.claude",
-        "  codex-a      codex    local      legion missing        ~/.codex",
-        "  copilot-box  copilot  container  login checked at run",
-        *(["also on this computer, outside Legion", *(f"  {row.tool:{tool_width}}  {row.config_dir:{folder_width}}  Legion not installed" for row in report.outlanders)] if report.outlanders else []),
-        "channels",
-        "  main  telegram  keeper  supports: claude, codex",
-        "guardians",
-        "  keeper  asleep",
-        "repo Shared   newest tag: none   handoff: no",
-        "assigned Guardian: none",
-        "strategy: no current work | backlog: 0",
-    ]
+    assert run(["--home", str(home), "status"]) == 0
+    output = capsys.readouterr().out
+    for row in report.outlanders:
+        assert any(row.tool in line and row.config_dir in line and "Legion not installed" in line for line in output.splitlines())
+    assert any(line.split() == ["claude-a", "claude", "local", "legion", "missing", "~/.claude"] for line in output.splitlines())
+    assert any(line.split() == ["codex-a", "codex", "local", "legion", "missing", "~/.codex"] for line in output.splitlines())
+    assert any(line.split() == ["copilot-box", "copilot", "container", "login", "checked", "at", "run"] for line in output.splitlines())
+    assert "main     telegram  keeper    claude, codex" in output
+    assert any(line.split() == ["keeper", "asleep"] for line in output.splitlines())
+    facts = {line.split()[0]: line.split()[-1] for line in output.splitlines() if line.startswith(("Repository ", "Newest tag ", "Handoff ", "Assigned Guardian ", "Backlog "))}
+    assert facts == {"Repository": "Shared", "Newest": "none", "Handoff": "no", "Assigned": "none", "Backlog": "0"}
     assert report.repository.mode == "Shared"
     assert report.repository.newest_tag is None
     assert report.problems == []
@@ -439,8 +435,12 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0
         lines = capsys.readouterr().out.splitlines()
-        assert f"assigned Guardian: {assigned or 'none'}" in lines
-        assert ("guardians: none" if case == "none" else f"  keeper  {f'awake in {awake_in}  console only' if awake_in else 'asleep'}") in lines
+        assert any(line.split() == ["Assigned", "Guardian", assigned or "none"] for line in lines)
+        if case == "none":
+            assert any(line.startswith("No Guardians yet.") for line in lines)
+        else:
+            expected = f"awake in {awake_in}  console only" if awake_in else "asleep"
+            assert f"keeper    {expected}" in lines
         assert (snapshot(home), snapshot(repo)) == before
 
 
@@ -458,7 +458,6 @@ def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, 
     write(repo / ".legion/state/handoff/keeper.md", "mine")
     report = status(repo, home)
     assert report.repository.handoff is True
-    assert "repo Shared   newest tag: none   handoff: yes" in _status.status_lines(report)
 
 
 def write(path: Path, text: str) -> Path:
@@ -498,9 +497,11 @@ def test_status_without_settings_is_native_and_exits_zero(tmp_path: Path, monkey
     home = tmp_path / "home"
     assert run(["--home", str(home), "status"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:4] == ["No accounts yet.", "guardians: none", "", "Next: add your first account"]
+    assert lines[0] == "No accounts yet. Run legion account add to see the tools."
+    assert any(line.startswith("No Guardians yet.") for line in lines)
+    assert "Next: add your first account ────────" in lines
     assert "repo none" not in lines
-    assert not any(line.startswith("knowledge:") for line in lines)
+    assert not any(line.startswith("Knowledge") for line in lines)
     assert run(["--home", str(home), "status", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["data"]
     assert report["settings"]["state"] == "missing"
@@ -559,7 +560,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
     output = capsys.readouterr()
     assert token not in output.out + output.err
     assert output.err == ""
-    assert f"settings: {path}" in output.out
+    assert f"Settings  {path}" in output.out
     if stamp is not None:
         assert stamp.read_text(encoding="utf-8") == "0.0.0\n"
 
@@ -812,9 +813,9 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
     assert run(args) == 0
     output = capsys.readouterr()
     assert output.err == ""
-    assert output.out.splitlines()[-7:] == [
-        "problems",
-        *(f"  {item['problem'].rstrip('.')}. Fix: {item['fix'].rstrip('.')}." for item in report["problems"]),
+    problems = output.out.split("Problems ────────\n", 1)[1].splitlines()
+    assert [line for line in problems if line] == [
+        *(line for item in report["problems"] for line in [item["problem"].rstrip(".") + ".", "Fix: " + item["fix"].rstrip(".") + "."]),
         "5 problems found.",
     ]
     assert {file: file.read_bytes() for file in originals} == originals
@@ -874,10 +875,10 @@ def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypa
     assert run(["--home", str(home), "status"]) == 0
     output = capsys.readouterr()
     expected = {"invalid": "invalid JSON", "extra": "unexpected setting", "unreadable": "cannot be read"}[broken]
-    problem, count = output.out.splitlines()[-2:]
+    problem, fix, count = output.out.splitlines()[-3:]
     assert "personalisation.json" in problem
     assert expected in problem
-    assert "Fix:" in problem
+    assert fix.startswith("Fix: ")
     assert count == "1 problem found."
     assert output.err == ""
     assert stamp.read_text(encoding="utf-8") == "0.0.1\n"
@@ -949,18 +950,14 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     monkeypatch.setattr(_repository, "run_command", refuse)
     before = snapshot(home)
     assert run(["--home", str(home), "status"]) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "accounts",
-        "  claude-a  claude  local  legion 0.6.0, sign-in needed  ~/.claude",
-        "  codex-a   codex   local  legion missing                ~/.codex-work",
-        "channels",
-        "  my-telegram  telegram  keeper  supports: claude, codex",
-        "guardians",
-        "  keeper  asleep",
-        "knowledge: on",
-        "  knowledge hub missing: ~/.legion/knowledge",
-        "  wiki plugin missing in: codex-a",
-    ]
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("claude-a") and "legion 0.6.0, sign-in needed" in line and line.endswith("~/.claude") for line in lines)
+    assert any(line.startswith("codex-a") and "legion missing" in line and line.endswith("~/.codex-work") for line in lines)
+    assert any(line.split() == ["my-telegram", "telegram", "keeper", "claude,", "codex"] for line in lines)
+    assert any(line.split() == ["keeper", "asleep"] for line in lines)
+    assert any(line.split() == ["Knowledge", "on"] for line in lines)
+    assert any(line.split() == ["Knowledge", "hub", "missing:", "~/.legion/knowledge"] for line in lines)
+    assert any(line.split() == ["Wiki", "plugin", "missing", "in", "codex-a"] for line in lines)
     assert snapshot(home) == before
 
 
@@ -973,32 +970,32 @@ def test_status_defaults_to_fenced_home(tmp_path: Path, monkeypatch: pytest.Monk
     home = Path.home()
     settings(home)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert _status.status_lines(status(tmp_path))[0] == "accounts"
+    assert [agent.id for agent in status(tmp_path).accounts] == ["claude-a", "codex-a"]
 
 
 @pytest.mark.integration
 def test_repository_requires_complete_tracked_scaffold_and_inner_private_history(tmp_path: Path) -> None:
     write(tmp_path / ".legion/temp/scratch", "fixture")
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+    assert status_service.repository_status(tmp_path).mode == "none"
     legion = scaffold(tmp_path)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+    assert status_service.repository_status(tmp_path).mode == "none"
     git(tmp_path, "init", "--quiet")
     git(tmp_path, "add", "--", *[f".legion/{file}" for file in REQUIRED])
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   newest tag: none   handoff: no"
+    assert status_service.repository_status(tmp_path).mode == "Shared"
     git(tmp_path, "rm", "--cached", "--quiet", "--", ".legion/scripts/index.md")
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+    assert status_service.repository_status(tmp_path).mode == "none"
     git(tmp_path, "add", "--", ".legion/scripts/index.md")
     for file in REQUIRED:
         path = legion / file
         path.unlink()
-        assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+        assert status_service.repository_status(tmp_path).mode == "none"
         write(path, "fixture")
     git(legion, "init", "--quiet")
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+    assert status_service.repository_status(tmp_path).mode == "none"
     git(legion, "add", "--", *REQUIRED)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   newest tag: none   handoff: no"
+    assert status_service.repository_status(tmp_path).mode == "Private"
     before = snapshot(legion)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Private   newest tag: none   handoff: no"
+    assert status_service.repository_status(tmp_path).mode == "Private"
     assert snapshot(legion) == before
 
 
@@ -1016,7 +1013,6 @@ def test_status_shows_the_newest_tag_and_writes_nothing(parity_home: tuple[Path,
     before = snapshot(home), snapshot(repo), head_file(repo).read_bytes()
     report = status(repo, home)
     assert report.repository.newest_tag == "0abcdefghi"
-    assert "repo Shared   newest tag: 0abcdefghi   handoff: no" in _status.status_lines(report)
     assert (snapshot(home), snapshot(repo), head_file(repo).read_bytes()) == before
 
 
@@ -1092,13 +1088,13 @@ def test_repository_git_probe_is_read_only(tmp_path: Path, monkeypatch: pytest.M
         return RunResult(exit_code=0, output="", error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", probe)
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo Shared   newest tag: none   handoff: no"
+    assert status_service.repository_status(tmp_path).mode == "Shared"
 
 
 def test_repository_without_git_is_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scaffold(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert _status.repository_line(status_service.repository_status(tmp_path)) == "repo none"
+    assert status_service.repository_status(tmp_path).mode == "none"
 
 
 @pytest.mark.parametrize("tool_id", ["claude", "codex", "copilot"])
@@ -1136,7 +1132,7 @@ def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration
 
 @pytest.mark.integration
 @pytest.mark.parametrize("broken", ["settings", "tool", "channel"])
-def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
+def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], broken: str) -> None:
     home = tmp_path / "home"
     settings(home)
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
@@ -1162,8 +1158,9 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         assert {account.id for account in report.accounts} == {"claude-a", "codex-a"}
         assert [channel.id for channel in report.channels] == ["my-telegram"]
         assert "clean copy from a trusted release" in problem["fix"]
-    lines = _status.status_lines(report)
-    assert "guardians" in lines
+    assert run(["--home", str(home), "status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "Guardians ────────" in lines
     assert lines[-1] == "1 problem found."
     if broken in ("tool", "channel"):
         write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))
@@ -1176,12 +1173,29 @@ def test_status_schema_omits_legacy_launcher_fields() -> None:
 
 
 @pytest.mark.integration
-def test_status_prints_one_strategy_line(parity_home: tuple[Path, Path]) -> None:
+def test_status_shows_strategy_facts(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     state = seed(repo)
-    lines = _status.status_lines(status(repo, home))
-    assert lines[-1] == "strategy: Build docs / Publish guide / tasks 2, 2.1, 3 | waiting: CI | backlog: 2"
-    assert sum(line.startswith("strategy:") for line in lines) == 1
+    assert run(["--home", str(home), "status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("Strategy ") and line.endswith("Build docs / Publish guide / tasks 2, 2.1, 3") for line in lines)
+    assert any(line.split() == ["Waiting", "CI"] for line in lines)
+    assert any(line.split() == ["Backlog", "2"] for line in lines)
     (state / "goals" / GOAL / "goal.json").write_text("{broken", encoding="utf-8")
-    assert _status.status_lines(status(repo, home))[-1] == "strategy: no current work | backlog: 2"
+    assert run(["--home", str(home), "status"]) == 0
+    assert any(line.split() == ["Strategy", "no", "current", "work"] for line in capsys.readouterr().out.splitlines())
+
+
+def test_status_wraps_a_problem_and_its_fix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "home"
+    write(home / ".legion/configuration/personalisation.json", "{")
+    assert run(["--home", str(home), "status", "--width", "32", "--no-color"]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert all(len(line) <= 32 for line in output.out.splitlines())
+    _, problems = output.out.split("Problems ────────\n", 1)
+    assert "invalid JSON" in " ".join(problems.split())
+    assert any(line.startswith("Fix: ") for line in problems.splitlines())
+    assert problems.splitlines()[-1] == "1 problem found."

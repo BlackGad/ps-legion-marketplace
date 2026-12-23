@@ -1,15 +1,19 @@
-from datetime import UTC, datetime
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from types import ModuleType
 
 from legion.console import (
     Cell,
     CellRole,
+    ListPiece,
+    Section,
     Table,
     View,
 )
+from legion.core._output import NO_ACCOUNTS
 from legion.core._skill_limits import load_limits
 from legion.services.limits import AccountLimits
-from legion.services.limits._models import LimitRow
+from legion.services.limits._models import LimitRow, LimitSnapshot
 
 _HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
 _PROVIDER_ORDER = {"claude": 0, "codex": 1, "copilot": 2}
@@ -119,3 +123,74 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
     if marked:
         legend += " · ◀ this session"
     return View([Table(_HEADERS, blocks)], note=f"{legend} · ❗ below {_LOW}%")
+
+
+_DETAIL_HEADERS = ["Account", "Tool", "Running", "Plan", "Window", "Left", "Resets at", "Status"]
+
+
+def _table_reset(reset_at: datetime) -> str:
+    utc = reset_at.astimezone(UTC)
+    minute = utc.replace(second=0, microsecond=0)
+    if utc.second >= 30:
+        # The last representable minute cannot round up.
+        with suppress(OverflowError):
+            minute += timedelta(minutes=1)
+    return minute.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes") + " UTC"
+
+
+def _row_display(reading: LimitSnapshot, row: LimitRow) -> list[str]:
+    resets = _table_reset(row.reset_at) if row.reset_at is not None else row.resets
+    status = row.status
+    if reading.reset_at is not None and row.window != "paid":
+        status = f"out until {_table_reset(reading.reset_at)}"
+    if reading.reason:
+        status = reading.reason if status == "-" else f"{status} · {reading.reason}"
+    return [row.left, resets, status]
+
+
+def _same_windows(first: AccountLimits, second: AccountLimits) -> bool:
+    if len(first.rows) != len(second.rows):
+        return False
+    # Compare resets at table precision and preserve differences in the other quota fields.
+    return all(
+        row.model_copy(update={"reset_at": None}) == other.model_copy(update={"reset_at": None}) and _row_display(first, row) == _row_display(second, other)
+        for row, other in zip(first.rows, second.rows, strict=True)
+    )
+
+
+def limits_details_view(reports: list[AccountLimits]) -> View:
+    rows = []
+    shown: dict[str, AccountLimits] = {}
+    selected = {item.account for item in reports}
+    plan_rows: dict[str, int] = {}
+    for index, item in enumerate(reports):
+        if not item.rows:
+            continue
+        pool_id = item.pool[0] if item.pool else item.account
+        first = plan_rows.setdefault(pool_id, index)
+        if item.state == "current" and reports[first].state != "current":
+            plan_rows[pool_id] = index
+    show_plan = set(plan_rows.values())
+    for index, item in enumerate(reports):
+        prefix = [item.account, item.tool, str(item.running)]
+        pool = item.pool or []
+        if item.state == "current":
+            earlier = next((name for name, prior in shown.items() if name != item.account and name in pool and _same_windows(prior, item)), None)
+            if earlier is not None:
+                rows.append([*prefix, "-", "-", "-", "-", f"same pool as {earlier}"])
+                continue
+            shown[item.account] = item
+        outside = [name for name in pool if name not in selected]
+        first_row = len(rows)
+        plan = (item.plan or "-") if index in show_plan else "-"
+        for row in item.rows:
+            window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
+            rows.append([*prefix, plan, window, *_row_display(item, row)])
+            plan = "-"
+        if outside and len(rows) > first_row:
+            note = f"pool: {', '.join(outside)}"
+            status = rows[-1][-1]
+            rows[-1][-1] = note if status == "-" else f"{status} · {note}"
+    cells = [[Cell(row[0], role="account"), *(Cell(value) for value in row[1:])] for row in rows]
+    pieces = [Section("Limits"), ListPiece(_DETAIL_HEADERS, cells, NO_ACCOUNTS)] if cells else [ListPiece.text([], empty=NO_ACCOUNTS)]
+    return View(pieces)

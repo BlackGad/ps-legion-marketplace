@@ -4,17 +4,11 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from datetime import (
-    UTC,
-    datetime,
-    timedelta,
-)
 from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
 from legion.core import _stop_event
-from legion.core._output import NO_ACCOUNTS, list_lines
 from legion.core._home import (
     home_path,
     legion_home,
@@ -67,7 +61,6 @@ __all__ = [
     "login_refusal",
     "limit_reached_line",
     "limits",
-    "report_lines",
 ]
 
 
@@ -291,74 +284,3 @@ def _measured_snapshot(home: Path, agent: Agent, worker: ResolvedWorker, model: 
     if has_reading and measurement.identity is not None:
         _pool.remember(home, agent, worker, measurement.identity, plan=measurement.plan)
     return LimitSnapshot(state="current" if has_reading else "unknown", observed_at=measurement.observed_at, rows=rows, reset_at=reset)
-
-
-COLUMNS = ["Account", "Tool", "Running", "Plan", "Window", "Left", "Resets at", "Status"]
-
-
-def _table_reset(reset_at: datetime) -> str:
-    utc = reset_at.astimezone(UTC)
-    minute = utc.replace(second=0, microsecond=0)
-    if utc.second >= 30:
-        # The last representable minute cannot round up.
-        with suppress(OverflowError):
-            minute += timedelta(minutes=1)
-    return minute.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes") + " UTC"
-
-
-def row_display(reading: LimitSnapshot, row: LimitRow) -> list[str]:
-    resets = _table_reset(row.reset_at) if row.reset_at is not None else row.resets
-    status = row.status
-    if reading.reset_at is not None and row.window != "paid":
-        status = f"out until {_table_reset(reading.reset_at)}"
-    if reading.reason:
-        status = reading.reason if status == "-" else f"{status} · {reading.reason}"
-    return [row.left, resets, status]
-
-
-def _same_windows(first: AccountLimits, second: AccountLimits) -> bool:
-    if len(first.rows) != len(second.rows):
-        return False
-    # Compare resets at table precision and preserve differences in the other quota fields.
-    return all(
-        row.model_copy(update={"reset_at": None}) == other.model_copy(update={"reset_at": None}) and row_display(first, row) == row_display(second, other)
-        for row, other in zip(first.rows, second.rows, strict=True)
-    )
-
-
-def report_lines(reports: list[AccountLimits]) -> list[str]:
-    rows = []
-    shown: dict[str, AccountLimits] = {}
-    selected = {item.account for item in reports}
-    plan_rows: dict[str, int] = {}
-    for index, item in enumerate(reports):
-        if not item.rows:
-            continue
-        pool_id = item.pool[0] if item.pool else item.account
-        first = plan_rows.setdefault(pool_id, index)
-        if item.state == "current" and reports[first].state != "current":
-            plan_rows[pool_id] = index
-    show_plan = set(plan_rows.values())
-    for index, item in enumerate(reports):
-        prefix = [item.account, item.tool, str(item.running)]
-        pool = item.pool or []
-        if item.state == "current":
-            earlier = next((name for name, prior in shown.items() if name != item.account and name in pool and _same_windows(prior, item)), None)
-            if earlier is not None:
-                rows.append([*prefix, "-", "-", "-", "-", f"same pool as {earlier}"])
-                continue
-            shown[item.account] = item
-        outside = [name for name in pool if name not in selected]
-        first_row = len(rows)
-        plan = (item.plan or "-") if index in show_plan else "-"
-        for row in item.rows:
-            window = f"{row.limit_id}/{row.window}" if row.limit_id else row.window
-            rows.append([*prefix, plan, window, *row_display(item, row)])
-            plan = "-"
-        if outside and len(rows) > first_row:
-            note = f"pool: {', '.join(outside)}"
-            status = rows[-1][-1]
-            rows[-1][-1] = note if status == "-" else f"{status} · {note}"
-    if not rows:
-        return [NO_ACCOUNTS]
-    return list_lines("limits", [COLUMNS, ["-" * len(name) for name in COLUMNS], *rows])

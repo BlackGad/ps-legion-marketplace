@@ -280,7 +280,7 @@ stateDiagram-v2
 - **If the letter has a [way back](#the-way-back), send the answer first, then settle.** A stop between the two can repeat an answer, but it does not lose one. A letter without a way back is settled when the work is done.
 - When a letter is delegated, the letter to the other Guardian is linked to it. The first letter stays open until the result is there. Taking over the first letter or the result takes over both, with one question.
 
-The page [Mail](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove a letter, which settles it, or give it to a Guardian. Giving either the open first letter or its result moves both together with one confirmation. Release them from their session and let them wait for the chosen Guardian. If the result arrives later, it follows the first letter. The delegate keeps its own work request. Each letter given to a different Guardian becomes information and loses its way back through the topic it came from.
+The [Inbox](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove a letter, which settles it, or give it to a Guardian. Giving either the open first letter or its result moves both together with one confirmation. Release them from their session and let them wait for the chosen Guardian. If the result arrives later, it follows the first letter. The delegate keeps its own work request. Each letter given to a different Guardian becomes information and loses its way back through the topic it came from.
 
 ## Letters left for a repository
 

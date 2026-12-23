@@ -5,10 +5,17 @@ from rich import console as rich_console
 
 from legion.console import (
     Cell,
+    ListPiece,
     Renderer,
     Table,
     View,
 )
+
+
+def test_renderer_keeps_wide_letters_in_an_indented_list_at_two_columns() -> None:
+    output = StringIO()
+    Renderer(width=2).write(View([ListPiece.text(["    界あ"])]), output)
+    assert output.getvalue().splitlines() == ["界", "あ"]
 
 
 def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
