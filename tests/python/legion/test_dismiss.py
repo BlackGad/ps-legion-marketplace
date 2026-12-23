@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner, Result
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import authorize, register_launch
+from launch_fakes import authorize, register_launch, write_guardian_registration
 import test_repository
 
 from legion.cli import main
@@ -237,16 +237,17 @@ def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("caller", ["owner", "guardian"])
+@pytest.mark.parametrize("caller", ["owner", "guardian", "same-guardian"])
 def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     home = repo.parent
-    if caller == "guardian":
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian="caller"))
-    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo)):
+    if caller != "owner":
+        guardian = "peer" if caller == "same-guardian" else "caller"
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian=guardian))
+    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo), session_id="7c1e"):
         result = legion("dismiss", text="y\n")
     assert result.exit_code == 1, result.output
-    assert "close peer first, then run dismiss again" in result.output
+    assert "close session 7c1e first, then run dismiss again" in result.output
     assert "Apply?" not in result.output
     assert (repo / ".legion").exists()
 
@@ -261,12 +262,12 @@ def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.Mon
         class ConfirmWithPeer(io.StringIO):
             def readline(self, size: int = -1, /) -> str:
                 with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
-                    peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo)))
+                    peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo), session_id="7c1e"))
                 return super().readline(size)
 
         monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
         assert run(["dismiss"]) == 1
-    assert "close late-peer first, then run dismiss again" in capsys.readouterr().err
+    assert "close session 7c1e first, then run dismiss again" in capsys.readouterr().err
     assert (repo / ".legion").exists()
     assert exclude_text(repo) == before
 
@@ -292,9 +293,7 @@ def test_dismiss_ignores_dead_registration(repo: Path) -> None:
     home = repo.parent
     with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
         assert child.wait(timeout=10) == 0
-    folder = _home.run_folder(home)
-    folder.mkdir(parents=True)
-    (folder / f"{child.pid}.pid").write_text(f"{child.pid}\ncodex\ncodex-a\n{'a' * 32}\nasleep\n{_home.repo_key(repo)}", encoding="utf-8")
+    write_guardian_registration(home, repo, pid=child.pid, tool="codex", account="codex-a", launch_id="a" * 32, guardian="asleep")
     result = legion("dismiss", "--yes")
     assert result.exit_code == 0, result.output
     assert not (repo / ".legion").exists()

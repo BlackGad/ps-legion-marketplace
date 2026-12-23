@@ -150,15 +150,15 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 
 ## Launch and dismiss
 
-- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian has at most one live launch.
+- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian may have several live sessions. A short session ID can have only one live launch.
 - Under the Guardian registration lock (`guardians.lock`), admission rechecks the scaffold and assignment. A prepared launch that selected the default or started first-time setup is refused if a different Guardian is now assigned. When several launches were prepared without an assignment, the first to write it sets the default.
-- Dismiss refuses while another Guardian is awake in the repository and names it. Close that session and retry. The caller's own Guardian launch is exempt. The owner's own shell can dismiss when no Guardian is awake. Dismiss refuses member and task sessions. A launch marker requires a valid Guardian receipt for this repository.
+- Dismiss refuses while another launch is awake in the repository, including sessions of the same Guardian. Close those sessions and retry. The caller's own launch is exempt. The owner's own shell can dismiss when no Guardian is awake. Dismiss refuses member and task sessions. A launch marker requires a valid Guardian receipt for this repository.
 - Dismiss checks live registrations before prompting. After approval, it takes the registration lock, then the repository guard, and checks again before removing files. It holds both locks through removal. It rebuilds its steps after the approval and runs the rebuilt steps, so a change made during the prompt can change what is removed, including forced lane removals, without a second preview. This is the documented limit; dismiss compares nothing and takes no extra lock.
 
 ## Guardian access
 
 Strategy writes, `legion repair`, agent writes, the takeover brief, `context`, dispatch and `context_write` require a Guardian launch receipt for the repository. Collect, abandon and close require one for the run's repository. Generic launches and members cannot perform these operations.
 
-Status reports the newest tag and awake Guardians. Turn-end attention reaches Guardians whose launch receipt matches the repository. Each Guardian reads the context for its own launch. An unconnected Telegram launch finishes pairing first. The conversation ID belongs to the Legion session. The launcher can record a chosen ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
+Status reports the newest tag and all awake sessions with matching receipts. Turn-end attention reaches Guardians whose launch receipt matches the repository. Each Guardian reads the context for its own launch. An unconnected Telegram launch finishes pairing first. The conversation ID belongs to the Legion session. The launcher can record a chosen ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
 
 The owner's own shell commands can run alongside awake Guardians, subject to the dismissal rule above.

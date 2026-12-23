@@ -38,7 +38,11 @@ flowchart LR
 
 **Knowledge about a project stays in the project.** Any Guardian that works there finds it. A Guardian carries only what is true for it everywhere.
 
-**A Guardian is never locked.** Two sessions of one Guardian can work at the same time. Each session writes only its own part of the handoff, in its own file, so they cannot overwrite each other.
+**A Guardian is never locked.**
+
+**Built.** Two sessions of one Guardian can work at the same time. A short session ID can have only one live launch. Sessions of that Guardian in the same repository share one handoff file, and the second start prints a notice.
+
+**Not built.** Each session writes only its own part of the handoff.
 
 ### Where it is kept
 
@@ -150,7 +154,7 @@ A copy starts with the same title and remembers where it came from. The first se
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, and the conversation ID when known. Bare `legion` continues the most recent available conversation of that Guardian in the repository. When it finds a session with no recorded ID and the tool plan chooses no ID for a fresh start, Legion starts fresh and shows any hook guidance supplied by the tool. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. The title and the ability to work without the repository setup are **not built**.
+**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, and the conversation ID when known. Bare `legion` continues the most recent available conversation of that Guardian in the repository. If the latest session is running, it announces a fresh start and leaves the older conversations alone. When it finds a session with no recorded ID and the tool plan chooses no ID for a fresh start, Legion starts fresh and shows any hook guidance supplied by the tool. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. The title and the ability to work without the repository setup are **not built**.
 
 ### Naming, pinning and deleting
 

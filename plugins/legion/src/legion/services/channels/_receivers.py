@@ -15,7 +15,7 @@ from filelock import FileLock
 from legion.core import _home, _stop_event
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._launch_record import LAUNCH_ID
-from legion.core._settings_models import Channel, PersonalisationSettings
+from legion.core._settings_models import Channel, ChannelDescriptor, PersonalisationSettings
 from legion.services.channels import _channel, _telegram
 
 if TYPE_CHECKING:
@@ -101,9 +101,12 @@ def watch_receiver(
     return False
 
 
-def check_receiver(path: Path, home: Path) -> None:
-    if identity := _channel.read_receiver(path, home, strict=True):
-        raise _channel.ChannelError(f"{path} names live process {identity[0]}. Close that receiver, or delete the file if none runs.")
+def check_receiver(folder: Path, descriptor: ChannelDescriptor, home: Path) -> str | None:
+    for filename in descriptor.receiver_pid_files.values():
+        path = folder / filename
+        if identity := _channel.read_receiver(path, home, strict=True):
+            return f"{path} names live process {identity[0]}. Close that receiver, or delete the file if none runs."
+    return None
 
 
 def claim_pid_file(pid_file: Path, paths: list[Path], home: Path, require_owner: Callable[[], object]) -> bool:

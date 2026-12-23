@@ -140,7 +140,7 @@ def _poll(
                     if updates:
                         offset = max(item.update_id for item in updates) + 1
                     if stored:
-                        _inbox.nudge(launch.guardian, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
+                        _inbox.nudge(launch, f"New owner message on channel {channel}; read it with the channel tool.", root, logging.warning)
                         stored = False
                     backoff = 1
                     continue

@@ -5,7 +5,13 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,10 +28,10 @@ from legion.core import _validate
 from legion.core._home import (
     REQUIRED_FILES,
     repo_key,
-    run_folder,
     settings_path,
 )
 from legion.services.channels._inbox import InboxMessage
+from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult, _cmd_line
 from legion.core._stop_event import registered
 from legion.hook._hook import mode_text
@@ -287,19 +293,28 @@ def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path,
     home = inbox_home.parent
     live = register_launch(home, "codex", "codex-a", repo=repo, session=True)
     warnings: list[str] = []
-    with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo)):
+    receipt = read_guardian_launch(home, live)
+    assert receipt is not None
+    with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo), session_id=receipt.session_id):
         identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append)
     assert not warnings
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
 
 
-def start_recipient(repo: Path, session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
+@pytest.fixture
+def start_recipient(repo: Path) -> Iterator[Callable[..., None]]:
     home = repo.parent
-    launch = register_launch(home, tool, account, repo=repo, session=True)
-    mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
-    pid = os.getpid()
-    (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, account, launch, RECIPIENT, repo_key(repo))), encoding="utf-8")
+    with ExitStack() as live:
+
+        def start(session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
+            launch = register_launch(home, tool, account, repo=repo, session=True)
+            receipt = read_guardian_launch(home, launch)
+            assert receipt is not None
+            mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
+            live.enter_context(registered(home, account=(tool, account), launch_id=launch, guardian=RECIPIENT, repo=repo_key(repo), session_id=receipt.session_id))
+
+        yield start
 
 
 def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -309,8 +324,8 @@ def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.integration
-def test_send_nudges_live_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_send_nudges_live_account_once(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "decoy"))
     monkeypatch.setenv("telegram_bot_token", "123:decoy")
     monkeypatch.setenv("__PYVENV_LAUNCHER__", sys.executable)
@@ -359,9 +374,9 @@ def message(sender: str) -> str:
 
 # The shell passes every character of an argument as it is.
 @pytest.mark.skipif(os.name == "nt", reason="POSIX programs")
-def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
     assert inbox_home.is_dir()
-    start_recipient(repo, SPECIAL_THREAD)
+    start_recipient(SPECIAL_THREAD)
     without_pwsh(tmp_path, monkeypatch)
     warnings: list[str] = []
     _inbox.send(RECIPIENT, SPECIAL_SENDER, "private body", repo.parent, warn=warnings.append)
@@ -372,8 +387,8 @@ def test_nudge_thread_and_sender_arrive_literally(inbox_home: Path, repo: Path, 
 # cmd.exe expands %NAME% even inside quotes and the .cmd program's own pass expands it again, so text it could change is not sent.
 @windows_only
 @pytest.mark.parametrize("character", ["%", "!", "^", '"'])
-def test_nudge_with_text_cmd_could_change_is_declined_on_windows(inbox_home: Path, repo: Path, fake_wrapper: Path, character: str) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_nudge_with_text_cmd_could_change_is_declined_on_windows(inbox_home: Path, repo: Path, fake_wrapper: Path, character: str, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     warnings: list[str] = []
     identifier = _inbox.send(RECIPIENT, f"repo {character} end", "hello", repo.parent, warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
@@ -384,9 +399,9 @@ def test_nudge_with_text_cmd_could_change_is_declined_on_windows(inbox_home: Pat
 # Everything else cmd.exe treats as syntax stays literal through the .cmd program.
 @pytest.mark.integration
 @windows_only
-def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(inbox_home: Path, repo: Path, fake_wrapper: Path) -> None:
+def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(inbox_home: Path, repo: Path, fake_wrapper: Path, start_recipient: Callable[..., None]) -> None:
     assert inbox_home.is_dir()
-    start_recipient(repo, QUIET_THREAD)
+    start_recipient(QUIET_THREAD)
     warnings: list[str] = []
     _inbox.send(RECIPIENT, QUIET_SENDER, "hello", repo.parent, warn=warnings.append)
     assert not warnings
@@ -394,10 +409,10 @@ def test_nudge_text_with_cmd_syntax_arrives_literally_through_the_cmd_program(in
 
 
 @pytest.mark.parametrize(("tool", "session"), [("claude", "fixture-thread"), ("codex", ""), ("", "")])
-def test_send_without_eligible_thread_does_not_nudge(inbox_home: Path, repo: Path, fake_wrapper: Path, tool: str, session: str) -> None:
+def test_send_without_eligible_thread_does_not_nudge(inbox_home: Path, repo: Path, fake_wrapper: Path, tool: str, session: str, start_recipient: Callable[..., None]) -> None:
     assert inbox_home.is_dir()
     if tool:
-        start_recipient(repo, session, tool=tool)
+        start_recipient(session, tool=tool)
     warnings: list[str] = []
     _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
     assert not fake_wrapper.exists()
@@ -408,12 +423,14 @@ def test_send_without_eligible_thread_does_not_nudge(inbox_home: Path, repo: Pat
 # so free-form text that a cmd.exe pass could change is never sent through a .cmd target.
 @pytest.mark.integration
 @windows_only
-def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(
+    inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]
+) -> None:
     inner = tmp_path / "fake-codex.cmd"
     outer = tmp_path / "forward-codex.cmd"
     outer.write_text(f'@call "{inner}" %*\r\n', encoding="utf-8", newline="")
     use_command(tmp_path, outer)
-    start_recipient(repo, "fixture-thread")
+    start_recipient("fixture-thread")
     monkeypatch.setenv("LEGION_TEST_SENTINEL", "fixture-expanded")
     warnings: list[str] = []
     identifier = _inbox.send(RECIPIENT, "repo %LEGION_TEST_SENTINEL% end", "hello", repo.parent, warn=warnings.append)
@@ -428,8 +445,8 @@ def test_nudge_through_a_nested_forwarder_keeps_percent_text_literal(inbox_home:
 
 
 @pytest.mark.integration
-def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path, fake_wrapper: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     monkeypatch.setenv("LEGION_TEST_QUEUE_EXIT", "1")
     warnings: list[str] = []
     identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
@@ -439,8 +456,8 @@ def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path
 
 
 @pytest.mark.usefixtures("fake_wrapper")
-def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_repository_post_nudges_without_telegram(inbox_home: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     plugin = inbox_home / "plugin"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills", ignore=shutil.ignore_patterns("legion-telegram"))
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
@@ -452,8 +469,8 @@ def test_repository_post_nudges_without_telegram(inbox_home: Path, repo: Path, m
 
 
 @pytest.mark.usefixtures("fake_wrapper")
-def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     timed_out = MagicMock(return_value=RunResult(exit_code=-1, output="", error="", timed_out=True))
     monkeypatch.setattr(_inbox, "run_command", timed_out)
     warnings: list[str] = []
@@ -465,8 +482,8 @@ def test_timed_out_nudge_warns_and_keeps_the_message(inbox_home: Path, repo: Pat
 
 
 @pytest.mark.integration
-def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     # A pwsh first on PATH leaves a marker if anything starts it.
     trap, marker = tmp_path / "trap", tmp_path / "pwsh-ran"
     trap.mkdir()
@@ -494,8 +511,8 @@ def test_nudge_runs_the_account_program_and_never_looks_for_powershell(repo: Pat
     assert not marker.exists()
 
 
-def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path) -> None:
-    start_recipient(repo, "fixture-thread")
+def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Path, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread")
     warnings: list[str] = []
     identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
@@ -503,8 +520,8 @@ def test_missing_settings_warn_without_losing_message(inbox_home: Path, repo: Pa
 
 
 @pytest.mark.parametrize("account", ["../codex-a", "codex-b"])
-def test_a_launch_account_that_is_not_configured_is_not_run(repo: Path, fake_wrapper: Path, account: str) -> None:
-    start_recipient(repo, "fixture-thread", account=account)
+def test_a_launch_account_that_is_not_configured_is_not_run(repo: Path, fake_wrapper: Path, account: str, start_recipient: Callable[..., None]) -> None:
+    start_recipient("fixture-thread", account=account)
     warnings: list[str] = []
     _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
@@ -550,9 +567,9 @@ def expired_foundry_account(home: Path, monkeypatch: pytest.MonkeyPatch) -> list
 
 
 # An expired Azure login makes a Foundry nudge fail with the usual warning; the sender's terminal never waits for az login.
-def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, fake_wrapper: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_recipient: Callable[..., None]) -> None:
     timeouts = expired_foundry_account(tmp_path, monkeypatch)
-    start_recipient(repo, "fixture-thread")
+    start_recipient("fixture-thread")
     warnings: list[str] = []
     identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
@@ -565,9 +582,9 @@ def test_a_foundry_nudge_never_starts_an_az_login(inbox_home: Path, repo: Path, 
 # The token check gets only the time left of the one nudge deadline, and az never starts once it has passed.
 @pytest.mark.usefixtures("inbox_home", "fake_wrapper")
 @pytest.mark.parametrize(("spent", "expected"), [(8.0, [7.0]), (16.0, [])])
-def test_the_token_check_gets_only_the_time_left(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spent: float, expected: list[float]) -> None:
+def test_the_token_check_gets_only_the_time_left(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spent: float, expected: list[float], start_recipient: Callable[..., None]) -> None:
     timeouts = expired_foundry_account(tmp_path, monkeypatch)
-    start_recipient(repo, "fixture-thread")
+    start_recipient("fixture-thread")
     readings = [100.0, 100.0 + spent]
     monkeypatch.setattr(_inbox, "time", SimpleNamespace(monotonic=lambda: readings.pop(0) if len(readings) > 1 else readings[0], time_ns=time.time_ns))
     warnings: list[str] = []
