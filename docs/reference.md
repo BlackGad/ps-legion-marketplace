@@ -347,11 +347,13 @@ The launcher offers only accounts whose tools declare the `overseer` role, inclu
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
-Each repository and Guardian has its own saved launch. `legion` and `legion --guardian <id>` can reopen the selected Guardian's conversation when the account matches and the tool can verify the session. Copilot needs the saved session folder. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+`legion` and `legion --guardian <id>` continue the Guardian's most recent available conversation in the repository on its original account. Legion names unavailable conversations as it looks for an older one and shows the short session ID it opens. It starts fresh if none is available or when it finds a session with no recorded conversation on a tool that assigns the conversation ID itself. It shows any hook guidance supplied by the tool. In Codex, use `/hooks` to check approval for Legion's hook. If a continued launch exits with an error, Legion keeps its conversation and shows the command to start fresh.
+
+`--account`, `--tool`, `--channel` and `--no-channel` start a new session. With only `--argument` launch options, Legion still tries to continue the conversation and passes those arguments for that launch only. An active session must close before the same Guardian can open another. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
-The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
+The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation, account selection and how the Guardian’s channel connects.
 
 #### Member dispatches
 

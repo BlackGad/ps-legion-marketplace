@@ -1,0 +1,112 @@
+import json
+import re
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from legion.core._atomic_write import atomic_write_bytes
+from legion.core._home import owner_path_safe, resolve_directory
+from legion.core._session import Session
+
+SHORT_ID = re.compile(r"[0-9a-f]{4}")
+
+
+def sessions_folder(home: Path) -> Path:
+    return home / ".legion" / "sessions"
+
+
+def _record_path(home: Path, session_id: str, file: str) -> Path:
+    if not SHORT_ID.fullmatch(session_id):
+        raise ValueError("invalid session ID")
+    path = sessions_folder(home) / session_id / file
+    if not owner_path_safe(path, home):
+        raise ValueError(f"session {session_id}: {file} is linked or unreadable")
+    return path
+
+
+def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path) -> Session:
+    root = sessions_folder(home)
+    if not owner_path_safe(root, home):
+        raise ValueError("sessions folder is linked or unreadable")
+    root.mkdir(parents=True, exist_ok=True)
+    start = uuid4().int & 0xFFFF
+    for offset in range(0x10000):
+        session_id = f"{(start + offset) & 0xFFFF:04x}"
+        try:
+            (root / session_id).mkdir()
+        except FileExistsError:
+            continue
+        now = datetime.now(UTC)
+        session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now)
+        save_session(home, session)
+        return session
+    raise ValueError("no short session IDs available")
+
+
+def save_session(home: Path, session: Session) -> None:
+    path = _record_path(home, session.id, "session.json")
+    if not path.parent.is_dir():
+        raise ValueError(f"session {session.id} is missing")
+    data = asdict(session) | {"folder": str(session.folder), "created": session.created.isoformat(), "last_used": session.last_used.isoformat()}
+    atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False)
+
+
+def read_session(home: Path, session_id: str) -> Session:
+    try:
+        data = json.loads(_record_path(home, session_id, "session.json").read_bytes())
+        if not isinstance(data, dict) or data.get("id") != session_id:
+            raise ValueError
+        guardian, tool, account, folder, created, last_used = [data[key] for key in ("guardian", "tool", "account", "folder", "created", "last_used")]
+        if not all(isinstance(value, str) and value for value in (guardian, tool, account, folder, created, last_used)) or not Path(folder).is_absolute():
+            raise ValueError
+        created_at = datetime.fromisoformat(created)
+        used_at = datetime.fromisoformat(last_used)
+        if created_at.tzinfo is None or used_at.tzinfo is None or used_at < created_at:
+            raise ValueError
+        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at)
+    except (ValueError, OSError, KeyError, RecursionError):
+        raise ValueError(f"session {session_id} is missing or unreadable") from None
+
+
+def list_sessions(home: Path, warn: Callable[[str], None]) -> list[Session]:
+    root = sessions_folder(home)
+    sessions = []
+    try:
+        if not owner_path_safe(root, home):
+            raise OSError
+        for path in root.iterdir():
+            if not SHORT_ID.fullmatch(path.name) or not owner_path_safe(path, home):
+                continue
+            record = path / "session.json"
+            try:
+                record.lstat()
+                sessions.append(read_session(home, path.name))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except (OSError, ValueError):
+                warn(f"session {path.name} record is unreadable; check or restore {record}")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        warn(f"sessions folder is unreadable; check access to {root}")
+    return sorted(sessions, key=lambda session: (session.last_used, session.id), reverse=True)
+
+
+def read_thread(home: Path, session_id: str) -> str:
+    try:
+        thread = json.loads(_record_path(home, session_id, "thread.json").read_bytes())
+        if isinstance(thread, str) and thread:
+            return thread
+    except FileNotFoundError:
+        return ""
+    except (ValueError, OSError, RecursionError):
+        pass
+    raise ValueError(f"session {session_id} conversation record is unreadable")
+
+
+def save_thread(home: Path, session_id: str, thread: str) -> None:
+    path = _record_path(home, session_id, "thread.json")
+    if path.parent.is_dir():
+        atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False)

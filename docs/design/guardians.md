@@ -45,7 +45,7 @@ flowchart LR
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | **Built.** `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
-| Session: its record, its handoff part, what it has read | One folder per session in the Legion home | Legion, for a call from that session or for the owner in `legion` |
+| Session: its record, its handoff part, what it has read | **Built** for the session record and conversation ID. `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. The session handoff and context read state are **not built**. | Legion writes the session record and can record a chosen conversation ID before starting the tool. The start hook updates the ID during the launch. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
@@ -112,7 +112,7 @@ A session has two IDs:
 
 | ID | Example | Use |
 | --- | --- | --- |
-| Short ID | `7c1e` | Lists show it. The owner or a chat picks a session with it, to continue or to copy it. It never changes |
+| Short ID | `7c1e` | **Built** for the persistent ID shown at launch. The owner or a chat will use it to pick a session to continue or copy. |
 | Call ID | `7c1e-k3f9x2` | It says which session is calling. Every call from a chat carries it, except those that list, start, continue or copy |
 
 This works for a desktop app that shares one connection between several chats, and for a shell where each call is a new process.
@@ -150,7 +150,7 @@ A copy starts with the same title and remembers where it came from. The first se
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-A session records its Guardian, tool, account, folder, title and, where the tool gives one, the ID of the chat. The folder does not bind the Guardian to a repository.
+**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, and the conversation ID when known. Bare `legion` continues the most recent available conversation of that Guardian in the repository. When it finds a session with no recorded ID and the tool plan chooses no ID for a fresh start, Legion starts fresh and shows any hook guidance supplied by the tool. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. The title and the ability to work without the repository setup are **not built**.
 
 ### Naming, pinning and deleting
 

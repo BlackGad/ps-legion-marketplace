@@ -21,7 +21,8 @@ from test_listener import (
 )
 from test_mcp_bridge import mcp_call
 
-from legion.core._launch_record import context_path
+from legion.core._launch_record import launch_path, publish_launch
+from legion.core._session_store import create_session, save_thread
 from legion.mcp import server
 from legion.services.channels import _listener, _inbox, _telegram
 
@@ -114,11 +115,12 @@ def test_channel_read_marks_only_returned_messages(tmp_path: Path, monkeypatch: 
 @pytest.mark.usefixtures("bot_folder")
 def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("LEGION_LAUNCH_ID", LAUNCH_ID)
-    thread = context_path(tmp_path, LAUNCH_ID) / "thread.json"
-    thread.parent.mkdir(parents=True)
-    thread.write_text('"fixture-thread"', encoding="utf-8")
+    own_launch(tmp_path, tmp_path)
+    session = create_session(tmp_path, "fixture", "codex", "account-a", tmp_path)
+    publish_launch(launch_path(tmp_path, LAUNCH_ID), "codex", "account-a", guardian="fixture", repo=tmp_path, channel="main", channel_kind="telegram", session_id=session.id)
+    save_thread(tmp_path, session.id, "fixture-thread")
     # A live launch has a thread, but the settings fixture has no account to run the pointer command.
-    assert run(tmp_path, Script([update(1)], KeyboardInterrupt())) == 0
+    assert _listener.run("main", tmp_path, LAUNCH_ID, post=Script([update(1)], KeyboardInterrupt()), home=tmp_path) == 0
     assert "message saved; Codex nudge failed." in caplog.messages
     code, result = mcp_call(capsys, "channel", home=tmp_path)
     assert (code, result["data"]["messages"][0]["id"]) == (0, "10")

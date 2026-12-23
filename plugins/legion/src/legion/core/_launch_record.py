@@ -16,6 +16,7 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
+from legion.core._session_store import SHORT_ID, read_thread, save_thread
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
@@ -33,6 +34,7 @@ class GuardianLaunch:
     channel: str
     channel_kind: str = ""
     pairing: tuple[str, str] | None = None
+    session_id: str = ""
 
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.
@@ -56,31 +58,22 @@ def context_path(home: Path, launch_id: str) -> Path:
 
 
 def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> None:
-    with suppress(OSError, ValueError):
-        if not (rule := hook_rule(launch.tool, "threadEvidence")):
+    with suppress(OSError, ValueError, RecursionError):
+        if not launch.session_id or not (rule := hook_rule(launch.tool, "threadEvidence")):
             return
         field, expected, session_field = rule
         thread = event.get(session_field)
-        if event.get(field) != expected or not isinstance(thread, str) or not thread:
+        if event.get(field) not in expected.split("|") or not isinstance(thread, str) or not thread.strip():
             return
-        path = context_path(home, launch.launch_id) / "thread.json"
-        if owner_path_safe(path, home):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("x", encoding="utf-8") as stream:
-                json.dump(thread, stream)
+        # A client started from the Guardian's shell can inherit its launch ID.
+        if event.get("source") in ("startup", None) and read_thread(home, launch.session_id):
+            return
+        save_thread(home, launch.session_id, thread)
 
 
-def read_thread(home: Path, launch_id: str) -> str:
-    with suppress(OSError, ValueError, RecursionError):
-        path = context_path(home, launch_id) / "thread.json"
-        if owner_path_safe(path, home):
-            thread = json.loads(path.read_bytes())
-            if isinstance(thread, str):
-                return thread
-    return ""
-
-
-def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None) -> None:
+def publish_launch(
+    launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None, session_id: str = ""
+) -> None:
     receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
         receipt.update(guardian=guardian, repo=str(resolve_directory(repo)), channel=channel)
@@ -88,17 +81,19 @@ def publish_launch(launch: Path, tool: str, account: str, *, guardian: str, repo
             receipt["channelKind"] = channel_kind
         if pairing is not None:
             receipt["pairing"] = pairing
+        if session_id:
+            receipt["sessionId"] = session_id
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
 def _read_launch(home: Path, launch_id: str) -> dict[str, object]:
-    if not LAUNCH_ID_PATTERN.fullmatch(launch_id):
+    if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
         return {}
     try:
         data = json.loads(launch_path(home, launch_id).read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("launchId") == launch_id:
             return data
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     return {}
 
@@ -119,7 +114,10 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
             return None
         channel = data.get("channel", "")
         channel_kind = data.get("channelKind", "")
+        session_id = data.get("sessionId", "")
         if not (tool and account and isinstance(channel, str) and isinstance(channel_kind, str)):
+            return None
+        if not isinstance(session_id, str) or (session_id and not SHORT_ID.fullmatch(session_id)):
             return None
         check_guardian_id(guardian)
         if channel:
@@ -134,7 +132,7 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 check_guardian_id(value)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None)
+            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id)
     except (OSError, ValueError, TypeError):
         pass
     return None

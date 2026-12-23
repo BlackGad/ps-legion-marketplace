@@ -159,6 +159,6 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 
 Strategy writes, `legion repair`, agent writes, the takeover brief, `context`, dispatch and `context_write` require a Guardian launch receipt for the repository. Collect, abandon and close require one for the run's repository. Generic launches and members cannot perform these operations.
 
-Status reports the newest tag and awake Guardians. Turn-end attention reaches Guardians whose launch receipt matches the repository. Each Guardian reads the context for its own launch. An unconnected Telegram launch finishes pairing first. Resume history is keyed by repository and Guardian. The first matching session hook event records the launch's thread for tools that declare thread evidence.
+Status reports the newest tag and awake Guardians. Turn-end attention reaches Guardians whose launch receipt matches the repository. Each Guardian reads the context for its own launch. An unconnected Telegram launch finishes pairing first. The conversation ID belongs to the Legion session. The launcher can record a chosen ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
 
 The owner's own shell commands can run alongside awake Guardians, subject to the dismissal rule above.

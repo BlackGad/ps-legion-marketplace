@@ -33,7 +33,8 @@ from legion.core._home import (
     inbox_root,
     resolve_directory,
 )
-from legion.core._launch_record import read_registered_guardian_launch, read_thread
+from legion.core._launch_record import read_registered_guardian_launch
+from legion.core._session_store import read_thread
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
 from legion.core._stop_event import awake_launches
@@ -221,12 +222,12 @@ def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None]) 
         return
     key, launch_id = target
     launch = read_registered_guardian_launch(home, launch_id, guardian, key)
-    if launch is None:
-        return
-    session = read_thread(home, launch_id)
-    if not session:
+    if launch is None or not launch.session_id:
         return
     try:
+        session = read_thread(home, launch.session_id)
+        if not session:
+            return
         template = get_tool(launch.tool).inbox_queue_args
         if not template or _queue_pointer(launch.account, session, pointer, home, template):
             return

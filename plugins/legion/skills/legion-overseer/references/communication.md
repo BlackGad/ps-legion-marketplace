@@ -32,7 +32,7 @@ After approval, the order is strict: give the owner the reopen instructions firs
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
 ```
 
-The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including saved launches, account selection and channel defaults.
+The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including session continuation, account selection and channel defaults.
 
 The replacement session reads the full launch context and then the brief ([takeover steps](takeover.md)), and confirms on the verified channel. If the launch fails, the owner reopens it explicitly; the closed session does not continue. A different Guardian reads the peer handoff and writes its own.
 

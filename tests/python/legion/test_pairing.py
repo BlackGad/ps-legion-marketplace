@@ -15,11 +15,12 @@ from legion.core import _validate
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import save_guardian
 from legion.core._home import REQUIRED_FILES
+from legion.core._session_store import create_session
 from waiting import eventually
 
 PROFILE = ".legion/guardians/first/profile.md"
 SETTINGS = ".legion/configuration/personalisation.json"
-HISTORY = ".legion/state/overseer-launches.json"
+SESSIONS = ".legion/sessions"
 FOLDER = ".legion/channels/telegram/bot"
 
 
@@ -100,7 +101,7 @@ def prepared(repo: Path, guardian: str) -> None:
 
 def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
     assert not (repo / ".legion").exists()
-    assert not (home / HISTORY).exists()
+    assert not (home / SESSIONS).exists()
     assert not (home / FOLDER).exists()
     assert not record.exists()
     assert list((home / ".legion/guardians").iterdir()) == [(home / PROFILE).parent]
@@ -229,7 +230,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     assert (repo / ".legion/configuration/project.json").is_file()
     assert (repo / ".legion/guardian").read_text(encoding="utf-8") == "second\n"
     assert (home / ".legion/guardians/second/profile.md").read_text(encoding="utf-8") == "# Second\n\n## Persona and tone\nPlain.\n"
-    assert not (home / HISTORY).exists()
+    assert not (home / SESSIONS).exists()
     assert not record.exists()
     assert run(["--home", str(home), "--pair", "second-telegram"]) == 0
     assert str(folder / ".env") in capsys.readouterr().out
@@ -387,9 +388,8 @@ def test_second_run_starts_claude_in_the_pairing_folder(
     home, repo, record = session
     prepared(repo, "first")
     folder = configure(home)
-    path = home / HISTORY
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({str(repo.resolve()): {"account": "codex-a", "guardian": "first", "channels": ["previous"]}}), encoding="utf-8")
+    stored = create_session(home, "first", "codex", "codex-a", repo)
+    path = home / SESSIONS / stored.id / "session.json"
     original = path.read_bytes()
     assert run(words(home, repo)) == 0
     child = json.loads(record.read_text(encoding="utf-8"))
@@ -402,6 +402,7 @@ def test_second_run_starts_claude_in_the_pairing_folder(
     assert child["receipt"]["channel"] == ""
     assert child["receipt"]["guardian"] == "first"
     assert path.read_bytes() == original
+    assert list((home / SESSIONS).iterdir()) == [path.parent]
     output = capsys.readouterr()
     assert "fixture-secret" not in output.out + output.err
 
@@ -568,7 +569,7 @@ def test_interrupted_pair_resumes_with_the_same_id(
     script.write_text(original, encoding="utf-8")
     assert run(words(home, repo)) == 0
     assert json.loads(record.read_bytes())["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
-    assert not (home / HISTORY).exists()
+    assert not (home / SESSIONS).exists()
 
 
 @pytest.mark.integration

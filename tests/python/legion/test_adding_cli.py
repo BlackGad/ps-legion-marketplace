@@ -43,6 +43,7 @@ from legion.core._home import (
 from legion.core._pack import build_member_pack, build_pack, read_pack_sources
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
+from legion.core._session_store import create_session, save_thread
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
@@ -831,8 +832,8 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
 
 
-@pytest.mark.parametrize("recorded", [True, False])
-def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool) -> None:
+@pytest.mark.parametrize("latest", ["recorded", "unrecorded", "unrecorded without hint"])
+def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], latest: str) -> None:
     home = tmp_path
     repo = tmp_path / "repo"
     for name in REQUIRED_FILES:
@@ -842,7 +843,15 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     seed_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session if recorded else ""))
+    stored = create_session(home, "sample", sample.tool, sample.id, repo)
+    save_thread(home, stored.id, session)
+    if latest != "recorded":
+        stored = create_session(home, "sample", sample.tool, sample.id, repo)
+    hint = "Set up the Sample Studio startup hook."
+    if latest == "unrecorded without hint":
+        descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+        test_tools_index.edit_json(descriptor, "hooks.hint", "")
+        hint = ""
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
@@ -853,10 +862,14 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         return 0
 
     monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert _overseer.run(repo, home) == 0
     (launch,) = captured
-    assert launch.saved is not None
+    recorded = latest == "recorded"
+    assert launch.session_id == (stored.id if recorded else "")
     assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
+    if not recorded:
+        warning = f"session {stored.id} has no recorded conversation; starting a new session."
+        assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning, "starting overseer: sample, console only"]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])

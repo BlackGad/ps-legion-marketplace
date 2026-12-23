@@ -59,7 +59,8 @@ def overseer_session(saved: str, folder: Path, tool: "ToolDescriptor") -> tuple[
         session = directory / saved
         if session.is_dir() and not any(path.is_symlink() or path.is_junction() for path in (directory, session)):
             return saved, [tool.member_resume.argument_prefix + saved]
-    return "", []
+    session = str(uuid4())
+    return session, [f"--session-id={session}"]
 
 
 def foundry_providers(provider: "Provider", bearer: str) -> bytes:

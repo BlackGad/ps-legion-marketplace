@@ -174,7 +174,7 @@ def test_inbox_write_refusals(
 def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     guardian = "keeper"
     profile(tmp_path, guardian)
-    launch_id = register_launch(tmp_path, "codex", "codex-a", guardian=guardian)
+    launch_id = register_launch(tmp_path, "codex", "codex-a", guardian=guardian, session=True)
     launch = read_guardian_launch(tmp_path, launch_id)
     assert launch is not None
     record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
