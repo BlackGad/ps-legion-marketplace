@@ -366,7 +366,7 @@ Topic ────────────────────────�
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Delete opens [the danger box](#the-danger-box).
-- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
 ╭─ Switch to simple mode? ─────────────────────────────────────╮

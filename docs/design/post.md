@@ -443,10 +443,11 @@ A channel has up to four abilities:
 | Simple mode | The whole channel is one place |
 | Topics mode | The channel has separate places inside |
 
-It needs incoming, outgoing or both, and simple mode, topics mode or both. With both modes the owner switches between them on the page of the channel.
+It needs incoming, outgoing or both, and simple mode, topics mode or both. With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
+- Taking away the ability for the mode that is on is a switch to the other mode, with the same question.
 
 A built-in channel states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
 
@@ -465,8 +466,8 @@ sequenceDiagram
     O->>L: new channel, Telegram, bot token
     L->>P: check this token
     P->>T: who is this bot?
-    T-->>P: its name
-    P-->>L: bot found, one-time code
+    T-->>P: its name and its mode
+    P-->>L: bot found, its mode, one-time code
     L-->>O: send this code to the bot
     O->>T: code, from the phone
     T->>P: code, with the writer and the place
@@ -559,7 +560,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | `POST /channel/letters/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
 
-Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message.
+Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
 
 #### What a program can carry
 
@@ -669,11 +670,38 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- A bot has all four abilities. When the owner switches [the mode](#connecting-a-channel), Post changes the setting in Telegram too.
+- A bot has all four abilities. [Post switches the mode](#switching-the-mode-of-a-bot) in Telegram itself.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
-Try topic creation, renaming, file limits and recovery after a stop with a test bot before relying on them.
+Try topic creation, renaming, switching the mode, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.
+
+### Switching the mode of a bot
+
+A bot can change this setting itself, so the owner does not open Telegram's own settings.
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant L as legion
+    participant P as Post
+    participant T as Telegram
+    O->>L: Mode, simple
+    opt there are topics
+        L->>O: danger box with the topics
+        O->>L: yes
+    end
+    L->>P: switch to simple mode
+    P->>T: setMySettings, has_topics_enabled = false
+    P->>T: getMe
+    T-->>P: has_topics_enabled = false
+    P->>P: remove the topics
+    P-->>L: simple mode is on
+```
+
+- Telegram changes first. If it refuses or does not answer, Post removes nothing and `legion` shows why.
+- To topics mode works the same way with `true`, without the question and without removing anything.
+- The owner can also change the setting in Telegram, and Telegram does not report that. Post reads it with `getMe` when it starts and at each check of the channel. If it differs, the page of the channel shows "Telegram is in simple mode" or "Telegram is in topics mode", and the owner chooses the mode. Post removes no topics on its own.
 
 ## Service boundary and extension
 
