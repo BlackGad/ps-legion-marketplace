@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-CellRole = Literal["account", "low", "empty", "side", "add", "danger"]
+CellRole = Literal["account", "low", "empty", "side", "add", "danger", "hint_key", "hint", "title"]
 
 
 @dataclass(frozen=True)

@@ -131,6 +131,7 @@ class TableMenu:
         keys.add("space")(self.press)
         for key in "rpx":
             keys.add(key)(self.letter)
+            keys.add(key.upper())(self.letter)
         keys.add("c-c")(lambda event: event.app.exit(exception=KeyboardInterrupt()))
         return Application(Layout(self.body()), key_bindings=keys, style=STYLE)
 
@@ -143,7 +144,7 @@ class TableMenu:
     def keys_line(self) -> list:
         parts = [("", "     ")]
         for key, does in self.hints.get(self.picked(), {}).items():
-            parts += [("class:danger" if key == "x" else "bold", key), ("class:danger" if key == "x" else "class:instruction", f" {does}     ")]
+            parts += [("class:heading", key.upper() if len(key) == 1 else key), ("class:danger" if key == "x" else "class:instruction", f" {does}     ")]
         return parts
 
     def move(self, step: int) -> None:
@@ -166,7 +167,7 @@ class TableMenu:
         self.hints[value] = keys
 
     def letter(self, event) -> None:
-        key = event.key_sequence[0].key
+        key = event.data.lower()
         if key in self.hints.get(self.picked(), {}):
             event.app.exit(result=f"{key} {self.picked()}")
 

@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -13,30 +14,35 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 
 
-def test_arrow_keys_select_a_guardian(monkeypatch: pytest.MonkeyPatch) -> None:
-    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River")), Action("cedar", Cell("Cedar"))])])
-    with terminal(monkeypatch, "\x1b[B\r") as screen:
-        assert page.choose(first=True) == "cedar"
+@pytest.mark.parametrize("keys", ["\x1b[B\r", "\x1b[B\x1b\x1b\r"])
+def test_arrow_keys_keep_the_guardian_selected(monkeypatch: pytest.MonkeyPatch, keys: str) -> None:
+    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River"), lambda: "river"), Action("cedar", Cell("Cedar"), lambda: "cedar")])])
+    with terminal(monkeypatch, keys) as screen:
+        action = page.choose(first=True)
+        assert action is not None
+        assert action() == "cedar"
     assert "\x1b[?1049l" in screen.getvalue()
 
 
 def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytest.MonkeyPatch) -> None:
-    actions = [Action(f"account-{index:02}", Cell(f"Account {index:02}", role="account")) for index in range(24)]
+    actions = [Action(f"account-{index:02}", Cell(f"Account {index:02}", role="account"), partial(str, f"account-{index:02}")) for index in range(24)]
     page = Page(View([Section("New session"), Lines(["Which account?"])]), [ActionGroup(actions)])
     with terminal(monkeypatch, "\x1b[B\x1b[A\r", columns=40, rows=5) as screen:
-        assert page.choose(first=False, selected="account-20") == "account-20"
+        action = page.choose(first=False, selected="account-20")
+        assert action is not None
+        assert action() == "account-20"
     output = screen.getvalue()
     assert "❯ Account 20" in output
     assert "Account 00" not in output
     assert "New session" in output
     assert "Which account?" in output
-    assert "Enter Select" in output
-    assert "Ctrl+C Cancel" in output
+    assert "[Enter] Select" in output
+    assert "[Ctrl+C] Cancel" in output
 
 
 @pytest.mark.parametrize("stop", ["back", "exit", "esc", "interrupt", "error"])
 def test_leaving_restores_the_terminal(monkeypatch: pytest.MonkeyPatch, stop: str) -> None:
-    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River"))])])
+    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River"), lambda: "river")])])
     keys = {"back": "\x1b", "exit": "\x1b[A\r", "esc": "\x1b\r", "interrupt": "\x03", "error": "\r"}
 
     def fail(_value: str) -> None:
@@ -56,12 +62,6 @@ def test_leaving_restores_the_terminal(monkeypatch: pytest.MonkeyPatch, stop: st
     assert output.rfind("\x1b[?25h") > output.rfind("\x1b[?25l")
     if stop == "esc":
         assert "Leave Legion?" in output
-
-
-def test_escape_stays_on_the_first_page_when_leaving_is_declined(monkeypatch: pytest.MonkeyPatch) -> None:
-    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River")), Action("cedar", Cell("Cedar"))])])
-    with terminal(monkeypatch, "\x1b[B\x1b\x1b\r"):
-        assert page.choose(first=True) == "cedar"
 
 
 def test_left_arrow_still_moves_within_the_text_field(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -85,3 +85,20 @@ def test_no_account_page_names_the_add_command_without_writing(monkeypatch: pyte
     assert "account add" in screen.getvalue()
     assert capsys.readouterr().err.count("account add") == 1
     assert not home.exists()
+
+
+@pytest.mark.parametrize("key", ["x", "X"])
+def test_the_selected_rows_shortcut_is_displayed_in_capitals_and_accepts_both_cases(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    row = Action(
+        "river",
+        Cell("River"),
+        lambda: "open",
+        enter="Open",
+        shortcuts=[Action("delete", Cell("Delete", role="danger"), lambda: "delete", key="x")],
+    )
+    page = Page(View([Section("Choose")]), [ActionGroup([row])])
+    with terminal(monkeypatch, key) as screen:
+        action = page.choose(first=False)
+        assert action is not None
+        assert action() == "delete"
+    assert "↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back" in screen.getvalue()

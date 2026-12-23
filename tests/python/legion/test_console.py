@@ -64,6 +64,20 @@ def test_renderer_draws_account_names_in_green(monkeypatch: pytest.MonkeyPatch, 
         assert "\x1b" not in drawn
 
 
+def test_renderer_keeps_limit_colors_in_a_16_color_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rich_console, "WINDOWS", False)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    output = StringIO()
+    view = View([Table(["Low", "Empty"], [[[Cell("18%", role="low"), Cell("0%", role="empty")]]])])
+
+    Renderer(color=True).write(view, output)
+
+    assert "\x1b[33m18%\x1b[0m" in output.getvalue()
+    assert "\x1b[31m0%\x1b[0m" in output.getvalue()
+
+
 @pytest.mark.parametrize(
     ("width", "expected"),
     [
