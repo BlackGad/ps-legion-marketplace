@@ -18,7 +18,7 @@ uv run --no-project --python 3.12 --with-requirements requirements.txt python le
 uv run --no-project --python 3.12 --with-requirements requirements.txt python legion.py
 ```
 
-- **Sessions.** Enter on a recent session to return to its conversation. Press `r`, `p` or `x` to rename, pin or delete it. Use **Continue existing session on another account…** to start with a copy of its handoff. Use `sample --many` for a longer list or `sample --no-accounts` for the account setup hint.
+- **Sessions.** Enter on a recent session to return to its conversation. Press `R`, `P` or `X` to rename, pin or delete it. Use **Continue existing session on another account…** to start with a copy of its handoff. Use `sample --many` for a longer list or `sample --no-accounts` for the account setup hint.
 - **Try a chat.** This page stands in for an open chat in a tool, and is only in the demo. Say `start overseer`, pick river, then try `rename session shop checkout`, `read shop`, `fix login in shop`, or `check mail in blog`. Say `review the change in shop` to try delegation. To trigger notes compaction, repeat a long note using `remember` followed by the note.
 - **Inbox.** Open a letter to see its conversation. Sample letters `101a` and `101b` move together when you give either of them to another Guardian.
 - **Channels.** Try a test message in a topic, enable orders with the typed answer `yes`, change its repository, then try an earlier reply. The bot is `@my_test_bot` and the own program is `fern.example`. Its key page lets you simulate first use, expiration, or stopping the old key. For repository prompts, use `X:\demo\shop` or `X:\demo\blog`. Tab completes the invented paths, including `X:\demo\shop\src`.

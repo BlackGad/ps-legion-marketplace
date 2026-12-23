@@ -1,6 +1,7 @@
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import click
@@ -14,6 +15,7 @@ from legion.console import (
     Section,
     View,
 )
+from legion.console import _style
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, discard_terminal_input
 from legion.core import _settings_io, _stop_event, _validate
@@ -42,25 +44,37 @@ class NewSessionPage:
         problems = [_validate.problem_line(problem) for key, problem in listing.problems.items() if key not in listing.guardians]
         if not listing.guardians:
             return self._identity(None, finish, first=first, problems=problems)
+        selected = ""
+
+        def open_guardian(key: str) -> _overseer.Launch | None:
+            nonlocal selected
+            selected = key
+            return self._existing(GuardianChoice(key, "first"), finish, first=False)
+
+        def new_guardian() -> _overseer.Launch | None:
+            nonlocal selected
+            selected = _style.ADD
+            return self._identity(None, finish, first=False)
+
         rows = []
         for key, guardian in listing.guardians.items():
             label = f"{guardian.name} ({key})" if guardian and guardian.name != key else key
             if guardian and guardian.duties:
-                label += " · " + "; ".join(guardian.duties)
+                label += _style.SEPARATOR + "; ".join(guardian.duties)
             if issue := listing.problems.get(key):
-                label += f" · {issue['problem']}"
-            rows.append(Action(key, Cell(label)))
-        page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), ActionGroup([Action("+", Cell("+ New Guardian", role="add"))])], color=self.color)
-        selected = ""
-        while (selected := page.choose(first=first, selected=selected)) is not None:
-            launch = self._identity(None, finish, first=False) if selected == "+" else self._existing(GuardianChoice(selected, "first"), finish, first=False)
-            if launch is not None:
+                label += _style.SEPARATOR + issue["problem"]
+            rows.append(Action(key, Cell(label), partial(open_guardian, key)))
+        add = ActionGroup([Action(_style.ADD, Cell(f"{_style.ADD} New Guardian", role="add"), new_guardian)])
+        page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), add], color=self.color)
+        while (action := page.choose(first=first, selected=selected)) is not None:
+            if (launch := action()) is not None:
                 return launch
         return None
 
     def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool) -> str | None:
-        rows = [Action(agent.id, Cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), role="account")) for agent in accounts]
-        return Page(_view(f"Which account should {name} use?"), [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
+        rows = [Action(agent.id, Cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), role="account"), partial(str, agent.id)) for agent in accounts]
+        action = Page(_view(f"Which account should {name} use?"), [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
+        return action() if action is not None else None
 
     def no_accounts(self, message: str, *, first: bool) -> None:
         Page(_view(message), color=self.color).choose(first=first)

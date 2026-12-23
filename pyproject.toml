@@ -176,6 +176,7 @@ suppress-none-returning = true
 "plugins/legion/src/legion/mcp/server.py" = ["ASYNC109"]
 "plugins/legion/src/legion/cli/__init__.py" = ["PLC0415"]
 "plugins/legion/src/legion/cli/_start_page.py" = ["PLC0415"] # Keep launch and report imports off the initial page path.
+"plugins/legion/src/legion/cli/reports/*.py" = ["PLC0415"] # Defer service and view imports until the report is read or drawn.
 "plugins/legion/src/legion/services/installation/_update.py" = ["PLC0415"]
 "plugins/legion/src/**" = ["S603"]
 "tests/python/**" = ["S603"]
