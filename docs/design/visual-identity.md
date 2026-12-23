@@ -188,6 +188,59 @@ left, and when it resets · ! below 25%
 - Times have 24 hours. `5 hours` shows only the time. The other columns add the day of the week, and a reset more than a week away shows its date in place of the time.
 - The page shows limits only. How many members run on an account belongs to status.
 
+### Guardians
+
+```text
+Guardians ─────────────────────────────────────────────────────────────
+  Name       Duties                                     Last activity
+❯ River      • developer of the shop: pages, payment…   active just now
+             • release news
+             • developing random stuff
+
+  Stone      • reviewer                                 active 2 min ago
+             • release news
+             • look at the slow tests every Monday…
+               +2 more
+
+  + New Guardian
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [R] Rename · [X] Remove · [Esc] Back
+```
+
+```text
+River ─────────────────────────────────────────────────────────────────
+
+Guardian ──────────────────────────────────────────────────────────────
+  Name          River
+  Character     Calm and short. Says what changed and what is left.
+                Asks one question at a time and says what it recommends.
+                Tells bad news first, with the reason and the next step.
+                +6 more lines
+  Notes         3 notes
+
+  Remove this Guardian
+
+Duties ────────────────────────────────────────────────────────────────
+  • developer of the shop: pages, payment and search
+❯ • release news: write what changed in plain words,
+    and answer the first questions about it
+  • developing random stuff
+
+  + Add a duty
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Change · [R] Rename · [X] Remove · [Esc] Back
+```
+
+- A muted dot begins each duty on both pages.
+- The list gives each duty one line. A long one ends after a whole word with `…`. After three duties it says how many more there are. An empty row separates two Guardians.
+- The page of a Guardian shows every duty in full. Its lines are about equally long, so no word stands alone.
+- The character shows its first three lines and how many more there are.
+- The row of the current choice covers all its lines.
+
 ### Channels
 
 ```text
