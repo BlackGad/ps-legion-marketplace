@@ -659,6 +659,19 @@ def test_help_does_not_import_command_modules() -> None:
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.integration
+def test_guardian_list_does_not_import_prompt_toolkit(tmp_path: Path) -> None:
+    script = """
+import sys
+from legion.cli import main
+
+main(['--home', sys.argv[1], 'guardian', 'list'], standalone_mode=False)
+assert 'prompt_toolkit' not in sys.modules
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
 def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     result = CliRunner().invoke(main, ["--help"], terminal_width=80)
     assert result.exit_code == 0, result.output
