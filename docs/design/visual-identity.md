@@ -33,23 +33,27 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 
 ## Colours
 
-A colour says what something is or how much attention it needs. Most of a page is ordinary text and quiet lines. Bright colours stay small.
+A colour says what something is or how much attention it needs. Names, states and numbers have a colour. Titles of work and explanations are ordinary text, so they are easy to read.
 
 | Role | On dark | On light | Used for |
 | --- | --- | --- | --- |
-| Text | `#E4EAF2` | `#1B2733` | Names, values, titles |
-| Muted | `#8C9BAE` | `#5A6877` | Lines, keys, column names, less important facts |
-| Legion | `#00CADD` | `#006B73` | The system, its connections, work that runs |
+| Text | `#E4EAF2` | `#1B2733` | Titles of work, explanations, the words beside keys |
+| Muted | `#8C9BAE` | `#5A6877` | Keys, side actions, less important facts |
+| Legion | `#00CADD` | `#006B73` | Titles of sections, Guardians, work that runs, a command to run |
+| Line | `#1C6E80` | `#9CC5CB` | Lines, and the empty part of a bar |
+| Column | `#5FA8B8` | `#3F7480` | Column names |
+| ID | `#6FA8DC` | `#2B5F94` | Short IDs |
+| Account | `#8FD6A4` | `#2F6B45` | Account names |
 | Owner | `#F5A524` | `#875000` | The current choice, and a question to the owner |
-| Review | `#9294E8` | `#5145A6` | An independent review |
-| Success | `#58C98B` | `#1F7A4A` | Something finished well |
+| Review | `#A79BFF` | `#5145A6` | An independent review |
+| Success | `#58C98B` | `#1F7A4A` | Something finished well, enough left, recent activity |
 | Warning | `#E6C15A` | `#7A5C00` | Something needs attention |
 | Error | `#F06474` | `#B3263A` | A failure, and an action that destroys something |
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
-| Surface | `#142334` | `#EEF2F6` | A panel, where one is needed |
+| Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
 
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
-- Green, yellow and red show real results and conditions. They are not decoration, so an account or a new item is not green.
+- Success, warning and error show real results and conditions. They are not decoration. The softer green of an account is a name, not a result.
 - The name in a header has the cyan of the mark, `#00FAFE`.
 
 **Colour is not the only sign.** A word or a mark carries the same meaning, so a page without colour loses nothing. See [text with and without colour](console.md#text-with-and-without-colour).
@@ -62,11 +66,14 @@ A terminal with 16 colours shows the nearest ones:
 
 | Role | 16 colours |
 | --- | --- |
-| Muted | Grey |
+| Muted, Column | Grey |
 | Legion | Bright cyan |
+| Line | Cyan |
+| ID | Bright blue |
+| Account | Green |
 | Owner | Bright yellow |
 | Review | Bright magenta |
-| Success, Warning, Error | Green, yellow, red |
+| Success, Warning, Error | Bright green, yellow, red |
 
 ## Lines and shapes
 
@@ -79,7 +86,8 @@ Straight lines, right angles and free space. Lines are thin.
 | Square | A member, or a piece of work | `■` |
 | Hexagon outline | An independent review | `⬡` |
 | Stacked outlines | A handoff or another saved record | `≡` |
-| Line with squares | A path of work and its steps | `□──■──□` |
+| Line with squares | A path of work and its steps | Only in diagrams |
+| Row of slanted bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
 | Single line | Separates groups | `───` |
 
@@ -117,28 +125,32 @@ Legion views ──────────────────────�
 | Part | How it looks |
 | --- | --- |
 | Header | On the first page: amber diamond, cyan name, cyan double line to the edge. Other pages start with their title |
-| Title of a section | Bold text, then a muted line to the edge |
-| List | Aligned columns with muted column names and no boxes |
-| Table of numbers | Muted lines between the groups, no vertical lines |
-| Current choice | Amber `❯`. The row stays readable without colour |
+| Title of a section | Bold cyan, then a dark cyan line to the edge |
+| List | Aligned columns without boxes, column names in italic |
+| Session | Blue ID, cyan Guardian, title as ordinary text, soft green account. The last activity is green within the last hour, then muted |
+| Limits | A bar and the number in green, yellow below 25%, red when nothing is left. The reset time is muted. Lines between the groups, no vertical lines |
+| Current choice | Amber `❯` and text on a dark blue row |
 | A short list of states | Shape, name, and the state in a column on the right |
 | Work that runs | Cyan, with a word such as `Running` |
-| Review | Violet shape. The state is a word such as `In progress` |
+| Review | Violet, with a word such as `In progress` |
 | Result | Green, yellow or red word |
 | Side action, such as Back or Show all | Muted |
-| Question to the owner | Amber `❯` before the question. The question itself is ordinary text |
-| Keys | One muted line above them. Keys are muted, their words are ordinary text, and the word of an action that destroys something is red |
+| Problem | Red text. `Fix:` is muted and its command is cyan |
+| Question to the owner | Amber `❯` and text |
+| Keys | One line above them. Keys are muted, their words are ordinary text, and the word of an action that destroys something is red |
 
 The limits in this look:
 
 ```text
 Limits ────────────────────────────────────────────────────────────────
-  Account        5 hours                Week
-  codex-a        88%  [in 4 hrs]        73%  [in 5 days]
+  Account     5 hours                       Week
+  codex-a     ▰▰▰▰▰▰▰▰▰▱  88%  [in 4 hrs]   ▰▰▰▰▰▰▰▱▱▱  73%  [in 5 days]
   ↳ codex-b
   ─────────────────────────────────────────────────────────────────────
-  claude-a       92%  [in 2 hrs]        18% ❗ [in 3 days]
+  claude-a    ▰▰▰▰▱▱▱▱▱▱  42%  [in 2 hrs]   ▰▰▱▱▱▱▱▱▱▱  18% ❗ [in 3 days]
 ```
+
+The bar repeats the number beside it.
 
 And a short list of states:
 
@@ -150,7 +162,7 @@ And a short list of states:
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
 
-When space is tight, the double line goes first, then the wide letters of the name. Useful text stays. [Width](console.md#width) says how lists and tables shrink.
+When space is tight, the double line and the bars go first, then the wide letters of the name. Useful text stays. [Width](console.md#width) says how lists and tables shrink.
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
