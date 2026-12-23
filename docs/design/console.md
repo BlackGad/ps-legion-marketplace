@@ -156,17 +156,6 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
-### The text page
-
-**Not built.** One page edits every field with several lines, such as the character and the notes of a Guardian. The page that opens it gives the title, one line of explanation and the text.
-
-| Key | What it does |
-| --- | --- |
-| Enter | Begins a new line |
-| Esc | Finishes. Without a change it goes back at once. After a change it offers Save, Discard and Continue editing, with Save chosen |
-
-If the text was changed somewhere else in the meantime, the page keeps what the owner wrote, says so and offers the same choices.
-
 - **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
@@ -185,6 +174,17 @@ Pages follow the same rules everywhere:
 **Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 **Not built.** Channel pairing still uses numbered prompts in the terminal.
+
+### The text page
+
+**Not built.** One page edits every field with several lines, such as the character and the notes of a Guardian. The page that opens it gives the title, one line of explanation and the text.
+
+| Key | What it does |
+| --- | --- |
+| Enter | Begins a new line |
+| Esc | Finishes. Without a change it goes back at once. After a change it offers Save, Discard and Continue editing, with Save chosen |
+
+If the text was changed somewhere else in the meantime, the page keeps what the owner wrote, says so and offers the same choices.
 
 ## In a chat
 
