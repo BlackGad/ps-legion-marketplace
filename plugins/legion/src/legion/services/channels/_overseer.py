@@ -59,7 +59,9 @@ from legion.services.repository import _repository
 
 WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
-PARENT_VARIABLES = {"NO_COLOR", "TERM", "LEGION_ROLE", "LEGION_TASK"}
+PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
+# An agent's tool shell reports TERM=dumb; a real terminal keeps its own TERM so the session gets its colours.
+AGENT_TERMINALS = {"", "dumb"}
 CHANNEL_CHANGED = "channel settings changed since this launch was prepared; run legion again"
 
 
@@ -273,7 +275,7 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
 
 
 def _environment(launch: Launch) -> dict[str, str]:
-    environment = {name: value for name, value in _run.launch_environment().items() if name.upper() not in PARENT_VARIABLES}
+    environment = {name: value for name, value in _run.launch_environment().items() if name.upper() not in PARENT_VARIABLES and not (name.upper() == "TERM" and value in AGENT_TERMINALS)}
     return environment | launch.environment
 
 

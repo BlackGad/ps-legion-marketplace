@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.54.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.53.0...v0.54.0) (2026-12-22)
+
+
+### Features
+
+* **limits:** show limits as one table per subscription ([#496](https://github.com/BlackGad/ps-legion-marketplace/issues/496)) ([b9a51fb](https://github.com/BlackGad/ps-legion-marketplace/commit/b9a51fb686958d67165a0052940ecde3ec5cd772))
+* **post:** serve mailbox operations on the local door ([#494](https://github.com/BlackGad/ps-legion-marketplace/issues/494)) ([7255a34](https://github.com/BlackGad/ps-legion-marketplace/commit/7255a3469367fbb49a7edf13fa0f57414d37a3ff))
+* **post:** store complete letters in addressed mailboxes ([#492](https://github.com/BlackGad/ps-legion-marketplace/issues/492)) ([e74ba4f](https://github.com/BlackGad/ps-legion-marketplace/commit/e74ba4f46e6040d1df12ef23bf3c1b25ab160d8a))
+
+
+### Fixes
+
+* **service:** stop gently through ps-service 0.2.57 ([#491](https://github.com/BlackGad/ps-legion-marketplace/issues/491)) ([87a2006](https://github.com/BlackGad/ps-legion-marketplace/commit/87a2006fb3d9067eada649e7e4523f7d482a7569))
+
+
+### Refactoring
+
+* **post:** simplify mailbox storage and service wiring ([#495](https://github.com/BlackGad/ps-legion-marketplace/issues/495)) ([51d34a4](https://github.com/BlackGad/ps-legion-marketplace/commit/51d34a4b263996e321e61b8ac29717d5551a7b8f))
+
 ## [0.53.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.52.0...v0.53.0) (2026-12-22)
 
 
