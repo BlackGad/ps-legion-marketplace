@@ -4,8 +4,8 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -316,14 +316,14 @@ def _settle(
     row: _journal.Row,
     placement: Placement,
     *,
-    note: Callable[[str], None],
+    warn: Callable[[str], None] | None = None,
     runner_pid: int | None = None,
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
     account = request["account"]
 
-    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+    def record(outcome: _exchange.Outcome, stopped: bool, note: Callable[[str], None]) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
         details = ". ".join(part for part in (quota, outcome.failure_reason) if part)
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
@@ -362,31 +362,41 @@ def _settle(
         note(f"dispatch: collected {id} {state}")
         return True
 
-    return _exchange.settle(home, id, directory, row, receive=placement.result, record=record, discard=placement.discard, stop_requested=stop_requested)
+    importing = _collection_guard(home, _repo(row), background=runner_pid is not None, warn=warn)
+    return _exchange.settle(home, id, directory, row, receive=placement.result, importing=importing, record=record, discard=placement.discard, stop_requested=stop_requested)
 
 
 def _repo(row: _journal.Row) -> Path:
     return _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
 
 
+@contextmanager
+def _collection_guard(home: Path, repo: Path, *, background: bool, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
+    with _guard.guard(repo, timeout=60 if background else 5) as guard:
+        caller = "" if background else _repository.require_guardian(repo, home).guardian
+
+        def note(what: str) -> None:
+            warning = _activity.note(repo, home, guard, what, caller)
+            if warning and warn is not None:
+                warn(warning)
+
+        yield note
+
+
 def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int, stop_requested: Callable[[], bool] = lambda: False) -> str:
     with _exchange.settlement_lock(home, id) as directory:
-        repo = _repo(_row(home, id))
-        with _guard.guard(repo, timeout=60) as guard:
-            row = _row(home, id)
-            phase = json.loads(row["launch"]).get("remote")
-            if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
-                raise DispatchError(f"dispatch {id} changed during collection")
+        row = _row(home, id)
+        phase = json.loads(row["launch"]).get("remote")
+        if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
+            raise DispatchError(f"dispatch {id} changed during collection")
 
-            def note(what: str) -> None:
-                warning = _activity.note(repo, home, guard, what, "")
-                if warning:
-                    print(f"warning: {' '.join(warning.splitlines())}", file=sys.stderr, flush=True)
+        def warn(warning: str) -> None:
+            print(f"warning: {' '.join(warning.splitlines())}", file=sys.stderr, flush=True)
 
-            return _settle(home, id, directory, row, placement, note=note, runner_pid=runner_pid, stop_requested=stop_requested)
+        return _settle(home, id, directory, row, placement, warn=warn, runner_pid=runner_pid, stop_requested=stop_requested)
 
 
-def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, note: Callable[[str], None]) -> str:
+def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, warn: Callable[[str], None] | None) -> str:
     try:
         stopped = placement.stop()
     except CollectError:
@@ -395,9 +405,10 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
         raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
-    if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
-        raise DispatchError(f"dispatch {id} changed during abandonment")
-    note(f"dispatch: abandoned {id}")
+    with _collection_guard(home, _repo(row), background=False, warn=warn) as note:
+        if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
+            raise DispatchError(f"dispatch {id} changed during abandonment")
+        note(f"dispatch: abandoned {id}")
     if stopped is not None:
         try:
             placement.discard()
@@ -424,10 +435,9 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
 def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
         repo = _repo(_row(home, id))
-        with _guard.guard(repo):
-            _repository.require_guardian(repo, home)
-            _journal.reconcile(home, recover_contained=False, dispatch_id=id)
-            row = _row(home, id)
+        _repository.require_guardian(repo, home)
+        _journal.reconcile(home, recover_contained=False, dispatch_id=id)
+        row = _row(home, id)
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
         placement = _placement(home, id, launch, recover=True)
@@ -447,14 +457,6 @@ def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] 
             if state != "finished":
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; {COLLECT_COMMAND} {id} -p abandon true gives it up.")
 
-        with _guard.guard(repo) as guard:
-            caller = _repository.require_guardian(repo, home)
-
-            def note(what: str) -> None:
-                warning = _activity.note(repo, home, guard, what, caller.guardian)
-                if warning and warn is not None:
-                    warn(warning)
-
-            if phase == "pending" and abandon:
-                return CollectResult(state="abandoned", message=_abandon(home, id, placement, row, note=note))
-            return CollectResult(state="settled", message=_settle(home, id, directory, row, placement, note=note))
+        if phase == "pending" and abandon:
+            return CollectResult(state="abandoned", message=_abandon(home, id, placement, row, warn=warn))
+        return CollectResult(state="settled", message=_settle(home, id, directory, row, placement, warn=warn))

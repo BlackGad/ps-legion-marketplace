@@ -536,24 +536,29 @@ def preflight(
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"
         guard.parent.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(guard)
         try:
-            with FileLock(guard, timeout=10):
-                engine.require_same_engine()
-                image = _current_image(engine, selected)
-                if image is None:
-                    check_devcontainer(devcontainer)
-                    image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
-                    container_environments.check_final_env(image, record, progress)
-                    engine.require_same_engine()
-                    image_id = str(image["Id"])
-                    _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
-                    # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
-                    require_member_version(descriptor, _labels(image).get("version"), "container")
-                    _collect(engine, selected, image_id, progress)
-                    progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
+            lock.acquire(timeout=0)
         except Timeout:
-            raise SecurityError("Container image preparation is busy; try again.") from None
+            progress("Waiting for container image preparation on this engine...")
+            lock.acquire()
+        try:
+            engine.require_same_engine()
+            image = _current_image(engine, selected)
+            if image is None:
+                check_devcontainer(devcontainer)
+                image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
+                container_environments.check_final_env(image, record, progress)
+                engine.require_same_engine()
+                image_id = str(image["Id"])
+                _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
+                # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
+                require_member_version(descriptor, _labels(image).get("version"), "container")
+                _collect(engine, selected, image_id, progress)
+                progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
+                return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
+        finally:
+            lock.release()
     container_environments.check_final_env(image, record, progress)
     require_member_version(descriptor, _labels(image).get("version"), "container")
     return Container(engine.docker, devcontainer, str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)

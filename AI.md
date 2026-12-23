@@ -185,7 +185,7 @@ All scopes require the caller's Guardian session and a completed read of its cur
 
 ### Dispatch and strategy
 
-Dispatch admission, collect and close wait up to 5 seconds for the repository guard. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`. Runner settlement waits up to 60 seconds for the guard.
+Dispatch admission, manual result import and close wait up to 5 seconds for the repository guard. Automatic result import waits up to 60 seconds. Result transfer and cleanup leave the guard free for strategy writes. Retry after the other session's repository operation finishes if Legion returns `repository is busy in another session; try again`.
 
 Dispatch, collect, abandon and close require the calling Guardian session to have read the current base and the relevant place. For settlement, use the repository recorded on the run. An authorized Guardian can retry an interrupted dispatch with the same ID and inputs and get the existing receipt with `skip: true` before preflight. Different inputs return `dispatch <id> exists with other inputs; choose a new id`. A repeat or resume without a worker in the earlier record returns `dispatch <id> has no recorded worker. Start a fresh dispatch with a new id.` Any outstanding settlement on that record still uses `legion mcp dispatch -p action collect -p id <id>`. Close refuses with `unknown dispatch <id>` or `dispatch <id> is still <state>` for a run that is starting or running. An unsettled dispatch reserves its worktree and outputs until settlement clears. Close directs the caller to `legion mcp dispatch -p action collect -p id <id>` while settlement is pending.
 

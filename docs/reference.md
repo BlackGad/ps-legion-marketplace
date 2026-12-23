@@ -618,7 +618,7 @@ Legion assigns a new session ID to each fresh local Copilot dispatch. To resume,
 
 #### Collection and import
 
-Local results come from files on the host. For Contained, Legion confirms the container stopped, then copies the sealed result to a private spool. SSH downloads the size-limited archive sealed by the worker after confirmed shutdown.
+Local results come from files on the host. For Contained, Legion confirms the container stopped, then copies the sealed result to a private spool. SSH downloads the size-limited archive sealed by the worker after confirmed shutdown. Goals and backlog writes can run during result transfer and cleanup. They share the repository guard with result publication, import and the activity entry.
 
 - **Evidence.** The runner validates the sealed result and publishes available reports and stream tails. Reviewers leave the checkout and Git state unchanged. The result records whether the snapshot changed. If it did, the overseer rejects the report and any fallback. Closing a review removes a checkout Legion created if it is still clean and unchanged. Reports remain available, and close prints the checkout path if it needs inspection.
 - **Builds.** Only a successful build with a result bundle can advance the clean admitted worktree on its original branch and commit. Legion verifies that the proposed tip descends from the admitted commit and checks changed paths. A retry can reuse a clean target already at the verified tip. A stop observed before the checkout write or a terminal limit hit prevents import. Dirty targets are refused with the dirty paths listed.
@@ -669,7 +669,7 @@ At first sign-in or dispatch, Legion builds the selected tool's Dockerfile over 
 
 Copilot container members need CLI 1.0.125 or later. To resume a member, the session folder must still exist in the account mount. See the [Copilot member design](../DESIGN.md#copilot-members).
 
-Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
+Legion reuses default bases and verified final images with matching labels and a Legion tag for their exact image ID. If the request needs an image and a build is already in progress on the engine, Legion reports the wait and checks for a matching image when that build ends. After a successful build, it asks Docker to remove older verified final images for the same tool and base family if they have only their Legion tag and no repository digests. Docker can retain images that a running or stopped container still uses.
 
 The image includes skills, session-start hooks and their imports at `/opt/legion/plugin`. Legion requires an unprivileged member, `--cap-drop=ALL`, `--security-opt=no-new-privileges` and `--runtime=runc`. It refuses privileged mode, devices, ports, extra mounts, features, lifecycle commands, image volumes and an image entrypoint. Startup has 60 seconds. Inspection failure reports the reason and prevents the member from starting.
 

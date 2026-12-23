@@ -67,6 +67,8 @@ from legion.services.dispatch import container_environments
 from legion.services.installation import _uv_tool
 from legion.services.limits import limit_reached_line
 from legion.services.limits._pool import enroll_identity
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group
 from legion.services.workers import _container
 from waiting import eventually
 
@@ -263,6 +265,25 @@ def test_every_docker_call_uses_the_verified_endpoint(containers: Containers) ->
     docker_calls = [call for call in containers.calls() if call[0] == "docker" and "context" not in call]
     assert docker_calls
     assert all(call[1:3] == ["--host", "unix:///var/run/docker.sock"] for call in docker_calls)
+
+
+def test_concurrent_image_preflights_wait_and_share_the_build(containers: Containers) -> None:
+    home = containers.state.parent / "home"
+    hold = containers.state / "hold-build"
+    hold.touch()
+    messages: list[str] = []
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_contained.preflight, home=home, tool="codex")
+        try:
+            wait_for_guest_file(containers.state / "build-entered")
+            second = pool.submit(_contained.preflight, home=home, tool="codex", progress=messages.append)
+            eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=15)
+            assert messages == ["Waiting for container image preparation on this engine..."]
+            assert not second.done()
+        finally:
+            hold.unlink()
+        assert first.result().image == second.result().image
+    assert len(containers.builds()) == 3
 
 
 def test_preflight_never_calls_up(containers: Containers) -> None:
@@ -1894,6 +1915,27 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     assert len(list(containers.state.glob("*.container"))) == 1
     (containers.state / "fail-stop").unlink()
     assert collect_run(dispatch.home, "boxed").message == "collected: dispatch boxed"
+    assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
+
+
+def test_strategy_writes_continue_during_result_transfer(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    (dispatch.repo / ".legion/state").mkdir()
+    hold = containers.state / "hold-result"
+    hold.touch()
+    try:
+        dispatch.start("boxed", account="claude-g")
+        wait_for_guest_file(containers.state / "result-entered")
+        writes: dict[Group, dict[str, object]] = {
+            "goals": {"item": {"title": "A goal"}, "target": {"kind": "goal"}},
+            "backlog": {"item": {"title": "An idea", "origin": "owner", "reason": "later"}},
+        }
+        for group, fields in writes.items():
+            write_request(group, {"repo": str(dispatch.repo), "action": "add", "intent": "Track the work.", "tags": {}, **fields}, dispatch.home)
+        assert not (dispatch.temp / "boxed.md").exists()
+    finally:
+        hold.unlink()
+    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 

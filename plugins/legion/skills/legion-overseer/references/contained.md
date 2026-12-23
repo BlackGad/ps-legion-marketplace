@@ -12,7 +12,7 @@ After the owner locks the base, run `legion container info <name>` in the host c
 
 ## Dispatch on a container account
 
-Choose a dedicated container account and submit host paths. Runs on separate targets can share the account in separate containers. The dedicated account folder persists across runs. Check [the named base approval](#container-environments) before retrying a refusal. Review the imported diff before running the worktree on the host, and follow [settlement](task-loop.md#settle-and-close) before closing a lost or stopped run or reusing its target.
+Choose a dedicated container account and submit host paths. Runs on separate targets can share the account in separate containers. The dedicated account folder persists across runs. If the request needs an image and the engine is already building one, Legion shows a wait message and checks for a matching image when the build ends. Check [the named base approval](#container-environments) before retrying a refusal. Review the imported diff before running the worktree on the host, and follow [settlement](task-loop.md#settle-and-close) before closing a lost or stopped run or reusing its target.
 
 ## Pending container cleanup
 
