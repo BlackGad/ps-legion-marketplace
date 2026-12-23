@@ -76,8 +76,8 @@ def carry_on(session: Session) -> None:
     """The usual case: same account, whole conversation."""
     start = len(look.page)
     where = account(session.account)
-    if session.running or not session.history or not where or not where.left:
-        reason = "The session is still open." if session.running else "The conversation is gone." if not session.history else (
+    if not session.history or not where or not where.left:
+        reason = "The conversation is gone." if not session.history else (
             f"{where.name} is empty. It renews {where.renews}." if where else "This account is no longer available.")
         look.bad(reason)
         look.quiet("Another account can continue from the handoff, but it won't have the old conversation.")
@@ -223,18 +223,18 @@ def inbox_data(state: post.State) -> list[dict]:
         {**asdict(letter), "address": letter.address,
          "missing": "Guardian gone" if letter.guardian and letter.guardian not in memory.guardians
          else "Folder gone" if letter.repo and letter.repo not in ("shop", "blog") else ""}
-        for letter in state.unfinished()
+        for letter in state.open_letters()
     ]
 
 
 def inbox_view(data, width=None) -> look.TableMenu:
     menu = look.TableMenu()
-    menu.table("Inbox, unfinished letters", ["ID", "Address", "Sender", "Age", "Problem"], {
+    menu.table("Inbox, open letters", ["ID", "Address", "Sender", "Age", "Problem"], {
         item["id"]: [[("", item[key])] for key in ("id", "address", "sender", "age", "missing")]
         for item in data
     }, width)
     if not data:
-        menu.lines[-1] = [("class:instruction", "     No unfinished letters. Open Channels to try sending one.")]
+        menu.lines[-1] = [("class:instruction", "     No open letters. Open Channels to try sending one.")]
     return menu
 
 
@@ -251,7 +251,7 @@ def inbox_screen() -> None:
         selected = look._answer(menu)
         if selected == "back":
             return
-        letter = next(item for item in state.unfinished() if item.id == selected)
+        letter = next(item for item in state.open_letters() if item.id == selected)
         try:
             letter_screen(state, letter)
         except look.Back:
@@ -269,6 +269,9 @@ def letter_screen(state, letter) -> None:
     if action == "remove":
         if look.yes(f"Remove letter {letter.id} to {letter.address} from {letter.sender}?", default=False):
             letter.handled = True
+            for item in related:
+                if item.first == letter.id and item.result:
+                    item.handled = True
             state.save()
         return
     guardians = Memory.load().guardians
@@ -385,7 +388,7 @@ def chat_work(memory: Memory, session: Session, words: str) -> None:
     repo = demo_repo(words, session.folder)
     state = post.State.load()
     if words.startswith("read "):
-        count = sum(letter.repo == repo and not letter.guardian for letter in state.unfinished())
+        count = sum(letter.repo == repo and not letter.guardian for letter in state.open_letters())
         session.conversation.append(f"{name}: Read {repo}. {count} letters in its repository mailbox.")
         return
     if words.startswith("check mail"):
@@ -422,7 +425,7 @@ def chat_work(memory: Memory, session: Session, words: str) -> None:
 
 def chat_mail(memory, session, state, repo, repository_only=False) -> None:
     name = session.guardian
-    pending = state.unfinished()
+    pending = state.open_letters()
     waiting_for_result = {item.first for item in pending if item.first}
     available = [letter for letter in pending
                  if ((not repository_only and letter.guardian == name) or (not letter.guardian and letter.repo == repo))
@@ -450,7 +453,8 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
                 others = [item for item in memory.guardians if item != name]
                 target = look.choose("Delegate to whom?", {item: item for item in others}) if others else ""
                 if target and look.yes(f"Delegate letter {letter.id} to {target}?", default=False):
-                    state.letters.append(post.Letter(state.new_id(), letter.text, name, target, repo, first=letter.id))
+                    state.letters.append(post.Letter(state.new_id(), letter.text, name, target, repo, first=letter.id,
+                                                     reply_session=session.id))
                     letter.conversation.append(f"{name}: Sent the work to {target}.")
                     state.save()
                     session.conversation.append(f"{name}: Waiting for {target}’s result.")
@@ -471,16 +475,15 @@ def chat_mail(memory, session, state, repo, repository_only=False) -> None:
             first.conversation.append(f"{name}: {letter.text}")
             topic = state.place(first.source)
             if topic and topic.purpose == "talk" and topic.revision == first.source_revision:
-                session.conversation.append(f"{name}: Answered through {topic.address} before settling the first letter.")
+                session.conversation.append(f"{name}: Settled the first letter with an answer through {topic.address}.")
             else:
                 session.conversation.append(f"{name}: The first letter has no way back. Here is the result.")
             first.handled = True
     elif letter.first:
         first = next((item for item in pending if item.id == letter.first), None)
-        if first:
-            state.letters.append(post.Letter(state.new_id(), f"Result: {letter.text}", name, first.guardian,
-                                             first.repo, first=first.id, result=True,
-                                             reply_session=first.reply_session))
+        state.letters.append(post.Letter(state.new_id(), f"Result: {letter.text}", name,
+                                         first.guardian if first else letter.sender, first.repo if first else letter.repo,
+                                         first=first.id if first else "", result=True, reply_session=letter.reply_session))
     elif not letter.result and letter.sender in memory.guardians:
         state.letters.append(post.Letter(state.new_id(), f"Result: {letter.text}", name, letter.sender,
                                          letter.repo, result=True, reply_session=letter.reply_session))
@@ -527,7 +530,7 @@ def places() -> dict[str, tuple[str, str, str]]:
         "channels": ("Channels", ", ".join(post.State.load().pairs) or "none yet, connect Telegram here", quiet),
         "limits": ("Limits", f"{', '.join(empty)} is empty" if empty else "all accounts have room", attention if empty else quiet),
         "status": ("Status", "everything is running", quiet),
-        "inbox": ("Inbox", f"{len(post.State.load().unfinished())} unfinished", quiet),
+        "inbox": ("Inbox", f"{len(post.State.load().open_letters())} open", quiet),
         "chat": ("Try a chat", "say “start overseer” in an open chat", quiet),
     }
 
@@ -607,7 +610,7 @@ def legion(context, new, guardian, on, session_id, no_color) -> None:
     if session_id:
         session = memory.session(session_id) or stop(f"There is no session {session_id}. See: legion session list")
         target = on or session.account
-        if not memory.accounts_ready or not account(target) or not account(target).left or (target == session.account and (session.running or not session.history)):
+        if not memory.accounts_ready or not account(target) or not account(target).left or (target == session.account and not session.history):
             stop(f"{target} is unavailable. Add --account to continue from the handoff on another one.")
         moved = target != session.account
         session = use(session, target)
@@ -761,7 +764,7 @@ def guardian_list(as_json, no_color, width) -> None:
 
 @legion.group("inbox")
 def inbox_commands() -> None:
-    """Show unfinished demo letters."""
+    """Show open demo letters."""
 
 
 @inbox_commands.command("list")

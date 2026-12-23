@@ -132,7 +132,7 @@ class Memory:
         self.save()
 
     def go_on(self, session: Session, name: str, chat: str = "", copy: bool = False) -> Session:
-        if copy or name != session.account or session.running or not session.history:
+        if copy or name != session.account or not session.history:
             session = Session(self.new_id(), session.guardian, name, session.folder, session.work,
                               handoff=session.handoff, came_from=session.id)
         if session not in self.sessions:

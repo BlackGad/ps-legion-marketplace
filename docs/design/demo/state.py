@@ -158,18 +158,18 @@ class State:
 
     def end_orders(self, place: Place) -> None:
         place.orders = False
-        for letter in self.unfinished():
+        for letter in self.open_letters():
             if letter.source == place.id and letter.level == "Order":
                 letter.level = "Information"
 
-    def unfinished(self) -> list[Letter]:
+    def open_letters(self) -> list[Letter]:
         return [letter for letter in self.letters if not letter.handled]
 
     def linked(self, letter: Letter) -> list[Letter]:
         first = letter.first or letter.id
         if letter.first and not letter.result:
             return [letter]
-        return [item for item in self.unfinished() if item.id == first or (item.first == first and item.result)]
+        return [item for item in self.open_letters() if item.id == first or (item.first == first and item.result)]
 
     def give(self, letters: list[Letter], guardian: str) -> None:
         for letter in letters:

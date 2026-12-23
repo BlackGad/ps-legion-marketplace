@@ -137,7 +137,7 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
 | Continue in another chat, tool or account | A new session. The context, and a copy of that session's handoff part |
 
-It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console also offers only a copy while the session still runs in a tool that it opened, or when the account or the conversation is gone.
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console offers only a copy when the account or the conversation is gone.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 
@@ -159,7 +159,7 @@ A new session has no title and shows as "no work yet". **Built** for `legion ses
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
-- **Not built.** After one confirmation, deleting removes the session and its handoff part, even while its tool runs. The tool's conversation and [open mail](post.md#answering-a-letter) stay. Legion does not reuse the ID.
+- **Not built.** After one confirmation, deleting removes the session and its handoff part. Its tool keeps running with its conversation, and its next call to Legion says the session was removed. Its [letters stay open](post.md#answering-a-letter) for other sessions. Legion does not reuse the ID.
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 
@@ -321,10 +321,10 @@ sequenceDiagram
     A->>P: letter to stone, about shop
     P-->>A: accepted
     B->>P: read the letter
-    P-->>B: letter from river, about shop, with its version
+    P-->>B: letter from river, about shop, with its tag
     B->>B: context with the path of shop
     Note over B: Reviews in shop
-    B->>P: answer and settle, with the version read
+    B->>P: answer with the tag read
     P-->>A: notice of the result
     A->>O: result, to where the request came from
 ```
@@ -388,9 +388,9 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
-- **Not built.** Removing a Guardian lists its character, notes, duties, handoff and sessions. One confirmation removes them, including running sessions.
+- **Not built.** Removing a Guardian lists its character, notes, duties, handoff and sessions. One confirmation removes them, including [running sessions](#naming-pinning-and-deleting).
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
-- Its unfinished letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
+- Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 
 ## What the Guardian must do
 
