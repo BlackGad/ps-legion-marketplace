@@ -64,7 +64,7 @@ def _field_lines(header: Text, field: Text, label_width: int, indent: str, width
     return labels + values
 
 
-def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, console: Console) -> list[Text]:
+def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, console: Console, *, tight: bool = True) -> list[Text]:
     lines: list[Text] = []
     indent = "   " if width >= 12 else ""
     field_headers = headers[1:]
@@ -73,11 +73,11 @@ def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, co
         if lines:
             lines.append(Text())
         for row in block:
-            label = _cell_text(row[0], tight=True)
+            label = _cell_text(row[0], tight=tight)
             if label.plain:
                 lines.extend(label.wrap(console, width, overflow="fold"))
             for header, cell in zip(field_headers, row[1:], strict=True):
-                value = _cell_text(cell, tight=True)
+                value = _cell_text(cell, tight=tight)
                 if not value.plain:
                     continue
                 start = len(value.plain) - len(value.plain.lstrip())
@@ -168,7 +168,10 @@ class Renderer:
         rows = [[_cell_text(cell, tight=False) for cell in row] for row in piece.rows]
         widths = _widths(headers, [rows])
         if self.width is not None and sum(widths) + 2 * (len(widths) - 1) > self.width:
-            return _stacked(headers, [[row] for row in piece.rows], self.width, console)
+            rows = [[_cell_text(cell, tight=True) for cell in row] for row in piece.rows]
+            widths = _widths(headers, [rows])
+            if sum(widths) + 2 * (len(widths) - 1) > self.width:
+                return _stacked(headers, [[row] for row in piece.rows], self.width, console, tight=False)
         lines = []
         for row in [headers, *rows]:
             line = Text()

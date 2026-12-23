@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._session import Session
+from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
 
@@ -65,7 +65,15 @@ def read_session(home: Path, session_id: str) -> Session:
         used_at = datetime.fromisoformat(last_used)
         if created_at.tzinfo is None or used_at.tzinfo is None or used_at < created_at:
             raise ValueError
-        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at)
+        title = data.get("title")
+        title_by_owner = data.get("title_by_owner", False)
+        if title is not None:
+            if not isinstance(title, str):
+                raise ValueError
+            validate_title(title)
+        if not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
+            raise ValueError
+        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner)
     except (ValueError, OSError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
 
@@ -77,10 +85,12 @@ def list_sessions(home: Path, warn: Callable[[str], None]) -> list[Session]:
         if not owner_path_safe(root, home):
             raise OSError
         for path in root.iterdir():
-            if not SHORT_ID.fullmatch(path.name) or not owner_path_safe(path, home):
+            if not SHORT_ID.fullmatch(path.name):
                 continue
             record = path / "session.json"
             try:
+                if not owner_path_safe(path, home):
+                    raise OSError
                 record.lstat()
                 sessions.append(read_session(home, path.name))
             except (FileNotFoundError, NotADirectoryError):
