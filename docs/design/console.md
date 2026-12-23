@@ -31,7 +31,7 @@ The first three are one drawing. An interactive page adds a pointer, keys and ac
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** in colour and plain text for status, limits, account and channel lists, and the goals and backlog reads. JSON uses the service reports directly.
+**Built** in colour and plain text for status, limits, account, channel, Guardian and session lists, and the goals and backlog reads. JSON uses the reports and rows directly.
 
 ## How a view becomes output
 
@@ -66,7 +66,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for status, limits, the account and channel lists, and the goals and backlog reads. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
+**Built** for status, limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
 
 There is no way to force colour into a file.
 
@@ -106,7 +106,9 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** in all three forms. Each subscription gets one set of quota values, with blank quota fields for the accounts listed beneath it. A subscription or standalone account without a reading shows only `unknown` in those fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
 
-**Built** for status, detailed limits, account and channel lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+
+The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
 **Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
@@ -127,9 +129,11 @@ Each interactive page that shows something has a command with the same view:
 | Limits | `legion limits` | **Built**, with `--json` |
 | Status | `legion status` | **Built**, with `--json` and every awake session with a matching receipt |
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
-| Sessions | `legion session list` | Not built |
-| Guardians | `legion guardian list` | Not built |
+| Sessions | `legion session list` | **Built**, with `--json` |
+| Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
+
+The session list shows short ID, Guardian name, title, account, folder, last use and running state, newest use first. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
