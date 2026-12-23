@@ -555,7 +555,7 @@ def clean(value: str) -> str:
 
 def fit(parts: list, width: int) -> list:
     return [(style, clean(text)) if style != "class:line" or not text.startswith("────")
-            else (style, "─" * max(0, width - sum(cell_len(clean(value)) for kind, value in parts if kind != "class:line")))
+            else (style, "─" * min(len(text), max(0, width - sum(cell_len(clean(value)) for kind, value in parts if kind != "class:line"))))
             for style, text in parts]
 
 
