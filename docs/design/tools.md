@@ -214,6 +214,8 @@ arguments. On a fresh start, Legion records an ID the plan chooses before
 starting the tool. `hooks.threadEvidence` lets matching hook events record
 the current ID, which comes back as `saved` on the next launch. A
 `startup` event or an event without a source only fills an empty record.
+If a session has no recorded ID and the plan chooses no ID for a fresh start,
+Legion starts fresh on that account and shows `hooks.hint` if supplied.
 
 ### Member
 

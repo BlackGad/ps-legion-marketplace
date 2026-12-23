@@ -832,8 +832,8 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
 
 
-@pytest.mark.parametrize("recorded", [True, False])
-def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool) -> None:
+@pytest.mark.parametrize("latest", ["recorded", "unrecorded", "unrecorded without hint"])
+def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], latest: str) -> None:
     home = tmp_path
     repo = tmp_path / "repo"
     for name in REQUIRED_FILES:
@@ -844,8 +844,14 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
     stored = create_session(home, "sample", sample.tool, sample.id, repo)
-    if recorded:
-        save_thread(home, stored.id, session)
+    save_thread(home, stored.id, session)
+    if latest != "recorded":
+        stored = create_session(home, "sample", sample.tool, sample.id, repo)
+    hint = "Set up the Sample Studio startup hook."
+    if latest == "unrecorded without hint":
+        descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
+        test_tools_index.edit_json(descriptor, "hooks.hint", "")
+        hint = ""
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
@@ -858,8 +864,12 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(_overseer, "start_launch", start)
     assert _overseer.run(repo, home) == 0
     (launch,) = captured
+    recorded = latest == "recorded"
     assert launch.session_id == (stored.id if recorded else "")
     assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
+    if not recorded:
+        warning = f"session {stored.id} has no recorded conversation; starting a new session."
+        assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning, "starting overseer: sample, console only"]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])

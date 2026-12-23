@@ -865,16 +865,18 @@ def _select_launch(
             except ValueError as error:
                 click.echo(f"{error}; looking for an older session", err=True)
                 continue
-            if not thread and session.tool == "codex":
-                # Without a working hook the latest Codex start can have an unrecorded conversation.
-                click.echo(f"session {session.id} has no recorded conversation; starting a new session. Check hook approval in Codex with /hooks", err=True)
-                selected = agent
-                break
             if thread:
                 planned, words = _session_plan(agent, thread, home)
                 if planned == thread and words:
                     selected, session_id, resume_args = agent, session.id, words
                     break
+            elif not _session_plan(agent, "", home)[0]:
+                # A start without a chosen ID can leave a conversation the launcher never saw.
+                message = f"session {session.id} has no recorded conversation; starting a new session."
+                hint = get_tool(agent.tool).hooks.hint
+                click.echo(f"{message} {hint}" if hint else message, err=True)
+                selected = agent
+                break
             click.echo(f"session {session.id} has no available conversation; looking for an older session", err=True)
     if selected is None:
         selected = _select(settings, account, tool, channels, saved_account, guardian)
