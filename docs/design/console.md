@@ -104,7 +104,11 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
 
+**Built** in all three forms. Each subscription gets one set of quota values, with blank quota fields for the accounts listed beneath it. A subscription or standalone account without a reading shows only `unknown` in those fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
+
 **Built** for status, detailed limits, account and channel lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+
+**Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
 ## JSON
 

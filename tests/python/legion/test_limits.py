@@ -395,7 +395,8 @@ def test_limits_stacks_shared_account_block_as_a_group_message() -> None:
     )
     output = StringIO()
 
-    Renderer(width=40).write(limits_view([report], now=now, session="claude-b"), output)
+    mate = AccountLimits(account="claude-b", tool="claude", running=0, state="unknown", pool=report.pool, rows=[], reason="check timed out")
+    Renderer(width=40).write(limits_view([report, mate], now=now, session="claude-b"), output)
 
     *block, _, _ = output.getvalue().splitlines()
     assert block == [
@@ -410,26 +411,31 @@ def test_limits_stacks_shared_account_block_as_a_group_message() -> None:
 
 
 @pytest.mark.parametrize(
-    ("report", "messages"),
+    ("report", "messages", "note"),
     [
         (
             AccountLimits(account="codex-a", tool="codex", running=0, state="unknown", rows=[LimitRow()], reason="check timed out"),
-            ["   unknown", "   check timed out"],
+            ["   unknown"],
+            "See legion limits --details for why.",
         ),
         (
             AccountLimits(account="codex-a", tool="codex", running=0, state="unlimited", rows=[LimitRow(status="local · no limit")]),
-            ["   local · no limit"],
+            ["   local · no limit", "   Paid     –"],
+            "",
         ),
     ],
     ids=["unknown", "local"],
 )
-def test_limits_stacks_account_status_without_column_labels(report: AccountLimits, messages: list[str]) -> None:
+def test_limits_stacks_account_status_without_column_labels(report: AccountLimits, messages: list[str], note: str) -> None:
     output = StringIO()
 
     Renderer(width=40).write(limits_view([report]), output)
 
+    expected = ["🔵 codex-a", *messages]
+    if note:
+        expected.append(note)
     *block, _, _ = output.getvalue().splitlines()
-    assert block == ["🔵 codex-a", *messages, "   Paid     –"]
+    assert block == expected
 
 
 def test_cli_limits_color_keeps_the_same_text(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -476,6 +482,8 @@ def test_limits_table_shows_reset_for_a_window_without_a_percentage() -> None:
     assert full.startswith("unknown ")
     assert full.endswith(f"{reset.astimezone():%H:%M} [in 30 mins]")
     assert narrow == "unknown [in 30 mins]"
+    assert "See legion limits --details for why." in full_output.getvalue()
+    assert "See legion limits --details for why." in tight_output.getvalue()
 
 
 def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -548,7 +556,7 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
         ["🟠 claude-b", "64%    not started", "68%    not started", "–", "–"],
         ["🔵 codex-d", "–", "95%    not started", "–", "no credits"],
         ["🔵 codex-a", "55%    not started", "82%    not started", "–", "12.5 credits"],
-        ["↳ codex-b", "unknown", "worker unreachable", "", ""],
+        ["↳ codex-b", "", "", "", ""],
         ["↳ codex-c", "", "", "", ""],
         ["⚫ copilot-a", "–", "–", "0% ❗ not started", "91%"],
     ]
@@ -558,34 +566,42 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
     assert all(len(line) + sum(line.count(char) for char in "🟠🔵⚫❗") == len(lines[0]) for line in lines[:-1])
 
 
-def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("width", [None, 58])
+def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, capsys: pytest.CaptureFixture[str], width: int | None) -> None:
     pool = ["codex-a", "codex-b"]
     reports = [
         AccountLimits(account="codex-b", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable"),
         AccountLimits(account="codex-a", tool="codex", running=2, pool=pool, state="unknown", rows=[LimitRow()], reason="check timed out"),
-        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow()], reason="unreadable reply"),
+        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow(window="paid", used="50%")], reason="unreadable reply"),
     ]
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a"]) == 0
-    assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
-        ["🔵 codex-b ▶3", "unknown", "worker unreachable", "", "–"],
-        ["↳ codex-a", "unknown", "check timed out", "", ""],
-        ["⚫ copilot-a", "unknown", "unreadable reply", "", "–"],
+    options = ["--width", str(width)] if width else []
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a", *options]) == 0
+    output = capsys.readouterr().out
+    assert table_cells(output.splitlines())[1:] == [
+        ["🔵 codex-b ▶3", "unknown", "", "", ""],
+        ["↳ codex-a", "", "", "", ""],
+        ["⚫ copilot-a", "unknown", "", "", ""],
     ]
+    assert output.count("See legion limits --details for why.") == 1
 
 
 def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     pool = ["codex-a", "codex-b", "codex-c"]
-    offline = AccountLimits(account="codex-a", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable")
+    offline = AccountLimits(account="codex-a", tool="codex", running=1, pool=pool, state="unknown", rows=[], reason="worker unreachable")
     current = AccountLimits(account="codex-b", tool="codex", running=2, pool=pool, state="current", rows=[LimitRow(window="5h", used="40%")])
     later = AccountLimits(account="codex-c", tool="codex", running=0, pool=pool, state="current", rows=[LimitRow(window="5h", used="20%")])
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [offline, current, later, current])
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--id", "codex-c", "--id", "codex-b"]) == 0
-    assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
+    output = capsys.readouterr().out
+    assert table_cells(output.splitlines())[1:] == [
         ["🔵 codex-b ▶3", "60%    not started", "–", "–", "–"],
-        ["↳ codex-a", "unknown", "worker unreachable", "", ""],
+        ["↳ codex-a", "", "", "", ""],
         ["↳ codex-c", "", "", "", ""],
     ]
+    assert "legion limits --details" not in output
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--details"]) == 0
+    assert "worker unreachable" in next(line for line in capsys.readouterr().out.splitlines() if line.startswith("codex-a"))
 
 
 def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1237,7 +1253,9 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
     captured = capfd.readouterr()
     cells = table_cells(captured.out.splitlines())
     assert cells[0] == ["Account", "5 hours", "Week", "Month", "Paid"]
-    assert "deployment headroom unknown" in captured.out
+    assert "deployment headroom unknown" not in captured.out
+    assert "legion limits --details" in captured.out
+    assert next(row for row in cells if row[0] == "🟠 foundry-a")[1:] == ["unknown", "", "", ""]
     assert [row[0] for row in cells[1:]] == ["🟠 claude-a", "🟠 foundry-a", "🔵 codex-a", "⚫ copilot-a"]
     assert "Checking limits for codex-a" in captured.err
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [0, 1, 1, 0, 0]
@@ -1661,7 +1679,11 @@ def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(benc
     local, worker = results
     assert local.state == "current"
     assert worker.state == "unknown"
-    assert worker.display_reason == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert worker.display_reason == "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."
+    assert details_text([worker])[-1].endswith(worker.display_reason)
+    payload = worker.model_dump(mode="json")
+    assert payload["rows"][0]["status"] == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert "worker_deploy_message" not in payload
 
 
 def test_unrelated_limits_error_from_worker_probe_propagates(bench: Bench) -> None:

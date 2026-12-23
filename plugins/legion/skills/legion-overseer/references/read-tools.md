@@ -26,9 +26,9 @@ To look up an account or channel name, run `legion account list --json` or `legi
 
 For an owner's limits request, infer the account scope from the request, the roster and the owner's notes. Honor exclusions and ask only when scope or consent is unresolved. Run `legion limits`, repeating `--id <id>` for a selected set, and copy the output with its read-time legend from standard output. Use `--no-color` for plain text from a terminal and `--width <columns>` to fit the reader's screen. Use a code block on chat channels. [Owner communication](communication.md)
 
-Use `legion limits --details` for individual windows, reset times and plans. The list rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. Use `--width <columns>` to stack the fields for a narrow screen. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool.
+Use `legion limits --details` for individual windows, reset times, plans and each account's reason when its check failed. The default table points to this command when a row shows `unknown`. The list rounds resets to the nearest minute in UTC, including the `out until` time for an account-wide block. Use `--width <columns>` to stack the fields for a narrow screen. A dash in Status means the window has no additional message. For structured results, pass an explicit nonempty `accounts` list to the MCP `limits` tool.
 
-If a reading says `worker needs a deploy`, relay the row's advice to run `legion remote deploy <worker>` once. The request still checks the other selected accounts.
+If a reading says `worker needs a deploy`, explain that the worker was set up by an older Legion and needs an update. Status lists the worker under Problems and gives `legion remote deploy <worker>` as the fix. Limits still checks the other selected accounts.
 
 `pool` lists accounts that may share one subscription quota. Report matching windows once for the pool and add up `Running` across its accounts. Use each account's current windows when routing. A null `pool` means no subscription pool is reported. A successful check with subscription identity learns its pool.
 Include the plan once per pool when `plan` is available.

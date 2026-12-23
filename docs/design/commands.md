@@ -424,7 +424,9 @@ known failures in the plan, and its dry run exits 1 when it finds one.
 
 `status` checks the settings file and what it refers to, each Guardian's
 folder and profile, the Guardians that channels name, and this repository's
-project file. Each problem is followed by its fix, and the problems section
+project file. It uses the recorded worker systems to find workers that need
+`legion remote deploy <worker>` without contacting them.
+Each problem is followed by its fix, and the problems section
 ends with the count. A problem names
 accounts, workers, channels and Guardians by ID and quotes no other value
 from the settings file.

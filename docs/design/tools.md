@@ -366,7 +366,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Tool too old | With a version banner, install and update check the command on `PATH`; when it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
-| Signed out | A limits check shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
+| Signed out | The detailed limits list shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
 | Limit reached | A spent window with a known reset stops the run before the member starts: "limit reached on `<account>`, resets `<time>`". A hit during a run is recorded on that run only, with reset `unknown` when the tool gives none. |
 | Plan refuses | Dispatch refuses with `<tool> plan failed:` and the first line of the plan's error output, as under [Member](#member). |
 

@@ -101,19 +101,27 @@ def test_status_shows_remote_accounts_with_their_worker(parity_home: tuple[Path,
     _, home = parity_home
     path = home / ".legion/configuration/personalisation.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
-    saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}]
+    saved["workers"] = [{"id": "build-box", "identity": "5b1e" * 8}, {"id": "ready-box", "identity": "7c2f" * 8, "os": "linux"}]
     saved["agents"].append({"id": "claude-remote", "tool": "claude", "worker": "build-box"})
     path.write_text(json.dumps(saved), encoding="utf-8")
     args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)
-    rows = {row["id"]: row for row in answer.pop("data")["accounts"]}
+    data = answer.pop("data")
+    rows = {row["id"]: row for row in data["accounts"]}
     assert answer == {"ok": True, "warnings": [], "error": None}
+    worker_problems = [problem for problem in data["problems"] if problem["fix"].startswith("legion remote deploy ")]
+    assert worker_problems == [{"problem": "Worker build-box was set up by an older Legion and needs an update.", "fix": "legion remote deploy build-box"}]
     assert sorted(rows) == ["claude-a", "claude-remote", "codex-a", "copilot-box"]
     remote = rows["claude-remote"]
     assert (remote["tool"], remote["worker"], remote.get("config_dir"), remote.get("legion_version")) == ("claude", "build-box", None, None)
     assert run(args) == 0
-    assert any(line.split() == ["claude-remote", "claude", "ssh", "worker", "build-box"] for line in capsys.readouterr().out.splitlines())
+    output = capsys.readouterr().out
+    assert any(line.split() == ["claude-remote", "claude", "ssh", "worker", "build-box"] for line in output.splitlines())
+    problems = output.split("\nProblems ", 1)[1]
+    assert "Worker build-box was set up by an older Legion and needs an update." in problems
+    assert "Fix: legion remote deploy build-box" in problems
+    assert "ready-box" not in problems
 
 
 @pytest.mark.parametrize(("tool", "ready", "read_error"), [("claude", False, False), ("claude", True, False), ("claude", None, True), ("copilot", None, False)])

@@ -174,7 +174,13 @@ def limits(
             except UnknownWorkerError:
                 checked[agent.id] = _unknown("worker unreachable")
             except _ssh.WorkerNeedsDeployError as error:
-                checked[agent.id] = LimitSnapshot(state="unknown", rows=[LimitRow(status=str(error))], reason="worker needs a deploy")
+                # Keep the serialized row status used by CLI and MCP clients.
+                checked[agent.id] = LimitSnapshot(
+                    state="unknown",
+                    rows=[LimitRow(status=f"worker {error.worker} was set up before deploy; run {error.fix} once.")],
+                    reason="worker needs a deploy",
+                    worker_deploy_message=str(error),
+                )
             else:
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
                 checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
@@ -212,6 +218,7 @@ def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscrip
         running=running,
         pool=subscription.pool if subscription else None,
         plan=subscription.plan if subscription else None,
+        worker_deploy_message=reading.worker_deploy_message,
         **reading.model_dump(),
     )
 
