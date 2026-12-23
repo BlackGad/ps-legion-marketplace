@@ -35,7 +35,7 @@ flowchart LR
 
 The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)).
 
-The owner starts `legion` in a repository. The CLI picks an account, prepares the repository and starts the overseer, with the Guardian’s channels supported by the chosen tool. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
+The owner opens the start page with `legion`. They choose a recent session or start a new one in a repository. The tool receives the Guardian’s supported channels. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 
 ## The parts
 
@@ -166,7 +166,7 @@ The account launcher and named-run supervisor use the same line bound before pas
 
 ### Guardians
 
-The CLI gathers Guardian and account choices on the New session page. The service validates choices and prepares the launch from them. The CLI closes the alternate screen before asking for repository setup or starting a tool. Without a terminal, the CLI requires both `--guardian` and `--account`.
+The CLI opens a read-only start page with recent sessions from all repositories and links to the Guardians, Limits and Status views. It gathers Guardian and account choices on the New session page. The service validates choices and prepares the launch from them. The CLI closes the alternate screen before asking for repository setup or starting a tool. Without a terminal, use `--session <short id>` to continue or `--guardian <id> --account <id>` to start a new session.
 
 Each `~/.legion/guardians/<id>/` directory uses the same ID pattern as accounts. The directory name is the permanent ID used in assignments, channel bindings and mail addresses. `guardian.json` stores the display name and one or more single-line duties of at most 120 characters each. `profile.md` holds the character and `notes.md` holds the Guardian’s notes. The launcher derives a new ID from the name, falls back to `guardian`, and tries numbered suffixes starting at `-2` when an ID is taken. The launcher and pairing menu use the display name. A missing identity record is completed in a terminal under the existing ID. Status reports incomplete or invalid records.
 
@@ -180,7 +180,7 @@ Guardian registration uses `core._home.repo_key`, the same [repository key used 
 
 Each CLI skill's `tool.json` can declare `overseerNameArgs.arguments` with a `{name}` placeholder and enable `overseerNameArgs.onResume` for resumes. The launcher replaces the placeholder within each argument with the Guardian ID and repository root folder, or the folder alone when no Guardian ID is supplied. Claude declares `--name <name>` for start and resume. Copilot declares `--name=<name>` for start and resumes by saved session ID. Codex omits the field because its CLI has no launch option to set a session name.
 
-The launcher reserves a short ID with an exclusive directory create under `~/.legion/sessions/`. The directory holds `session.json` with the Guardian, tool, account, start folder, creation and last-used times, optional title and owner-title flag. A bare launch checks this Guardian's sessions in the repository from newest to oldest. The tool skill's `plan.py` checks the recorded conversation and builds the reopen arguments. Legion names unavailable conversations and continues the first one it can open. If it reaches a running session, it announces a fresh start and stops looking for an older conversation. It starts fresh if none is available or when it finds a session with no recorded ID and the tool plan chooses no ID for a fresh start. It shows `hooks.hint` from the tool descriptor when supplied. An empty session directory reserves its ID silently.
+The launcher reserves a short ID with an exclusive directory create under `~/.legion/sessions/`. The directory holds `session.json` with the Guardian, tool, account, start folder, creation and last-used times, optional title, owner-title flag and optional pinned flag. An empty session directory reserves its ID. Continuation uses the selected session's stored folder and local account. The tool skill's `plan.py` verifies the recorded conversation and builds its reopen arguments. The launch receipt, context, repository rules and channel receiver use the session's repository.
 
 The Guardian and session commands read typed rows from the stores. A live registration and its matching launch receipt identify a running session by short ID. The same lookup supplies both lists and keeps every running ID for a Guardian. The row types expose display fields only. The session row resolves the current Guardian name when read and falls back to the stored Guardian ID. Shell rename updates the title and its owner flag together under the Guardian lock used by launch admission. Title validation applies the same 60-character limit when renaming and when reading records.
 

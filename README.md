@@ -95,9 +95,9 @@ curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main
 The installer shows its plan and asks before it changes anything. Then:
 
 1. Pick a tool from the installer’s list and run `legion account add <tool> <name>`. Approve the setup, then run the sign-in command it gives you.
-2. Open a terminal in your repository and run `legion`. The first time, you pick or create a Guardian. Then say what you want done.
+2. Open a terminal in your repository and run `legion`. Choose **New session** to pick or create a Guardian and set up the repository. Then say what you want done.
 
-From then on, `legion` is all you need. In a new repository it starts the overseer and sets the repository up with you; in one you already work on, it picks up exactly where you left off. When you want another subscription to lead, `legion pick` lets you choose again. Several Guardians can oversee the same repository at the same time.
+On your next visit, pick a recent session to open it in its repository with the conversation you left there.
 
 Add more subscriptions by asking the overseer, for example, "Add a Codex account called `codex-a`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 

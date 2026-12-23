@@ -10,7 +10,7 @@ Give the owner one actionable plan in plain words. When starting setup, ask whic
 
 ## Account commands
 
-For the first account, bare `legion` points to `legion account add`. Install and `legion account add` show the tools and prerequisites, with an example when a tool is found or its install recipe can start. Use `legion account add <tool> <name>` with a label that starts with a lowercase letter and uses lowercase letters, digits and hyphens. An unknown tool gets the list and, when Legion recognizes the tool at the start of the word, a corrected command.
+With no accounts, **New session** points to `legion account add`. Install and `legion account add` show the tools and prerequisites, with an example when a tool is found or its install recipe can start. Use `legion account add <tool> <name>` with a label that starts with a lowercase letter and uses lowercase letters, digits and hyphens. An unknown tool gets the list and, when Legion recognizes the tool at the start of the word, a corrected command.
 
 Before the first Guardian exists, `legion status` tells the owner how to add an eligible local account or open their project in Legion. Use the printed commands with their `--home` option if shown. If status includes a sign-in command, the owner can use it if they still need to sign in. The first `legion` in their project asks the questions it needs to help create their Guardian.
 

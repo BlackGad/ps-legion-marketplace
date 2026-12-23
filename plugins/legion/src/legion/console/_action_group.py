@@ -1,0 +1,12 @@
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from legion.console._action import Action
+
+
+@dataclass(frozen=True)
+class ActionGroup:
+    actions: Sequence[Action]
+    heading: str = ""
+    columns: list[str] = field(default_factory=list)
+    empty: str = ""

@@ -78,9 +78,9 @@ def test_escape_then_enter_leaves_the_first_text_field(monkeypatch: pytest.Monke
 
 def test_no_account_page_names_the_add_command_without_writing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "empty"
-    with terminal(monkeypatch, "\r") as screen:
-        assert run(["--home", str(home)]) == 1
+    with terminal(monkeypatch, "\r\x1b\x1b[A\r") as screen:
+        assert run(["--home", str(home)]) == 0
     assert "No accounts yet." in screen.getvalue()
     assert "account add" in screen.getvalue()
-    assert capsys.readouterr().err == f"Error: No accounts yet. Run legion --home '{home}' account add to see the tools.\n"
+    assert capsys.readouterr().err == ""
     assert not home.exists()

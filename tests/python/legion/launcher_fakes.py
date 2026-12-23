@@ -66,7 +66,7 @@ def recording_cli(folder: Path, log: Path) -> Path:
         "environment = {key: os.environ[key] for key in names if key in os.environ}\n"
         "environment['TELEGRAM_BOT_TOKEN'] = 'TELEGRAM_BOT_TOKEN' in os.environ\n"
         "receipt = Path(environment['LEGION_HOME']) / '.legion/run' / (environment['LEGION_LAUNCH_ID'] + '.launch')\n"
-        f"Path({str(log)!r}).write_text(json.dumps(dict(argv=sys.argv[1:], environment=environment, receipt=json.loads(receipt.read_text()))), encoding='utf-8')\n",
+        f"Path({str(log)!r}).write_text(json.dumps(dict(argv=sys.argv[1:], cwd=str(Path.cwd()), environment=environment, receipt=json.loads(receipt.read_text()))), encoding='utf-8')\n",
         encoding="utf-8",
     )
     if WINDOWS:

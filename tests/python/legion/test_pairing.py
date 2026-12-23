@@ -212,7 +212,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    with terminal_keys(monkeypatch, "\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\nmaybe\ny\n"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\nmaybe\ny\n"):
         assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
     output = capsys.readouterr().out
@@ -251,7 +251,7 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
     (free / ".env").write_text("TELEGRAM_BOT_TOKEN=fixture-secret\n", encoding="utf-8")
     free.with_name(".none").mkdir()
     # The create entry rejects both a binding and a prepared folder with the same ID.
-    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r", "2\n1\n3\nbot\nfree\nfree-new\ny\n"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\r\r\r", "2\n1\n3\nbot\nfree\nfree-new\ny\n"):
         assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) bot (occupied by First Guardian)\n" in output
@@ -296,7 +296,7 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     for kind in ("fixture-channel", "fixture-chat"):
         shutil.copytree(fixtures / f"legion-{kind}", plugin / "skills" / f"legion-{kind}")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r", "2\n1\n\ny\n"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\r\r\r", "2\n1\n\ny\n"):
         assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
@@ -338,7 +338,7 @@ def test_fast_start_can_abort_at_the_channel_id(
         def isatty(self) -> bool:
             return True
 
-    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r"):
+    with terminal_keys(monkeypatch, "\r\x1b[B\rSecond\r\r\r"):
         monkeypatch.setattr(sys, "stdin", Answers("2\n1\n"))
         assert run(["--home", str(home)]) == 1
     output = capsys.readouterr()
@@ -581,7 +581,7 @@ def test_fast_start_offers_console_only_or_the_same_pairing_entry(
     home, _repo, record = session
     monkeypatch.setenv("LEGION_PAIRING", "inherited")
     monkeypatch.setenv("LEGION_PAIRING_KIND", "inherited")
-    with terminal_keys(monkeypatch, "\r\r", "1\ny\n"):
+    with terminal_keys(monkeypatch, "\r\r\r", "1\ny\n"):
         assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
@@ -609,7 +609,7 @@ def test_fast_start_console_choice_keeps_the_owned_channel(
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     assert run(added(home)) == 0
     folder = configure(home)
-    with terminal_keys(monkeypatch, "\r\r", "1\ny\n"):
+    with terminal_keys(monkeypatch, "\r\r\r", "1\ny\n"):
         assert run(["--home", str(home)]) == 0
     output = capsys.readouterr()
     assert "1) Console only" in output.out

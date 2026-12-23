@@ -281,7 +281,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         no_probe = Mock(side_effect=AssertionError("Account guidance started a subprocess"))
         scan.setattr(_tool_version, "run_command", no_probe)
         scan.setattr(_tool_install, "run_command", no_probe)
-        assert lifecycle.invoke(code=1).stderr == f"Error: Without a terminal, run {legion} --guardian <id> --account <id>\n"
+        assert lifecycle.invoke(code=1).stderr == f"Error: Without a terminal, run {legion} --guardian <id> --account <id> or {legion} --session <short id>\n"
         assert lifecycle.invoke("account", "add", code=2).stderr == guidance
         assert lifecycle.invoke("account", "add", "codex-personal", code=1).stderr == ("Error: 'codex-personal' is not a tool.\n" + guidance + f"Try: {legion} account add codex codex-personal\n")
         assert lifecycle.invoke("account", "add", "unknown", code=1).stderr == "Error: 'unknown' is not a tool.\n" + guidance
@@ -2748,7 +2748,7 @@ def test_update_on_malformed_settings_names_the_fix_and_uninstall_keeps_the_skip
 
 @pytest.mark.parametrize("guardians", [0, 1, 2])
 @pytest.mark.integration
-def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_guardians(
+def test_old_rows_from_legion_print_one_line_for_zero_one_and_several_guardians(
     lifecycle: Lifecycle, old_channel_rows: dict[Path, bytes], configured_repo: Path, monkeypatch: pytest.MonkeyPatch, guardians: int
 ) -> None:
     stamp = lifecycle.home / ".legion/version"
@@ -2758,8 +2758,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
         profile = seed_guardian(lifecycle.home, f"fixture-{index}", "# Fixture\n")
         old_channel_rows[profile] = profile.read_bytes()
     monkeypatch.chdir(configured_repo)
-    for args in ((), ("pick",)):
-        assert_only_old_rows_error(lifecycle.invoke(*args, "--guardian", "fixture-0", "--account", "fixture-a", code=1))
+    assert_only_old_rows_error(lifecycle.invoke("--guardian", "fixture-0", "--account", "fixture-a", code=1))
     status = lifecycle.invoke("status")
     assert status.stderr == ""
     report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]

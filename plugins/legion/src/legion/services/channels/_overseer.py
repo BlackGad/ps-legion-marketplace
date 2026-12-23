@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -45,6 +45,7 @@ from legion.core._launch_record import (
 from legion.core._live_launch import LiveLaunch
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._session_store import (
+    SHORT_ID,
     create_session,
     list_sessions,
     read_session,
@@ -132,7 +133,7 @@ def _require_overseer(tool: str) -> None:
         raise OverseerError(f"Tool {tool} cannot oversee this repository. Choose an overseer account.")
 
 
-def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], last: Optional[str], guardian: str) -> Agent:
+def _select(settings: PersonalisationSettings, account: Optional[str], tool: Optional[str], channels: tuple[str, ...], guardian: str) -> Agent:
     if account:
         selected = _channel.require_agent(settings, account)
         if tool and selected.tool != tool:
@@ -154,7 +155,7 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         raise OverseerError("no account fits. Run legion account list to see your accounts or use legion account add <tool> to add a suitable local account.", accounts=[])
     if len(eligible) == 1:
         return eligible[0]
-    raise OverseerError(f"Choose an account with {LAUNCH_OPTIONS}", accounts=eligible, last=last)
+    raise OverseerError(f"Choose an account with {LAUNCH_OPTIONS}", accounts=eligible)
 
 
 def _default_channel(settings: PersonalisationSettings, agent: Agent, guardian: str) -> tuple[str, ...]:
@@ -356,7 +357,7 @@ def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
             save_guardian(home, identity)
         else:
             create_guardian(home, identity, launch.profile)
-    if assigned is None:
+    if assigned is None and not launch.session_id:
         for line in _repository.write_guardian(repo, guardian):
             click.echo(line)
 
@@ -498,7 +499,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
         with FileLock(lock):
             live = list(_stop_event.awake_launches(home))
             if resumed and any(row.session_id == launch.session_id for row in live):
-                raise OverseerError(f"session {launch.session_id} is already running; run legion again to start a new session")
+                raise _session_running(launch.session_id)
             busy = {channel: row for row in live for channel in row.channels}
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
@@ -650,7 +651,7 @@ def _report_launch_result(code: int, home: Path, repo: Path, agent: Agent, conne
     if code:
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
         if resumed:
-            click.echo(f"to start a new session, run legion --account {agent.id}", err=True)
+            click.echo("To start fresh, choose New session in legion.", err=True)
     else:
         click.echo(f"launched {agent.id} ({agent.tool}) in {repo}, {connection}")
 
@@ -691,9 +692,7 @@ def prepare_launch(
     channels: tuple[str, ...],
     arguments: tuple[str, ...],
     no_channel: bool,
-    pick: bool,
     pairing: tuple[str, str] | None = None,
-    warn: Callable[[str], None],
 ) -> Launch:
     guardian = choice.id
     _check_guardian(home, guardian, choice.profile)
@@ -704,80 +703,92 @@ def prepare_launch(
         _check_pairing_rows(settings, pairing_kind, pair, guardian)
         required = _channel._descriptor(pairing_kind).pairing_tool
         eligible = settings.model_copy(update={"agents": _pairing_agents(settings, required)})
-        selected = _select(eligible, account or picked_account, required, (), None, guardian)
+        selected = _select(eligible, account or picked_account, required, (), guardian)
         launch = _launch(settings, selected, (), arguments, home, repo=repo, guardian=guardian, pairing=pairing)
     else:
-        launch = _select_launch(repo, home, settings, guardian, account, tool, channels, arguments, no_channel=no_channel, pick=pick, picked_account=picked_account, warn=warn)
+        _check_requested_channels(home, settings, guardian, channels)
+        try:
+            selected = _select(settings, account or picked_account, tool, channels, guardian)
+        except OverseerError as error:
+            if error.accounts:
+                eligible = {(agent.id, agent.tool) for agent in error.accounts}
+                for session in list_sessions(home, lambda _warning: None):
+                    if session.guardian == guardian and (session.account, session.tool) in eligible and _home.same_path(session.folder, repo):
+                        error.last = session.account
+                        break
+            raise
+        launch = _launch_with_channels(repo, home, settings, selected, guardian, channels, arguments, no_channel=no_channel)
     launch.selection, launch.profile, launch.identity = choice.selection, choice.profile, choice.identity
     return launch
 
 
-def _select_launch(
+def _session_running(session_id: str) -> OverseerError:
+    return OverseerError(f"Session {session_id} is already running, so close its tool before continuing.")
+
+
+def continue_session(
+    home: Path,
+    session_id: str,
+    *,
+    in_place: bool,
+    channels: tuple[str, ...] = (),
+    no_channel: bool = False,
+    arguments: tuple[str, ...] = (),
+) -> int:
+    session_id = session_id.lower()
+    if not SHORT_ID.fullmatch(session_id):
+        raise OverseerError("Use the four-character short ID shown in the session list.")
+    try:
+        session = read_session(home, session_id)
+    except ValueError:
+        raise OverseerError(f"Session {session_id} is missing or unreadable, so check the short ID in the session list.") from None
+    if any(row.session_id == session_id for row in _stop_event.awake_launches(home)):
+        raise _session_running(session_id)
+    try:
+        folder = _home.resolve_directory(session.folder)
+        if not folder.is_dir():
+            raise OSError
+        repo = launch_repository(folder)
+    except (OSError, RuntimeError, OverseerError):
+        raise OverseerError(f"The repository for session {session_id} is unavailable, so restore its original folder.") from None
+    if not _home.same_path(repo, folder) or repository_needs_setup(repo):
+        raise OverseerError(f"The repository setup for session {session_id} is unavailable, so restore it in the original folder before continuing.")
+    settings = _settings_io.load_or_empty(home)
+    agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
+    if agent is None or not _leads(settings, agent):
+        raise OverseerError(f"Account {session.account} for session {session_id} is unavailable, so restore it before continuing.")
+    try:
+        thread = read_thread(home, session_id)
+    except ValueError:
+        thread = ""
+    planned, words = _session_plan(agent, thread, home) if thread else ("", [])
+    if not thread or planned != thread or not words:
+        raise OverseerError(f"The conversation for session {session_id} is unavailable, so restore it or choose New session.")
+    require_identity(home, session.guardian)
+    _check_requested_channels(home, settings, session.guardian, channels)
+    launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
+    launch.selection = "explicit"
+    launch.had_scaffold = True
+    return start_launch(repo, launch, in_place=in_place)
+
+
+def _launch_with_channels(
     repo: Path,
     home: Path,
     settings: PersonalisationSettings,
+    agent: Agent,
     guardian: str,
-    account: str | None,
-    tool: str | None,
     channels: tuple[str, ...],
     arguments: tuple[str, ...],
     *,
     no_channel: bool,
-    pick: bool,
-    picked_account: str | None,
-    warn: Callable[[str], None],
+    session_id: str = "",
+    resume_args: list[str] | None = None,
 ) -> Launch:
-    use_saved_account = not (account or tool or channels)
-    continues = use_saved_account and not no_channel
-    _check_requested_channels(home, settings, guardian, channels)
-    known = {agent.id: agent for agent in settings.agents if _leads(settings, agent)}
-    sessions = []
-    if use_saved_account or pick:
-        sessions = [session for session in list_sessions(home, warn) if session.guardian == guardian and _home.same_path(_home.resolve_directory(session.folder), repo)]
-    last = sessions[0] if sessions else None
-    previous = known.get(last.account) if last else None
-    if last and previous and previous.tool != last.tool:
-        previous = None
-    saved_account = previous.id if previous else None
-    selected = _select(settings, account or picked_account, tool, channels, saved_account, guardian) if pick or not use_saved_account else previous
-    resume_args = None
-    session_id = ""
-    if continues and (not pick or (selected and selected.id == saved_account)):
-        running = {row.session_id for row in _stop_event.awake_launches(home)}
-        for session in sessions:
-            if pick and session.account != saved_account:
-                continue
-            agent = known.get(session.account)
-            if session.id in running:
-                warn(f"session {session.id} is already running; starting a new session")
-                break
-            if agent is None or agent.tool != session.tool:
-                warn(f"session {session.id} has no available account; restore {session.account} or choose another account")
-                continue
-            try:
-                thread = read_thread(home, session.id)
-            except ValueError as error:
-                warn(f"{error}; looking for an older session")
-                continue
-            if thread:
-                planned, words = _session_plan(agent, thread, home)
-                if planned == thread and words:
-                    selected, session_id, resume_args = agent, session.id, words
-                    break
-            elif not _session_plan(agent, "", home)[0]:
-                # A start without a chosen ID can leave a conversation the launcher never saw.
-                message = f"session {session.id} has no recorded conversation; starting a new session."
-                hint = get_tool(agent.tool).hooks.hint
-                warn(f"{message} {hint}" if hint else message)
-                selected = agent
-                break
-            warn(f"session {session.id} has no available conversation; looking for an older session")
-    if selected is None:
-        selected = _select(settings, account or picked_account, tool, channels, saved_account, guardian)
     required_channels = list(channels)
     if not no_channel:
-        channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
-    launch = _launch(settings, selected, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
+        channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, agent, guardian))))
+    launch = _launch(settings, agent, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
     launch.required_channels = required_channels
     return launch
 

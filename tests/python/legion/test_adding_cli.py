@@ -59,7 +59,6 @@ from legion.services.accounts._account_command import AccountCommand, account_co
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
-from legion.services.channels._guardian_choice import GuardianChoice
 from legion.services.dispatch import (
     DispatchError,
     Request,
@@ -839,10 +838,11 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{read_prompt([context_call(), context_call(repo)])}"}
 
 
-@pytest.mark.parametrize("latest", ["recorded", "unrecorded", "unrecorded without hint"])
-def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, latest: str) -> None:
+@pytest.mark.integration
+@pytest.mark.usefixtures("packaged_fixture")
+def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path
-    repo = tmp_path / "repo"
+    repo = rules_repo
     for name in REQUIRED_FILES:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
@@ -852,33 +852,17 @@ def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, latest: s
     session = FORMATS["event"]["room"]
     stored = create_session(home, "sample", sample.tool, sample.id, repo)
     save_thread(home, stored.id, session)
-    if latest != "recorded":
-        stored = create_session(home, "sample", sample.tool, sample.id, repo)
-    hint = "Set up the Sample Studio startup hook."
-    if latest == "unrecorded without hint":
-        descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
-        test_tools_index.edit_json(descriptor, "hooks.hint", "")
-        hint = ""
-    warnings: list[str] = []
-    launch = _overseer.prepare_launch(
-        repo,
-        home,
-        _settings_io.load(home),
-        GuardianChoice("sample", "assigned"),
-        account=None,
-        tool=None,
-        channels=(),
-        arguments=(),
-        no_channel=False,
-        pick=False,
-        warn=warnings.append,
-    )
-    recorded = latest == "recorded"
-    assert launch.session_id == (stored.id if recorded else "")
-    assert launch.arguments == (["reopen", session] if recorded else [])
-    if not recorded:
-        warning = f"session {stored.id} has no recorded conversation; starting a new session."
-        assert warnings == [f"{warning} {hint}" if hint else warning]
+    create_session(home, "sample", sample.tool, sample.id, repo)
+
+    def start(folder: Path, launch: _overseer.Launch, *, in_place: bool) -> int:
+        assert folder == repo
+        assert in_place
+        assert launch.session_id == stored.id
+        assert launch.arguments == ["reopen", session]
+        return 0
+
+    monkeypatch.setattr(_overseer, "start_launch", start)
+    assert _overseer.continue_session(home, stored.id, in_place=True) == 0
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])

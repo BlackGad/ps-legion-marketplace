@@ -135,9 +135,9 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | --- | --- |
 | A new session | The Guardian's context |
 | Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
-| Continue in another chat, tool or account | A new session. The context, and a copy of that session's handoff part |
+| Continue in another chat, tool or account | **Not built.** A new session. The context, and a copy of that session's handoff part |
 
-It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console also offers only a copy while the session still runs in a tool that it opened, or when the account or the conversation is gone.
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console refuses to continue a session while it runs or when its account, repository or conversation is gone.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 
@@ -145,7 +145,7 @@ A copy starts with the same title and remembers where it came from. The first se
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, optional title and the conversation ID when known. Bare `legion` continues the most recent available conversation of that Guardian in the repository. If the latest session is running, it announces a fresh start and leaves the older conversations alone. When it finds a session with no recorded ID and the tool plan chooses no ID for a fresh start, Legion starts fresh and shows any hook guidance supplied by the tool. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. Work without the repository setup is **not built**.
+**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. Work without the repository setup is **Not built**.
 
 ### Naming, pinning and deleting
 
@@ -154,7 +154,7 @@ A new session has no title and shows as "no work yet". **Built** for `legion ses
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
 | Rename | Any session | **Built.** `legion session rename <id> <title>` | **Built.** Only the calling session, when its title is Guardian-owned or empty |
-| Pin, so that it stays on top of the list | Any session | No | No |
+| Pin, so that it stays on top of the list | **Not built.** Pinned rows sort first | No | No |
 | Delete | Any session, after a question | No | No |
 
 - A title from the owner stays until the owner renames the session.

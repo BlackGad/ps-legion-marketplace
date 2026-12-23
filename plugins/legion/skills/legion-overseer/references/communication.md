@@ -26,7 +26,7 @@ Reply through the channel named in the base context. The launch receipt's `chann
 
 Name the chosen account before any authorized relaunch. Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
-After approval, give the owner the launch command, [save the handoff](takeover.md#save-the-handoff), and close the launch. Bare `legion` in the launch repository tries to reopen the most recent eligible conversation. Check the short ID shown at startup.
+After approval, give the owner the launch command, [save the handoff](takeover.md#save-the-handoff), and close the launch. The owner can pick the session in `legion` or run `legion --session <short id>` from any folder. Check the short ID shown at startup.
 
 To start a fresh session with explicit account or channel settings, use this form.
 

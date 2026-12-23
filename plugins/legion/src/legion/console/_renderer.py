@@ -1,3 +1,4 @@
+from io import StringIO
 from typing import TextIO
 from unicodedata import category
 
@@ -100,6 +101,24 @@ class Renderer:
         self.color = color
 
     def write(self, view: View, output: TextIO, *, screen: bool = False) -> None:
+        console = self._console(output, screen=screen)
+        lines = self._draw_view(view, console)
+        if lines:
+            console.print(Text("\n").join(lines), soft_wrap=True)
+
+    # Keep each rendered row together so the page can select it.
+    def list_rows(self, piece: ListPiece) -> list[str]:
+        output = StringIO()
+        console = self._console(output, screen=True)
+        result = []
+        for lines in self._list_rows(piece, console):
+            console.print(Text("\n").join(lines), soft_wrap=True)
+            result.append(output.getvalue().removesuffix("\n"))
+            output.seek(0)
+            output.truncate()
+        return result
+
+    def _console(self, output: TextIO, *, screen: bool) -> Console:
         console = Console(
             file=output,
             force_terminal=self.color,
@@ -110,9 +129,7 @@ class Renderer:
         )
         if console.color_system in {"standard", "windows"}:
             console.push_theme(_STANDARD_THEME)
-        lines = self._draw_view(view, console)
-        if lines:
-            console.print(Text("\n").join(lines), soft_wrap=True)
+        return console
 
     def _draw_view(self, view: View, console: Console) -> list[Text]:
         lines: list[Text] = []
@@ -167,6 +184,17 @@ class Renderer:
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
         if not piece.rows:
             return self._wrap(_text(piece.empty, _NOTE), console) if piece.empty else []
+        groups = self._list_rows(piece, console)
+        lines: list[Text] = []
+        stacked = not groups[0]
+        for group in groups:
+            if group:
+                if stacked and lines:
+                    lines.append(Text())
+                lines.extend(group)
+        return lines
+
+    def _list_rows(self, piece: ListPiece, console: Console) -> list[list[Text]]:
         headers = [_text(header, _HEADER) for header in piece.headers]
         rows = [[_cell_text(cell, tight=False) for cell in row] for row in piece.rows]
         widths = _widths(headers, [rows])
@@ -174,14 +202,14 @@ class Renderer:
             rows = [[_cell_text(cell, tight=True) for cell in row] for row in piece.rows]
             widths = _widths(headers, [rows])
             if sum(widths) + 2 * (len(widths) - 1) > self.width:
-                return _stacked(headers, [[row] for row in piece.rows], self.width, console, tight=False)
+                return [[], *[_stacked(headers, [[row]], self.width, console, tight=False) for row in piece.rows]]
         lines = []
         for row in [headers, *rows]:
             line = Text()
             for cell, size in zip(row, widths, strict=True):
                 line.append(cell).append(" " * (size - cell_len(cell.plain) + 2))
             line.rstrip()
-            lines.append(line)
+            lines.append([line])
         return lines
 
     def _draw_table(self, table: Table, console: Console) -> list[Text]:

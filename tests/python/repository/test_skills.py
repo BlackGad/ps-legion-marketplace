@@ -141,7 +141,7 @@ def test_personalisation_and_launcher_rules() -> None:
     assert "use `legion <verb>`" in launcher
     assert "finish setup first" in launcher
     assert "## Completion checklist" in personalisation
-    assert "`legion` or `legion pick`" in launcher
+    assert "`legion --session <short id>`" in launcher
     assert "`legion run --account <id> -- <tool arguments>`" in launcher
     pending = read("legion-overseer/references/pending-results.md")
     assert "will not respond for a while" in pending
