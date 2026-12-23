@@ -37,7 +37,6 @@ COLORS = {
     "name": "#00FAFE",
     "running": "#00CADD",
     SECTION: "bold #00CADD",
-    "text": "#E4EAF2",
     NOTE: "#8C9BAE",
     BORDER: "#3B4D63",
     HEADER: "italic #5FA8B8",
@@ -61,7 +60,6 @@ COLORS_16 = {
     "name": "bright_cyan",
     "running": "bright_cyan",
     SECTION: "bold bright_cyan",
-    "text": "bright_white",
     NOTE: "bright_black",
     BORDER: "bright_black",
     HEADER: "italic bright_black",
@@ -84,19 +82,13 @@ COLORS_16 = {
 SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
-SCREEN_POINTER = "fg:#F5A524"
-SCREEN_POINTER_16 = "ansibrightyellow"
 
-_KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc", "c-c": "Ctrl+C"}
+_KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc"}
 
 
 def key_label(key: str) -> str:
     label = _KEY_LABELS.get(key, key.upper())
     return label if key in ("up", "down") else f"[{label}]"
-
-
-def pointer_style(depth: str) -> str:
-    return SCREEN_POINTER_16 if depth == "standard" else SCREEN_POINTER
 
 
 def selection_background(depth: str) -> str:

@@ -132,6 +132,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()
         assert "Loading…" in screen.getvalue()
+        assert "Limits ─" in screen.getvalue()
     finally:
         release.set()
     eventually(finished.is_set, "limits read finished")
@@ -143,9 +144,11 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
     report = status.status(tmp_path, home).model_copy(update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]})
     started = Event()
     release = Event()
+    reads = []
 
     def read(*_args: object, check_uv: bool = True) -> status.StatusReport:
         if not check_uv:
+            reads.append(check_uv)
             started.set()
             release.wait()
         return report
@@ -159,15 +162,46 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
                 eventually(started.is_set, "status read started", timeout=5)
                 eventually(lambda: "River" in screen.getvalue(), "Guardian name appeared while status waits", timeout=5)
                 assert "1 problem" not in screen.getvalue()
+                pipe.send_text("\x1b[B\r")
+                eventually(lambda: "Guardians ─" in screen.getvalue(), "Guardians report opened", timeout=5)
+                pipe.send_text("\x1b")
+                eventually(lambda: screen.getvalue().count("Legion views ─") >= 2, "start page reopened", timeout=5)
                 release.set()
                 eventually(lambda: "1 problem" in screen.getvalue(), "problem count appeared", timeout=5)
+                assert len(reads) == 1
             finally:
                 release.set()
-                pipe.send_text("\x1b[A\r")
+                pipe.send_text("\x1b[A\x1b[A\r\x03")
 
         checking = driver.submit(check)
         assert start_page(tmp_path, home, "legion", no_color=True, launch=lambda _: 0) == 0
         checking.result()
+
+
+def test_failed_preview_keeps_the_start_page_usable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    failed = Event()
+
+    def read(*_args: object, **_kwargs: object) -> status.StatusReport:
+        failed.set()
+        raise RuntimeError("preview read failed")
+
+    monkeypatch.setattr(status, "status", read)
+    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def exit_after_failure() -> None:
+            try:
+                eventually(failed.is_set, "preview attempted", timeout=5)
+            finally:
+                pipe.send_text("\x1b[A\r")
+
+        checking = driver.submit(exit_after_failure)
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0) == 0
+        checking.result()
+
+    assert "Legion views" in screen.getvalue()
+    assert "preview read failed" not in screen.getvalue()
+    assert capsys.readouterr().err == ""
 
 
 def test_report_scrolls_on_the_first_down_press(monkeypatch: pytest.MonkeyPatch) -> None:

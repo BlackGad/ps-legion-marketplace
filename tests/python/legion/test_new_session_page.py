@@ -27,13 +27,30 @@ def test_arrow_keys_keep_the_guardian_selected(monkeypatch: pytest.MonkeyPatch, 
 def test_choice_keeps_its_id_when_an_entry_is_added_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
     river = Action("river", Cell("River", role="guardian", below=[Cell(" Review changes", mark="bullet")]), lambda: "river")
     stone = Action("stone", Cell("Stone"), lambda: "stone")
+    with terminal(monkeypatch, "\r"):
+        chosen = Page(View([Section("Guardians")]), [ActionGroup([river])]).choose(first=False)
+        assert chosen is not None
+        selected = chosen()
+        assert selected == "river"
     page = Page(View([Section("Guardians")]), [ActionGroup([stone, river])])
     with terminal(monkeypatch, "\r") as screen:
-        chosen = page.choose(first=False, selected="river")
+        chosen = page.choose(first=False, selected=selected)
         assert chosen is not None
         assert chosen() == "river"
     assert "❯ River" in screen.getvalue()
     assert "• Review changes" in screen.getvalue()
+
+
+def test_selected_entry_keeps_its_colors_and_highlights_each_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    river = Cell("River", role="guardian", below=[Cell("Review changes", role="id")])
+    page = Page(View([Section("Guardians")]), [ActionGroup([Action("river", river, lambda: "river")])], color=True)
+
+    with terminal(monkeypatch, "\r", columns=40, color=True) as screen:
+        assert page.choose(first=False) is not None
+
+    output = screen.getvalue()
+    assert "\x1b[0;38;2;226;156;210;48;2;20;35;52mRiver" in output
+    assert "\x1b[0;38;2;111;168;220;48;2;20;35;52mReview changes" in output
 
 
 def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,7 +66,7 @@ def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytes
     assert "New session" in output
     assert "Which account?" in output
     assert "[Enter] Select" in output
-    assert "[Ctrl+C] Cancel" in output
+    assert "[Ctrl+C] Cancel" not in output
 
 
 @pytest.mark.parametrize("stop", ["back", "exit", "esc", "interrupt", "error"])

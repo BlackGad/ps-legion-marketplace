@@ -371,7 +371,7 @@ def test_cli_limits_shows_reset_dates_only_when_the_table_fits(bench: Bench, cap
     assert run(["--home", str(bench.home), "limits", "--id", "claude-a", "--no-color"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].startswith("┌")
-    assert "↳ claude-b ◀" in lines[5]
+    assert "↳ claude-b ◀" in lines[4]
     assert "24% !" in lines[3]
     assert "25% !" not in lines[3]
     assert "in  9 min" in lines[4]
@@ -593,8 +593,7 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
         ["Codex codex-d", "–", "▰▰▰▰▰▰▰▰▰▰  95%", "–", "no credits"],
         ["", "", "not started", "", ""],
         ["Codex codex-a", "▰▰▰▰▰▰▱▱▱▱  55%", "▰▰▰▰▰▰▰▰▱▱  82%", "–", "12.5 credits"],
-        ["", "not started", "not started", "", ""],
-        ["↳ codex-b", "", "", "", ""],
+        ["↳ codex-b", "not started", "not started", "", ""],
         ["↳ codex-c", "", "", "", ""],
     ]
     assert sum(line.startswith("├") for line in lines) == 5
@@ -632,8 +631,7 @@ def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsy
     output = capsys.readouterr().out
     assert table_cells(output.splitlines())[1:] == [
         ["Codex codex-b", "▰▰▰▰▰▰▱▱▱▱  60%", "–", "–", "–"],
-        ["", "not started", "", "", ""],
-        ["↳ codex-a", "", "", "", ""],
+        ["↳ codex-a", "not started", "", "", ""],
         ["↳ codex-c", "", "", "", ""],
     ]
     assert "legion limits --details" not in output
@@ -1337,7 +1335,9 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
             assert run(["--home", str(home), "limits"]) == 0
             assert "running" not in capsys.readouterr().out
             assert run(["--home", str(home), "status"]) == 0
-            assert any("copilot-a" in line and "■ 2 running" in line for line in capsys.readouterr().out.splitlines())
+            status_lines = capsys.readouterr().out.splitlines()
+            account = next(index for index, line in enumerate(status_lines) if "copilot-a" in line)
+            assert "■ 2 running" in status_lines[account + 1]
             assert run(["--home", str(home), "status", "--json"]) == 0
             assert "running" not in json.loads(capsys.readouterr().out)["data"]["accounts"][0]
             assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0

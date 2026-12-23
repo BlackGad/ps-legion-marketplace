@@ -126,8 +126,8 @@ Sessions ───────────────────────�
   ID     Guardian   Title                     Account    Last activity
   7c1e   River      Fix the login page        ● codex-a  active just now
   a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
-  b310   River      Review checkout          ● codex-a  active 8 min ago
-  f5e9   River      Update payment tests     ● codex-a  active 12 min ago
+  b310   River      Review checkout           ● codex-a  active 8 min ago
+  f5e9   River      Update payment tests      ● codex-a  active 12 min ago
   c338   Stone      Check the guide           ● claude-a active 1 hour ago
 
   Show all
@@ -139,7 +139,7 @@ Legion views ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [Esc] Leave · [Ctrl+C] Cancel
+↑/↓ Move · [Enter] Open · [Esc] Leave
 ```
 
 | Part | How it looks |
@@ -208,7 +208,7 @@ stone  Stone   • reviewer                                 active 2 min ago
 ───────────────────────────────────────────────────────────────────────
 ❯ Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Scroll · [Enter]/[Esc] Back · [Ctrl+C] Cancel
+↑/↓ Scroll · [Enter]/[Esc] Back
 ```
 
 **Not built.** The page for one Guardian and the text page.

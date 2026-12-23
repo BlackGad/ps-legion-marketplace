@@ -20,6 +20,7 @@ from pydantic import (
     PrivateAttr,
     RootModel,
     ValidationError,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -610,6 +611,14 @@ class ToolDescriptor(ToolModel):
     plugin: Plugin
     hooks: Hooks
     install: Install
+
+    @field_validator("account_color", "account_color_16", mode="wrap")
+    @classmethod
+    def _optional_color(cls, value: object, validate: ValidatorFunctionWrapHandler) -> str | None:
+        try:
+            return validate(value)
+        except ValidationError:
+            return None
 
     @model_validator(mode="after")
     def _overseer_needs_arguments(self) -> Self:

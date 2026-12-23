@@ -45,7 +45,7 @@ class PageKeys:
         def cancel(event: KeyPressEvent) -> None:
             event.app.exit(exception=KeyboardInterrupt())
 
-        self.bind("c-c", "Cancel", cancel)
+        self.bind("c-c", "", cancel, hint=False)
 
     def window(self, color: bool) -> Window:
         def text() -> ANSI:
