@@ -19,12 +19,12 @@ from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
 from legion.core._context import (
-    READ_CONTEXT,
     ContextFiles,
     ContextState,
     overseer_pack,
 )
 from legion.core._home import guardian_profile, guardians_lock, settings_path
+from legion.core._launch_context import READ_CONTEXT
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,

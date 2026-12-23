@@ -34,7 +34,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._context import READ_CONTEXT
+from legion.core._launch_context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
     run_folder,
