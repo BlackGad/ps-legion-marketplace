@@ -263,7 +263,7 @@ River · Character ────────────────────�
 │                                                              │
 │ ── Will also be deleted ──────────────────────────────────── │
 │                                                              │
-│ Links       @my_test_bot / main                              │
+│ Links       @my_test_bot / outside topics                    │
 │             @my_test_bot / reviews                           │
 │                                                              │
 │ This cannot be undone.                                       │
@@ -295,16 +295,16 @@ River · Character ────────────────────�
 ```text
 Channels ─────────────────────────────────────────────────────────────
 
-  ■ @my_test_bot   Telegram                                  Connected
-❯ ├─ main          ⇄  River
-  ├─ shop          →  shop  releases and anything that is broken, but…
-  └─ reviews       ⇄  Stone  ◆ you can give orders
+  ■ @my_test_bot     Telegram                                Connected
+❯ ├─ outside topics  ⇄  River
+  ├─ shop            →  shop  releases and anything that is broken…
+  └─ reviews         ⇄  Stone  ◆ you can give orders
 
-  ■ build.example  Build alerts                       1 message failed
-  └─ all messages  ←  blog
+  ■ build.example    Build alerts                     1 message failed
+  └─ all messages    ←  blog
 
-  ■ fern.example   My own program                            Connected
-  └─ all messages  ⇄  no Guardian           Stopped: choose a Guardian
+  ■ fern.example     My own program                          Connected
+  └─ all messages    ⇄  no Guardian         Stopped: choose a Guardian
 
   ⇄ talk with a Guardian · → follow the work · ← leave messages
 
@@ -319,7 +319,7 @@ One channel:
 @my_test_bot · Telegram ──────────────────────────────────────────────
 
 Topics ───────────────────────────────────────────────────────────────
-❯ main            ⇄  River
+❯ outside topics  ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
 
@@ -360,6 +360,7 @@ Topic ────────────────────────�
 ```
 
 - A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
+- The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
