@@ -9,3 +9,4 @@ class Cell:
     text: str
     short: str | None = None
     role: CellRole | None = None
+    group_message: bool = False

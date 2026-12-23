@@ -17,7 +17,7 @@ _LOW = 25
 _MISSING = "–"
 
 
-def _reset(label: str, at: datetime, now: datetime, *, role: CellRole | None = None) -> Cell:
+def _reset(label: str, at: datetime, now: datetime, *, role: CellRole | None = None, group_message: bool = False) -> Cell:
     minutes = max(0, (at - now).total_seconds() / 60)
     count = round(minutes)
     unit = "min"
@@ -30,7 +30,7 @@ def _reset(label: str, at: datetime, now: datetime, *, role: CellRole | None = N
     away = f"[in {count} {unit}{'' if count == 1 else 's'}]"
     local = at.astimezone()
     date = f"{local.day} {local:%b} " if local.date() != now.astimezone().date() else ""
-    return Cell(f"{label}{date}{local:%H:%M} {away}", short=f"{label}{away}", role=role)
+    return Cell(f"{label}{date}{local:%H:%M} {away}", short=f"{label}{away}", role=role, group_message=group_message)
 
 
 def _low(left: str) -> bool:
@@ -77,7 +77,7 @@ def _windows(report: AccountLimits, display: ModuleType, now: datetime) -> list[
 
 def _unknown_cells(report: AccountLimits) -> list[Cell]:
     reason = report.display_reason or next(("deployment headroom unknown" for row in report.rows if row.status.startswith("pay per use")), "no limit readout")
-    return [Cell("unknown"), Cell(reason), Cell("")]
+    return [Cell("unknown", group_message=True), Cell(reason, group_message=True), Cell("")]
 
 
 def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> list[list[Cell]]:
@@ -92,7 +92,7 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> l
     if report.state == "unknown":
         cells = _unknown_cells(report)
     elif report.state == "unlimited":
-        cells = [Cell(report.rows[0].status), Cell(""), Cell("")]
+        cells = [Cell(report.rows[0].status, group_message=True), Cell(""), Cell("")]
     else:
         cells = _windows(report, display, now)
     rows = [[Cell(label, role="account"), *cells, paid]]
@@ -102,7 +102,7 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> l
             mate_cells = _unknown_cells(mate_report) if mate_report is not None and mate_report.state == "unknown" else [Cell("")] * 3
             rows.append([Cell(f"   ↳ {mate}" + (" ◀" if mate == session else ""), role="account"), *mate_cells, Cell("")])
     if report.reset_at is not None:
-        rows.append([Cell(""), _reset("out until ", report.reset_at, now, role="empty"), Cell(""), Cell(""), Cell("")])
+        rows.append([Cell(""), _reset("out until ", report.reset_at, now, role="empty", group_message=True), Cell(""), Cell(""), Cell("")])
     return rows
 
 

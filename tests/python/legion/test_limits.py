@@ -374,11 +374,66 @@ def test_cli_limits_stacks_rows_at_an_explicit_width(bench: Bench, capsys: pytes
     assert all(len(line) + line.count("🔵") + line.count("❗") <= 26 for line in output.splitlines())
 
 
+def test_limits_stacks_shared_account_block_as_a_group_message() -> None:
+    now = datetime(2026, 12, 23, 12, tzinfo=UTC)
+    reset = now + timedelta(days=3)
+    report = AccountLimits(
+        account="claude-a",
+        tool="claude",
+        running=1,
+        state="current",
+        pool=["claude-a", "claude-b"],
+        reset_at=reset,
+        rows=[
+            LimitRow(window="five_hour", used="12%", reset_at=now + timedelta(hours=4)),
+            LimitRow(window="seven_day", used="100%", reset_at=reset),
+        ],
+    )
+    output = StringIO()
+
+    Renderer(width=40).write(limits_view([report], now=now, session="claude-b"), output)
+
+    *block, _, _ = output.getvalue().splitlines()
+    assert block == [
+        "🟠 claude-a ▶1",
+        "   5 hours  88%    [in 4 hrs]",
+        "   Week     0% ❗ [in 3 days]",
+        "   Month    –",
+        "   Paid     –",
+        "   ↳ claude-b ◀",
+        "out until [in 3 days]",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("report", "messages"),
+    [
+        (
+            AccountLimits(account="codex-a", tool="codex", running=0, state="unknown", rows=[LimitRow()], reason="check timed out"),
+            ["   unknown", "   check timed out"],
+        ),
+        (
+            AccountLimits(account="codex-a", tool="codex", running=0, state="unlimited", rows=[LimitRow(status="local · no limit")]),
+            ["   local · no limit"],
+        ),
+    ],
+    ids=["unknown", "local"],
+)
+def test_limits_stacks_account_status_without_column_labels(report: AccountLimits, messages: list[str]) -> None:
+    output = StringIO()
+
+    Renderer(width=40).write(limits_view([report]), output)
+
+    *block, _, _ = output.getvalue().splitlines()
+    assert block == ["🔵 codex-a", *messages, "   Paid     –"]
+
+
 def test_cli_limits_color_keeps_the_same_text(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     report = AccountLimits(account="codex-a", tool="codex", running=0, state="current", rows=[LimitRow(window="5h", used="90%")])
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
     bench.monkeypatch.delenv("NO_COLOR", raising=False)
     bench.monkeypatch.setenv("FORCE_COLOR", "1")
+    bench.monkeypatch.setenv("TERM", "xterm-256color")
     bench.monkeypatch.setattr(sys.stdout, "fileno", lambda: 7)
     bench.monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     root = ["--home", str(bench.home)]

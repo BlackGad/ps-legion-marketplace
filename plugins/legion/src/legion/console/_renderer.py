@@ -4,15 +4,17 @@ from unicodedata import category
 from rich.cells import cell_len
 from rich.console import Console
 from rich.text import Text
+from rich.theme import Theme
 
 from legion.console._cell import Cell
 from legion.console._table import Table
 from legion.console._view import View
 
-_BORDER = "grey70"
-_HEADER = "italic underline grey93"
-_NOTE = "grey70"
-_CELL_STYLES = {"account": "pale_green3", "low": "yellow", "empty": "red"}
+_BORDER = "table.border"
+_HEADER = "table.header"
+_NOTE = "note"
+_THEME = Theme({_BORDER: "grey70", _HEADER: "italic underline grey93", _NOTE: "grey70", "account": "pale_green3", "low": "yellow", "empty": "red"})
+_STANDARD_THEME = Theme({_BORDER: "white", _HEADER: "italic underline bright_white", _NOTE: "white", "account": "green"}, inherit=False)
 
 
 def _text(value: str, style: str = "") -> Text:
@@ -21,7 +23,7 @@ def _text(value: str, style: str = "") -> Text:
 
 def _cell_text(cell: Cell, *, tight: bool) -> Text:
     value = cell.short if tight and cell.short is not None else cell.text
-    return _text(value, _CELL_STYLES.get(cell.role or "", ""))
+    return _text(value, cell.role or "")
 
 
 def _widths(headers: list[Text], blocks: list[list[list[Text]]]) -> list[int]:
@@ -43,22 +45,30 @@ def _bordered(headers: list[Text], blocks: list[list[list[Text]]], widths: list[
     return lines
 
 
-def _stacked(headers: list[Text], blocks: list[list[list[Text]]], width: int, console: Console) -> list[Text]:
+def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, console: Console) -> list[Text]:
     lines: list[Text] = []
     indent = "   " if width >= 12 else ""
+    field_headers = headers[1:]
+    label_width = max((cell_len(header.plain) for header in field_headers), default=0)
     for block in blocks:
         if lines:
             lines.append(Text())
         for row in block:
-            label, *values = row
+            label = _cell_text(row[0], tight=True)
             if label.plain:
                 lines.extend(label.wrap(console, width, overflow="fold"))
-            for header, value in zip(headers[1:], values, strict=True):
+            for header, cell in zip(field_headers, row[1:], strict=True):
+                value = _cell_text(cell, tight=True)
                 if not value.plain:
                     continue
                 start = len(value.plain) - len(value.plain.lstrip())
                 field = value[start:]
-                fact = Text(indent).append(header).append("  ").append(field)
+                if cell.group_message:
+                    message_indent = indent if label.plain else ""
+                    lines.extend(Text(message_indent).append(line) for line in field.wrap(console, width - len(message_indent), overflow="fold"))
+                    continue
+                padding = " " * (label_width - cell_len(header.plain) + 2)
+                fact = Text(indent).append(header).append(padding).append(field)
                 if cell_len(fact.plain) <= width:
                     lines.append(fact)
                 else:
@@ -78,9 +88,12 @@ class Renderer:
             file=output,
             force_terminal=self.color,
             force_jupyter=False,
-            color_system="standard" if self.color else None,
+            color_system="auto" if self.color else None,
             legacy_windows=None if self.color else False,
+            theme=_THEME,
         )
+        if console.color_system in {"standard", "windows"}:
+            console.push_theme(_STANDARD_THEME)
         lines = [line for piece in view.pieces for line in self._draw_table(piece, console)]
         if view.note:
             note = _text(view.note, _NOTE)
@@ -99,4 +112,4 @@ class Renderer:
         widths = _widths(headers, tight)
         if sum(widths) + 3 * len(widths) + 1 <= self.width:
             return _bordered(headers, tight, widths)
-        return _stacked(headers, tight, self.width, console)
+        return _stacked(headers, table.blocks, self.width, console)

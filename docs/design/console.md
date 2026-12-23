@@ -61,11 +61,11 @@ An empty list says so and names the next step. **Built** in the shared engine fo
 
 Colour is on only when all of these are true:
 
-1. The output goes to a terminal.
+1. The output goes to a terminal that supports colour.
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for the default limits table. Put `--no-color` before the command or after `limits`.
+**Built** for the default limits table. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after `limits`.
 
 There is no way to force colour into a file.
 
@@ -101,7 +101,7 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
 
 The width comes from the terminal. Without a terminal, the text has its full width, because a file has no edge. `legion limits --width <columns>` sets it by hand, for example for a message that is read on a phone.
 
-**Built** for the default limits table in full, tight and stacked form. Long text wraps in the stacked form. A wide glyph can take two columns at any width.
+**Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
 
 Some characters take two columns, such as `❗` and many Asian letters. The engine measures terminal columns to keep borders straight. **Built** for `legion limits`.
 
