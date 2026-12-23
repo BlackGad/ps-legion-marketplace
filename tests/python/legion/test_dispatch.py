@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -21,6 +22,7 @@ import pytest
 from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
+from filelock import FileLock
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
 from launch_fakes import authorize, register_launch
 from launcher_fakes import only_on_path, write_executable
@@ -863,9 +865,16 @@ def test_admission_validates_the_plan_session(dispatch: DispatchBench, tmp_path:
 
 def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
+    messages: list[str] = []
+    request = Request(**dispatch.arguments("same"))
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(dispatch.start, ["same", "same"]))
-    assert sorted(result["skip"] for result in results) == [False, True]
+        with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+            starts = [executor.submit(start, dispatch.home, request, copy_progress=messages.append) for _ in range(2)]
+            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
+            assert all(not pending.done() for pending in starts)
+        results = [pending.result() for pending in starts]
+    assert messages == ["Waiting for another start or worker update on this computer..."] * 2
+    assert sorted(result.skip for result in results) == [False, True]
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     unlink_when_released(dispatch.temp / "brief-é.md")
@@ -876,6 +885,78 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
         _home.settings_path(dispatch.home).unlink()
         dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_admission_ignores_long_quoted_prose(dispatch: DispatchBench) -> None:
+    brief = Path(dispatch.arguments("first")["brief"])
+    sentence = ("Keep the review focused on the behavior described in this brief. " * 7).strip()
+    non_latin = ("Перевіряйте лише поведінку, описану в цьому завданні. " * 4).strip()
+    (dispatch.worktree / "prior notes.md").touch()
+    for quote in (sentence, sentence + " Compare input/output behavior.", non_latin):
+        brief.write_text(f'The owner wrote "{quote}". Read "prior notes.md".', encoding="utf-8")
+        with pytest.raises(DispatchError) as refusal:
+            dispatch.admit("first")
+        assert str(refusal.value) == "The member cannot see prior notes.md. Add it to attachments and refer to it by inbox basename."
+
+
+def test_preflight_refusal_does_not_wait_for_admission(dispatch: DispatchBench) -> None:
+    with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        send_dispatch(connection, dispatch.arguments("refused", account="missing"), 3)
+        result = connection.receive(3, timeout=10)["result"]
+        assert result["isError"]
+        assert "unknown account 'missing'" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("stop", ["cancel", "eof"])
+def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, stop: str) -> None:
+    attachment = dispatch.temp / "notes.md"
+    attachment.write_text("Review notes", encoding="utf-8")
+    with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        connection.send(
+            "tools/call",
+            {"name": "dispatch", "arguments": {"action": "start", "request": dispatch.arguments("cancelled", attachments=[str(attachment)])}, "_meta": {"progressToken": 3}},
+            3,
+        )
+        message = connection.messages.get(timeout=15)
+        while message.get("method") == "notifications/progress" and not message["params"]["message"].startswith("Waiting"):
+            message = connection.messages.get(timeout=15)
+        assert message["params"]["message"] == "Waiting for another start or worker update on this computer..."
+        assert dispatch.snapshots()
+        if stop == "cancel":
+            connection.send("notifications/cancelled", {"requestId": 3})
+            eventually(lambda: not dispatch.snapshots(), "cancelled start to drop its staged copy", timeout=5)
+        else:
+            connection.eof()
+            assert connection.process.wait(timeout=5) == 0
+    assert _journal.get(dispatch.home, "cancelled") is None
+
+
+def test_interrupted_dispatch_command_does_not_reserve_a_run(dispatch: DispatchBench) -> None:
+    arguments = dispatch.temp / "start.json"
+    arguments.write_text(json.dumps({"action": "start", "request": dispatch.arguments("interrupted")}), encoding="utf-8")
+    script = "from legion.cli import main\nmain()\n"
+    if sys.platform == "win32":
+        # Ctrl+C would also reach the test runner here, so the command interrupts itself.
+        script = (
+            "import _thread, sys, threading\ndef interrupt():\n    if sys.stdin.buffer.read(1):\n        _thread.interrupt_main()\nthreading.Thread(target=interrupt, daemon=True).start()\n"
+        ) + script
+    log = dispatch.temp / "interrupt.stderr"
+    with log.open("wb") as stderr, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        command = [sys.executable, "-c", script, "--home", str(dispatch.home), "mcp", "dispatch", "--input", str(arguments)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr) as process:
+            try:
+                eventually(lambda: "Waiting for another start or worker update on this computer..." in log.read_text(encoding="utf-8"), "command to report the wait")
+                if sys.platform == "win32":
+                    assert process.stdin is not None
+                    process.stdin.write(b"x")
+                    process.stdin.flush()
+                else:
+                    process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=5) == 1
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    assert _journal.get(dispatch.home, "interrupted") is None
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])

@@ -876,6 +876,9 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
         assert bench.remote.state() == reply
     (bench.run / "release").touch()
     bench.wait_for(bench.run / "result/result.json")
+    deploy = bench.cli("remote", "deploy", WORKER)
+    assert deploy.exit_code == 1
+    assert f"worker {WORKER} has runs to settle: {ID}; collect them, then run this again." in deploy.output
     assert bench.collect().message == f"collected: dispatch {ID}"
     assert bench.row()["state"] == "done"
     assert bench.row()["session_id"] is None

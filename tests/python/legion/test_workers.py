@@ -31,7 +31,6 @@ from legion.core._settings_models import (
     ssh_selector,
 )
 from legion.services.accounts import _accounts, _remove
-from legion.services.dispatch import _admit
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import _pool
 from legion.services.workers import (
@@ -199,23 +198,6 @@ def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home:
         "Only on worker build-box: claude-lost. Run 'legion account add claude claude-lost --remote build-box' to keep it. To drop it, add it first and then run 'legion account remove claude-lost'."
     )
     assert (worker_recovery in result.stderr) == ("claude-lost" in worker_accounts)
-    assert _home.settings_path(home).read_bytes() == before
-
-
-def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
-    record(home, account_ids=["claude-remote"])
-    transport.reply(hello=hello(IDENTITY))
-    before = _home.settings_path(home).read_bytes()
-
-    def file_lock(path: Path, *, timeout: int) -> FileLock:
-        assert timeout == 10
-        return FileLock(path, timeout=0)
-
-    monkeypatch.setattr(_admit, "FileLock", file_lock)
-    with FileLock(_home.run_folder(home) / "dispatch.lock"):
-        result = deploy(home, "--yes")
-    assert result.exit_code == 1
-    assert result.output.strip() == "Error: another deploy or dispatch is being admitted on this machine; try again when it ends."
     assert _home.settings_path(home).read_bytes() == before
 
 

@@ -9,6 +9,7 @@ import tarfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from typing import IO
@@ -208,7 +209,7 @@ def settle_locked(home: Path, id: str, **callbacks: Any) -> str:
     with _exchange.settlement_lock(home, id) as directory:
         row = _journal.get(home, id)
         assert row is not None
-        return _exchange.settle(home, id, directory, row, **callbacks)
+        return _exchange.settle(home, id, directory, row, importing=nullcontext(lambda _: None), **callbacks)
 
 
 def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
@@ -226,7 +227,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
         if calls == ["receive"]:
             raise ConnectionError("interrupted during receive")
 
-    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+    def record(outcome: _exchange.Outcome, stopped: bool, _note: Callable[[str], None]) -> bool:
         assert outcome.succeeded
         assert not stopped
         calls.append("record")
@@ -316,7 +317,7 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     def receive(stream: IO[bytes]) -> None:
         stream.write(archive)
 
-    def record(_outcome: _exchange.Outcome, _stopped: bool) -> bool:
+    def record(_outcome: _exchange.Outcome, _stopped: bool, _note: Callable[[str], None]) -> bool:
         assert git(worktree, "rev-parse", "HEAD") == tip
         attempts.append(True)
         if len(attempts) == 1:

@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-from filelock import FileLock, Timeout
-
 from legion.core import _home, _run
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
@@ -22,6 +20,7 @@ from legion.core._validate import placement_refusal
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _container_base, container_environments
+from legion.services.dispatch._lock_wait import wait_for_lock
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import (
     _VERSION,
@@ -536,24 +535,21 @@ def preflight(
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"
         guard.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with FileLock(guard, timeout=10):
+        with wait_for_lock(guard, "Waiting for container image preparation on this engine...", progress):
+            engine.require_same_engine()
+            image = _current_image(engine, selected)
+            if image is None:
+                check_devcontainer(devcontainer)
+                image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
+                container_environments.check_final_env(image, record, progress)
                 engine.require_same_engine()
-                image = _current_image(engine, selected)
-                if image is None:
-                    check_devcontainer(devcontainer)
-                    image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
-                    container_environments.check_final_env(image, record, progress)
-                    engine.require_same_engine()
-                    image_id = str(image["Id"])
-                    _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
-                    # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
-                    require_member_version(descriptor, _labels(image).get("version"), "container")
-                    _collect(engine, selected, image_id, progress)
-                    progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
-        except Timeout:
-            raise SecurityError("Container image preparation is busy; try again.") from None
+                image_id = str(image["Id"])
+                _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
+                # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
+                require_member_version(descriptor, _labels(image).get("version"), "container")
+                _collect(engine, selected, image_id, progress)
+                progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
+                return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
     container_environments.check_final_env(image, record, progress)
     require_member_version(descriptor, _labels(image).get("version"), "container")
     return Container(engine.docker, devcontainer, str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)
