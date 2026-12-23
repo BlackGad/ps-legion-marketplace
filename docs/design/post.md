@@ -345,6 +345,16 @@ One letter has one destination. It carries the sender's stable message ID, an op
 - Count bytes and parts as they arrive. Enforce limits even without a declared length. Stream into private storage under generated names. Display names are inert text. Refuse path components, links and unsafe storage locations. Never execute or unpack a file.
 - A receiver checks the whole pack before presenting it or acknowledging delivery. If a part is unreadable or damaged, give a clear failure naming the part and leave the letter unsettled. Deleting or changing an original after acceptance has no effect.
 
+### Size and number of files
+
+**Not built.** The limits [described below](#saving-a-letter) are built today.
+
+Legion sets no limit for the size of a file, their number or the size of a letter with its files.
+
+- Files go directly to disk and from there to the reader, piece by piece. Legion does not hold a whole file in memory.
+- If the disk is full, Post refuses the letter, says so and removes what already arrived. It does not delete waiting mail to make room.
+- A provider or a program can have a limit of its own, for example Telegram. Post then does not accept the letter for that topic and tells the Guardian the limit.
+
 ## Saving a letter
 
 **Built.** Private pack storage, SQLite visibility, internal repeat checks, quotas, retention and startup recovery. The host holds the lock and reports whether Post is available.
@@ -552,21 +562,59 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the program's name, what may it do and which mode is on? |
+| `GET /channel` | Is this key accepted, what is the program's name, what may it do, which mode is on, and which topics are there, each with its ID and name? |
 | `PUT /channel/capabilities` | Say [what the program can carry](#what-a-program-can-carry) |
-| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
-| `GET /channel/letters` | List the entries that wait for this program |
-| `GET /channel/letters/{entry}` | Fetch one complete message |
-| `POST /channel/letters/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
-| `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
+| `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
+| `GET /channel/entries` | List what waits for this program: messages and [commands](#commands-for-a-channel) |
+| `GET /channel/entries/{entry}` | Fetch one entry as JSON |
+| `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
+| `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
+| `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
+
+#### Files for a program
+
+The text of a message is JSON and names its files:
+
+```json
+{
+  "id": "e43", "kind": "message", "topic": "t7", "text": "The new page",
+  "files": [
+    { "id": "f1", "name": "page.png", "type": "image/png", "size": 48211 },
+    { "id": "f2", "name": "note.ogg", "type": "audio/ogg", "size": 90412, "voice": true }
+  ]
+}
+```
+
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader, saves a file directly to disk and fetches only a broken one again. `voice` marks a recorded message. The files stay until the program reports a result that ends the entry.
+
+#### Commands for a channel
+
+A program with topics mode gets the owner's changes as entries too:
+
+```json
+{ "id": "e42", "kind": "command", "command": "rename_topic", "topic": "t7", "name": "releases" }
+```
+
+| Command | Carries | Counts in Legion |
+| --- | --- | --- |
+| `set_mode` | `simple` or `topics` | After `done`. A switch to simple mode removes the topics then |
+| `create_topic` | Topic ID and name | After `done`. No message goes there before |
+| `rename_topic` | Topic ID and new name. The ID stays | After `done` |
+| `delete_topic` | Topic ID | At once. Nothing more goes there |
+
+- A command names the wanted state, so a repeat does no harm.
+- The program answers `done`, `retry` or `failed`. Until then the page of the channel shows "waiting for the program". After `failed`, or without an answer for seven days, the old state stays and the page shows why.
+- A newer change of the same thing replaces a command that still waits.
+- After a restart the program can compare its topics with `GET /channel`.
+- A built-in channel gets the same commands and turns them into calls of its provider. Post needs no special rule for one channel.
 
 #### What a program can carry
 
 A program says this after the owner's yes and each time it starts, because a new version can do more. Each call replaces the last one. It describes the program and gives it no right. What the program may do stays the [owner's choice](#connecting-a-channel).
 
-- files and images, separately for each direction, and their largest size
+- files, images and recorded messages, separately for each direction, and their largest size if the program has one
 - its text format and the longest text of one message
 - whether it knows replies and threads
 
@@ -578,12 +626,13 @@ The program splits a long text itself, because it knows its own format.
 
 | Result | Meaning | What Post does |
 | --- | --- | --- |
-| `arrived` | The message is there. The result lists the IDs of all messages that the letter became, and names their thread if there is one | Ends the entry |
+| `done` | The command is carried out. Only for a command | Ends the entry |
+| `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became, and names their thread if there is one | Ends the entry |
 | `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of seven days stays |
-| `unconfirmed` | It may have arrived | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
-| `failed` | It will not arrive | Ends the entry |
+| `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
+| `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
 
-After `arrived` or `failed`, a later result changes nothing. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
+After `done`, `arrived` or `failed`, a later result changes nothing. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
 
 One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post stores the IDs of a program as plain text and reads no meaning into them.
 
@@ -655,7 +704,7 @@ Topics, purposes and waiting messages stay. For a bot, the owner answers the sam
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its abilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Limits for rate, number and size apply per channel.
+- Limits for the rate and the number of messages apply per channel. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The address of the service is written to a separate file without a key while it runs. A program reads it again after a restart, because the port can change.
 
@@ -670,6 +719,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
+- The part for Telegram carries out [the commands for a channel](#commands-for-a-channel).
 - A bot has all four abilities. [Post switches the mode](#switching-the-mode-of-a-bot) in Telegram itself.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
