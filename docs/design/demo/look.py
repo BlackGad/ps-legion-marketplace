@@ -481,6 +481,9 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
     menu.title("Legion")
     width = max(len(name) for name, _, _ in places.values())
     for value, (name, note, style) in places.items():
+        if value == "chat":
+            menu.lines.append([])
+            menu.title("Only in this demo")
         menu.row(value, [("bold", name.ljust(width)), (style, f"   {note}")])
     menu.lines.append([])
     menu.row("back", [("class:command", "Exit")])

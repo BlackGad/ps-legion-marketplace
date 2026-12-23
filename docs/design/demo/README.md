@@ -19,18 +19,18 @@ uv run --no-project --python 3.12 --with-requirements requirements.txt python le
 ```
 
 - **Sessions.** Enter on a recent session to return to its conversation. Press `r`, `p` or `x` to rename, pin or delete it. Use **Continue existing session on another account…** to start with a copy of its handoff. Use `sample --many` for a longer list or `sample --no-accounts` for the account setup hint.
-- **Demo chat.** Say `start overseer`, pick river, then try `rename session shop checkout`, `read shop`, `fix login in shop`, or `check mail in blog`. Say `review the change in shop` to try delegation. To trigger notes compaction, repeat a long note using `remember` followed by the note.
-- **Mail.** Open a letter to see its conversation. Sample letters `101a` and `101b` move together when you give either of them to another Guardian.
+- **Try a chat.** This page stands in for an open chat in a tool, and is only in the demo. Say `start overseer`, pick river, then try `rename session shop checkout`, `read shop`, `fix login in shop`, or `check mail in blog`. Say `review the change in shop` to try delegation. To trigger notes compaction, repeat a long note using `remember` followed by the note.
+- **Inbox.** Open a letter to see its conversation. Sample letters `101a` and `101b` move together when you give either of them to another Guardian.
 - **Channels.** Try a test message in a topic, enable orders with the typed answer `yes`, change its repository, then try an earlier reply. The bot is `@my_test_bot` and the own program is `fern.example`. Its key page lets you simulate first use, expiration, or stopping the old key. For repository prompts, use `X:\demo\shop` or `X:\demo\blog`. Tab completes the invented paths, including `X:\demo\shop\src`.
 - **Exit.** Press Esc to go back. On the first page, Esc asks “Leave Legion?” and selecting **Exit** leaves at once.
 
 ## Plain commands
 
-Use `session list`, `guardian list`, `channel list`, `mail list`, `status`, or `limits` after `demo.cmd`. For example:
+Use `session list`, `guardian list`, `channel list`, `inbox list`, `status`, or `limits` after `demo.cmd`. For example:
 
 ```powershell
 .\demo.cmd session list --width 70 --no-color
-.\demo.cmd mail list --json
+.\demo.cmd inbox list --json
 .\demo.cmd session rename 7c1e "shop checkout"
 .\demo.cmd mcp overseer
 .\demo.cmd mcp overseer --guardian river --chat shop-demo

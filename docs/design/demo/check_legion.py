@@ -1,4 +1,4 @@
-"""Play the start, Guardian, chat and Mail screens with invented data."""
+"""Play the start, Guardian, chat and Inbox screens with invented data."""
 import json
 import re
 
@@ -145,7 +145,7 @@ def delegation(output, pictures):
     replay.play(root, [
         "@chat", "start overseer river" + ENTER, "check mail in blog" + ENTER,
         "@delegate", ("Pick a delegate", "@fern"), ("Delegate approval", "y"), ESC,
-        "@mail", "@101c", "@give", "@stone", "y", ESC,
+        "@inbox", "@101c", "@give", "@stone", "y", ESC,
         "@chat", "start overseer fern" + ENTER, "check mail" + ENTER, ESC,
         "@chat", "start overseer stone" + ENTER, "check mail" + ENTER,
         ("Delegated result in chat", ESC), "@back",
@@ -159,8 +159,8 @@ def delegation(output, pictures):
 def mail_and_output(output, pictures):
     data()
     replay.play(root, [
-        "@mail", ("Mail", "@101b"), ("Letter conversation", "@give"),
-        ("Mail recipient", "@fern"), ("Move both letters", "n"), "@101a", "@give", "@fern", "y",
+        "@inbox", ("Inbox", "@101b"), ("Letter conversation", "@give"),
+        ("Inbox recipient", "@fern"), ("Move both letters", "n"), "@101a", "@give", "@fern", "y",
         "@101f", "@remove", ("Remove a letter", "y"), ESC, "@status", ENTER, "@limits", ENTER, "@back",
     ], output, pictures)
     state = post.State.load()
@@ -170,7 +170,7 @@ def mail_and_output(output, pictures):
     assert gone.handled and first.id in [letter.id for letter in state.unfinished()]
     run = CliRunner().invoke
     for command, word in ((["session", "list"], "7c1e"), (["guardian", "list"], "river"),
-                          (["channel", "list"], "@my_test_bot"), (["mail", "list"], "101a"),
+                          (["channel", "list"], "@my_test_bot"), (["inbox", "list"], "101a"),
                           (["status"], "Service"), (["limits"], "codex-a")):
         wide = run(legion.legion, [*command, "--no-color", "--width", "120"])
         narrow = run(legion.legion, [*command, "--width", "28"])

@@ -226,7 +226,7 @@ def guardian_screen(name: str) -> None:
 
 
 
-def mail_data(state: post.State) -> list[dict]:
+def inbox_data(state: post.State) -> list[dict]:
     memory = Memory.load()
     return [
         {**asdict(letter), "address": letter.address,
@@ -236,9 +236,9 @@ def mail_data(state: post.State) -> list[dict]:
     ]
 
 
-def mail_view(data, width=None) -> look.TableMenu:
+def inbox_view(data, width=None) -> look.TableMenu:
     menu = look.TableMenu()
-    menu.table("Unfinished mail", ["ID", "Address", "Sender", "Age", "Session", "Problem"], {
+    menu.table("Inbox, unfinished letters", ["ID", "Address", "Sender", "Age", "Session", "Problem"], {
         item["id"]: [[("", item[key] or ("waiting" if key == "taken" else ""))]
                      for key in ("id", "address", "sender", "age", "taken", "missing")]
         for item in data
@@ -248,12 +248,12 @@ def mail_view(data, width=None) -> look.TableMenu:
     return menu
 
 
-def mail_screen() -> None:
+def inbox_screen() -> None:
     start, selected = len(look.page), ""
     while True:
         look.rewind(start)
         state = post.State.load()
-        menu = mail_view(mail_data(state))
+        menu = inbox_view(inbox_data(state))
         menu.lines.append([])
         menu.row("back", [("class:command", "← Back")])
         if selected in menu.values.values():
@@ -309,7 +309,7 @@ def chat_screen(session: Session | None = None) -> None:
             for line in session.conversation[-8:]:
                 look.show(Text(look.clean(line)))
         else:
-            look.quiet("Demo chat. Say “start overseer” when you want a Guardian.")
+            look.quiet("An open chat. Say “start overseer” when you want a Guardian.")
         try:
             words = look.write(say)
         except look.Back:
@@ -534,7 +534,7 @@ def status_screen() -> None:
     look.show(look.view_text(status_view(status_data()), look.console.width, not look.no_color))
     look.pause("Press any key to go back")
 
-SCREENS = {"guardians": guardians_screen, "channels": lambda: post.menu("← Back"), "mail": mail_screen, "chat": chat_screen, "limits": limits_screen, "status": status_screen}
+SCREENS = {"guardians": guardians_screen, "channels": lambda: post.menu("← Back"), "inbox": inbox_screen, "chat": chat_screen, "limits": limits_screen, "status": status_screen}
 
 
 def places() -> dict[str, tuple[str, str, str]]:
@@ -546,8 +546,8 @@ def places() -> dict[str, tuple[str, str, str]]:
         "channels": ("Channels", ", ".join(post.State.load().pairs) or "none yet, connect Telegram here", quiet),
         "limits": ("Limits", f"{', '.join(empty)} is empty" if empty else "all accounts have room", attention if empty else quiet),
         "status": ("Status", "everything is running", quiet),
-        "mail": ("Mail", f"{len(post.State.load().unfinished())} unfinished", quiet),
-        "chat": ("Demo chat", "start overseer in an open chat", quiet),
+        "inbox": ("Inbox", f"{len(post.State.load().unfinished())} unfinished", quiet),
+        "chat": ("Try a chat", "say “start overseer” in an open chat", quiet),
     }
 
 
@@ -564,7 +564,7 @@ def menu() -> None:
         look.rewind(start)
         memory = Memory.load()
         try:
-            sessions = memory.recent(True) if everything else memory.recent()[:8]
+            sessions = memory.recent(True) if everything else memory.recent()[:5]
             answer = look.start_home({f"= {item.id}": row(item) for item in sessions}, places(), selected, len(memory.sessions) - len(sessions))
         except look.Back:  # people press Esc many times to leave the menus, so the last one asks
             if leave():
@@ -778,16 +778,16 @@ def guardian_list(as_json, no_color, width) -> None:
     look.print_view(data, lambda columns: guardian_view(data, columns), as_json, no_color, width)
 
 
-@legion.group("mail")
-def mail_commands() -> None:
+@legion.group("inbox")
+def inbox_commands() -> None:
     """Show unfinished demo letters."""
 
 
-@mail_commands.command("list")
+@inbox_commands.command("list")
 @look.view_options
-def mail_list(as_json, no_color, width) -> None:
-    data = mail_data(post.State.load())
-    look.print_view(data, lambda columns: mail_view(data, columns), as_json, no_color, width)
+def inbox_list(as_json, no_color, width) -> None:
+    data = inbox_data(post.State.load())
+    look.print_view(data, lambda columns: inbox_view(data, columns), as_json, no_color, width)
 
 
 @legion.group("channel")
@@ -802,10 +802,10 @@ channel_commands.add_command(post.status, "list")
 @click.option("--many", is_flag=True, help="Twenty sessions.")
 @click.option("--no-accounts", is_flag=True, help="Show the account setup hint when starting.")
 def sample(many, no_accounts) -> None:
-    """Fill the demo with three Guardians and three sessions."""
+    """Fill the demo with three Guardians and seven sessions."""
     memory = Memory.sample()
     memory.accounts_ready = not no_accounts
-    for number in range(17 if many else 0):
+    for number in range(17 if many else 4):
         old = memory.sessions[number % 3]
         memory.sessions.append(Session(memory.new_id(), old.guardian, old.account, old.folder, f"{old.folder}: task {number + 1}", old.used - (number + 1) * 7200))
     memory.save()
