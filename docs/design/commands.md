@@ -331,6 +331,9 @@ after the owner's yes.
 
 ### One look
 
+[Console output](console.md) is the approved design for one engine that
+draws this text and the interactive pages. It is not built.
+
 | Rule | Example |
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
