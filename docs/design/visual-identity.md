@@ -368,8 +368,8 @@ Connection ───────────────────────
   Mode            topics
 
 Capabilities ─────────────────────────────────────────────────────────
-  Incoming        ✓ text      ✓ files     ✓ menu
-  Outgoing        ✓ text      ✓ Markdown  ✓ files     ✓ emojis
+  To Legion       ✓ text      ✓ files     ✓ menu
+  From Legion     ✓ text      ✓ files     ✓ emojis
   Modes           ✓ simple    ✓ topics
 
 Actions ──────────────────────────────────────────────────────────────
@@ -510,8 +510,8 @@ Connect a channel / Telegram ─────────────────
   Bot             My test bot  @my_test_bot
 
 Capabilities ─────────────────────────────────────────────────────────
-  Incoming        ✓ text      ✓ files     ✓ menu
-  Outgoing        ✓ text      ✓ Markdown  ✓ files     ✓ emojis
+  To Legion       ✓ text      ✓ files     ✓ menu
+  From Legion     ✓ text      ✓ files     ✓ emojis
   Modes           ✓ simple    ✓ topics
 
 Is it your bot? ──────────────────────────────────────────────────────
@@ -561,8 +561,8 @@ Connect a channel / Own program ────────────────
   Channel         Fern
 
 Capabilities ─────────────────────────────────────────────────────────
-  Incoming        ✓ text      ✓ files     – menu
-  Outgoing        ✓ text      – Markdown  – files     – emojis
+  To Legion       ✓ text      ✓ files     – menu
+  From Legion     ✓ text      – files     – emojis
   Modes           ✓ simple    – topics
 
 Connect this program? ────────────────────────────────────────────────

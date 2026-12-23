@@ -11,6 +11,7 @@
 | [Capabilities](post.md#capabilities) | All of them |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
+| How to write | The formatting that Telegram understands, how pictures, voice and files look there, and the limits below |
 | Emojis | Only those that Telegram allows as a reaction. A bot can put one on each message |
 | Commands | All of them |
 

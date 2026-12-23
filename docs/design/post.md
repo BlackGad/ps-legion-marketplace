@@ -54,9 +54,9 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 
 | Channel | Purposes |
 | --- | --- |
-| Incoming and outgoing | All three |
-| Only outgoing | Follow the work |
-| Only incoming | Leave messages for a repository |
+| To Legion and from Legion | All three |
+| Only from Legion | Follow the work |
+| Only to Legion | Leave messages for a repository |
 
 If a capability goes away later, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
 
@@ -450,8 +450,8 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 ```json
 {
   "capabilities": {
-    "incoming": ["text", "files", "menu"],
-    "outgoing": ["text", "markdown", "files", "emojis"],
+    "toLegion": ["text", "files", "menu"],
+    "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
 }
@@ -459,11 +459,10 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 
 | Group | Can hold | Meaning |
 | --- | --- | --- |
-| `incoming`: from the channel to Legion | `text` | Messages |
+| `toLegion`: what the channel brings | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `menu` | The channel shows [a menu](#the-menu) and brings the choice |
-| `outgoing`: from Legion to the channel | `text` | Messages |
-| | `markdown` | Shows Markdown. Without it Post sends plain text |
+| `fromLegion`: what the channel carries out | `text` | Messages |
 | | `files` | Files, pictures and recorded messages |
 | | `emojis` | A Guardian can put [an emoji](#emojis) on a message |
 | `modes` | `simple` | The whole channel is one place |
@@ -473,8 +472,10 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 - The pages in `legion` show the full list, also what the channel cannot do.
 - For an own program the owner sees the list before saying yes. Post refuses anything that is not in the accepted list.
 - The program sends its list again each time it starts, because a new version can do more. What is gone counts at once. What is new waits for the owner's yes on the page of the channel, and the rest keeps working meanwhile.
-- Post does not accept a letter with something that the group `outgoing` does not hold, such as a file, and tells the Guardian.
-- The channel splits a long text itself, because it knows its own format.
+- Post does not accept a letter with something that the group `fromLegion` does not hold, such as a file, and tells the Guardian.
+- The channel splits a long text itself.
+
+**Text is just text for Post.** Which formatting and which types of files a channel understands is told to the Guardian in words. For a channel from a skill, the skill says it. For an own program, the owner writes it in the general notes. A message that can go to several channels is written without formatting.
 
 ### The mode of a channel
 
@@ -508,7 +509,8 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 | Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
 | [Pairing](#pairing) | Part | Draw each step, keep the secret, ask for the last yes |
 | Reading messages, with writer, place, time and files | Part | Check rights, save and deliver |
-| Sending a letter, with its own limits | Part | Queue it, repeat it and record the result |
+| How to write for this channel: formatting, types of files, limits | Text for the Guardian | Nothing. The Guardian reads it |
+| Sending a letter | Part | Queue it, repeat it and record the result |
 | Carrying out [the commands for a channel](#commands-for-a-channel) | Part | Give the commands and wait for `done` |
 
 ```json
@@ -517,8 +519,8 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
   "name": "Telegram",
   "description": "A bot of yours. You talk to Legion from your phone",
   "capabilities": {
-    "incoming": ["text", "files", "menu"],
-    "outgoing": ["text", "markdown", "files", "emojis"],
+    "toLegion": ["text", "files", "menu"],
+    "fromLegion": ["text", "files", "emojis"],
     "modes": ["simple", "topics"]
   }
 }
@@ -735,7 +737,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
-- The menu needs `menu` and outgoing `text`, because Legion answers in the channel. An empty list removes it.
+- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it.
 
 #### Results and message IDs
 
