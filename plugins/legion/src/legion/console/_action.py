@@ -1,8 +1,9 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from legion.console._cell import Cell
-from legion.console._shortcut import Shortcut
 
 
 @dataclass(frozen=True)
@@ -12,4 +13,5 @@ class Action[T]:
     run: Callable[[], T]
     cells: list[Cell] = field(default_factory=list)
     enter: str = "Select"
-    shortcuts: Sequence[Shortcut[T]] = ()
+    shortcuts: Sequence[Action[T]] = ()
+    key: str | None = None

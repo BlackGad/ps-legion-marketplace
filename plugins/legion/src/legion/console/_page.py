@@ -73,7 +73,7 @@ class Page[T]:
             action = actions[at]
             return [
                 *caption("enter", Cell(action.enter, role=action.label.role if action.label.role == "danger" else "hint")),
-                *(cell for shortcut in action.shortcuts for cell in caption(shortcut.key, shortcut.label)),
+                *(cell for shortcut in action.shortcuts if shortcut.key for cell in caption(shortcut.key, shortcut.label)),
             ]
 
         keys.bind(["up", "down"], "Move", move)
@@ -83,11 +83,11 @@ class Page[T]:
         def shortcut(event: KeyPressEvent) -> None:
             key = event.data.lower()
             for action in actions[at].shortcuts:
-                if action.key.lower() == key:
+                if action.key and action.key.lower() == key:
                     event.app.exit(result=action.run)
                     return
 
-        for key in dict.fromkeys(key.key.lower() for action in actions for key in action.shortcuts):
+        for key in dict.fromkeys(shortcut.key.lower() for action in actions for shortcut in action.shortcuts if shortcut.key):
             keys.bind(key, "", shortcut, hint=False)
         keys.bind("escape", leave, escape, eager=True)
         keys.cancel()
@@ -172,8 +172,7 @@ class Page[T]:
 
         keys.bind(["up", "down"], "Scroll", scroll)
         back_label = "Back"
-        keys.bind("enter", back_label, back)
-        keys.bind("escape", back_label, back, eager=True)
+        keys.bind(["enter", "escape"], back_label, back, eager=True)
         keys.cancel()
 
         @lru_cache(maxsize=8)

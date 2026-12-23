@@ -607,13 +607,10 @@ def session_rename(context: click.Context, short_id: str, title: str) -> None:
 @click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text list.")
 @_report_options("Print typed limits as JSON. Use --id to name accounts.")
 def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._limits import LimitsReport, current_account
-    from legion.cli.reports._limits_details import LimitsDetailsReport
+    from legion.cli.reports._limits import LimitsReport
 
     _select_home(context, context.obj, as_json=as_json)
-    report_class = LimitsDetailsReport if details else LimitsReport
-    session = current_account(_home.legion_home(context.obj)) if not (details or as_json) else ""
-    report = report_class(context.obj, accounts, all_accounts=not as_json, progress=_limit_check_progress, session=session)
+    report = LimitsReport(context.obj, accounts, all_accounts=not as_json, progress=_limit_check_progress, command=_owner_command(context), details=details)
     _show_report(context, report, as_json, no_color, width)
 
 
@@ -725,12 +722,13 @@ def channel() -> None:
 @channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
 @_report_options("Print the channel rows as JSON.")
 def channel_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._channels import ChannelsReport
+    from legion.cli._status_view import channel_list_piece
     from legion.cli.reports._status import StatusReport
+    from legion.cli.reports._status_list import StatusListReport
 
     _select_home(context, context.obj, as_json=as_json)
     status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
-    _show_report(context, ChannelsReport(status), as_json, no_color, width)
+    _show_report(context, StatusListReport(status, "Channels", lambda data: data.channels, channel_list_piece), as_json, no_color, width)
 
 
 @channel.command("listen", hidden=True)
@@ -810,12 +808,13 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 @account.command("list", help="List the accounts: ID, tool, placement and plugin version")
 @_report_options("Print the account rows as JSON.")
 def account_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli.reports._accounts import AccountsReport
+    from legion.cli._status_view import account_list_piece
     from legion.cli.reports._status import StatusReport
+    from legion.cli.reports._status_list import StatusListReport
 
     _select_home(context, context.obj, as_json=as_json)
     status = StatusReport(Path.cwd(), context.meta["session_home"], _owner_command(context))
-    _show_report(context, AccountsReport(status), as_json, no_color, width)
+    _show_report(context, StatusListReport(status, "Accounts", lambda data: data.accounts, account_list_piece), as_json, no_color, width)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")

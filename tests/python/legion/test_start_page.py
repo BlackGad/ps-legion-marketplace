@@ -17,7 +17,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, save_session
+from legion.core._session_store import create_session, save_session, sessions_folder
 from legion.core._settings_models import Agent
 from legion.services import limits, status
 from prompt_toolkit.application import get_app_session
@@ -36,6 +36,27 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     for label in ("Guardians", "Limits", "Status", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
+
+
+def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for index in range(12):
+        folder = sessions_folder(tmp_path) / f"{index:04x}"
+        folder.mkdir(parents=True)
+        (folder / "session.json").write_text("{", encoding="utf-8")
+    session = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+
+    assert run(["--home", str(tmp_path), "session", "list"]) == 0
+    warnings = capsys.readouterr().err.splitlines()
+    assert len(warnings) == 12
+
+    with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0) == 0
+    output = screen.getvalue()
+    for label in ("Sessions", session.id, "Legion views", "Exit"):
+        assert label in output
+    assert warnings[0].split(";", 1)[0] in output
+    assert all(warning.split(";", 1)[0] not in output for warning in warnings[1:])
+    assert "11 more: legion session list" in output
 
 
 @pytest.mark.parametrize("width", [100, 40])

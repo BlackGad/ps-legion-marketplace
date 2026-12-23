@@ -319,7 +319,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits and Status views. Show all opens the full list. |
+| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits and Status views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id>` | Continue a session in its own repository on its saved account without opening the start page. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |

@@ -87,7 +87,10 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     while code is None:
         reading = sessions.read()
         heading = "All sessions" if show_all else "Legion"
-        notes = [Cell(message, role="danger"), *reading.warnings] if message else reading.warnings
+        notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
+        notes.extend(reading.warnings[:1])
+        if len(reading.warnings) > 1:
+            notes.append(f"{len(reading.warnings) - 1} more: {command} session list")
         view = View([Section(heading), Lines(notes)])
         groups = [_session_group(reading.data if show_all else reading.data[:RECENT], run_session, show_empty=not reading.warnings)]
         if not show_all:

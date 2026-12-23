@@ -12,7 +12,6 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.console._shortcut import Shortcut
 
 
 @pytest.mark.parametrize("keys", ["\x1b[B\r", "\x1b[B\x1b\x1b\r"])
@@ -95,7 +94,7 @@ def test_the_selected_rows_shortcut_is_displayed_in_capitals_and_accepts_both_ca
         Cell("River"),
         lambda: "open",
         enter="Open",
-        shortcuts=[Shortcut("x", Cell("Delete", role="danger"), lambda: "delete")],
+        shortcuts=[Action("delete", Cell("Delete", role="danger"), lambda: "delete", key="x")],
     )
     page = Page(View([Section("Choose")]), [ActionGroup([row])])
     with terminal(monkeypatch, key) as screen:

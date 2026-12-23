@@ -114,6 +114,8 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
+Start and All sessions show the first read warning above the list. If there are more, a single summary gives their count and the session list command for the selected home. That command shows every warning.
+
 **Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
 ## JSON

@@ -31,10 +31,6 @@ COLORS_16 = {
     "account": "green",
     **_PAGE_ROLES,
     "side": "italic bright_black",
-    HINT_KEY: "bright_white",
-    "hint": "white",
-    "low": "none",
-    "empty": "none",
 }
 SCREEN_COLORS = {"pointer": "ansimagenta bold", "cursor-line": "bg:#173255"}
 

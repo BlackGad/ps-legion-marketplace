@@ -12,7 +12,6 @@ from legion.console import (
     View,
 )
 from legion.console import _style
-from legion.core._output import NO_ACCOUNTS
 from legion.core._plugin import packaged_skills
 from legion.core._skill_limits import load_limits
 from legion.services.limits import AccountLimits
@@ -190,5 +189,4 @@ def limits_details_view(reports: list[AccountLimits]) -> View:
             status = rows[-1][-1]
             rows[-1][-1] = note if status == "-" else f"{status}{_style.SEPARATOR}{note}"
     cells = [[Cell(row[0], role="account"), *(Cell(value) for value in row[1:])] for row in rows]
-    pieces = [Section("Limits"), ListPiece(_DETAIL_HEADERS, cells, NO_ACCOUNTS)] if cells else [Lines([], empty=NO_ACCOUNTS)]
-    return View(pieces)
+    return View([Section("Limits"), ListPiece(_DETAIL_HEADERS, cells)])

@@ -53,7 +53,7 @@ class NewSessionPage:
 
         def new_guardian() -> _overseer.Launch | None:
             nonlocal selected
-            selected = _style.ADD
+            selected = "new"
             return self._identity(None, finish, first=False)
 
         rows = []
@@ -64,7 +64,7 @@ class NewSessionPage:
             if issue := listing.problems.get(key):
                 label += _style.SEPARATOR + issue["problem"]
             rows.append(Action(key, Cell(label), partial(open_guardian, key)))
-        add = ActionGroup([Action(_style.ADD, Cell(f"{_style.ADD} New Guardian", role="add"), new_guardian)])
+        add = ActionGroup([Action("new", Cell(f"{_style.ADD} New Guardian", role="add"), new_guardian)])
         page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), add], color=self.color)
         while (action := page.choose(first=first, selected=selected)) is not None:
             if (launch := action()) is not None:
