@@ -17,7 +17,7 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session_store import SHORT_ID, read_thread, save_thread
+from legion.core._session_store import SHORT_ID, save_thread
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
@@ -36,6 +36,7 @@ class GuardianLaunch:
     channel_kind: str = ""
     pairing: tuple[str, str] | None = None
     session_id: str = ""
+    thread: str = ""
 
     @property
     def call_id(self) -> str:
@@ -73,15 +74,30 @@ def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object
         thread = event.get(session_field)
         if event.get(field) not in expected.split("|") or not isinstance(thread, str) or not thread.strip():
             return True
+        # Repeated evidence from this window must not undo a conversation change in another window.
+        if launch.thread == thread:
+            return True
         # A client started from the Guardian's shell can inherit its launch ID.
-        if event.get("source") in ("startup", None) and (recorded := read_thread(home, launch.session_id)):
-            return recorded == thread
+        if event.get("source") in ("startup", None) and launch.thread:
+            return False
         save_thread(home, launch.session_id, thread)
+        publish_launch(
+            launch_path(home, launch.launch_id),
+            launch.tool,
+            launch.account,
+            guardian=launch.guardian,
+            repo=launch.repo,
+            channel=launch.channel,
+            channel_kind=launch.channel_kind,
+            pairing=launch.pairing,
+            session_id=launch.session_id,
+            thread=thread,
+        )
     return True
 
 
 def publish_launch(
-    launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None, session_id: str = ""
+    launch: Path, tool: str, account: str, *, guardian: str, repo: Path | None, channel: str, channel_kind: str = "", pairing: tuple[str, str] | None = None, session_id: str = "", thread: str = ""
 ) -> None:
     receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
     if guardian and repo is not None:
@@ -92,6 +108,8 @@ def publish_launch(
             receipt["pairing"] = pairing
         if session_id:
             receipt["sessionId"] = session_id
+        if thread:
+            receipt["thread"] = thread
     atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
@@ -124,7 +142,8 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         channel = data.get("channel", "")
         channel_kind = data.get("channelKind", "")
         session_id = data.get("sessionId", "")
-        if not (tool and account and isinstance(channel, str) and isinstance(channel_kind, str)):
+        thread = data.get("thread", "")
+        if not (tool and account and isinstance(channel, str) and isinstance(channel_kind, str) and isinstance(thread, str)):
             return None
         if not isinstance(session_id, str) or (session_id and not SHORT_ID.fullmatch(session_id)):
             return None
@@ -141,7 +160,7 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
                 check_guardian_id(value)
         repo = Path(repo)
         if repo.is_absolute():
-            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id)
+            return GuardianLaunch(tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id, thread)
     except (OSError, ValueError, TypeError):
         pass
     return None

@@ -355,7 +355,7 @@ def test_awake_guardian_shows_its_configured_channel_in_text_and_json(parity_hom
     launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
     path = home / ".legion/run" / f"{launch_id}.launch"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(receipt | {"channel": channel, "channel_kind": "telegram" if channel else ""}), encoding="utf-8")
+    path.write_text(json.dumps(receipt | {"channel": channel, "channelKind": "telegram" if channel else ""}), encoding="utf-8")
     location = str(repo.resolve())
     shown = "main" if channel == "main" else None
     with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):

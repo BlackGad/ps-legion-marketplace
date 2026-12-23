@@ -27,3 +27,4 @@ class Session:
     last_used: datetime
     title: str | None = None
     title_by_owner: bool = False
+    pinned: bool = False

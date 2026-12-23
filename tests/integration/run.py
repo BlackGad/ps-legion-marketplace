@@ -951,7 +951,6 @@ asyncio.run(main())
         verbs = [line.split()[0] for line in commands.splitlines() if line.startswith("  ")]
         expected = [
             "legion",
-            "pick",
             "run",
             "status",
             "limits",

@@ -82,7 +82,7 @@ def test_distributed_cli_exposes_root_help() -> None:
     main = console_command()
     result = CliRunner().invoke(main, ["--help"])
     assert result.exit_code == 0, result.output
-    assert "Start the overseer" in result.output
+    assert "Open the start page" in result.output
 
 
 # repository/test_manifests.py::test_hook_commands_use_the_required_root_and_format asserts each full command line and its event; here only the exact script path must exist.

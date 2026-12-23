@@ -52,5 +52,5 @@ def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
             last_used=session.last_used,
             running=session.id in running.get(session.guardian, set()),
         )
-        for session in sessions
+        for session in sorted(sessions, key=lambda session: not session.pinned)
     ]

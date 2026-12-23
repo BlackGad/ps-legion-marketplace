@@ -24,7 +24,7 @@ def run(arguments: list[str]) -> int:
 
 
 @contextmanager
-def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str = "", answers: str = "", *, columns: int = 100, rows: int = 15) -> Iterator[io.StringIO]:
+def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answers: str = "", *, columns: int = 100, rows: int = 15) -> Iterator[io.StringIO]:
     # Keep the page's keystrokes separate from answers to plain prompts.
     with monkeypatch.context() as patch, create_pipe_input() as keys:
         stdin = io.StringIO(answers)
@@ -35,5 +35,6 @@ def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str = "", answers: str
         output = io.StringIO()
         screen = Vt100_Output(output, lambda: Size(rows=rows, columns=columns), term="xterm", enable_cpr=False)
         with create_app_session(input=keys, output=screen):
-            keys.send_text(keystrokes + "\x03")
+            if keystrokes is not None:
+                keys.send_text(keystrokes + "\x03")
             yield output

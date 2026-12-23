@@ -17,6 +17,8 @@ History stays in Git: every strategy write is one commit, and closed items get r
 
 A tag is the number of microseconds since 1970 on the local clock, in lowercase base36, such as `hp5ydxf1da`. That is 10 characters until about 2086, so tags compare correctly as text. Legion issues each tag inside its command as `max(now, last issued + 1 µs)`. Callers never make tags. All overseers of a repository run on one computer and share its clock.
 
+A session reads and saves its own handoff with `tags.handoff.md`, the file’s text hash or `none` when missing, and a save returns the new tag.
+
 ## The repository guard
 
 The repository guard lives in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `context_write` and `dismiss` hold it for their short critical section, and interactive callers wait up to 5 seconds to acquire it, including for dispatch admission, collect and close. Background settlement waits up to 60 seconds. A timeout reports that the repository is busy. I/O failures report their own error. Admission holds the home dispatch lock while waiting for the repository guard and recording the start, so a busy repository can delay admissions for other repositories in the same home.
@@ -127,6 +129,8 @@ The overseer then:
 3. tells the owner in one line who did what;
 4. retries, drops its change, or asks the other overseer by a Guardian-to-Guardian message.
 
+A stale handoff tag returns the exact read call so the Guardian can join both changes and retry with the current tag, with no lock around the compare and replace.
+
 The refusal uses the oldest real tag in the conflicting paths, or says `read fresh` when every conflict was `none` or unnamed. If the tag is older than the log, reread the affected items. The overseer skill holds this workflow.
 
 ## Worked example
@@ -144,13 +148,13 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - **Task key:** a dispatch takes an optional `task_key`, the task's ID `<milestone-id>/<n>`. Milestone IDs are unique and survive a move to another goal, so a move does not change the key. The overseer workflow must send it for roadmap tasks; unrelated work omits it.
 - **Admission:** admission validates the caller's Guardian receipt before returning an exact repeat. Admission rechecks the receipt under the guard before reserving a new run. Then admission refuses a key held by another dispatch of the same repository that is active or awaiting settlement: `active dispatch for this task: <id>`. A resume keeps its key and skips its own row. The check runs in the journal under the existing admission lock. Protection covers only matching keys in one Legion home.
 - **Collect, abandon and close:** start, collect, abandon and close add informational log entries and need no tags. Any Guardian of the run's repository can collect, abandon or close it. A plain owner shell is refused. The runner can settle after the starting Guardian exits.
-- **Handoff.** The session saves its part in the Legion home through `overseer`. The base gives the session's “Now” and short summaries of its Guardian's latest other sessions. The takeover brief previews the caller's part. [Guardian handoff](guardians.md#remembering)
+- **Handoff.** The session saves its part in the Legion home through `overseer`. The base gives the session's “Now” and short summaries of its Guardian's latest other sessions. The takeover brief previews the caller's part and gives a tag when it includes the entire text. An absent part has the tag `none`. [Guardian handoff](guardians.md#remembering)
 - **Inbox:** each Guardian has its own inbox under `<home>/.legion/inbox/<guardian>/`. A send names the recipient Guardian, or only a repository to reach its assigned Guardian. Repository-addressed messages carry the resolved repository folder in `repo`. The sender comes from the launch receipt. Messages wait for a sleeping recipient. The nudge goes only to the recipient's live session, when its tool supports nudges and its thread is known. `inbox` uses the live launch to read the caller's own queue in batches and marks the returned messages read. The takeover brief uses `inbox_pending` to report that Guardian's unread messages.
 - **Notes:** `context_write` merges or skips notes under a lock, takes no tags, and logs `notes: saved to <scope>` under the saving Guardian with an empty file list.
 
 ## Launch and dismiss
 
-- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian may have several live sessions. A short session ID can have only one live launch.
+- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian may have several live sessions. The same short session ID can be open in several windows.
 - Under the Guardian registration lock (`guardians.lock`), admission rechecks the scaffold and assignment. A prepared launch that selected the default or started first-time setup is refused if a different Guardian is now assigned. When several launches were prepared without an assignment, the first to write it sets the default.
 - Dismiss names other open sessions in the checkout and unfinished dispatches whose results will be lost. The owner can approve from their own shell or from a Guardian session with current base and place reads. `--yes` applies the plan directly. Member and task sessions cannot dismiss.
 - After approval, dismiss takes the registration lock and then the repository guard. It checks for new dispatches before deleting anything and rebuilds its file steps under those locks. It removes lane worktrees, prunes Git worktrees, removes `.legion/temp/`, reverses external setup edits and removes `.legion/` last. A failure before the final step leaves the setup records available for a retry.

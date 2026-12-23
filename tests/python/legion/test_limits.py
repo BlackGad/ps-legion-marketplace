@@ -1,4 +1,3 @@
-import base64
 import hmac
 import json
 import os
@@ -22,7 +21,12 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
-from launch_fakes import ACCOUNT_RUNNER, register_launch, seed_guardian
+from launch_fakes import (
+    ACCOUNT_RUNNER,
+    register_launch,
+    seed_guardian,
+    start_prepared,
+)
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.cli._limits_view import limits_details_view, limits_view
@@ -1285,16 +1289,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a", "-c", member]
                 tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
                 launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", tool], guardian=guardian, selection="explicit")
-                payload = base64.urlsafe_b64encode(launch.model_dump_json().encode()).decode()
-                wrapper = children.enter_context(
-                    subprocess.Popen(
-                        [sys.executable, "-m", _overseer.__name__, str(repo), payload],
-                        cwd=repo,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                    )
-                )
+                wrapper = children.enter_context(start_prepared(repo, launch))
                 wrappers.append(wrapper)
 
             def wrappers_ready() -> bool:
