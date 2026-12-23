@@ -82,7 +82,6 @@ def remove_guardian(name: str) -> bool:
 
 def forget_guardian(name: str) -> None:
     memory, state = Memory.load(), State.load()
-    sessions = [item for item in memory.sessions if item.guardian == name]
     del memory.guardians[name]
     memory.sessions = [item for item in memory.sessions if item.guardian != name]
     memory.save()
@@ -92,9 +91,6 @@ def forget_guardian(name: str) -> None:
             state.end_orders(place)
             place.purpose, place.repos, place.send, place.send_id = None, [], "", ""
             place.revision += 1
-    for letter in state.unfinished():
-        if letter.taken in {item.id for item in sessions}:
-            letter.taken = ""
     state.save()
 
 

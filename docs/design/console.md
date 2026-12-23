@@ -145,7 +145,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last use and a running mark. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status and shows the number of unfinished letters | Enter continues a session on its own account with its conversation, including when the row is marked running. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last use and a running mark. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status and shows the number of open letters | Enter continues a session on its own account with its conversation, including when the row is marked running. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and running sessions | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
@@ -154,9 +154,9 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Inbox | **Not built.** Every unfinished letter with its address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
+| Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
-- **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. Narrow terminals stack the fields of each selectable session row.
+- **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
 

@@ -34,6 +34,10 @@ def sessions(output, pictures):
     assert list(memory.guardians) == ["river"] and memory.sessions[0].work == "fix login"
     assert memory.sessions[0].declined == ["shop"] and memory.sessions[0].account == "claude-a"
     data()
+    memory = Memory.load()
+    memory.session("b20d").running = True
+    memory.session("7c1e").running = True
+    memory.save()
     replay.play(root, [
         ("Populated start", "%p = e94a"), "%r = 7c1e", " 2" + ENTER,
         "%x = b20d", ENTER, "%x = b20d", "y",
@@ -46,6 +50,8 @@ def sessions(output, pictures):
     assert memory.session("7c1e").work == "shop: payment page 2"
     assert len(memory.sessions) == 3 and memory.sessions[-1].came_from == "e94a"
     assert memory.sessions[-1].account == "claude-a" and memory.session("e94a").account == "claude-b"
+    result = CliRunner().invoke(legion.legion, ["--continue", "7c1e"])
+    assert result.exit_code == 0 and "7c1e: river continues" in result.output
 
     Memory(accounts_ready=False).save()
     replay.play(root, ["@new", "fern" + ENTER, "editor" + ENTER,
@@ -96,8 +102,7 @@ def guardians(output, pictures):
     memory = Memory.load()
     assert "river2" not in memory.guardians and all(item.guardian != "river2" for item in memory.sessions)
     state = post.State.load()
-    assert state.places[0].purpose is None and state.unfinished()[0].guardian == "river2"
-    assert not state.unfinished()[0].taken
+    assert state.places[0].purpose is None and state.open_letters()[0].guardian == "river2"
 
 
 def chat(output, pictures):
@@ -112,17 +117,20 @@ def chat(output, pictures):
         ("Attached chat", "rename session shop notes" + ENTER),
         "read blog" + ENTER, "fix login in blog" + ENTER, ("Seal offer", "n"),
         "fix search in blog" + ENTER, "fix login in shop" + ENTER, "y", "check mail in blog" + ENTER,
-        ("Repository letter question", "@back to mail"),
+        ("Repository letter question", "@leave open"),
         "check mail in blog" + ENTER, "remember " + notes[1] + ENTER, ("Compaction decline", "n"),
-        ("Conversation after decline", ESC), "@chat", "start overseer fern" + ENTER,
+        ("Conversation after decline", ESC), "@chat", "start overseer stone" + ENTER,
+        "check mail in blog" + ENTER, ESC, "@chat", "start overseer fern" + ENTER,
         "check mail in blog" + ENTER, ESC, "@back",
     ], output, pictures)
     memory = Memory.load()
-    river, fern = memory.sessions[-2:]
+    river, stone, fern = memory.sessions[-3:]
     assert river.work == "shop notes" and river.declined == ["blog"] and memory.sealed == ["shop"]
     assert memory.compaction_declined["river"] and not memory.note_backups
     letter = next(item for item in post.State.load().letters if item.id == "101c")
-    assert letter.asked and letter.passed == ["river"] and letter.taken == fern.id and letter.handled
+    assert letter.asked and letter.handled
+    assert any("already asked" in line for line in stone.conversation)
+    assert f"fern: Settled letter {letter.id}." in fern.conversation
     assert sum("without blog" in line for line in river.conversation) == 1
 
     memory.guardians["river"].notes += ["Keep questions next to the decision they change."] * 4
@@ -155,6 +163,18 @@ def delegation(output, pictures):
     assert request.first == result.first == first.id and result.result
     assert first.handled and request.handled and result.handled
 
+    memory = Memory.load()
+    delegate = next(session for session in memory.sessions if session.guardian == "fern")
+    requester = memory.session(request.reply_session)
+    assert requester and requester.guardian == "river" and result.reply_session == requester.id
+    request.handled = False
+    state.letters = [first, request]
+    state.save()
+    legion.chat_mail(memory, delegate, state, "blog")
+    first, request, result = post.State.load().letters
+    assert first.handled and request.handled and not result.handled
+    assert result.result and not result.first and result.guardian == "river" and result.reply_session == requester.id
+
 
 def mail_and_output(output, pictures):
     data()
@@ -166,8 +186,8 @@ def mail_and_output(output, pictures):
     state = post.State.load()
     first, result, _, _, _, gone = state.letters
     assert first.guardian == result.guardian == "fern" and first.first_address == "river · shop"
-    assert all(item.level == "Information" and not item.source and not item.taken for item in (first, result))
-    assert gone.handled and first.id in [letter.id for letter in state.unfinished()]
+    assert all(item.level == "Information" and not item.source for item in (first, result))
+    assert gone.handled and first.id in [letter.id for letter in state.open_letters()]
     run = CliRunner().invoke
     for command, word in ((["session", "list"], "7c1e"), (["guardian", "list"], "river"),
                           (["channel", "list"], "@my_test_bot"), (["inbox", "list"], "101a"),
@@ -177,6 +197,8 @@ def mail_and_output(output, pictures):
         view = run(legion.legion, [*command, "--json", "--width", "16", "--no-color"])
         assert wide.exit_code == narrow.exit_code == view.exit_code == 0, (wide.exception, narrow.exception, view.exception, wide.output, narrow.output, view.output)
         assert word in wide.output and word in narrow.output and "\x1b" not in narrow.output
+        if command == ["inbox", "list"]:
+            assert "Session" not in wide.output
         assert max(map(cell_len, narrow.output.splitlines())) <= 28, narrow.output
         assert json.loads(view.output)["ok"] and "call_id" not in view.output
         if pictures is not None:
