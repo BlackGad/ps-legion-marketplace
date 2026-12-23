@@ -66,7 +66,12 @@ class Page:
         body = Window(control, height=Dimension(min=1, preferred=1), always_hide_cursor=True, cursorline=self.color)
         hint = View([], note=f"↑/↓ Move · Enter Select · Esc {'Leave' if first else 'Back'} · Ctrl+C Cancel")
         heading = self._view_window(lambda: self.view)
-        layout = Layout(HSplit([heading, body, self._view_window(lambda: hint)]), focused_element=body)
+
+        def space() -> Dimension:
+            # A small window needs these rows for the list.
+            return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
+
+        layout = Layout(HSplit([heading, Window(height=space), body, Window(height=space), self._view_window(lambda: hint)]), focused_element=body)
         while True:
             result = self._run(layout, keys)
             if result is not None:
