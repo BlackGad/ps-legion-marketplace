@@ -162,7 +162,11 @@ class WorkerError(Exception):
 
 
 class WorkerNeedsDeployError(WorkerError):
-    pass
+    def __init__(self, worker: str) -> None:
+        self.worker = worker
+        self.problem = f"Worker {worker} was set up by an older Legion and needs an update."
+        self.fix = f"legion remote deploy {worker}"
+        super().__init__(f"{self.problem} Run {self.fix}.")
 
 
 class ProbeConnectionError(WorkerError):
@@ -195,7 +199,7 @@ class SystemProbe:
 
 def require_system(worker: str, system: WorkerSystem | None) -> WorkerSystem:
     if system is None:
-        raise WorkerNeedsDeployError(f"worker {worker} was set up before deploy; run legion remote deploy {worker} once.")
+        raise WorkerNeedsDeployError(worker)
     return system
 
 

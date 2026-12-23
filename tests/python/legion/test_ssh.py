@@ -221,7 +221,7 @@ def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: 
 def test_a_worker_without_a_system_is_refused_before_ssh_runs(workers: Workers) -> None:
     with pytest.raises(WorkerError) as error:
         connect("build-box", None, "hello")
-    assert str(error.value) == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert str(error.value) == "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."
     assert workers.calls() == []
 
 

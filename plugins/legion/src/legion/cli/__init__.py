@@ -4,7 +4,7 @@ import math
 import os
 import re
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import (
@@ -35,8 +35,8 @@ from legion.mcp._bridge import (
 )
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
+    from legion.console import View
+    from legion.core._strategy_models import BacklogList, GoalList, GoalShow
     from legion.services.status import StatusReport
 
 
@@ -498,6 +498,28 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
     return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]
 
 
+def _write_view(view: "View", *, no_color: bool, width: int | None, err: bool = False) -> None:
+    from legion.console import Renderer
+
+    output = sys.stderr if err else sys.stdout
+    context = click.get_current_context()
+    renderer = Renderer(
+        width=width if width is not None else terminal_width(output),
+        color=color_enabled(output, no_color=no_color or context.color is False),
+    )
+    renderer.write(view, output)
+
+
+def _write_diagnostics(messages: list[str], as_json: bool, *, no_color: bool, width: int | None) -> None:
+    if as_json:
+        for message in messages:
+            click.echo(message, err=True)
+    elif messages:
+        from legion.console import Lines, View
+
+        _write_view(View([Lines(messages)]), no_color=no_color, width=width, err=True)
+
+
 def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: bool = False) -> "StatusReport":
     from legion.cli._answer import exit_with_error
     from legion.services.lifecycle._lifecycle import first_run
@@ -520,19 +542,21 @@ def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: 
 
 @main.command("status", help="Show accounts, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
+@no_color_option
+@width_option
 @click.pass_context
-def status(context: click.Context, as_json: bool) -> None:
+def status(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli._answer import print_answer
-    from legion.services.status import _status
 
     report = _read_status_report(context, as_json, finish_setup=not as_json)
-    for warning in report.warnings:
-        click.echo(warning, err=True)
+    _write_diagnostics(report.warnings, as_json, no_color=no_color, width=width)
     if as_json:
         print_answer(report.model_dump(mode="json"))
     else:
-        for line in _status.status_lines(report, legion=_owner_command(context)):
-            click.echo(line)
+        from legion.cli._status_view import status_view
+
+        home = _home.legion_home(context.meta["session_home"])
+        _write_view(status_view(report, home=home, legion=_owner_command(context)), no_color=no_color, width=width)
 
 
 @main.command(
@@ -544,7 +568,7 @@ def status(context: click.Context, as_json: bool) -> None:
     ),
 )
 @click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
-@click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text table.")
+@click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text list.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON. Use --id to name accounts.")
 @no_color_option
 @width_option
@@ -558,7 +582,6 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
     from legion.services.limits import (
         configured_accounts,
         limits as limits_report,
-        report_lines,
     )
 
     _select_home(context, context.obj, as_json=as_json)
@@ -569,7 +592,9 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
                 if as_json:
                     print_answer([])
                 else:
-                    click.echo(NO_ACCOUNTS)
+                    from legion.console import Lines, View
+
+                    _write_view(View([Lines([], empty=NO_ACCOUNTS)]), no_color=no_color, width=width)
                 return
             if not as_json:
                 accounts = tuple(agent.id for agent in configured)
@@ -578,27 +603,22 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         if as_json:
             print_answer([report.model_dump(mode="json") for report in reports])
             return
-        if details:
-            lines = report_lines(reports)
-        else:
-            from legion.cli._limits_view import limits_view
-            from legion.console import Renderer
+        from legion.cli._limits_view import limits_details_view, limits_view
 
+        if details:
+            view = limits_details_view(reports)
+        else:
             session = read_launch_account(_home.legion_home(context.obj), os.environ.get(LAUNCH_ID, ""))
-            color = color_enabled(sys.stdout, no_color=no_color or context.color is False)
-            renderer = Renderer(width=width if width is not None else terminal_width(sys.stdout), color=color)
-            renderer.write(limits_view(reports, session=session), sys.stdout)
-            return
+            view = limits_view(reports, session=session)
+        _write_view(view, no_color=no_color, width=width)
     except (LimitsError, PackagedToolsError) as error:
         if as_json:
             exit_with_error(context, str(error))
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
-    for line in lines:
-        click.echo(line)
 
 
-def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], as_json: bool) -> None:
+def _print_strategy[Report: GoalList | GoalShow | BacklogList](read: Callable[[], Report], view: Callable[[Report], "View"], as_json: bool, *, no_color: bool, width: int | None) -> None:
     from legion.cli._answer import exit_with_error, print_answer
     from legion.services.strategy import StrategyError
 
@@ -611,15 +631,14 @@ def _print_strategy(read: Callable[[], Any], lines: Callable[[Any], list[str]], 
             exit_with_error(context, str(error))
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
-    if report.problems:
-        click.echo(f"problems: {'; '.join(report.problems)}", err=True)
-    if getattr(report, "interrupted", None):
-        click.echo(report.interrupted, err=True)
+    diagnostics = [f"problems: {'; '.join(report.problems)}"] if report.problems else []
+    if report.interrupted:
+        diagnostics.extend(report.interrupted.split("\n"))
+    _write_diagnostics(diagnostics, as_json, no_color=no_color, width=width)
     if as_json:
         print_answer(report.model_dump(mode="json", by_alias=True))
     else:
-        for line in lines(report):
-            click.echo(line)
+        _write_view(view(report), no_color=no_color, width=width)
 
 
 _JSON = click.option("--json", "as_json", is_flag=True, help="Print the typed result as JSON.")
@@ -634,22 +653,26 @@ def goals() -> None:
 @goals.command("list", help="List all open goals, milestones and tasks in order")
 @_JSON
 @_ALL
-def goals_list(as_json: bool, all_items: bool) -> None:
+@no_color_option
+@width_option
+def goals_list(as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._strategy_view import goal_list_view
     from legion.services import strategy
-    from legion.services.strategy import _view
 
-    _print_strategy(lambda: strategy.goals_list(Path.cwd(), all_items), _view.goal_list_lines, as_json)
+    _print_strategy(lambda: strategy.goals_list(Path.cwd(), all_items), goal_list_view, as_json, no_color=no_color, width=width)
 
 
 @goals.command("show", help="Show one goal by id or by a unique part of its title")
 @click.argument("goal")
 @_JSON
 @_ALL
-def goals_show(goal: str, as_json: bool, all_items: bool) -> None:
+@no_color_option
+@width_option
+def goals_show(goal: str, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._strategy_view import goal_show_view
     from legion.services import strategy
-    from legion.services.strategy import _view
 
-    _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), _view.goal_show_lines, as_json)
+    _print_strategy(lambda: strategy.goals_show(Path.cwd(), goal, all_items), goal_show_view, as_json, no_color=no_color, width=width)
 
 
 @main.group(help="Read parked requests and scope that was cut")
@@ -660,22 +683,26 @@ def backlog() -> None:
 @backlog.command("list", help="List backlog items: ordered first, then not ordered")
 @_JSON
 @_ALL
-def backlog_list(as_json: bool, all_items: bool) -> None:
+@no_color_option
+@width_option
+def backlog_list(as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._strategy_view import backlog_view
     from legion.services import strategy
-    from legion.services.strategy import _view
 
-    _print_strategy(lambda: strategy.backlog_list(Path.cwd(), all_items), _view.backlog_lines, as_json)
+    _print_strategy(lambda: strategy.backlog_list(Path.cwd(), all_items), backlog_view, as_json, no_color=no_color, width=width)
 
 
 @backlog.command("show", help="Show one backlog item by id")
 @click.argument("item")
 @_JSON
 @_ALL
-def backlog_show(item: str, as_json: bool, all_items: bool) -> None:
+@no_color_option
+@width_option
+def backlog_show(item: str, as_json: bool, all_items: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._strategy_view import backlog_view
     from legion.services import strategy
-    from legion.services.strategy import _view
 
-    _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), _view.backlog_lines, as_json)
+    _print_strategy(lambda: strategy.backlog_show(Path.cwd(), item, all_items), backlog_view, as_json, no_color=no_color, width=width)
 
 
 _repo_option = click.option("--repo", type=click.Path(path_type=Path), default=None, help="the repository (default: current folder)")
@@ -735,30 +762,36 @@ def channel() -> None:
     pass
 
 
-def _list_registered(context: click.Context, as_json: bool, view: Callable[["StatusReport"], tuple[Sequence["BaseModel"], list[str]]]) -> None:
+def _list_registered(context: click.Context, kind: Literal["account", "channel"], as_json: bool, *, no_color: bool, width: int | None) -> None:
     # Reads the report `status` builds. The coding CLIs are not started, no SSH opens and no quota is read.
     from legion.cli._answer import print_answer
-    from legion.services.status import _status
+    from legion.cli._status_view import account_list_piece, channel_list_piece, problem_count
 
     report = _read_status_report(context, as_json)
-    rows, lines = view(report)
-    note = _status.problem_note(report)
+    rows = report.accounts if kind == "account" else report.channels
+    note = f"{problem_count(report)} Run legion status to see them." if report.problems else ""
     if as_json:
         print_answer([row.model_dump(mode="json") for row in rows])
-    elif rows or not note:  # A setup problem can hide registered rows, so do not say there are none.
-        for line in lines:
-            click.echo(line)
+        if note:
+            click.echo(note, err=True)
+        return
+
+    from legion.console import Section, View
+
+    if rows or not note:  # A setup problem can hide registered rows.
+        listing = account_list_piece(report.accounts) if kind == "account" else channel_list_piece(report.channels)
+        _write_view(View([Section(f"{kind.title()}s"), listing] if rows else [listing]), no_color=no_color, width=width)
     if note:
-        click.echo(note, err=True)
+        _write_view(View([], note=note), no_color=no_color, width=width, err=True)
 
 
 @channel.command("list", help="List the channel bindings: ID, kind, Guardian and supported tools")
 @click.option("--json", "as_json", is_flag=True, help="Print the channel rows as JSON.")
+@no_color_option
+@width_option
 @click.pass_context
-def channel_list(context: click.Context, as_json: bool) -> None:
-    from legion.services.status import _status
-
-    _list_registered(context, as_json, _status.channel_list)
+def channel_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
+    _list_registered(context, "channel", as_json, no_color=no_color, width=width)
 
 
 @channel.command("listen", hidden=True)
@@ -837,11 +870,11 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 
 @account.command("list", help="List the accounts: ID, tool, placement and plugin version")
 @click.option("--json", "as_json", is_flag=True, help="Print the account rows as JSON.")
+@no_color_option
+@width_option
 @click.pass_context
-def account_list(context: click.Context, as_json: bool) -> None:
-    from legion.services.status import _status
-
-    _list_registered(context, as_json, _status.account_list)
+def account_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
+    _list_registered(context, "account", as_json, no_color=no_color, width=width)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")

@@ -990,9 +990,9 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
             }
         ]
         assert run(["--home", str(home), "status"]) == 0
-        lines = capsys.readouterr().out.splitlines()
-        assert f"  fixture  session {receipt.session_id}  awake in {receipt.repo}  console only" in lines
-        assert f"  fixture  session {original.session_id}  awake in {original.repo}  channel main" in lines
+        lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+        assert f"fixture {receipt.session_id} awake in {receipt.repo} console only".split() in lines
+        assert f"fixture {original.session_id} awake in {original.repo} main".split() in lines
         with pytest.raises(_channel.ChannelError, match=f"channel main is used by session {original.session_id}; close it first"):
             _channel.remove(home, "main")
         _inbox.send("fixture", "repo-a", "message for the newest", home)
@@ -2135,7 +2135,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     launch = launched[-1][1]
     assert launch.channels == {"telegram": "other-main"}
     assert run(["--home", str(home), "status"]) == 0
-    assert "  main        telegram  fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
+    assert ["main", "telegram", "fixture", "claude,", "codex"] in [line.split() for line in capsys.readouterr().out.splitlines()]
 
 
 @pytest.mark.integration
