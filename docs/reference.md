@@ -319,8 +319,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, five recent sessions from all folders, and the Guardians, Limits and Status views. Show all opens the full list. |
-| `legion --session <short id>` | Continue a session in its own repository on its saved account. The tool opens in the current terminal. |
+| `legion` | Open the start page with New session selected, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits and Status views. Show all opens the full list. |
+| `legion --session <short id>` | Continue a session in its own repository on its saved account without opening the start page. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and running session IDs. If a Guardian needs a repair, the list shows its ID and the fix. |
 | `legion session list [--json]` | See sessions from every folder, with pinned sessions first and each group ordered by last use, with their short ID, Guardian name, title, account, folder name, last use and running state. The Guardian ID stands in when the name is unavailable. JSON gives the Guardian ID and name, full folder path, full title and exact last-used time. |
@@ -347,18 +347,18 @@ Choosing **New session** in a repository that needs setup offers to set up Priva
 #### Assign and reopen a Guardian
 
 1. Set the first assignment by choosing **New session** in `legion`, then choosing a Guardian, or pass `--guardian <id>`. Use Up and Down to move the pointer and Enter to choose. Esc goes back and asks whether to leave on the first page. Ctrl+C cancels the launch. To create a Guardian, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
-2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. A start without a terminal opens a new session and needs a prepared repository and both options in `legion --guardian <id> --account <id>`.
+2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. Without the start page, continue with `legion --session <short id>` or start a new session in a prepared repository with `legion --guardian <id> --account <id>`.
 3. Choose **New session** for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. Choose **New session** again to open another session for the assigned Guardian, or start the same Guardian in another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. A launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
-Press Enter on a session to continue its conversation in its original repository and on its original account. If the session is already running, close its tool before continuing. If its account, repository or conversation is unavailable, Legion keeps the selection and shows what to restore. In Codex, use `/hooks` to check approval for Legion's hook.
+Press Enter on a session to continue its conversation in its original repository and on its original account. If the session is already running, close its tool before continuing. If Legion cannot continue, the page keeps the selected row and gives the next step. When a Codex session has no recorded conversation, Legion shows how to approve its hooks.
 
 Use `--account` or `--tool` to select an account for a new session. Use `--channel <id>`, `--no-channel` or repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Each session can run only once at a time. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
-The tool opens in the current terminal. If a launch warning needs your attention, press Enter after reading it to open the tool.
+The tool opens in the current terminal. When a warning pauses a launch from the start page, press Enter after reading it. If you have no accounts, the command to add one stays in the terminal after the New session page closes.
 
 The launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
 

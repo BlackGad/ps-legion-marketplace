@@ -14,6 +14,7 @@ from legion.console import (
     Section,
     View,
 )
+from legion.console._action_group import ActionGroup
 from legion.console._page import Page, discard_terminal_input
 from legion.core import _settings_io, _stop_event, _validate
 from legion.core._guardian import Guardian, validate_duty, validate_name
@@ -49,7 +50,7 @@ class NewSessionPage:
             if issue := listing.problems.get(key):
                 label += f" · {issue['problem']}"
             rows.append(Action(key, Cell(label)))
-        page = Page(_view("Which Guardian?", *problems), [rows, [Action("+", Cell("+ New Guardian", role="add"))]], color=self.color)
+        page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), ActionGroup([Action("+", Cell("+ New Guardian", role="add"))])], color=self.color)
         selected = ""
         while (selected := page.choose(first=first, selected=selected)) is not None:
             launch = self._identity(None, finish, first=False) if selected == "+" else self._existing(GuardianChoice(selected, "first"), finish, first=False)
@@ -59,7 +60,7 @@ class NewSessionPage:
 
     def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool) -> str | None:
         rows = [Action(agent.id, Cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), role="account")) for agent in accounts]
-        return Page(_view(f"Which account should {name} use?"), [rows], color=self.color).choose(first=first, selected=last or "")
+        return Page(_view(f"Which account should {name} use?"), [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
 
     def no_accounts(self, message: str, *, first: bool) -> None:
         Page(_view(message), color=self.color).choose(first=first)
@@ -141,6 +142,7 @@ def launch(
         if not fully_specified:
             pages.no_accounts(message, first=first)
             if not first:
+                click.echo(message, err=True)
                 return None
         raise _overseer.OverseerError(message)
     repo = _overseer.launch_repository(repo)

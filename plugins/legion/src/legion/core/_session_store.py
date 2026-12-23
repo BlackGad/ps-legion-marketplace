@@ -55,6 +55,13 @@ def save_session(home: Path, session: Session) -> None:
     atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False)
 
 
+def remove_unstarted_session(home: Path, session_id: str) -> None:
+    record = _record_path(home, session_id, "session.json")
+    record.unlink(missing_ok=True)
+    _record_path(home, session_id, "thread.json").unlink(missing_ok=True)
+    record.parent.rmdir()
+
+
 def read_session(home: Path, session_id: str) -> Session:
     try:
         data = json.loads(_record_path(home, session_id, "session.json").read_bytes())

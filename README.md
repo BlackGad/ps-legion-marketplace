@@ -52,6 +52,8 @@ If your project needs its own tools, you can approve a base environment for its 
 
 ### The overseer remembers
 
+Several Guardians can oversee one repository.
+
 The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
 
 ### A second opinion from another provider

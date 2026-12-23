@@ -41,9 +41,9 @@ else:
 
 
 class Page:
-    def __init__(self, view: View, groups: Sequence[Sequence[Action] | ActionGroup] = (), *, color: bool = False) -> None:
+    def __init__(self, view: View, groups: Sequence[ActionGroup] = (), *, color: bool = False) -> None:
         self.view = view
-        self.groups = [group if isinstance(group, ActionGroup) else ActionGroup(group) for group in groups]
+        self.groups = groups
         self.color = color
 
     def choose(self, *, first: bool, selected: str = "") -> str | None:
@@ -75,13 +75,19 @@ class Page:
         @lru_cache(maxsize=1024)
         def render_group(index: int, width: int) -> list[str]:
             group = groups[index]
-            if group.columns and group.actions:
-                rows = [[action.label, *action.cells] for action in group.actions]
-                return Renderer(width=width - 2, color=self.color).list_rows(ListPiece(group.columns, rows))
-            return ["", *[self._render(View([Lines([action.label])]), width - 2) for action in group.actions]]
+            if not group.actions:
+                return []
+            rows = [[action.label, *action.cells] for action in group.actions]
+            return Renderer(width=width - 2, color=self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns)
 
         control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
-        body = Window(control, height=Dimension(min=1, preferred=1), always_hide_cursor=True, cursorline=self.color)
+        body = Window(
+            control,
+            height=Dimension(min=1, preferred=1),
+            get_vertical_scroll=lambda window: 0 if at == 0 else window.vertical_scroll,
+            always_hide_cursor=True,
+            cursorline=self.color,
+        )
         hint = View([], note=f"↑/↓ Move · Enter Select · Esc {'Leave' if first else 'Back'} · Ctrl+C Cancel")
         heading = self._view_window(lambda: self.view)
 
@@ -113,21 +119,19 @@ class Page:
                 empty = View([Lines([Cell(group.empty, role="side")])])
                 fragments.extend(ANSI(self._render(empty, width)).__pt_formatted_text__())
                 fragments.append(("", "\n"))
-            columns, *labels = render_group(number, width)
-            if columns.strip():
+            labels = render_group(number, width)
+            if group.columns and labels:
+                columns, *labels = labels
                 fragments.append(("", "  "))
                 fragments.extend(ANSI(columns).__pt_formatted_text__())
                 fragments.append(("", "\n"))
-            for row, label in enumerate(labels):
-                if row and group.columns and not columns.strip():
-                    fragments.append(("", "\n"))
-                for part, line in enumerate(label.split("\n")):
-                    current = index == at and part == 0
-                    if current:
-                        fragments.append(("[SetCursorPosition]", ""))
-                    fragments.append(("class:pointer" if current and self.color else "", "❯ " if current else "  "))
-                    fragments.extend(ANSI(line).__pt_formatted_text__())
-                    fragments.append(("", "\n"))
+            for label in labels:
+                current = index == at
+                if current:
+                    fragments.append(("[SetCursorPosition]", ""))
+                fragments.append(("class:pointer" if current and self.color else "", "❯ " if current else "  "))
+                fragments.extend(ANSI(label).__pt_formatted_text__())
+                fragments.append(("", "\n"))
                 index += 1
         return fragments[:-1]
 
@@ -141,7 +145,11 @@ class Page:
         @keys.add("down")
         def scroll(event: KeyPressEvent) -> None:
             nonlocal line
-            last = max(0, control.create_content(event.app.output.get_size().columns, 1).line_count - 1)
+            if body.render_info is None:
+                return
+            info = body.render_info
+            count = control.create_content(event.app.output.get_size().columns, info.window_height).line_count
+            last = max(0, count - info.window_height)
             line = min(last, max(0, line + (1 if event.key_sequence[0].key == "down" else -1)))
 
         @keys.add("enter")
@@ -154,7 +162,7 @@ class Page:
             return self._render(result.result() if loaded else View([Lines(["Loading…"])]), width)
 
         def content() -> StyleAndTextTuples:
-            rendered = render(result.done(), get_app().output.get_size().columns)
+            rendered = render(result.done() and result.exception() is None, get_app().output.get_size().columns)
             fragments: StyleAndTextTuples = []
             lines = rendered.split("\n")
             for index, text in enumerate(lines):
@@ -170,17 +178,25 @@ class Page:
             except Exception as error:
                 result.set_exception(error)
 
+        observing = False
+
         def after_render(app: Application[str | None]) -> None:
-            app.after_render -= after_render
-            result.add_done_callback(lambda _result: app.invalidate())
-            if pending is None:
-                Thread(target=read, daemon=True).start()
+            nonlocal observing
+            if not observing:
+                observing = True
+                result.add_done_callback(lambda _result: app.invalidate())
+                if pending is None:
+                    Thread(target=read, daemon=True).start()
+            if result.done() and result.exception() is not None and not app.is_done:
+                app.exit()
 
         control = FormattedTextControl(content, focusable=True)
-        body = Window(control, always_hide_cursor=True)
+        body = Window(control, always_hide_cursor=True, get_vertical_scroll=lambda _window: line)
         back_line = self._view_window(lambda: View([Lines([Cell("❯ Back", role="side")])], note="↑/↓ Scroll · Enter or Esc Back · Ctrl+C Cancel"))
         layout = Layout(HSplit([self._view_window(lambda: self.view), body, Window(height=1), back_line]), focused_element=body)
         self._run(layout, keys, after_render=after_render)
+        if result.done():
+            result.result()
         return result
 
     def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None) -> str | None:

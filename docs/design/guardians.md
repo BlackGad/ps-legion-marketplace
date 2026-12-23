@@ -137,7 +137,7 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
 | Continue in another chat, tool or account | **Not built.** A new session. The context, and a copy of that session's handoff part |
 
-It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console refuses to continue a session while it runs or when its account, repository or conversation is gone.
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console explains how to recover when the session, account, Guardian, repository or conversation is unavailable. **Not built.** The console also offers only a copy while the session still runs, or when the account or the conversation is gone.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 

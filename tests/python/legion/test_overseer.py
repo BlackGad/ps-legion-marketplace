@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 import io
 import json
@@ -22,7 +22,12 @@ import psutil
 import pytest
 from cli_runner import run
 from cli_runner import terminal as terminal_keys
-from launch_fakes import seed_guardian, write_guardian_registration
+from launch_fakes import (
+    launch_payload,
+    seed_guardian,
+    start_prepared,
+    write_guardian_registration,
+)
 from launcher_fakes import recording_cli, write_executable
 from pydantic import JsonValue
 from settings_fakes import save_settings
@@ -190,6 +195,8 @@ def fake_account(monkeypatch: pytest.MonkeyPatch, code: int, fails: bool = False
         calls.append((account.id if isinstance(account, Agent) else account, arguments, home, cwd, environment, channels))
         if fails:
             raise OSError("fixture failed")
+        assert callable(_kwargs["after_start"])
+        _kwargs["after_start"]()
         return code
 
     monkeypatch.setattr(_overseer, "run_account", account)
@@ -683,30 +690,6 @@ def test_assignment_cannot_create_a_legion_directory(repo: Path) -> None:
         _repository.write_guardian(repo, "first")
     assert len(str(error.value).splitlines()) == 1
     assert not (repo / ".legion").exists()
-
-
-def launch_payload(launch: _overseer.Launch) -> str:
-    return json.dumps(asdict(launch))
-
-
-def start_prepared(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
-    launcher = (
-        "import json, sys\n"
-        "from pathlib import Path\n"
-        "from legion.services.channels import _overseer\n"
-        "values = json.loads(sys.argv[2])\n"
-        "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
-        "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values))\n"
-        "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
-        "sys.exit(code)\n"
-    )
-    return subprocess.Popen(
-        [sys.executable, "-c", launcher, str(repo), launch_payload(launch)],
-        cwd=repo,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
 
 
 def test_prepared_resume_refuses_a_registered_session_before_its_receipt(repo: Path, home: Path, recording_account: Path) -> None:
@@ -1352,13 +1335,14 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         menus[scope] = json.loads(fields["commands"])
         return True
 
-    def account(*_args: object, before_start: Callable[[dict[str, str]], None], launch_id: str, **_kwargs: object) -> int:
+    def account(*_args: object, before_start: Callable[[dict[str, str]], None], launch_id: str, after_start: Callable[[], None], **_kwargs: object) -> int:
         environment = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
         before_start(environment)
         if scenario == "pairing":
             instructions = mode_text(environment)
             assert "start overseer" not in instructions
             assert "Pairing channel main. Use legion-telegram to finish pairing." in instructions.splitlines()
+        after_start()
         events.append("started account")
         return 0
 
@@ -1692,7 +1676,12 @@ def test_lost_session_is_named_without_starting_another_one(home: Path, repo: Pa
     calls = fake_account(monkeypatch, 0)
     assert run(["--home", str(home), "--session", session.id]) == 1
     output = capsys.readouterr().err
-    expected = "is missing or unreadable" if problem.endswith("record") else "is unavailable"
+    expected = {
+        "missing record": "is missing or unreadable",
+        "unreadable record": "is missing or unreadable",
+        "unreadable thread": "is unreadable, so restore it or choose New session",
+        "missing conversation": "has no conversation to open, so choose New session",
+    }[problem]
     assert session.id in output
     assert expected in output
     assert not calls
@@ -1740,7 +1729,7 @@ def test_unrecorded_codex_session_does_not_reopen_an_older_conversation(home: Pa
     latest = seed_session(home, repo, "codex-a")
     assert run(["--home", str(home), "--session", latest.id]) == 1
     assert not launched
-    assert f"The conversation for session {latest.id} is unavailable" in capsys.readouterr().err
+    assert f"Session {latest.id} has no recorded conversation" in capsys.readouterr().err
 
 
 def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1826,10 +1815,11 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
     calls: list[list[str]] = []
     receipts: list[_launch_record.GuardianLaunch] = []
 
-    def account(_account: Agent, words: list[str], *_args: object, launch_id: str, before_start: Callable[[dict[str, str]], None], **_options: object) -> int:
+    def account(_account: Agent, words: list[str], *_args: object, launch_id: str, before_start: Callable[[dict[str, str]], None], after_start: Callable[[], None], **_options: object) -> int:
         calls.append(words)
         environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch_id}
         before_start(environment)
+        after_start()
         receipt = _launch_record.read_guardian_launch(home, launch_id)
         assert receipt is not None
         assert receipt.session_id
@@ -1897,7 +1887,8 @@ def test_failed_launch_starts_fresh_next_time(home: Path, repo: Path, monkeypatc
     codes = iter([5, 0])
     arguments: list[list[str]] = []
 
-    def account(_account: str, words: list[str], *_args: object, **_options: object) -> int:
+    def account(_account: str, words: list[str], *_args: object, after_start: Callable[[], None], **_options: object) -> int:
+        after_start()
         arguments.append(words)
         return next(codes)
 
@@ -2068,6 +2059,64 @@ def test_same_terminal_inherits_console_and_cleans_environment(repo: Path, home:
     assert Path.cwd() == cwd
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_only_a_tool_that_never_started_loses_its_new_session(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, started: bool) -> None:
+    def account(*_args: object, after_start: Callable[[], None], **_options: object) -> int:
+        if not started:
+            raise OSError("fixture could not start")
+        after_start()
+        return 9
+
+    monkeypatch.setattr(_overseer, "run_account", account)
+    launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="fixture", new_thread=THREAD)
+    if started:
+        assert _overseer.start_launch(repo, launch) == 9
+        assert [item.id for item in list_sessions(home, pytest.fail)] == [launch.session_id]
+    else:
+        with pytest.raises(OSError, match="fixture could not start"):
+            _overseer.start_launch(repo, launch)
+        assert list_sessions(home, pytest.fail) == []
+        assert not (sessions_folder(home) / launch.session_id).exists()
+
+
+@pytest.mark.integration
+def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> None:
+    session = seed_session(home, repo, "codex-a", THREAD)
+    destination = repo.with_name("moved")
+    repo.rename(destination)
+    if sys.platform == "win32":
+        cmd = shutil.which("cmd.exe")
+        assert cmd is not None
+        subprocess.run([cmd, "/d", "/c", "mklink", "/J", str(repo), str(destination)], check=True, capture_output=True)
+    else:
+        repo.symlink_to(destination, target_is_directory=True)
+
+    with pytest.raises(_overseer.OverseerError, match="restore its original folder"):
+        _overseer.continue_session(home, session.id)
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("project", "project.json: invalid JSON"),
+        ("guardian", "is missing, so restore the Guardian or choose New session"),
+        ("thread", "has no recorded conversation, so choose New session"),
+    ],
+)
+def test_continuation_refusal_explains_the_problem(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, problem: str, message: str) -> None:
+    session = seed_session(home, repo, "codex-a", "" if problem == "thread" else THREAD, guardian="gone" if problem == "guardian" else "fixture")
+    if problem == "project":
+        (repo / _repository.PROJECT_FILE).write_text("{", encoding="utf-8")
+    else:
+        codex_transcript(home, THREAD)
+    with terminal_keys(monkeypatch, "\x1b[B\r\x1b\r", columns=160, rows=28) as screen:
+        assert run(["--home", str(home)]) == 0
+    assert message in screen.getvalue()
+    assert f"❯ {session.id}" in screen.getvalue()
+    if problem == "thread":
+        assert "approve the legion hooks once with /hooks" in screen.getvalue()
+
+
 def test_error_after_the_tool_starts_does_not_reopen_the_page(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     write_saved_launch(repo, home)
     monkeypatch.chdir(repo)
@@ -2076,6 +2125,7 @@ def test_error_after_the_tool_starts_does_not_reopen_the_page(home: Path, repo: 
     token.touch()
 
     def account(*_args: object, after_start: Callable[[], None], **_kwargs: object) -> int:
+        assert "\x1b[?1049l" in screen.getvalue()
         after_start()
         raise OSError("fixture cleanup failed")
 

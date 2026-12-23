@@ -229,59 +229,28 @@ def _report_overseer(
 
     interactive_page = show_start and sys.stdin.isatty() and sys.stdout.isatty()
 
-    def launch_selected(selected: str | None) -> int | None:
-        from legion.cli._start_page import LaunchRefused
-        from legion.core._settings_io import SettingsError
-        from legion.services.accounts._accounts import AccountError
-        from legion.services.accounts._launchers import LauncherError
-        from legion.services.channels import _overseer
-        from legion.services.channels._channel import ChannelError
-        from legion.services.repository._repository import RepositoryError
+    from functools import partial
 
-        started = False
+    from legion.cli._start_page import launch_selected, show_start_page
 
-        def mark_started() -> None:
-            nonlocal started
-            started = True
-
-        try:
-            if selected is not None:
-                _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-                return _overseer.continue_session(home, selected, after_start=mark_started, pause_for_warnings=interactive_page, channels=channels, no_channel=no_channel, arguments=arguments)
-            from legion.cli._new_session_page import launch
-
-            return launch(
-                repo,
-                home,
-                owner_command=owner_command,
-                no_color=no_color,
-                account=account,
-                guardian=guardian,
-                tool=tool,
-                channels=channels,
-                no_channel=no_channel,
-                arguments=arguments,
-                pair=pair,
-                kind=kind,
-                first=not show_start,
-                after_start=mark_started,
-                pause_for_warnings=interactive_page,
-            )
-        except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
-            refusal = LaunchRefused if interactive_page and not started else click.ClickException
-            raise refusal(error_line(str(error)).removeprefix("Error: ")) from None
-
-    if interactive_page:
-        from legion.cli._start_page import start_page
-
-        views = {
-            "Guardians": lambda _stopped: _start_guardians_view(home, owner_command),
-            "Limits": lambda stopped: _start_limits_view(home, owner_command, stop_requested=stopped),
-            "Status": lambda _stopped: _start_status_view(repo, home, owner_command),
-        }
-        code = start_page(home, no_color=no_color, launch=launch_selected, views=views)
-    else:
-        code = launch_selected(session_id)
+    launch = partial(
+        launch_selected,
+        repo=repo,
+        home=home,
+        owner_command=owner_command,
+        no_color=no_color,
+        account=account,
+        guardian=guardian,
+        tool=tool,
+        channels=channels,
+        no_channel=no_channel,
+        arguments=arguments,
+        pair=pair,
+        kind=kind,
+        show_start=show_start,
+        interactive_page=interactive_page,
+    )
+    code = show_start_page(repo, home, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(session_id)
     context.exit(code or 0)
 
 
@@ -594,21 +563,6 @@ def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: 
         context.exit(1)
 
 
-def _start_status_view(repo: Path, home: Path, command: str) -> "View":
-    from legion.cli._status_view import status_view
-    from legion.console import Cell, Lines, View
-    from legion.services.repository._repository import RepositoryError
-    from legion.services.status import status as status_report
-    from legion.services.strategy import StrategyError
-
-    try:
-        report = status_report(repo, home)
-        view = status_view(report, home=home, legion=command)
-        return View([*view.pieces, Lines([Cell(warning, role="danger") for warning in report.warnings])], note=view.note)
-    except (RepositoryError, StrategyError, OSError) as error:
-        return View([Lines([Cell(str(error), role="danger")])])
-
-
 @main.command("status", help="Show accounts, channels, Guardians and this repository")
 @click.option("--json", "as_json", is_flag=True, help="Print the typed status report as JSON.")
 @no_color_option
@@ -654,17 +608,6 @@ def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: 
         print_answer([row.model_dump(mode="json") for row in rows])
     else:
         _write_view(guardian_view(rows, legion=_owner_command(context)), no_color=no_color, width=width)
-
-
-def _start_guardians_view(home: Path, command: str) -> "View":
-    from legion.cli._guardian_view import guardian_view
-    from legion.console import Cell, Lines, View
-    from legion.core._guardian_row import guardian_rows
-
-    try:
-        return guardian_view(guardian_rows(home), legion=command)
-    except ValueError as error:
-        return View([Lines([Cell(str(error), role="danger")])])
 
 
 @main.group(help="See and rename your sessions")
@@ -766,25 +709,6 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
             exit_with_error(context, str(error))
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
-
-
-def _start_limits_view(home: Path, command: str, *, stop_requested: Callable[[], bool]) -> "View":
-    from functools import partial
-
-    from legion.cli._limits_view import limits_view
-    from legion.console import Cell, Lines, View
-    from legion.core._plugin import PackagedToolsError
-    from legion.services.dispatch._remote_run import probe_worker_account
-    from legion.services.limits import configured_accounts, limits as limits_report
-    from legion.services.limits.limit_probes import LimitsError
-
-    try:
-        accounts = configured_accounts(home)
-        if not accounts:
-            return View([Lines([NO_ACCOUNTS.replace("legion account add", f"{command} account add")])])
-        return limits_view(limits_report(home, [agent.id for agent in accounts], remote_probe=partial(probe_worker_account, stop_requested=stop_requested), stop_requested=stop_requested))
-    except (LimitsError, PackagedToolsError) as error:
-        return View([Lines([Cell(str(error), role="danger")])])
 
 
 def _print_strategy[Report: GoalList | GoalShow | BacklogList](read: Callable[[], Report], view: Callable[[Report], "View"], as_json: bool, *, no_color: bool, width: int | None) -> None:

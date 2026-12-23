@@ -9,11 +9,12 @@ from legion.console import (
     Section,
     View,
 )
+from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 
 
 def test_arrow_keys_select_a_guardian(monkeypatch: pytest.MonkeyPatch) -> None:
-    page = Page(View([Section("New session")]), [[Action("river", Cell("River")), Action("cedar", Cell("Cedar"))]])
+    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River")), Action("cedar", Cell("Cedar"))])])
     with terminal(monkeypatch, "\x1b[B\r") as screen:
         assert page.choose(first=True) == "cedar"
     assert "\x1b[?1049l" in screen.getvalue()
@@ -21,7 +22,7 @@ def test_arrow_keys_select_a_guardian(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     actions = [Action(f"account-{index:02}", Cell(f"Account {index:02}", role="account")) for index in range(24)]
-    page = Page(View([Section("New session"), Lines(["Which account?"])]), [actions])
+    page = Page(View([Section("New session"), Lines(["Which account?"])]), [ActionGroup(actions)])
     with terminal(monkeypatch, "\x1b[B\x1b[A\r", columns=40, rows=5) as screen:
         assert page.choose(first=False, selected="account-20") == "account-20"
     output = screen.getvalue()
@@ -35,7 +36,7 @@ def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytes
 
 @pytest.mark.parametrize("stop", ["back", "exit", "esc", "interrupt", "error"])
 def test_leaving_restores_the_terminal(monkeypatch: pytest.MonkeyPatch, stop: str) -> None:
-    page = Page(View([Section("New session")]), [[Action("river", Cell("River"))]])
+    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River"))])])
     keys = {"back": "\x1b", "exit": "\x1b[A\r", "esc": "\x1b\r", "interrupt": "\x03", "error": "\r"}
 
     def fail(_value: str) -> None:
@@ -58,7 +59,7 @@ def test_leaving_restores_the_terminal(monkeypatch: pytest.MonkeyPatch, stop: st
 
 
 def test_escape_stays_on_the_first_page_when_leaving_is_declined(monkeypatch: pytest.MonkeyPatch) -> None:
-    page = Page(View([Section("New session")]), [[Action("river", Cell("River")), Action("cedar", Cell("Cedar"))]])
+    page = Page(View([Section("New session")]), [ActionGroup([Action("river", Cell("River")), Action("cedar", Cell("Cedar"))])])
     with terminal(monkeypatch, "\x1b[B\x1b\x1b\r"):
         assert page.choose(first=True) == "cedar"
 
@@ -82,5 +83,5 @@ def test_no_account_page_names_the_add_command_without_writing(monkeypatch: pyte
         assert run(["--home", str(home)]) == 0
     assert "No accounts yet." in screen.getvalue()
     assert "account add" in screen.getvalue()
-    assert capsys.readouterr().err == ""
+    assert capsys.readouterr().err.count("account add") == 1
     assert not home.exists()

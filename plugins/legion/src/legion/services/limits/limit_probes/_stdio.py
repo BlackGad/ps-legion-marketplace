@@ -143,7 +143,7 @@ def open_stdio(
     finally:
         try:
             try:
-                if wait_for_exit and process.stdin is not None:
+                if wait_for_exit and process.stdin is not None and (stop_requested is None or not stop_requested()):
                     # Close input so the client can exit before the deadline.
                     process.stdin.close()
                     code = process.wait(timeout=max(0, deadline - time.monotonic() - CLEANUP_SECONDS / 2))

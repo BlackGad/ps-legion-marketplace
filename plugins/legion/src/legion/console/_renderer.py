@@ -106,17 +106,43 @@ class Renderer:
         if lines:
             console.print(Text("\n").join(lines), soft_wrap=True)
 
-    # Keep each rendered row together so the page can select it.
-    def list_rows(self, piece: ListPiece) -> list[str]:
+    def choice_rows(self, piece: ListPiece, compact_columns: list[int]) -> list[str]:
         output = StringIO()
         console = self._console(output, screen=True)
+        if piece.headers:
+            lines = self._aligned_rows(piece)
+            if lines is None:
+                lines = self._compact_choices(piece, compact_columns) if compact_columns else [_text(piece.headers[0], _HEADER), *[_cell_text(row[0], tight=True) for row in piece.rows]]
+        else:
+            lines = [_cell_text(row[0], tight=False) for row in piece.rows]
+        if self.width is not None:
+            for line in lines:
+                line.truncate(self.width, overflow="ellipsis")
         result = []
-        for lines in self._list_rows(piece, console):
-            console.print(Text("\n").join(lines), soft_wrap=True)
+        for line in lines:
+            console.print(line, soft_wrap=True)
             result.append(output.getvalue().removesuffix("\n"))
             output.seek(0)
             output.truncate()
         return result
+
+    def _compact_choices(self, piece: ListPiece, columns: list[int]) -> list[Text]:
+        assert self.width is not None
+        first, title, last = columns
+        headers = [_text(label, _HEADER) for label in piece.headers]
+        rows = [headers, *[[_cell_text(cell, tight=True) for cell in row] for row in piece.rows]]
+        widths = _widths(headers, [rows[1:]])
+        middle = self.width - widths[first] - widths[last] - 4
+        lines = []
+        for row in rows:
+            line = Text().append(row[first])
+            if middle > 0:
+                row[title].truncate(middle, overflow="ellipsis", pad=True)
+                line.append(" " * (widths[first] - cell_len(row[first].plain) + 2)).append(row[title]).append("  ").append(row[last])
+            elif self.width > widths[first] + 2:
+                line.append("  ").append(row[title])
+            lines.append(line)
+        return lines
 
     def _console(self, output: TextIO, *, screen: bool) -> Console:
         console = Console(
@@ -184,32 +210,27 @@ class Renderer:
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
         if not piece.rows:
             return self._wrap(_text(piece.empty, _NOTE), console) if piece.empty else []
-        groups = self._list_rows(piece, console)
-        lines: list[Text] = []
-        stacked = not groups[0]
-        for group in groups:
-            if group:
-                if stacked and lines:
-                    lines.append(Text())
-                lines.extend(group)
-        return lines
+        if (aligned := self._aligned_rows(piece)) is not None:
+            return aligned
+        assert self.width is not None
+        return _stacked([_text(header, _HEADER) for header in piece.headers], [[row] for row in piece.rows], self.width, console, tight=False)
 
-    def _list_rows(self, piece: ListPiece, console: Console) -> list[list[Text]]:
+    def _aligned_rows(self, piece: ListPiece) -> list[Text] | None:
         headers = [_text(header, _HEADER) for header in piece.headers]
-        rows = [[_cell_text(cell, tight=False) for cell in row] for row in piece.rows]
-        widths = _widths(headers, [rows])
-        if self.width is not None and sum(widths) + 2 * (len(widths) - 1) > self.width:
-            rows = [[_cell_text(cell, tight=True) for cell in row] for row in piece.rows]
+        for tight in (False, True):
+            rows = [[_cell_text(cell, tight=tight) for cell in row] for row in piece.rows]
             widths = _widths(headers, [rows])
-            if sum(widths) + 2 * (len(widths) - 1) > self.width:
-                return [[], *[_stacked(headers, [[row]], self.width, console, tight=False) for row in piece.rows]]
+            if self.width is None or sum(widths) + 2 * (len(widths) - 1) <= self.width:
+                break
+        else:
+            return None
         lines = []
         for row in [headers, *rows]:
             line = Text()
             for cell, size in zip(row, widths, strict=True):
                 line.append(cell).append(" " * (size - cell_len(cell.plain) + 2))
             line.rstrip()
-            lines.append([line])
+            lines.append(line)
         return lines
 
     def _draw_table(self, table: Table, console: Console) -> list[Text]:

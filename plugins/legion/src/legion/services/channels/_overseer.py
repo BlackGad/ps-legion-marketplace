@@ -3,6 +3,7 @@
 
 import os
 import re
+import sys
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -45,6 +46,7 @@ from legion.core._session_store import (
     list_sessions,
     read_session,
     read_thread,
+    remove_unstarted_session,
     save_session,
     save_thread,
 )
@@ -438,23 +440,33 @@ def _refresh_telegram_menu(channel: str | None, home: Path) -> bool:
     return False
 
 
-def _context_size_warning(home: Path, context: GuardianLaunch) -> str | None:
+def _announce_context_size(home: Path, context: GuardianLaunch) -> bool:
     try:
-        return overseer_pack(home, context).size_warning
+        warning = overseer_pack(home, context).size_warning
     except Exception:
-        return None  # The size preview must not prevent a session from starting.
+        return False  # The size preview must not prevent a session from starting.
+    if warning:
+        click.echo(warning, err=True)
+    return bool(warning)
 
 
-def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent: Agent) -> None:
+def _pause_for_warning(enabled: bool, warned: bool) -> None:
+    if enabled and warned:
+        click.echo("Press Enter to open the tool.", err=True)
+        sys.stdin.readline()
+
+
+def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent: Agent, unstarted: ExitStack) -> None:
     if launch.pairing is not None:
         return
     if not launch.session_id:
         launch.session_id = create_session(home, guardian, agent.tool, agent.id, repo).id
+        unstarted.callback(remove_unstarted_session, home, launch.session_id)
         if launch.new_thread:
             save_thread(home, launch.session_id, launch.new_thread)
         return
     session = read_session(home, launch.session_id)
-    same_folder = _home.same_path(_home.resolve_directory(session.folder), _home.resolve_directory(repo))
+    same_folder = _home.same_path(session.folder, _home.resolve_directory(repo))
     if session.guardian != guardian or session.tool != agent.tool or session.account != agent.id or not same_folder:
         raise OverseerError(f"session {session.id} changed during launch; run legion again")
     save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
@@ -474,7 +486,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     resumed = bool(launch.session_id)
     repository = _home.repo_key(repo)
     warnings: list[str] = []
-    with ExitStack() as registration:
+    with ExitStack() as registration, ExitStack() as unstarted:
         with FileLock(lock):
             live = list(_stop_event.awake_launches(home))
             if resumed and any(row.session_id == launch.session_id for row in live):
@@ -504,7 +516,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                 kind, token = needs_token
                 _create_pairing_folder(kind, token, pairing_command)
                 return 0
-            _admit_session(repo, home, launch, guardian, agent)
+            _admit_session(repo, home, launch, guardian, agent, unstarted)
             claimed = frozenset([launch.pairing[1]] if launch.pairing is not None else launch.channels.values())
             registration.enter_context(
                 _stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repository, session_id=launch.session_id, channels=claimed)
@@ -515,9 +527,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
         connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"
         _announce_session(launch, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
-        if warning := _context_size_warning(home, context):
-            click.echo(warning, err=True)
-            warnings.append(warning)
+        warned = _announce_context_size(home, context) or bool(warnings)
         with ExitStack() as receivers:
 
             def prepare_session(environment: dict[str, str]) -> None:
@@ -534,10 +544,13 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                     click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}", err=True)
                 else:
                     menu_warning = _refresh_telegram_menu(launch.channels.get("telegram"), home)
-                if pause_for_warnings and (warnings or menu_warning):
-                    click.echo("Press Enter to open the tool.", err=True)
-                    click.get_text_stream("stdin").readline()
+                _pause_for_warning(pause_for_warnings, warned or menu_warning)
                 _receivers.start_receivers(launch, repo, home, settings, folders, environment, receivers)
+
+            def mark_started() -> None:
+                unstarted.pop_all()
+                if after_start is not None:
+                    after_start()
 
             code = run_account(
                 agent,
@@ -549,7 +562,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                 launch_id=launch.launch_id,
                 channels=folders,
                 before_start=prepare_session,
-                after_start=after_start,
+                after_start=mark_started,
             )
     if launch.pairing is None:
         _report_launch_result(code, home, repo, agent, connection, resumed=resumed)
@@ -735,25 +748,32 @@ def continue_session(
         raise _session_running(session_id)
     try:
         folder = _home.resolve_directory(session.folder)
-        if not folder.is_dir():
+        if not folder.is_dir() or not _home.same_path(folder, session.folder):
             raise OSError
-        repo = launch_repository(folder)
-    except (OSError, RuntimeError, OverseerError):
+        repo = _repository.code_root(folder)
+    except (OSError, RuntimeError):
         raise OverseerError(f"The repository for session {session_id} is unavailable, so restore its original folder.") from None
     if not _home.same_path(repo, folder) or repository_needs_setup(repo):
         raise OverseerError(f"The repository setup for session {session_id} is unavailable, so restore it in the original folder before continuing.")
+    _validate_project(repo / _repository.PROJECT_FILE)
     settings = _settings_io.load_or_empty(home)
     agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
     if agent is None or not _leads(settings, agent):
         raise OverseerError(f"Account {session.account} for session {session_id} is unavailable, so restore it before continuing.")
+    if not _home.guardian_profile(home, session.guardian).is_file():
+        raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
+    require_identity(home, session.guardian)
     try:
         thread = read_thread(home, session_id)
     except ValueError:
-        thread = ""
-    planned, words = _session_plan(agent, thread, home) if thread else ("", [])
-    if not thread or planned != thread or not words:
-        raise OverseerError(f"The conversation for session {session_id} is unavailable, so restore it or choose New session.")
-    require_identity(home, session.guardian)
+        raise OverseerError(f"The conversation record for session {session_id} is unreadable, so restore it or choose New session.") from None
+    if not thread:
+        hint = get_tool(agent.tool).hooks.hint
+        message = f"Session {session_id} has no recorded conversation, so choose New session."
+        raise OverseerError(f"{message} {hint}" if hint else message)
+    planned, words = _session_plan(agent, thread, home)
+    if planned != thread or not words:
+        raise OverseerError(f"Session {session_id} has no conversation to open, so choose New session.")
     _check_requested_channels(home, settings, session.guardian, channels)
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
     launch.selection = "explicit"
