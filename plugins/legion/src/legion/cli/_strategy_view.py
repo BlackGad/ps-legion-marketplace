@@ -2,6 +2,7 @@ from typing import Union, get_args
 
 from legion.console import (
     Cell,
+    Lines,
     ListPiece,
     Piece,
     Section,
@@ -74,7 +75,7 @@ def goal_list_view(report: GoalList) -> View:
     for goal in report.goals:
         if goal.id not in ordered and not undecided_started:
             if lines:
-                pieces.append(ListPiece.text(lines))
+                pieces.append(Lines(lines))
                 lines = []
             pieces.append(Section("Not ordered"))
             undecided_started = True
@@ -94,15 +95,15 @@ def goal_list_view(report: GoalList) -> View:
             elif milestone.stage is not None:
                 lines.append(f"    Stage: {milestone.stage}")
     if current_milestones > 1:
-        pieces.insert(1, ListPiece.text(["Multiple current milestones"]))
+        pieces.insert(1, Lines(["Multiple current milestones"]))
     empty = "No open goals. Ask the overseer to add one." if not report.goals and clean else ""
-    return View([*pieces, ListPiece.text(lines, empty=empty), *_closed_pieces(report.closed)])
+    return View([*pieces, Lines(lines, empty=empty), *_closed_pieces(report.closed)])
 
 
 def goal_show_view(report: GoalShow) -> View:
     if report.goal is None:
         row = report.closed
-        return View([ListPiece.text([f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}"])] if row else [])
+        return View([Lines([f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}"])] if row else [])
     goal = report.goal
     rows = [[Cell(milestone.title), Cell(str(milestone.queue or "-")), Cell(_status(milestone))] for milestone in goal.milestones or []]
     clean = not report.problems and not report.interrupted
@@ -112,7 +113,7 @@ def goal_show_view(report: GoalShow) -> View:
         if milestone.tasks is not None:
             tasks = [_label(task, _task_name(task)) for task in milestone.tasks]
             empty = "No tasks recorded. Ask the overseer to add one." if clean else ""
-            pieces.extend([Section(f"Tasks of {milestone.title}"), ListPiece.text(tasks, empty=empty)])
+            pieces.extend([Section(f"Tasks of {milestone.title}"), Lines(tasks, empty=empty)])
     return View(pieces)
 
 

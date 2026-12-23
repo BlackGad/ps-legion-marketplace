@@ -35,7 +35,7 @@ def test_account_list_prints_one_aligned_row_per_account(parity_home: tuple[Path
     assert run(["--home", str(home), "account", "list"]) == 0
     output = capsys.readouterr()
     lines = output.out.splitlines()
-    assert lines[0] == "Accounts ────────"
+    assert lines[0].startswith("Accounts ─")
     assert lines[1].split() == ["Account", "Tool", "Placement", "Details"]
     assert [line.split()[0] for line in lines[2:]] == ["claude-a", "codex-a", "copilot-box"]
     assert lines[2].startswith("claude-a     claude   local      legion ")
@@ -85,7 +85,7 @@ def test_channel_list_prints_kind_guardian_and_supported_tools(parity_home: tupl
     add_guardian(home)
     assert run(["--home", str(home), "channel", "list"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "Channels ────────"
+    assert lines[0].startswith("Channels ─")
     assert lines[1].split() == ["Channel", "Kind", "Guardian", "Supports"]
     assert lines[2].split() == ["main", "telegram", "keeper", "claude,", "codex"]
     assert len(lines) == 3

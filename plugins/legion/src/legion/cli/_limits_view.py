@@ -5,6 +5,7 @@ from types import ModuleType
 from legion.console import (
     Cell,
     CellRole,
+    Lines,
     ListPiece,
     Section,
     Table,
@@ -192,5 +193,5 @@ def limits_details_view(reports: list[AccountLimits]) -> View:
             status = rows[-1][-1]
             rows[-1][-1] = note if status == "-" else f"{status} · {note}"
     cells = [[Cell(row[0], role="account"), *(Cell(value) for value in row[1:])] for row in rows]
-    pieces = [Section("Limits"), ListPiece(_DETAIL_HEADERS, cells, NO_ACCOUNTS)] if cells else [ListPiece.text([], empty=NO_ACCOUNTS)]
+    pieces = [Section("Limits"), ListPiece(_DETAIL_HEADERS, cells, NO_ACCOUNTS)] if cells else [Lines([], empty=NO_ACCOUNTS)]
     return View(pieces)

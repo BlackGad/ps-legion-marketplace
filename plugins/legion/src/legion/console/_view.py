@@ -2,12 +2,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from legion.console._facts import Facts
+from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
 from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
 
-Piece = Section | Table | ListPiece | Facts | Problem
+Piece = Section | Table | ListPiece | Lines | Facts | Problem
 
 
 @dataclass(frozen=True)

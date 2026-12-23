@@ -1,12 +1,17 @@
+from contextlib import suppress
+from pathlib import Path
+
 from legion.console import (
     Cell,
     Facts,
+    Lines,
     ListPiece,
     Piece,
     Problem,
     Section,
     View,
 )
+from legion.core._home import resolve_directory
 from legion.core._output import NO_ACCOUNTS
 from legion.core._validate import DESCRIPTOR_PROBLEM
 from legion.services.installation._tool_install import load_tools
@@ -21,9 +26,18 @@ from legion.services.status import (
 from legion.services.strategy import StrategySummary
 
 
-def account_list_piece(accounts: list[AccountStatus], *, show_folder: bool = False) -> ListPiece:
+def _display_path(value: str, home: Path) -> str:
+    path = Path(value)
+    if path.is_absolute():
+        with suppress(OSError, RuntimeError, ValueError):
+            relative = resolve_directory(path).relative_to(home)
+            return f"~/{relative.as_posix()}" if relative.parts else "~"
+    return value
+
+
+def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = None) -> ListPiece:
     headers = ["Account", "Tool", "Placement", "Details"]
-    if show_folder:
+    if home is not None:
         headers.append("Folder")
     rows = []
     for agent in accounts:
@@ -33,11 +47,12 @@ def account_list_piece(accounts: list[AccountStatus], *, show_folder: bool = Fal
             detail = {True: "login file present", False: "sign-in needed", None: "login checked at run"}[agent.login_file_present]
         else:
             detail = f"legion {agent.legion_version or 'missing'}"
-            if show_folder and agent.local_login_file_present is False:
+            if home is not None and agent.local_login_file_present is False:
                 detail += ", sign-in needed"
         row = [Cell(agent.id, role="account"), Cell(agent.tool), Cell(agent.placement), Cell(detail)]
-        if show_folder:
-            row.append(Cell((agent.config_dir or "unknown") if agent.placement == "local" else ""))
+        if home is not None:
+            folder = _display_path(agent.config_dir, home) if agent.config_dir else "unknown"
+            row.append(Cell(folder if agent.placement == "local" else ""))
         rows.append(row)
     return ListPiece(headers, rows, NO_ACCOUNTS)
 
@@ -53,10 +68,10 @@ def problem_count(report: StatusReport) -> str:
     return f"{count} {'problem' if count == 1 else 'problems'} found."
 
 
-def _guardian_rows(guardians: list[GuardianStatus]) -> list[list[Cell]]:
+def _guardian_rows(guardians: list[GuardianStatus], home: Path) -> list[list[Cell]]:
     rows = []
     for guardian in guardians:
-        state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
+        state = f"awake in {_display_path(guardian.awake_in, home)}" if guardian.awake_in else "asleep"
         channel = "console only" if guardian.channel == "" else guardian.channel or ""
         rows.append([Cell(guardian.id), Cell(state), Cell(channel)])
     return rows
@@ -93,10 +108,10 @@ def _next_step(report: StatusReport, legion: str) -> list[Piece]:
     if not eligible:
         tools = [tool for tool in load_tools() if tool.can_lead("local")]
         guidance = account_setup_guidance(tools, legion=legion, adding_local=bool(report.accounts))
-        pieces: list[Piece] = [Section(guidance.heading), ListPiece.text([guidance.intro])]
+        pieces: list[Piece] = [Section(guidance.heading), Lines([guidance.intro])]
         if guidance.tools:
             pieces.extend([Section("Tools you can use"), ListPiece(["Tool", "Name", "Availability"], [[Cell(value) for value in row] for row in guidance.tools])])
-        return [*pieces, ListPiece.text(["", *guidance.instructions])]
+        return [*pieces, Lines(guidance.instructions)]
     lines = []
     if not any(agent.local_login_file_present for agent in eligible):
         lines.extend(["If you haven't signed in yet, run:", "", f"  {legion} account signin {eligible[0].id}"])
@@ -105,7 +120,7 @@ def _next_step(report: StatusReport, legion: str) -> list[Piece]:
         lines.append("")
     return [
         Section("Next: set up your Guardian"),
-        ListPiece.text(
+        Lines(
             [
                 *lines,
                 "Open a terminal in your project folder and run:",
@@ -118,20 +133,27 @@ def _next_step(report: StatusReport, legion: str) -> list[Piece]:
     ]
 
 
-def status_view(report: StatusReport, *, legion: str = "legion") -> View:
+def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> View:
+    home = resolve_directory(home)
+    next_step = _next_step(report, legion)
     pieces: list[Piece] = []
     if report.accounts:
-        pieces.extend([Section("Accounts"), account_list_piece(report.accounts, show_folder=True)])
+        pieces.extend([Section("Accounts"), account_list_piece(report.accounts, home=home)])
     elif report.settings.state in ("ok", "missing"):
-        pieces.append(account_list_piece([]))
+        pieces.append(Lines([], empty="No accounts yet." if next_step else NO_ACCOUNTS))
     else:
-        pieces.append(Facts({"Settings": report.settings.path}))
+        pieces.append(Facts({"Settings": _display_path(report.settings.path, home)}))
     if report.outlanders:
-        rows = [[Cell(row.tool), Cell(row.config_dir), Cell(f"Legion {row.legion_version}" if row.legion_version else "Legion not installed")] for row in report.outlanders]
+        rows = [[Cell(row.tool), Cell(_display_path(row.config_dir, home)), Cell(f"Legion {row.legion_version}" if row.legion_version else "Legion not installed")] for row in report.outlanders]
         pieces.extend([Section("Also on this computer, outside Legion"), ListPiece(["Tool", "Folder", "Plugin"], rows)])
     if report.channels:
         pieces.extend([Section("Channels"), channel_list_piece(report.channels)])
-    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "State", "Channel"], _guardian_rows(report.guardians), f"No Guardians yet. Run {legion} to set one up.")])
+    guardian_empty = "No Guardians yet."
+    if report.problems:
+        guardian_empty = "None available. See Problems."
+    elif not next_step:
+        guardian_empty += f" Run {legion} to set one up."
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "State", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
     facts = _knowledge_facts(report.knowledge)
     repository = report.repository
     if repository.mode != "none":
@@ -146,19 +168,25 @@ def status_view(report: StatusReport, *, legion: str = "legion") -> View:
     if report.strategy is not None:
         facts.update(_strategy_facts(report.strategy))
     if facts:
-        pieces.extend([ListPiece.text([""]), Facts(facts)])
+        pieces.append(Facts(facts))
     if report.dispatches:
         rows = [
-            [Cell(row.id), Cell(row.task or "untitled"), Cell(row.account, role="account"), Cell(row.mode), Cell(row.state), Cell(row.started or "pending"), Cell(row.report)]
+            [
+                Cell(row.id),
+                Cell(row.task or "untitled"),
+                Cell(row.account, role="account"),
+                Cell(row.mode),
+                Cell(row.state),
+                Cell(row.started or "pending"),
+                Cell(_display_path(row.report, home)),
+            ]
             for row in report.dispatches
         ]
         pieces.extend([Section("Dispatches"), ListPiece(["Dispatch", "Task", "Account", "Mode", "State", "Started", "Report"], rows)])
     if report.problems:
         pieces.append(Section("Problems"))
-        for index, problem in enumerate(report.problems):
-            if index:
-                pieces.append(ListPiece.text([""]))
+        for problem in report.problems:
             pieces.append(Problem(problem["problem"].rstrip(".") + ".", problem["fix"].rstrip(".") + "."))
-        pieces.append(ListPiece.text([problem_count(report)]))
-    pieces.extend(_next_step(report, legion))
+        pieces.append(Lines([problem_count(report)]))
+    pieces.extend(next_step)
     return View(pieces)

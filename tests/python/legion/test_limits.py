@@ -638,14 +638,14 @@ def test_cli_limits_details_draws_every_field(bench: Bench, capsys: pytest.Captu
     lines = capsys.readouterr().out.splitlines()
     if width is None:
         assert lines == [
-            "Limits ────────",
+            "Limits " + "─" * (max(map(len, lines[1:])) - len("Limits ")),
             "Account  Tool   Running  Plan  Window  Left  Resets at  Status",
             "codex-a  codex  2        plus  5h      80%   unknown    -",
         ]
     else:
         assert all(len(line) <= width for line in lines)
         assert lines == [
-            "Limits ────────",
+            "Limits " + "─" * (width - len("Limits ")),
             "codex-a",
             "   Tool       codex",
             "   Running    2",

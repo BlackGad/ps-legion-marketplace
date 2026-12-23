@@ -515,9 +515,9 @@ def _write_diagnostics(messages: list[str], as_json: bool, *, no_color: bool, wi
         for message in messages:
             click.echo(message, err=True)
     elif messages:
-        from legion.console import ListPiece, View
+        from legion.console import Lines, View
 
-        _write_view(View([ListPiece.text(messages)]), no_color=no_color, width=width, err=True)
+        _write_view(View([Lines(messages)]), no_color=no_color, width=width, err=True)
 
 
 def _read_status_report(context: click.Context, as_json: bool, *, finish_setup: bool = False) -> "StatusReport":
@@ -555,7 +555,8 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
     else:
         from legion.cli._status_view import status_view
 
-        _write_view(status_view(report, legion=_owner_command(context)), no_color=no_color, width=width)
+        home = _home.legion_home(context.meta["session_home"])
+        _write_view(status_view(report, home=home, legion=_owner_command(context)), no_color=no_color, width=width)
 
 
 @main.command(
@@ -591,9 +592,9 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
                 if as_json:
                     print_answer([])
                 else:
-                    from legion.console import ListPiece, View
+                    from legion.console import Lines, View
 
-                    _write_view(View([ListPiece.text([], empty=NO_ACCOUNTS)]), no_color=no_color, width=width)
+                    _write_view(View([Lines([], empty=NO_ACCOUNTS)]), no_color=no_color, width=width)
                 return
             if not as_json:
                 accounts = tuple(agent.id for agent in configured)

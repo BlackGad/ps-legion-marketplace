@@ -56,6 +56,21 @@ def test_strategy_json_answers_preserve_each_payload(repo: Path, capsys: pytest.
         assert json.loads(out) == {"ok": True, "data": report.model_dump(mode="json", by_alias=True), "warnings": [], "error": None}
 
 
+def test_goals_preserve_multiline_waiting_and_wrap_long_titles(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = seed(repo)
+    milestone = state / "goals" / GOAL / "milestones" / DOCS / "milestone.json"
+    write_json(milestone, item(DOCS, "Publish the complete setup guide", "waiting", goalId=GOAL, waitingOn="the owner\nand CI"))
+
+    code, out, err = command(capsys, "goals", "list", "--width", "30", "--no-color")
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert all(len(line) <= 30 for line in lines)
+    start = next(index for index, line in enumerate(lines) if line.startswith("  ⏸ Publish the complete"))
+    assert lines[start + 1].startswith("  ")
+    assert "Publish the complete setup guide (waiting: the owner and CI)" in " ".join(out.split())
+    assert "waiting: the owner and CI" in command(capsys, "goals", "show", GOAL)[1]
+
+
 def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     state = seed(repo)
     write_json(state / "goals" / GOAL / "milestones" / DOCS / "milestone.json", item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Tasks"))
@@ -81,8 +96,8 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert listed["problems"] == []
 
     code, out, _ = command(capsys, "goals", "list")
-    assert out.splitlines() == [
-        "Goals ────────",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Goals",
         "▶ Build docs",
         "  ▶ Publish guide",
         "    ✓ task 1 Write intro",
@@ -99,7 +114,7 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
         "    task 1 Read it (planned)",
         "  Polish (planned)",
         "",
-        "Not ordered ────────",
+        "Not ordered",
         "Side work [github#142] (planned)",
         "  Chores (planned)",
     ]
@@ -117,14 +132,14 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert shown["counts"] == {"milestone": 3, "task": 4}
 
     code, out, _ = command(capsys, "goals", "show", GOAL)
-    assert out.splitlines() == [
-        "Build docs (active) ────────",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Build docs (active)",
         "Milestone      Queue    Status",
         "Publish guide  current  active",
         "Review         1        planned",
         "Polish         -        planned",
         "",
-        "Tasks of Publish guide ────────",
+        "Tasks of Publish guide",
         "✓ task 1 Write intro",
         "▶ task 2 Edit",
         "▶ task 2.1 Fix links",
@@ -137,12 +152,12 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert [entry["id"] for entry in backlog["items"]] == [ITEM_TWO, ITEM_ONE]
     assert backlog["counts"] == {"backlog": 2}
     code, out, _ = command(capsys, "backlog", "list")
-    assert out.splitlines() == [
-        "Backlog ────────",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Backlog",
         "Item       Date        Origin",
         "Dark mode  2026-11-02  owner",
         "",
-        "Not ordered ────────",
+        "Not ordered",
         "Item              Date        Origin",
         "Slugify registry  2026-11-02  Build docs",
     ]
@@ -160,8 +175,8 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
 
     code, out, err = command(capsys, "goals", "list")
     assert (code, err) == (0, "")
-    assert out.splitlines() == [
-        "Goals ────────",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Goals",
         "Multiple current milestones",
         "▶ Build docs",
         "  ▶ Publish guide",
@@ -181,7 +196,7 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
         "  Polish (paused)",
         "    Stage: Judge",
         "",
-        "Not ordered ────────",
+        "Not ordered",
         "▶ Side work",
         "  ▶ Chores",
         "    No tasks recorded. Ask the overseer to add one.",
@@ -222,8 +237,8 @@ def test_list_closing_progress_follows_the_current_pass(repo: Path, capsys: pyte
         write_json(milestone, item(DOCS, "Publish guide", "active", goalId=GOAL, stage=stage))
         code, out, err = command(capsys, "goals", "list")
         assert (code, err) == (0, "")
-        assert out.splitlines() == [
-            "Goals ────────",
+        assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+            "Goals",
             "▶ Build docs",
             "  ▶ Publish guide",
             "    No tasks recorded. Ask the overseer to add one.",

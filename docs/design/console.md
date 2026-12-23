@@ -48,14 +48,15 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Piece | Used for | Looks like | State |
 | --- | --- | --- | --- |
 | Section | The name above a group | `Accounts ────────` | **Built** |
-| List | Things to look through or pick from | Aligned columns without borders, or indented lines for the roadmap | **Built** |
+| List | Things to look through or pick from | Aligned columns without borders | **Built** |
+| Lines | Text such as guidance or the roadmap | Plain lines that can wrap | **Built** |
 | Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` | **Built** |
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
 | Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) | **Not built** |
 
-An empty list says so and names the next step. A read problem can hide items, so the command may show the problem without claiming the list is empty.
+An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
 
 ## Text with and without colour
 
@@ -99,11 +100,11 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
    Paid      12 credits
 ```
 
-The width comes from the terminal. Without a terminal, the text has its full width. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone.
+The width comes from the terminal. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone. Heading rules extend to that width. Redirected output uses its full width by default, with rules ending at the widest line of the view.
 
 **Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
 
-**Built** for status, detailed limits, account and channel lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters.
+**Built** for status, detailed limits, account and channel lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
 
 ## JSON
 
@@ -166,7 +167,7 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## What must stay true
 
-- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine reads no markup in it and removes control characters, so such a text cannot recolour or clear the terminal or fake a line. **Built** for the commands that use the engine.
+- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine replaces line breaks and tabs within a value with spaces and strips other control characters. It reads no markup in a value. **Built** for the commands that use the engine.
 - No view contains a token or the [call ID](guardians.md#the-session-id) of a session. A new key is shown once on its page, and there is no command or JSON that shows it again.
 
 ## Libraries
