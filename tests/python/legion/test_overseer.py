@@ -962,7 +962,6 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         assert f"session {original.session_id} is already running; starting a new session" in output.err.splitlines()
         assert f"channel main is used by session {original.session_id}; starting without it" in output.err.splitlines()
         assert "starting overseer: codex-a, console only" in output.err.splitlines()
-        assert "this Guardian's sessions in this repository share the handoff file" in output.err.splitlines()
         assert json.loads(output.out)["data"]["guardians"] == [
             {
                 "id": "fixture",

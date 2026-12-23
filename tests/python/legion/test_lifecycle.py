@@ -3771,9 +3771,6 @@ def configured_repo(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> Pa
 @pytest.fixture
 def launch_repo(lifecycle: Lifecycle, configured_repo: Path) -> Path:
     repo = configured_repo
-    handoff = repo / ".legion/state/handoff/fixture.md"
-    handoff.parent.mkdir(parents=True)
-    handoff.write_text("Continue the fake task.\n", encoding="utf-8")
     for name in ("configuration/workflow.md", "scripts/index.md"):
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text("fixture", encoding="utf-8")

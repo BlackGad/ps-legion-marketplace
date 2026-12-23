@@ -38,7 +38,7 @@ List the repository's design documents (the Design home in `workflow.md`) that t
 
 ## Correction trace
 
-Keep the reason for each owner correction available across handoffs and account changes. Before Plan draft, record each applicable correction in the shared milestone handoff with its original incident evidence, the rule or behavior to ship, and how the Judge can check it. Give the Judge that record as an attachment from the first run, per [dispatch attachments](task-loop.md#dispatch-attachments). Before close-out, add the Judge's evidence linking each incident to the actual shipped rule or behavior, with any unresolved gap, and archive the trace with milestone history.
+Keep the reason for each owner correction available across handoffs and account changes. Before Plan draft, record each applicable correction in the [session handoff](takeover.md#save-the-handoff) with its original incident evidence, the rule or behavior to ship, and how the Judge can check it. Give the Judge that record as an attachment from the first run, per [dispatch attachments](task-loop.md#dispatch-attachments). Before close-out, add the Judge's evidence linking each incident to the actual shipped rule or behavior, with any unresolved gap, and archive the trace with milestone history.
 
 ## Execution choice
 

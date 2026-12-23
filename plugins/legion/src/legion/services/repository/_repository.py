@@ -39,7 +39,6 @@ PROJECT_FILE = Path(".legion/configuration/project.json")
 GENERATED_FILES = (
     *REQUIRED_FILES,
     "scripts/check-task.ps1",
-    "state/handoff/.gitkeep",
     "state/history/.gitkeep",
 )
 SCAFFOLD_FOLDERS = ("docs/plans", "temp")
@@ -352,7 +351,6 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
     create("configuration/project.json", reference("project-template.json"))
     create("configuration/workflow.md", _workflow(rules, has_gate, mode == "private"))
     create("scripts/index.md", _index(has_gate, gate if matches_gate else None))
-    create("state/handoff/.gitkeep", "")
     create("state/history/.gitkeep", "")
     for folder in SCAFFOLD_FOLDERS:
         (legion / folder).mkdir(parents=True, exist_ok=True)

@@ -15,7 +15,7 @@ Member mode applies if the hook declares it or either `LEGION_ROLE=member` or `L
 - Never use Legion's MCP tools or run Legion commands. Use [the supplied evidence](references/task.md#task-inputs-and-checks) for host records.
 - Do not download or install an SDK, runtime, package manager, or tool. Follow the [missing tool rule](references/task.md#machine-and-folder-safeguards).
 - Leave named container approval to the owner. Propose a named container source edit only at the owner's request. If it needs approval, stop the affected work and report what the owner needs to approve.
-- Do not edit the tracked handoff or save a durable choice. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
+- Do not edit the session handoff or save a durable choice. Quote the owner's words and your proposed scope (repository, personal or lesson) in plain words in the report so the overseer can save the choice.
 - Do not launch agents. **A summoned unit cannot summon.**
 
 **Requested work**

@@ -1,17 +1,29 @@
 import json
+from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
+from typing import IO, Any
 
 import anyio
 import pytest
+from app_fakes import make_link
 from launch_fakes import seed_guardian
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 
 from legion.core._guardian_store import guardian_notes
-from legion.core._home import repo_key
+from legion.core._context import overseer_pack, required_reads
+from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._place import find_place
 from legion.core._session_rename import rename_session
-from legion.core._session_store import create_session, read_session, sessions_folder
+from legion.core._session_handoff import read_handoff, save_handoff
+from legion.core._session_store import (
+    create_session,
+    read_session,
+    save_session,
+    sessions_folder,
+)
 from legion.core._stop_event import registered
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
@@ -60,6 +72,8 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert "Review the work." in answer(attached)
             assert note in answer(attached)
             assert "Console only: no channel connected." in answer(attached)
+            assert "No handoff saved for this session." in answer(attached)
+            assert '`overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>"})`' in answer(attached)
             assert attached.structuredContent is None
             assert call_id in mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": current})
             assert call_id not in answer(outside)
@@ -128,6 +142,204 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
         anyio.run(exercise)
 
 
+def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    seed_guardian(home, "river", "Review the work.")
+    own = create_session(home, "river", "codex", "account-a", tmp_path)
+    peer = create_session(home, "river", "codex", "account-b", tmp_path)
+    elsewhere = create_session(home, "stone", "codex", "account-c", tmp_path)
+    identifier, peer_launch = "d" * 32, "e" * 32
+    publish_launch(launch_path(home, identifier), own.tool, own.account, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id)
+    publish_launch(launch_path(home, peer_launch), peer.tool, peer.account, guardian=peer.guardian, repo=tmp_path, channel="", session_id=peer.id)
+    launch = read_guardian_launch(home, identifier)
+    foreign = read_guardian_launch(home, peer_launch)
+    assert launch is not None
+    assert foreign is not None
+    monkeypatch.setenv("LEGION_LAUNCH_ID", identifier)
+    place = find_place(tmp_path, home)
+    own_handoff = sessions_folder(home) / own.id / "handoff.md"
+
+    async def exercise() -> None:
+        async with create_connected_server_and_client_session(build(home)) as client:
+            assert not (await client.call_tool("overseer")).isError
+            assert required_reads(home, launch, []) == []
+            part = "## Now\nChecking receipts.\n\n## Evidence\n" + "One row of evidence.\n" * 110
+            saved = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "max_tokens": 1})
+            assert not saved.isError
+            assert answer(saved) == "Handoff saved."
+            assert not (await client.call_tool("context", {"path": str(tmp_path)})).isError
+            assert required_reads(home, launch, [place]) == []
+
+            for invalid, reason in (
+                ("", "Begin the handoff"),
+                ("## Work\nNo Now", "Begin the handoff"),
+                ("## Now\n" + "é" * 509, "Shorten the `## Now` section"),
+                ("## Now\n```text\n## Evidence\nHidden heading.", "Close the code fence"),
+                ("## Now\n```inline `code`\n```\n## Evidence\nHidden heading.", "Close the code fence"),
+                (f"## Now\nReview.\n## Evidence\n{launch.call_id}", "Remove any call IDs"),
+            ):
+                denied = await client.call_tool("overseer", {"session": launch.call_id, "handoff": invalid})
+                assert denied.isError
+                assert reason in answer(denied)
+                assert launch.call_id not in answer(denied)
+            for session in ("", peer.id, foreign.call_id):
+                denied = await client.call_tool("overseer", {"session": session, "handoff": "## Now\nOther work."})
+                assert denied.isError
+            assert not (sessions_folder(home) / peer.id / "handoff.md").exists()
+            assert own_handoff.read_bytes() == part.encode("utf-8")
+            assert (await client.call_tool("context", {"session": elsewhere.id})).isError
+            assert (await client.call_tool("context", {"session": own.id, "path": str(tmp_path)})).isError
+            invalid_id = await client.call_tool("context", {"session": [launch.call_id]})
+            assert invalid_id.isError
+            assert launch.call_id not in answer(invalid_id)
+
+            save_handoff(home, peer.id, part)
+            args = {"session": peer.id, "max_tokens": 1}
+            opened = await client.call_tool("context", args)
+            first = (opened.structuredContent or {})["result"]
+            assert first["pages"] == 2
+            heading = f"Handoff of session {peer.id}, for information. It is not work for this session.\n\n"
+            save_handoff(home, peer.id, "## Now\nNew peer work.")
+            assert own_handoff.read_bytes() == part.encode("utf-8")
+            assert required_reads(home, launch, [place]) == []
+            continued = await client.call_tool("context", {**args, "page": 2, "tag": first["tag"]})
+            second = (continued.structuredContent or {})["result"]
+            assert first["text"] + second["text"] == heading + part
+            assert second["next"] == ""
+            monkeypatch.setenv("LEGION_ROLE", "member")
+            assert (await client.call_tool("overseer", {"session": launch.call_id, "handoff": part})).isError
+            assert (await client.call_tool("context", args)).isError
+
+    with registered(home, account=(own.tool, own.account), launch_id=identifier, guardian=own.guardian, repo=repo_key(tmp_path), session_id=own.id):
+        anyio.run(exercise)
+
+
+def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    seed_guardian(home, "river", "Review the work.")
+    own = create_session(home, "river", "codex", "account-a", tmp_path)
+    peers = [create_session(home, "river", "codex", f"account-{i}", tmp_path) for i in range(6)]
+    # Sessions created together can share one clock tick.
+    peers = [replace(peer, last_used=peer.last_used + timedelta(minutes=i)) for i, peer in enumerate(peers)]
+    for i, peer in enumerate(peers):
+        save_session(home, peer)
+        rename_session(home, peer.id, f"Review {i}")
+        save_handoff(home, peer.id, "## Now\n<note> Work\n\nAnother line " + "x" * 200 + "\n## Evidence\nFull evidence")
+    identifier, peer_launch = "d" * 32, "e" * 32
+    for launch_id, session in ((identifier, own), (peer_launch, peers[-1])):
+        publish_launch(launch_path(home, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
+    launch = read_guardian_launch(home, identifier)
+    assert launch is not None
+    handoff = sessions_folder(home) / own.id / "handoff.md"
+    handoff.write_bytes(b"")
+    with registered(home, account=(peers[-1].tool, peers[-1].account), launch_id=peer_launch, guardian=own.guardian, repo=repo_key(tmp_path), session_id=peers[-1].id):
+        base = overseer_pack(home, launch)
+    assert "This session's handoff is empty." in base.text
+    lines = [line.strip() for line in base.text.splitlines() if line.startswith("    ") and " · Review " in line]
+    assert [line.split()[0] for line in lines] == [peer.id for peer in reversed(peers[1:])]
+    assert lines[0].startswith(f"{peers[-1].id} · Review 5 · {peers[-1].last_used.isoformat(timespec='seconds')} · running · <note> Work Another line ")
+    assert all(line.endswith("…") and len(line.split(" · ")[-1]) == 120 for line in lines)
+    assert "Full evidence" not in base.text
+    handoff.write_bytes(b"\xff")
+    (sessions_folder(home) / peers[-1].id / "handoff.md").write_bytes(b"\xff")
+    damaged = overseer_pack(home, launch)
+    assert f"Session {own.id} has a damaged handoff at {handoff}" in damaged.text
+    assert "restore a UTF-8 file" in damaged.text
+    assert f"{peers[-1].id} · Review 5 · {peers[-1].last_used.isoformat(timespec='seconds')} · Damaged handoff. That session can save a new one." in damaged.text
+    assert damaged.read_tag == base.read_tag
+    assert not damaged.unreadable
+    exact = "## Now\n" + "é" * 508 + "\n"
+    save_handoff(home, own.id, exact + "## Evidence\nFull own evidence.")
+    repaired = overseer_pack(home, launch)
+    assert "é" * 508 in repaired.text
+    assert "Full own evidence." not in repaired.text
+    assert repaired.read_tag == base.read_tag
+
+
+def test_handoff_write_refuses_a_linked_file(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    own = create_session(home, "river", "codex", "account-a", tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    path = sessions_folder(home) / own.id / "handoff.md"
+    make_link(path, outside)
+    assert read_handoff(home, own.id).state == "damaged"
+    with pytest.raises(ValueError, match="free of links"):
+        save_handoff(home, own.id, "## Now\nReview.")
+    assert list(outside.iterdir()) == []
+
+
+def test_handoff_limits_the_whole_part_in_utf8_bytes(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    own = create_session(home, "river", "codex", "account-a", tmp_path)
+    header = "## Now\r\n~~~text\r\n## A fenced heading\r\n~~~\r\n## Evidence\r\n"
+    part = header + "é" * ((1024 * 1024 - len(header)) // 2) + "a" * (len(header) % 2)
+    save_handoff(home, own.id, part)
+    saved = read_handoff(home, own.id)
+    assert saved.text == part
+    assert saved.now == "~~~text\r\n## A fenced heading\r\n~~~"
+
+    oversized = part + "x"
+    with pytest.raises(ValueError, match="Shorten the whole handoff to at most 1 MiB"):
+        save_handoff(home, own.id, oversized)
+    assert saved.path.read_bytes() == part.encode()
+
+    saved.path.write_bytes(oversized.encode())
+    refused = read_handoff(home, own.id)
+    assert refused.state == "damaged"
+    assert refused.text is None
+    assert "Shorten the whole handoff to at most 1 MiB" in refused.message
+    save_handoff(home, own.id, part)
+    assert read_handoff(home, own.id).text == part
+
+
+@pytest.mark.parametrize("keeps_failing", [False, True])
+def test_handoff_retries_file_sharing_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keeps_failing: bool) -> None:
+    home = tmp_path / "home"
+    own = create_session(home, "river", "codex", "account-a", tmp_path)
+    save_handoff(home, own.id, "## Now\nFirst save.")
+    path = sessions_folder(home) / own.id / "handoff.md"
+    original_open = Path.open
+    original_replace = Path.replace
+    reads = saves = 0
+
+    def busy_open(self: Path, mode: str = "r", buffering: int = -1, encoding: str | None = None, errors: str | None = None, newline: str | None = None) -> IO[Any]:
+        nonlocal reads
+        if self == path:
+            reads += 1
+            if reads == 1 or keeps_failing:
+                raise PermissionError("File is in use.")
+        return original_open(self, mode, buffering, encoding, errors, newline)
+
+    def busy_replace(self: Path, target: Path) -> Path:
+        nonlocal saves
+        if target == path:
+            saves += 1
+            if saves == 1 or keeps_failing:
+                raise PermissionError("File is in use.")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "open", busy_open)
+    monkeypatch.setattr(Path, "replace", busy_replace)
+
+    before = read_handoff(home, own.id)
+    if keeps_failing:
+        assert before.state == "unreadable"
+        assert "Retry the read" in before.message
+        with pytest.raises(ValueError, match="Retry the save"):
+            save_handoff(home, own.id, "## Now\nSecond save.")
+        with original_open(path, "rb") as stream:
+            assert stream.read() == b"## Now\nFirst save."
+    else:
+        assert before.state == "ok"
+        assert before.text == "## Now\nFirst save."
+        assert reads == 2
+        save_handoff(home, own.id, "## Now\nSecond save.")
+        assert saves == 2
+        assert read_handoff(home, own.id).text == "## Now\nSecond save."
+    assert list(path.parent.glob(".handoff.md.*.tmp")) == []
+
+
 def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     seed_guardian(home, "river", "Review the work.")
@@ -176,6 +388,8 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     home = tmp_path / "home"
     seed_guardian(home, "river", "Review the work.")
     own = create_session(home, "river", "claude", "account-a", tmp_path)
+    peer = create_session(home, "river", "claude", "account-b", tmp_path)
+    save_handoff(home, peer.id, "## Now\nEarlier peer work.")
     identifier = "d" * 32
     publish_launch(launch_path(home, identifier), own.tool, own.account, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", identifier)
@@ -191,10 +405,17 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
             call_id = text.splitlines()[0].split("`")[1]
             page = json.loads(text.split("`context(", 1)[1].split(")`", 1)[0])
             assert page["page"] == 2
+            save_handoff(home, peer.id, "## Now\nLater peer work.")
+            seed_guardian(home, "stone", "A new optional Guardian.")
+            config = settings_path(home)
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text('{"knowledgeEnabled": true}', encoding="utf-8")
+            (home / ".legion/knowledge").mkdir()
             while page:
                 result = await client.call_tool("context", page)
                 assert not result.isError
                 assert call_id not in answer(result)
+                text += answer(result)
                 data = result.structuredContent
                 assert data is not None
                 next_page = data["result"]["next"]
@@ -205,6 +426,22 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
                     assert "Legion context is " in answer(result)
                     break
             assert "" in json.loads(reads.read_bytes())["texts"]
+            assert "Earlier peer work." in text
+            assert "Later peer work." not in text
+            assert "A new optional Guardian." not in text
+            assert "Knowledge hub index:" not in text
+
+            full = answer(await client.call_tool("context", {"max_tokens": 0}))
+            assert "Later peer work." in full
+            assert "stone" in full
+            assert "Knowledge hub index:" in full
+
+            opened = await client.call_tool("context", {"max_tokens": 8000})
+            snapshot = (opened.structuredContent or {})["result"]
+            guardian_notes(home, "river").write_text("Changed required note.\n" * 4300, encoding="utf-8")
+            restarted = await client.call_tool("context", {"max_tokens": 8000, "page": 2, "tag": snapshot["tag"]})
+            assert restarted.isError
+            assert "read again from page 1" in answer(restarted)
 
     with registered(home, account=(own.tool, own.account), launch_id=identifier, guardian=own.guardian, repo=repo_key(tmp_path), session_id=own.id):
         anyio.run(exercise)

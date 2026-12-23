@@ -13,6 +13,9 @@ import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
 from launch_fakes import register_launch, seed_guardian, write_guardian_registration
+from legion.core._launch_record import read_guardian_launch
+from legion.core._session_handoff import save_handoff
+from legion.core._session_store import create_session, sessions_folder
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
@@ -408,7 +411,7 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
     assert "main     telegram  keeper    claude, codex" in output
     assert any(line.split() == ["keeper", "asleep"] for line in output.splitlines())
     facts = {line.split()[0]: line.split()[-1] for line in output.splitlines() if line.startswith(("Repository ", "Newest tag ", "Handoff ", "Assigned Guardian ", "Backlog "))}
-    assert facts == {"Repository": "Shared", "Newest": "none", "Handoff": "no", "Assigned": "none", "Backlog": "0"}
+    assert facts == {"Repository": "Shared", "Newest": "none", "Assigned": "none", "Backlog": "0"}
     assert report.repository.mode == "Shared"
     assert report.repository.newest_tag is None
     assert report.problems == []
@@ -455,19 +458,27 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
 
 
 @pytest.mark.integration
-def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, Path]) -> None:
+def test_status_handoff_prefers_calling_session(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     repo, home = parity_home
-    (repo / ".legion/state/handoff/keeper.md").unlink()
-    assert status(repo, home).repository.handoff is False
+    assert status(repo, home).repository.handoff is None
     seed_guardian(home, "keeper", "# Keeper\n")
-    seed_guardian(home, "other", "# Other\n")
     _repository.write_guardian(repo, "keeper")
-    assert status(repo, home).repository.handoff is False
-    write(repo / ".legion/state/handoff/other.md", "peer")
-    assert status(repo, home).repository.handoff is False
-    write(repo / ".legion/state/handoff/keeper.md", "mine")
+    caller_id = register_launch(home, repo=repo, guardian="keeper", session=True)
+    caller = read_guardian_launch(home, caller_id)
+    assert caller is not None
+    latest = create_session(home, "keeper", "codex", "codex-a", repo)
+    save_handoff(home, latest.id, "## Now\nRecent work.")
+    assert status(repo, home).repository.handoff == "ok"
+    monkeypatch.setenv("LEGION_LAUNCH_ID", caller_id)
+    assert status(repo, home).repository.handoff == "missing"
+    path = sessions_folder(home) / caller.session_id / "handoff.md"
+    path.write_bytes(b"")
+    assert status(repo, home).repository.handoff == "empty"
+    assert status(repo.parent, home).repository.handoff == "empty"
+    path.write_bytes(b"\xff")
     report = status(repo, home)
-    assert report.repository.handoff is True
+    assert report.repository.handoff == "damaged"
+    assert any(f"damaged handoff at {path}" in warning for warning in report.warnings)
 
 
 def write(path: Path, text: str) -> Path:
@@ -1080,14 +1091,15 @@ def test_repository_requires_complete_tracked_scaffold_and_inner_private_history
     write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
     write(legion / "configuration/project.json", '{"schemaVersion":1}')
     _repository.write_guardian(tmp_path, "keeper")
-    write(legion / "state/handoff/keeper.md", "Pick up the guide.\n")
+    session = create_session(home, "keeper", "codex", "codex-a", tmp_path)
+    save_handoff(home, session.id, "## Now\nPick up the guide.\n")
     write(head_file(tmp_path), '{"last":"0abcdefghi","pending":null}')
     monkeypatch.chdir(tmp_path)
     assert run(["--home", str(home), "status", "--no-color"]) == 0
     lines = [line.split() for line in capsys.readouterr().out.splitlines()]
     assert ["Repository", "Private"] in lines
     assert ["Newest", "tag", "0abcdefghi"] in lines
-    assert ["Handoff", "yes"] in lines
+    assert ["Handoff", "saved"] in lines
 
 
 def head_file(repo: Path) -> Path:

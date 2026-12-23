@@ -59,7 +59,10 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
         if marker := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line):
             run, tail = marker.groups()
             if not fence:
-                fence = run
+                if run.startswith("`") and "`" in tail:
+                    visible[index] = line
+                else:
+                    fence = run
             elif run.startswith(fence) and not tail.strip():
                 fence = ""
         elif not fence:

@@ -4,21 +4,18 @@ import stat
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel
 
 from legion.core._home import (
-    check_guardian_id,
     find_repo_root,
-    handoff_path,
-    is_reparse,
     legion_home,
     owner_path_safe,
     resolve_directory,
     same_path,
 )
 from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _queue
 from legion.services.channels._inbox import has_pending
@@ -60,11 +57,12 @@ class BriefLaunch(BaseModel):
     account: str
     tool: str
     channel: str
+    session: str | None
 
 
 class BriefFile(BaseModel):
     path: str | None
-    state: Literal["ok", "missing", "unreadable"] = "ok"
+    state: HandoffState = "ok"
     text: str | None = None
     truncated: bool = False
 
@@ -91,7 +89,6 @@ class TakeoverBrief(BaseModel):
     files: dict[str, BriefFile]
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
-    handoff_peers: list[str]
     inbox_pending: bool
     channel_pending: bool
     warnings: list[str]
@@ -111,27 +108,6 @@ def _read_file(path: Path, root: Path) -> BriefFile:
         return BriefFile(path=str(path), state="missing")
     except (OSError, UnicodeError):
         return BriefFile(path=str(path), state="unreadable")
-
-
-# Other Guardians' handoffs: regular files named <guardian>.md, read only to learn their work.
-def _handoff_peers(repo: Path, own: Path) -> list[str]:
-    folder = own.parent
-    if not folder.is_dir() or not owner_path_safe(folder, repo):
-        return []
-    try:
-        paths = sorted(folder.iterdir())
-    except OSError:
-        return []
-    peers = []
-    for path in paths:
-        if path.suffix != ".md" or path == own or is_reparse(path) or not path.is_file():
-            continue
-        try:
-            check_guardian_id(path.stem)
-        except ValueError:
-            continue
-        peers.append(path.relative_to(repo).as_posix())
-    return peers
 
 
 def _collection[T](items: list[T], *, read_failed: bool = False) -> BriefCollection[T]:
@@ -175,7 +151,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
     repo = overseer_repository(folder, "read a takeover brief")
     home = resolve_directory(legion_home(home))
     receipt = takeover_launch(repo, home)
-    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=receipt.channel)
+    launch = BriefLaunch(guardian=receipt.guardian, account=receipt.account, tool=receipt.tool, channel=receipt.channel, session=receipt.session_id or None)
     settings_state, settings, _ = read_settings_state(home)
     accounts = [BriefAccount(id=agent.id, tool=agent.tool) for agent in settings.agents] if settings else []
     limits: list[str] = []
@@ -183,13 +159,19 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
     if local_accounts:
         with ThreadPoolExecutor(max_workers=len(local_accounts)) as executor:
             limits = list(executor.map(lambda account: limit_summary(home, *account, progress=progress), local_accounts))
-    own_handoff = handoff_path(repo, receipt.guardian)
     repo_files = {
         "project": repo / PROJECT_FILE,
         "scripts": repo / ".legion/scripts/index.md",
-        "handoff": own_handoff,
     }
     files = {key: _read_file(path, repo) for key, path in repo_files.items()}
+    handoff_warning = []
+    if launch.session:
+        handoff = read_handoff(home, launch.session)
+        data = handoff.text.encode("utf-8") if handoff.text is not None else None
+        preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None
+        files["handoff"] = BriefFile(path=str(handoff.path), state=handoff.state, text=preview, truncated=data is not None and len(data) > FILE_BYTES)
+        if handoff.state in {"damaged", "unreadable"}:
+            handoff_warning.append(handoff.message)
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)
     return TakeoverBrief(
@@ -201,8 +183,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         files=files,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
-        handoff_peers=_handoff_peers(repo, own_handoff),
         inbox_pending=has_pending(receipt.guardian, home),
         channel_pending=_queue.has_pending(home, receipt.guardian, receipt.channel),
-        warnings=dispatch_warnings,
+        warnings=dispatch_warnings + handoff_warning,
     )

@@ -263,7 +263,7 @@ def test_context_read_takes_no_write_fields(tmp_path: Path) -> None:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             read, write = tools["context"], tools["context_write"]
             assert "remember" not in tools
-            assert set(read.inputSchema["properties"]) == {"path", "page", "tag", "max_tokens"}
+            assert set(read.inputSchema["properties"]) == {"path", "page", "tag", "max_tokens", "session"}
             assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override"}
             assert set(write.inputSchema["required"]) == {"action", "text"}
             assert read.annotations is not None

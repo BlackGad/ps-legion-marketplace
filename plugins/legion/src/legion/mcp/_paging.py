@@ -42,6 +42,7 @@ async def paged[T](
     tag: str | None = None,
     max_tokens: int | None = None,
     complete: Callable[[], Awaitable[None]] | None = None,
+    check_current_text: bool = True,
 ) -> T | Page:
     # Protected tools must authorize the caller and supply a launch scope before entering.
     home = resolve_directory(home)
@@ -63,7 +64,7 @@ async def paged[T](
         if complete is not None:
             snapshot = json.loads(rendered)
             rendered = snapshot["text"]
-            if page != snapshot["next"] or rendered != await produce():
+            if page != snapshot["next"] or (check_current_text and rendered != await produce()):
                 raise ValueError(_RESTART)
         pages = _split(rendered, budget)
     else:

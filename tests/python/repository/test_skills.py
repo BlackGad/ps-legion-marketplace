@@ -188,8 +188,8 @@ def test_milestone_flow_matches_model_stages() -> None:
 
 def test_strategy_handoff_has_one_position_source() -> None:
     handoff = read("legion-overseer/references/handoff-template.md")
-    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
-    assert "## State\nActivity: none\n" in handoff
+    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Now", "Branch", "Legion running", "Next action", "Open decisions", "Recent evidence"]
+    assert handoff.startswith("## Now\nActivity: none\n")
     assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
@@ -561,7 +561,7 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "approval",
         "session itself is ending",
         "tool skill named in your overseer context pack",
-        "without pushing",
+        "save the handoff",
         "within about 60 seconds",
         "oldest pending dispatch",
         "every other pending dispatch",

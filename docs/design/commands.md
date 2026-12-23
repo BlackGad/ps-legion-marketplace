@@ -359,8 +359,8 @@ guardian-a  asleep
 Knowledge          on
 Repository         Private
 Newest tag         none
-Handoff            yes
 Assigned Guardian  guardian-a
+Handoff            saved
 Strategy           no current work
 Backlog            0
 

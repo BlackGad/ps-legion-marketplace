@@ -16,7 +16,7 @@ from legion.core._run import RunResult, run_command
 if sys.platform == "win32":
     import _winapi
 
-FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/handoff/.gitkeep", "state/history/.gitkeep")
+FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/history/.gitkeep")
 MODES = ("private", "shared")
 
 
@@ -179,17 +179,6 @@ def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path
 
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", MODES)
-def test_setup_creates_handoff_folder_not_file(repo: Path, mode: Literal["private", "shared"]) -> None:
-    lines = setup(repo, mode)
-    legion = repo / ".legion"
-    assert "created .legion/state/handoff/.gitkeep" in lines
-    assert (legion / "state/handoff").is_dir()
-    assert not (legion / "state/handoff.md").exists()
-    assert setup(repo, mode) == [f"skip: {mode.title()} orchestration (already done)"]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("mode", MODES)
 def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> None:
     before = git(repo, "rev-parse", "HEAD")
     original = snapshot(repo)
@@ -203,6 +192,7 @@ def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> Non
     for name in ("docs/plans", "temp"):
         assert (legion / name).is_dir()
     assert not (legion / "docs/specs").exists()
+    assert not (legion / "state/handoff").exists()
     workflow = (legion / "configuration/workflow.md").read_text(encoding="utf-8")
     assert "Rules file: `AGENTS.md`" in workflow
     assert "Delivery: `merge-request`" in workflow
@@ -296,7 +286,7 @@ def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private",
     for name, value in tree.items():
         assert snapshot(legion)[name] == value
     owner = legion if mode == "private" else repo
-    assert "state/handoff/.gitkeep" in git(owner, "ls-files")
+    assert "state/history/.gitkeep" in git(owner, "ls-files")
     edited = [legion / "configuration/workflow.md"]
     if mode == "shared":
         edited += [repo / "AGENTS.md", repo / ".gitignore"]
@@ -315,7 +305,7 @@ def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private",
 def test_pending_setup_refusal(repo: Path, mode: Literal["private", "shared"], kind: str) -> None:
     setup(repo, mode)
     owner = repo / ".legion" if mode == "private" else repo
-    relative = "state/handoff/.gitkeep" if mode == "private" else ".legion/state/handoff/.gitkeep"
+    relative = "state/history/.gitkeep" if mode == "private" else ".legion/state/history/.gitkeep"
     path = owner / relative
     if kind == "partial-stage":
         path.write_text("staged", encoding="utf-8")
@@ -357,7 +347,7 @@ def test_partial_setup_and_unrelated_files(repo: Path, mode: Literal["private", 
     (owner / "other.txt").write_text("unrelated", encoding="utf-8")
     git(owner, "add", "other.txt")
     lines = setup(repo, mode)
-    assert "skip: .legion/state/handoff/.gitkeep (already done)" in lines
+    assert "skip: .legion/scripts/index.md (already done)" in lines
     assert "created .legion/state/history/.gitkeep" in lines
     assert git(owner, "diff", "--cached", "--name-only") == "other.txt"
     assert "other.txt" not in git(owner, "show", "--name-only", "--format=", "HEAD")
@@ -539,7 +529,7 @@ def test_failed_commit_recovery_and_literal_name(repo: Path) -> None:
 def test_hidden_untracked_files(repo: Path) -> None:
     git(repo, "config", "status.showUntrackedFiles", "no")
     setup(repo, "shared")
-    assert ".legion/state/handoff/.gitkeep" in git(repo, "ls-files")
+    assert ".legion/state/history/.gitkeep" in git(repo, "ls-files")
 
 
 @pytest.mark.integration
@@ -621,15 +611,15 @@ def test_shared_refuses_ignored_scaffold_before_writing(repo: Path) -> None:
 
 @pytest.mark.integration
 def test_existing_directory_at_file_destination_is_refused(repo: Path) -> None:
-    handoff = repo / ".legion/state/handoff/.gitkeep"
-    handoff.mkdir(parents=True)
-    (handoff / "notes.txt").write_text("owner notes", encoding="utf-8")
+    placeholder = repo / ".legion/state/history/.gitkeep"
+    placeholder.mkdir(parents=True)
+    (placeholder / "notes.txt").write_text("owner notes", encoding="utf-8")
     head = git(repo, "rev-parse", "HEAD")
     with pytest.raises(RuntimeError, match="not a regular file"):
         setup(repo, "shared")
     assert git(repo, "rev-parse", "HEAD") == head
     assert git(repo, "ls-files", ".legion") == ""
-    assert (handoff / "notes.txt").read_text(encoding="utf-8") == "owner notes"
+    assert (placeholder / "notes.txt").read_text(encoding="utf-8") == "owner notes"
 
 
 @pytest.mark.integration

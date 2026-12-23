@@ -26,15 +26,15 @@ Reply through the channel named in the base context. The launch receipt's `chann
 
 Name the chosen account before any authorized relaunch. Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
-After approval, the order is strict: give the owner the reopen instructions first; write and commit an accurate handoff; the owner reopens that Guardian from a terminal; stop old-session overseer work. The command is:
+After approval, give the owner the launch command, [save the handoff](takeover.md#save-the-handoff), and close the launch. Bare `legion` in the launch repository tries to reopen the most recent eligible conversation. Check the short ID shown at startup.
+
+To start a fresh session with explicit account or channel settings, use this form.
 
 ```text
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
 ```
 
-The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including session continuation, account selection and channel defaults.
-
-The replacement session reads the base and place context and then the brief ([takeover steps](takeover.md)), and confirms on the verified channel. If the launch fails, the owner reopens it explicitly; the closed session does not continue. A different Guardian reads the peer handoff and writes its own.
+The opened session follows the [takeover steps](takeover.md) and confirms on the verified channel. If the owner asks to pick up work from another session of this Guardian, read its handoff by short ID. See [legion-personalisation](../../legion-personalisation/SKILL.md) for continuation and account selection.
 
 ## Read owner messages
 
@@ -42,4 +42,4 @@ Use the reference for your CLI in the connected channel skill. It tells you whet
 
 ## Owner questions
 
-Before every owner question after the context read, write the exact decision needed in the handoff and commit it. Questions before the read write nothing. Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+Record the exact decision needed under Open decisions and follow the [handoff save rule](takeover.md#save-the-handoff). Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
