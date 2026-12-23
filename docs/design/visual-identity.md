@@ -20,7 +20,7 @@ The order comes from Overlord. The thin lit lines, plain shapes and dark space c
 
 ## The mark
 
-**Built.** The mark is an amber diamond above two cyan bars. The diamond is the owner, the bars are the team. The mark and the name keep their [existing artwork](../images/banner.svg).
+The mark is an amber diamond above two cyan bars. The diamond is the owner, the bars are the team. **Built** as [artwork](../images/banner.svg), which keeps its own colours. The forms for a terminal are not built.
 
 | Place | What to use |
 | --- | --- |
@@ -37,6 +37,7 @@ A colour says what something is or how much attention it needs. Names, states an
 
 | Role | On dark | On light | Used for |
 | --- | --- | --- | --- |
+| Name | `#00FAFE` | `#007E87` | The name in the header and its double line |
 | Text | `#E4EAF2` | `#1B2733` | Titles of work, explanations, the words beside keys |
 | Muted | `#8C9BAE` | `#5A6877` | Keys, side actions, less important facts |
 | Legion | `#00CADD` | `#006B73` | Titles of sections, Guardians, work that runs, a command to run |
@@ -54,26 +55,29 @@ A colour says what something is or how much attention it needs. Names, states an
 
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
 - Success, warning and error show real results and conditions. They are not decoration. The softer green of an account is a name, not a result.
-- The name in a header has the cyan of the mark, `#00FAFE`.
+- Text stays easy to read on its background, less important facts too.
 
-**Colour is not the only sign.** A word or a mark carries the same meaning, so a page without colour loses nothing. See [text with and without colour](console.md#text-with-and-without-colour).
+**Colour is not the only sign.** A word or a mark carries the same meaning, so a page without colour keeps its meaning. See [text with and without colour](console.md#text-with-and-without-colour).
 
 ### In a terminal
 
-The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark, because Legion cannot tell in every terminal which background it has. On a light background, `--no-color` gives plain readable text.
+The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark. Legion cannot tell in every terminal which background it has, and these colours are hard to read on a light one. `--no-color` helps there.
+
+The row of the current choice sets both its background and its text.
 
 A terminal with 16 colours shows the nearest ones:
 
 | Role | 16 colours |
 | --- | --- |
-| Muted, Column | Grey |
-| Legion | Bright cyan |
+| Muted, Column | Bright black, which is a grey |
+| Name, Legion | Bright cyan |
 | Line | Cyan |
 | ID | Bright blue |
 | Account | Green |
 | Owner | Bright yellow |
 | Review | Bright magenta |
 | Success, Warning, Error | Bright green, yellow, red |
+| Surface | None. The `❯` marks the row |
 
 ## Lines and shapes
 
@@ -82,18 +86,17 @@ Straight lines, right angles and free space. Lines are thin.
 | Shape | Meaning | In a terminal |
 | --- | --- | --- |
 | Diamond | The owner | `◆` |
-| Slanted bar | A Guardian | `▰` |
 | Square | A member, or a piece of work | `■` |
 | Hexagon outline | An independent review | `⬡` |
 | Stacked outlines | A handoff or another saved record | `≡` |
 | Line with squares | A path of work and its steps | Only in diagrams |
-| Row of slanted bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
+| Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
 | Single line | Separates groups | `───` |
 
 - A shape stands beside its name, not in place of it.
 - A line connects things that really are connected. A step on a path is a real step.
-- When a terminal cannot show a shape, the name stands alone.
+- The shapes need a font that has them, such as Cascadia Mono. Legion cannot tell which font a terminal uses.
 
 There are no rounded frames, circuit boards, chrome, strong gradients or realistic objects. A picture may give a line a little light. A terminal page has none.
 
@@ -130,11 +133,12 @@ Legion views ──────────────────────�
 | Session | Blue ID, cyan Guardian, title as ordinary text, soft green account. The last activity is green within the last hour, then muted |
 | Limits | A bar and the number in green, yellow below 25%, red when nothing is left. The reset time is muted. Lines between the groups, no vertical lines |
 | Current choice | Amber `❯` and text on a dark blue row |
-| A short list of states | Shape, name, and the state in a column on the right |
-| Work that runs | Cyan, with a word such as `Running` |
-| Review | Violet, with a word such as `In progress` |
+| Work that runs | Cyan `■`, with a word such as `Running` |
+| Review | Violet `⬡`, with a word such as `In progress` |
+| Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
-| Side action, such as Back or Show all | Muted |
+| `+ New session` | Ordinary text when it is not the current choice. The `+` says that it creates something |
+| Side action, such as Back or Show all | Muted. Show all stands below its list, Back and Exit in a group of their own |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
 | Keys | One line above them. Keys are muted, their words are ordinary text, and the word of an action that destroys something is red |
@@ -150,19 +154,11 @@ Limits ────────────────────────�
   claude-a    ▰▰▰▰▱▱▱▱▱▱  42%  [in 2 hrs]   ▰▰▱▱▱▱▱▱▱▱  18% ❗ [in 3 days]
 ```
 
-The bar repeats the number beside it.
-
-And a short list of states:
-
-```text
-  ■  Build                                                     Complete
-  ⬡  Independent review                                     In progress
-  ≡  Handoff                                                      Saved
-```
+The bar repeats the number beside it. The other columns of the limits look the same.
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
 
-When space is tight, the double line and the bars go first, then the wide letters of the name. Useful text stays. [Width](console.md#width) says how lists and tables shrink.
+When space is tight, the double line and the bars go first, then the wide letters of the name. After that [lists and tables shrink](console.md#width) as they do today.
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
@@ -170,9 +166,19 @@ JSON holds data only. Files, logs and chat text have the same words and lines wi
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
 
-So a change of the look is a change of that file. The HTML form of a view uses the same roles with its own styles.
+So the look is changed in that file. The HTML form of a view uses the same roles with its own styles.
 
-**Why:** one place keeps every page alike, and nobody has to search for colours.
+The drawing engine stays the one that exists. For this look it needs:
+
+- the roles above
+- a header
+- a bar with a filled and an empty part
+- a line of keys, where each key has its word and may destroy something
+- a fix whose command has its own colour
+
+There is no choice of themes and no second engine. When a part gets the new look, its old one goes.
+
+**Why:** one place keeps every page alike.
 
 ## Diagrams and pictures
 
@@ -197,6 +203,8 @@ Cyan leads, amber is rare, and violet appears where a review matters. SVG is the
 Look at a list, a table of numbers, a question and a problem:
 
 1. In a wide and a narrow terminal.
-2. On a dark and a light background.
-3. With full colour, 16 colours and no colour.
+2. With full colour, 16 colours and no colour.
+3. On a light background without colour.
 4. As JSON, which stays the same.
+
+Look at a picture on the light and the dark page of GitHub.
