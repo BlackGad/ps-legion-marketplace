@@ -214,25 +214,32 @@ def _report_overseer(
     pair: str | None = None,
     kind: str | None = None,
 ) -> None:
+    from legion.cli._new_session_page import launch
+    from legion.core._settings_io import SettingsError
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
     from legion.services.channels import _overseer
     from legion.services.channels._channel import ChannelError
     from legion.services.repository._repository import RepositoryError
-    from legion.core._settings_io import SettingsError, load_or_empty
-
-    from legion.services.installation._tool_install import load_tools
-    from legion.services.lifecycle._lifecycle import account_guidance, first_run
 
     home = _home.legion_home(context.obj)
     try:
-        if context.command is main and not load_or_empty(home, references=False).agents:
-            click.echo("No accounts yet.\n" + "\n".join(account_guidance(load_tools(), legion=_owner_command(context))), err=True)
-            context.exit(1)
-        # Validate pairing options before first-run setup can write anything.
-        if pair is None and kind is None:
-            first_run(home)
-        context.exit(_overseer.run(repo, home, account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=pick, pair=pair, kind=kind))
+        code = launch(
+            repo,
+            home,
+            owner_command=_owner_command(context),
+            no_color=context.find_root().color is False,
+            account=account,
+            guardian=guardian,
+            tool=tool,
+            channels=channels,
+            no_channel=no_channel,
+            arguments=arguments,
+            pick=pick,
+            pair=pair,
+            kind=kind,
+        )
+        context.exit(code)
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)

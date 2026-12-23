@@ -139,12 +139,12 @@ A page that only asks something, such as pairing a channel, has no such command 
 
 ## Interactive pages
 
-An interactive page needs a person at a terminal. Without one, `legion` does not wait for a key that will never come. It stops with an error that names the command to use instead.
+An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in a prepared repository. **Built.**
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
 | Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
-| New session | First the Guardian, then the account | A Guardian can be created here. Without an account, the page shows the command that adds one |
+| New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without an account, the page shows the command that adds one |
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
@@ -167,6 +167,8 @@ Pages follow the same rules everywhere:
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - Pages use their own screen, so the terminal looks as before when `legion` ends.
 
+**Built** for New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The screen scrolls to keep the pointer visible and puts the keys below the list. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. Leaving the pages before finishing a choice leaves the configuration and sessions as they were.
+
 ## In a chat
 
 A chat has no menus and no colours. The Guardian runs the command without a terminal and puts its text into a code block, or reads the JSON when it needs the values for a decision. For a phone it asks for a narrow width. The owner answers in words, such as a name from the list.
@@ -182,7 +184,7 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 **Built.** The engine uses Rich to measure terminal columns, format colour and wrap lines. The rest of Legion uses the engine's view pieces and renderer.
 
-**Not built.** Interactive pages use Questionary for keys and typing.
+**Built.** Interactive pages use prompt_toolkit for keys, text entry and the alternate screen. The shared renderer draws the page content.
 
 ## Adding a view
 

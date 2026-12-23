@@ -20,8 +20,11 @@ _HEADER = "table.header"
 _NOTE = "note"
 _SECTION = "section.title"
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
-_THEME = Theme({_BORDER: "grey70", _HEADER: "italic underline grey93", _NOTE: "grey70", _SECTION: "bold plum2", "account": "pale_green3", "low": "yellow", "empty": "red"})
-_STANDARD_THEME = Theme({_BORDER: "white", _HEADER: "italic underline bright_white", _NOTE: "white", _SECTION: "bold magenta", "account": "green"}, inherit=False)
+_PAGE_ROLES = {"add": "green", "danger": "red", "side": "italic grey70"}
+_THEME = Theme({_BORDER: "grey70", _HEADER: "italic underline grey93", _NOTE: "grey70", _SECTION: "bold plum2", "account": "pale_green3", "low": "yellow", "empty": "red", **_PAGE_ROLES})
+_STANDARD_THEME = Theme(
+    {_BORDER: "white", _HEADER: "italic underline bright_white", _NOTE: "white", _SECTION: "bold magenta", "account": "green", **_PAGE_ROLES, "side": "italic bright_black"}, inherit=False
+)
 
 
 def _text(value: str, style: str = "") -> Text:
@@ -96,13 +99,13 @@ class Renderer:
         self.width = max(2, width) if width is not None else None
         self.color = color
 
-    def write(self, view: View, output: TextIO) -> None:
+    def write(self, view: View, output: TextIO, *, screen: bool = False) -> None:
         console = Console(
             file=output,
             force_terminal=self.color,
             force_jupyter=False,
-            color_system="auto" if self.color else None,
-            legacy_windows=None if self.color else False,
+            color_system=("truecolor" if screen else "auto") if self.color else None,
+            legacy_windows=None if self.color and not screen else False,
             theme=_THEME,
         )
         if console.color_system in {"standard", "windows"}:
@@ -158,7 +161,7 @@ class Renderer:
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
-            return [line for value in piece.lines for line in self._wrap(_text(value), console)]
+            return [line for value in piece.lines for line in self._wrap(_cell_text(value, tight=False) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _NOTE), console) if piece.empty else []
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
