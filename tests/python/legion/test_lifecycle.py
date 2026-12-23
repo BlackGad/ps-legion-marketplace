@@ -346,11 +346,11 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     guidance = add.stderr
     assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
-    assert out.endswith("\n\n" + guidance)
-    assert "also on this computer, outside Legion\n" in out
+    ordered(out, "Next: add your first account", "Tools you can use", "Fourth CLI", "legion account add <tool> <name>", "Example: legion account add codex codex-personal")
+    assert "Also on this computer, outside Legion ─" in out
     assert "Legion not installed" in out
-    assert "knowledge:" not in out
-    assert "repo none" not in out
+    assert "Knowledge " not in out
+    assert "Repository " not in out
 
     signed_out = "Next: sign in to your account\n  Run this command and follow the sign-in prompts.\n\n  legion account signin codex-personal\n"
     for shim in lifecycle.bin_dir.glob("codex*"):
@@ -367,11 +367,11 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert "available\n" not in added.output
     assert added.output.endswith("\n\n" + signed_out)
     guardian_step = (
-        "  Open a terminal in your project folder and run:\n\n  legion\n\n  Legion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.\n"
+        "Open a terminal in your project folder and run:\n\n  legion\n\nLegion asks the questions it needs to help you create a Guardian, the lasting identity that leads the work for you.\n"
     )
     out = invoke("status").output
     assert "sign-in needed" not in out
-    assert out.endswith("\n\nNext: set up your Guardian\n  If you haven't signed in yet, run:\n\n  legion account signin codex-personal\n\n" + guardian_step)
+    assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\nIf you haven't signed in yet, run:\n\n  legion account signin codex-personal\n\n" + guardian_step)
     data = json.loads(invoke("status", "--json").output)["data"]
     assert data["accounts"][0]["login_file_present"] is None
     assert "local_login_file_present" not in data["accounts"][0]
@@ -381,17 +381,20 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     invoke("account", "add", "claude", "claude-personal", "--source", str(lifecycle.source), "--yes")
     out = invoke("status").output
     assert "sign-in needed" not in out
-    assert out.endswith("\n\nNext: set up your Guardian\n  If you haven't signed in yet, run:\n\n  legion account signin codex-personal\n  Or sign in to another of your accounts.\n\n" + guardian_step)
+    assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith(
+        "\nIf you haven't signed in yet, run:\n\n  legion account signin codex-personal\nOr sign in to another of your accounts.\n\n" + guardian_step
+    )
 
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
     (lifecycle.home / ".legion/agents/codex-personal/auth.json").touch()
     out = invoke("status").output
-    assert any(line.startswith("  claude-personal  claude  local  legion ") and ", sign-in needed" in line for line in out.splitlines())
-    assert out.endswith("\n\nNext: set up your Guardian\n" + guardian_step)
+    assert any(line.split()[:4] == ["claude-personal", "claude", "local", "legion"] and ", sign-in needed" in line for line in out.splitlines())
+    assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\n" + guardian_step)
 
     seed_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
-    assert out.endswith("guardians\n  keeper  asleep\n")
+    assert "Guardians ─" in out
+    assert out.endswith("\nGuardian  State   Channel\nkeeper    asleep\n")
     assert "Next:" not in out
     no_probe.assert_not_called()
 
@@ -1102,7 +1105,7 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
         settings["agents"] = [{"id": "member-a", "tool": "claude", "configDir": str(lifecycle.account("claude"))}]
         lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
         lines = lifecycle.invoke("status").stdout.splitlines()
-        assert "Next: add a local account" in lines
+        assert any(line.startswith("Next: add a local account ─") for line in lines)
         assert not any("account signin member-a" in line for line in lines)
         assert not any("Example:" in line and "account add claude" in line for line in lines)
     elif scenario == "hints":
@@ -1216,7 +1219,7 @@ def test_install_fails_accounts_using_rejected_path_command(lifecycle: Lifecycle
 
     (lifecycle.home / ".legion/run").mkdir()
     status = lifecycle.invoke("status")
-    assert str(folders[0]) in status.stdout
+    assert f"~/.legion/agents/{folders[0].name}" in status.stdout
     assert reason not in status.output
     assert "Checking the Copilot CLI version on PATH" not in status.output
     assert "Some steps need approval. Run legion install." in status.stderr
@@ -1652,11 +1655,11 @@ def test_status_and_install_use_stock_default_folders(lifecycle: Lifecycle, monk
     login_hint = ", sign-in needed" if sys.platform in ("win32", "linux") else ""
     ordered(
         result.output,
-        "accounts\n",
-        f"claude1  claude  local  legion {lifecycle.version}{login_hint}  {account}",
-        "also on this computer, outside Legion\n",
-        f"claude  {claude}  Legion {lifecycle.version}",
-        f"codex   {codex}   Legion {lifecycle.version}",
+        "Accounts ─",
+        f"claude1  claude  local      legion {lifecycle.version}{login_hint}  ~/.legion/agents/{account.name}",
+        "Also on this computer, outside Legion ─",
+        f"claude  ~/{claude.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}",
+        f"codex   ~/{codex.relative_to(lifecycle.home).as_posix()}   Legion {lifecycle.version}",
     )
     after = [calls(log) for log in logs]
     assert after == before
@@ -1676,7 +1679,7 @@ def test_install_repairs_unregistered_marketplace_with_cached_plugin(lifecycle: 
     state = read_json(state_file)
     state["marketplaces"] = {}
     state_file.write_text(json.dumps(state), encoding="utf-8")
-    assert f"claude  {folder}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
+    assert f"claude  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     result = lifecycle.install()
     ordered(result.output, "claude plugin marketplace add", f"claude plugin install {PLUGIN}")
     lifecycle.assert_plugin("claude", folder, lifecycle.version)
@@ -1694,7 +1697,7 @@ def test_install_enables_a_disabled_plugin_with_a_cached_version(lifecycle: Life
     if tool == "copilot":
         state["plugins"].insert(0, "legion@other")
     state_file.write_text(json.dumps(state), encoding="utf-8")
-    assert f"{tool}  {folder}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
+    assert f"{tool}  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     result = lifecycle.install()
     assert f"{tool} plugin {'add' if tool == 'codex' else 'install'} {PLUGIN}" in result.output
     assert "plugin marketplace add" not in result.output
@@ -1757,7 +1760,7 @@ def test_uv_uses_registered_claude_copy_when_a_newer_cache_remains(lifecycle: Li
     stale.write_text('{"name":"legion","version":"999.0.0"}', encoding="utf-8")
     registration = {"plugins": {PLUGIN: [{"scope": "user", "installPath": str(active)}]}}
     (folder / "plugins/installed_plugins.json").write_text(json.dumps(registration), encoding="utf-8")
-    assert f"claude  {folder}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
+    assert f"claude  ~/{folder.relative_to(lifecycle.home).as_posix()}  Legion {lifecycle.version}" in lifecycle.invoke("status").output
     lifecycle.uv.unlink()
     lifecycle.invoke("install", "--yes")
     assert read_json(lifecycle.uv) == {"version": lifecycle.version, "source": str(active)}
@@ -2452,7 +2455,7 @@ def test_first_run_finishes_safe_steps_once(lifecycle: Lifecycle) -> None:
     result = lifecycle.invoke("status")
     ordered(result.stderr, "Finish plan", "Create notes", "Results:", "need approval. Run legion install.")
     assert "Finish plan" not in result.stdout
-    assert "accounts" in result.stdout
+    assert "Accounts ─" in result.stdout
     assert QUESTION not in result.output
     assert notes.is_file()
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
@@ -2616,7 +2619,7 @@ def test_first_run_failure_retries_and_runs_the_verb(lifecycle: Lifecycle) -> No
     result = lifecycle.invoke("status")
     assert "First-run check:" in result.stderr
     assert "Error:" not in result.stderr
-    assert "accounts" in result.stdout
+    assert "Accounts ─" in result.stdout
     assert stamp.read_text(encoding="utf-8").strip() == "0.0.1"
     notes.rmdir()
     assert "Finish plan" in lifecycle.invoke("status").stderr
@@ -2763,7 +2766,11 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
     report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]
     assert report["settings"]["state"] == "outdated"
     [problem] = [item for item in report["problems"] if item["problem"].startswith("personalisation.json: channel rows still use accounts")]
-    assert status.stdout.splitlines().count(f"  {problem['problem']}. Fix: {problem['fix']}.") == 1
+    message = f"{problem['problem']}."
+    fix = f"Fix: {problem['fix']}."
+    assert status.stdout.splitlines().count(message) == 1
+    assert status.stdout.splitlines().count(fix) == 1
+    ordered(status.stdout, message, fix)
     assert_owner_data_unchanged(old_channel_rows)
     assert not (configured_repo / ".legion/guardian").exists()
     assert not (lifecycle.home / ".legion/sessions").exists()
@@ -3247,7 +3254,7 @@ def test_install_reports_saved_knowledge_off(lifecycle: Lifecycle) -> None:
     assert any(line.strip().startswith("knowledge ") and line.strip().endswith(" off") for line in output.split("Results:", 1)[1].splitlines())
     assert read_json(lifecycle.settings)["knowledgeEnabled"] is False
     assert "skip: knowledge off (already done)" in lifecycle.invoke(*args).output
-    assert "knowledge: off\n" in lifecycle.invoke("status").output
+    assert "Knowledge  off\n" in lifecycle.invoke("status").output
     assert json.loads(lifecycle.invoke("status", "--json").output)["data"]["knowledge"]["state"] == "off"
 
 

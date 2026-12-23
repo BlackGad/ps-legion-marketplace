@@ -1,8 +1,13 @@
-# The text the strategy read commands print.
-
 from typing import Union, get_args
 
-from legion.core._output import list_lines
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    Piece,
+    Section,
+    View,
+)
 from legion.core._strategy_models import (
     BacklogList,
     ClosedItem,
@@ -35,12 +40,11 @@ def _task_name(task: Task) -> str:
     return f"task {task.id} {task.title}"
 
 
-def _task_lines(milestone: Milestone, indent: str) -> list[str]:
-    return [indent + _label(task, _task_name(task)) for task in milestone.tasks or []]
-
-
-def _closed_lines(rows: list[ClosedItem]) -> list[str]:
-    return list_lines("closed", [(row.date, row.kind, f"{row.title}: {row.outcome} ({row.why})") for row in rows]) if rows else []
+def _closed_pieces(rows: list[ClosedItem]) -> list[Piece]:
+    if not rows:
+        return []
+    cells = [[Cell(f"{row.title}: {row.outcome} ({row.why})"), Cell(row.date), Cell(row.kind)] for row in rows]
+    return [Section("Closed"), ListPiece(["Item", "Date", "Kind"], cells)]
 
 
 def _roadmap_label(item: Union[Goal, Milestone, Task], name: str) -> str:
@@ -61,14 +65,19 @@ def _closing_lines(milestone: Milestone) -> list[str]:
     return lines
 
 
-def goal_list_lines(report: GoalList) -> list[str]:
-    lines = ["goals"] if report.goals else ["No open goals. Ask the overseer to add one."]
+def goal_list_view(report: GoalList) -> View:
+    pieces: list[Piece] = [Section("Goals")] if report.goals else []
+    lines: list[str] = []
     ordered = set(report.goal_order)
     current_milestones = 0
     undecided_started = False
+    clean = not report.problems and not report.interrupted
     for goal in report.goals:
         if goal.id not in ordered and not undecided_started:
-            lines.append("not ordered")
+            if lines:
+                pieces.append(Lines(lines))
+                lines = []
+            pieces.append(Section("Not ordered"))
             undecided_started = True
         lines.append(_roadmap_label(goal, goal.title))
         for milestone in goal.milestones or []:
@@ -80,38 +89,50 @@ def goal_list_lines(report: GoalList) -> list[str]:
                 lines.append("    " + (label.removesuffix("(planned)") + "(next)" if task is next_task else label))
             if milestone.status in ("active", "waiting"):
                 current_milestones += 1
-                if not tasks and not report.problems:
-                    lines.append("    No tasks recorded")
+                if not tasks and clean:
+                    lines.append("    No tasks recorded. Ask the overseer to add one.")
                 lines.extend(_closing_lines(milestone))
             elif milestone.stage is not None:
                 lines.append(f"    Stage: {milestone.stage}")
     if current_milestones > 1:
-        lines.insert(1, "Multiple current milestones")
-    return [*lines, *_closed_lines(report.closed)]
+        pieces.insert(1, Lines(["Multiple current milestones"]))
+    empty = "No open goals. Ask the overseer to add one." if not report.goals and clean else ""
+    return View([*pieces, Lines(lines, empty=empty), *_closed_pieces(report.closed)])
 
 
-def goal_show_lines(report: GoalShow) -> list[str]:
+def goal_show_view(report: GoalShow) -> View:
     if report.goal is None:
-        return [f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}" for row in [report.closed] if row is not None]
+        row = report.closed
+        return View([Lines([f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}"])] if row else [])
     goal = report.goal
-    rows = [("Queue", "Status", "Milestone"), *((str(milestone.queue or "-"), _status(milestone), milestone.title) for milestone in goal.milestones or [])]
-    lines = list_lines(f"{goal.title} ({_status(goal)})", rows)
+    rows = [[Cell(milestone.title), Cell(str(milestone.queue or "-")), Cell(_status(milestone))] for milestone in goal.milestones or []]
+    clean = not report.problems and not report.interrupted
+    empty = "No milestones recorded. Ask the overseer to add one." if clean else ""
+    pieces: list[Piece] = [Section(f"{goal.title} ({_status(goal)})"), ListPiece(["Milestone", "Queue", "Status"], rows, empty)]
     for milestone in goal.milestones or []:
         if milestone.tasks is not None:
-            lines.extend([f"Tasks of {milestone.title}", *_task_lines(milestone, "  ")])
-    return lines
+            tasks = [_label(task, _task_name(task)) for task in milestone.tasks]
+            empty = "No tasks recorded. Ask the overseer to add one." if clean else ""
+            pieces.extend([Section(f"Tasks of {milestone.title}"), Lines(tasks, empty=empty)])
+    return View(pieces)
 
 
-def backlog_lines(report: BacklogList) -> list[str]:
-    lines = ["backlog"] if report.items else ["No open backlog items. Ask the overseer to park one."]
+def backlog_view(report: BacklogList) -> View:
+    pieces: list[Piece] = [Section("Backlog")] if report.items else []
+    rows: list[list[Cell]] = []
+    headers = ["Item", "Date", "Origin"]
     ordered = set(report.order)
     undecided_started = False
     for item in report.items:
         if item.id not in ordered and not undecided_started:
-            lines.append("not ordered")
+            if rows:
+                pieces.append(ListPiece(headers, rows))
+                rows = []
+            pieces.append(Section("Not ordered"))
             undecided_started = True
-        text = f"{item.id[:4]}-{item.id[4:6]}-{item.id[6:8]} {item.title} ({item.origin})"
+        title = item.title
         if item.external is not None:
-            text += f" [{item.external.provider}#{item.external.id}]"
-        lines.append(f"  {text}")
-    return [*lines, *_closed_lines(report.closed)]
+            title += f" [{item.external.provider}#{item.external.id}]"
+        rows.append([Cell(title), Cell(f"{item.id[:4]}-{item.id[4:6]}-{item.id[6:8]}"), Cell(item.origin)])
+    empty = "No open backlog items. Ask the overseer to park one." if not report.problems and not report.interrupted else ""
+    return View([*pieces, ListPiece(headers, rows, empty), *_closed_pieces(report.closed)])

@@ -71,6 +71,7 @@ from legion.services.installation._command_plan import CommandPlan
 from legion.services.installation._installed_host import START_SERVICE
 from legion.services.installation._update import compare_versions
 from legion.services.lifecycle import _plugins, _targets
+from legion.services.lifecycle._account_guidance import AccountGuidance
 from legion.services.lifecycle._catalog import (
     CatalogError,
     catalog_tool,
@@ -272,12 +273,7 @@ def _tool_availability(tool: ToolDescriptor, platform: str, *, rejected: bool) -
     return "Legion can install it", 1
 
 
-def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False) -> list[str]:
-    lines = [
-        "Next: add a local account" if adding_local else "Next: add your first account",
-        "  An account lets Legion use one AI subscription that you sign in to yourself.",
-        "",
-    ]
+def account_setup_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", adding_local: bool = False) -> AccountGuidance:
     rows = []
     platform = _tool_install.current_platform()
     rejected_tools = rejected_tools or set()
@@ -285,15 +281,27 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
     best_rank = 2
     for tool in tools:
         description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
-        rows.append((tool.id, tool.title, description))
+        rows.append([tool.id, tool.title, description])
         if rank < best_rank:
             example, best_rank = tool.id, rank
-    if rows:
-        lines.extend("  " + line for line in list_lines("Tools you can use", rows))
-    lines.extend(["", f"  {legion} account add <tool> <name>"])
+    instructions = [f"{legion} account add <tool> <name>"]
     if example is not None:
-        lines.append(f"  Example: {legion} account add {example} {example}-personal")
-    lines.extend(["", "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens."])
+        instructions.append(f"Example: {legion} account add {example} {example}-personal")
+    instructions.extend(["", "Start the name with a lowercase letter. Use lowercase letters, digits and hyphens."])
+    return AccountGuidance(
+        "Next: add a local account" if adding_local else "Next: add your first account",
+        "An account lets Legion use one AI subscription that you sign in to yourself.",
+        rows,
+        instructions,
+    )
+
+
+def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion") -> list[str]:
+    guidance = account_setup_guidance(tools, rejected_tools=rejected_tools, legion=legion)
+    lines = [guidance.heading, f"  {guidance.intro}", ""]
+    if guidance.tools:
+        lines.extend("  " + line for line in list_lines("Tools you can use", guidance.tools))
+    lines.extend(["", *(f"  {line}" if line else "" for line in guidance.instructions)])
     return lines
 
 

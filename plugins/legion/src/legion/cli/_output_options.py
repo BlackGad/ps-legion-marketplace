@@ -5,7 +5,7 @@ from typing import TextIO
 import click
 
 no_color_option = click.option("--no-color", is_flag=True, help="Print without color.")
-width_option = click.option("--width", type=click.IntRange(min=1), help="Set the width of the default table in columns.")
+width_option = click.option("--width", type=click.IntRange(min=1), help="Set the text width in columns.")
 
 
 def terminal_width(output: TextIO) -> int | None:

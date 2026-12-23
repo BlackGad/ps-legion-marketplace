@@ -48,6 +48,7 @@ from legion.core._settings_models import (
     ssh_alias,
 )
 from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
+from legion.services.workers._ssh import WorkerNeedsDeployError, require_system
 from legion.core._validate import (
     DESCRIPTOR_PROBLEM,
     OLD_CHANNEL_FIX,
@@ -339,6 +340,12 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         problems.extend({**problem, "problem": f"personalisation.json: {problem['problem']}"} for problem in findings)
     # Invalid fields can contain misplaced secrets. Inventory uses verified settings.
     settings = parsed_settings if settings_state.state == "ok" else None
+    if settings is not None:
+        for worker in settings.workers or []:
+            try:
+                require_system(worker.id, worker.os)
+            except WorkerNeedsDeployError as error:
+                problems.append(finding(error.problem, error.fix))
     warnings = []
     accounts, missing_wiki = _account_status(home, settings, tools or [])
     knowledge = settings.knowledge_enabled if settings else None
