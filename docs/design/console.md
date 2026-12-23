@@ -4,7 +4,7 @@ Legion shows the same things in several places: the interactive `legion` pages, 
 
 **Built** means the code does this. **Not built** is approved design. Except where a part says Built, everything here is not built.
 
-[Commands and answers](commands.md) owns the list of commands, the JSON answer, exit codes and what goes to standard output or standard error. This document owns how things look.
+[Commands and answers](commands.md) owns the list of commands, the JSON answer, exit codes and what goes to standard output or standard error. This document owns how a view is drawn. [Visual identity](visual-identity.md) owns the approved colours, shapes and marks. Where a part marked Built here looks different, it describes the current look.
 
 ## One view, four forms
 
@@ -76,7 +76,7 @@ There is no way to force colour into a file.
 | --- | --- | --- |
 | Selected row | Highlighted | `❯` in front |
 | Creates something | Green | `+` in front |
-| Removes something | Red | The word "Remove" or "Delete", in its own group, and a question before it happens |
+| Removes something | Red | The word "Delete", in its own group, and a question before it happens |
 | Low or empty | Yellow or red | `❗`, or the word "empty" |
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
@@ -145,12 +145,12 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status and shows the number of open letters | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` deletes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
+| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
+| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `r` and `x` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -165,7 +165,7 @@ Pages follow the same rules everywhere:
 - Actions stand in the section of the thing they act on.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Actions that remove something form their own group.
-- A question before a removal or a right names the exact thing, with its full Guardian, repository and topic.
+- Every deletion, and the right to give orders, asks in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys are at the bottom when the list scrolls.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
@@ -174,6 +174,17 @@ Pages follow the same rules everywhere:
 **Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 **Not built.** Channel pairing still uses numbered prompts in the terminal.
+
+### The text page
+
+**Not built.** One page edits every field with several lines, such as the character, the notes and a duty of a Guardian. The page that opens it gives the title, one line of explanation, the text and its limit, if it has one. A duty is still [one line](guardians.md#who-owns-what) when it is saved: a new line becomes a space.
+
+| Key | What it does |
+| --- | --- |
+| Enter | Begins a new line |
+| Esc | Finishes. Without a change it goes back at once. After a change it offers Save, Discard and Continue editing, with Save chosen |
+
+If the text was changed somewhere else in the meantime, the page keeps what the owner wrote, says so and offers the same choices.
 
 ## In a chat
 
