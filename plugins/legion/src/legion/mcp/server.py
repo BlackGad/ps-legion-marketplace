@@ -39,10 +39,11 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
-from legion.core._context import ContextFiles, ContextState, overseer_pack
+from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import is_member
-from legion.core._pack import context_read_tag
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
@@ -71,10 +72,15 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository._repository import requesting_launch_id, require_guardian
+from legion.services.repository._repository import calling_guardian, requesting_launch_id
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
-from legion.services.status._takeover import TakeoverBrief, overseer_repository, takeover_brief as read_takeover_brief
+from legion.services.status._takeover import (
+    TakeoverBrief,
+    overseer_repository,
+    takeover_brief as read_takeover_brief,
+    takeover_launch,
+)
 from legion.services.strategy import StrategyError
 from legion.services.strategy import activity as read_activity
 from legion.services.strategy._write import write_request
@@ -197,25 +203,31 @@ def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[st
 
 def _add_context_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="Read this Guardian launch's context. Follow next until empty and join the page text.",
+        description="Read this Guardian's base context, or pass path to read what that place adds. Follow next until empty and join the page text.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
-    async def context(page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None) -> str | Page:
+    async def context(path: str | None = None, page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None) -> str | Page:
         context_home = resolve_directory(legion_home(_resolve_home(home)))
-        launch = await anyio.to_thread.run_sync(lambda: require_guardian(overseer_repository(Path.cwd(), "read context"), context_home))
-
-        files = ContextFiles(context_home, launch)
+        launch = await anyio.to_thread.run_sync(lambda: calling_guardian(context_home))
+        reads = Reads(context_home, launch)
+        generation = reads.generation
+        place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), context_home)) if path is not None else None
+        key = place.key if place else ""
+        pack = await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch, place))
 
         async def produce() -> str:
-            return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
+            return pack.text
 
-        async def complete(rendered: str) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(context_read_tag(rendered), time.time())))
+        async def complete() -> None:
+            await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
 
-        return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        try:
+            return await paged("context", produce, home=context_home, scope=[launch.session_id, generation, key, pack.read_tag], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        except ValueError as error:
+            raise ValueError(f"{error} Call {context_call(place.worktree if place else None)}.") from None
 
     @server.tool(
-        description="Save one durable owner choice or lesson for later sessions. Use scope guardian for the calling Guardian's own notes. Requires a Guardian launch for the repository.",
+        description="Save one durable owner choice or lesson. Requires current base context and, for repo or team notes, the current place context.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def context_write(action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False) -> Annotated[CallToolResult, MemoryReceipt]:
@@ -393,7 +405,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         paging_home = resolve_directory(legion_home(selected_home))
         launch_id = requesting_launch_id() if view == "takeover" else None
         if view == "takeover" and tag is not None:
-            receipt = await anyio.to_thread.run_sync(lambda: require_guardian(overseer_repository(folder, "read a takeover brief"), paging_home))
+            receipt = await anyio.to_thread.run_sync(lambda: takeover_launch(overseer_repository(folder, "read a takeover brief"), paging_home))
             launch_id = receipt.launch_id
         folder_key = _folder_key(folder)
 

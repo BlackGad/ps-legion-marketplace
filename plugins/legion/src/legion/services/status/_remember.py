@@ -1,3 +1,4 @@
+import os
 import re
 import stat
 from collections.abc import Callable
@@ -23,16 +24,22 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._knowledge_index import knowledge_hub
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import is_member, read_guardian_launch
 from legion.core._pack import KNOWLEDGE_CANDIDATES
+from legion.core._place import find_place
 from legion.core._text import (
     OVERRIDES_HEADING,
     markdown_headings,
     outside_fences,
 )
 from legion.services.repository import _guard
-from legion.services.repository._repository import RepositoryError, repository_mode, require_guardian
-from legion.services.status._takeover import WORKFLOW, overseer_repository
+from legion.services.repository._repository import (
+    RepositoryError,
+    calling_guardian,
+    repository_mode,
+    require_guardian,
+)
+from legion.services.status._takeover import WORKFLOW
 from legion.services.strategy import _activity
 
 MemoryScope = Literal["repo", "guardian", "global", "team", "knowledge"]
@@ -129,9 +136,12 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
 
 
 def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
-    repo = overseer_repository(folder, "save shared memory")
+    if is_member(os.environ):
+        raise RepositoryError("Legion members cannot save shared memory.")
     home = resolve_directory(legion_home(home))
-    receipt = require_guardian(repo, home)
+    receipt = calling_guardian(home, folder)
+    place = find_place(folder, home)
+    repo = place.worktree if scope == "team" else place.main
     if text.splitlines() != [text] or not text.strip() or "\0" in text:
         raise RepositoryError("Remember requires one non-empty line of text.")
     if override and scope not in ("repo", "global"):
@@ -152,6 +162,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
             if not authorized():
                 raise RepositoryError("The Guardian launch receipt changed while waiting to save shared memory.")
             original = _read_destination(path, root, may_create=destination.may_create)
+            require_guardian(place.worktree if scope in ("repo", "team") else None, home)
             source = (original or b"").decode("utf-8-sig")
             updated = _with_memory(source, heading, text.strip())
             if updated is None:

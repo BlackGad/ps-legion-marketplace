@@ -224,17 +224,9 @@ operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context
 
-The overseer reads its context with `context` at session start and on reread. Both context tools require a Guardian launch receipt for the repository. Every page is checked against the caller's launch. The answer follows the
-[context precedence rules](../../DESIGN.md#context-pack).
-Fixed boundaries come first, then personal Overrides, Safety defaults,
-Owner notes, Guardian profile, Repository rules, State and Skills.
-Repository notes and Overrides outrank their global counterparts.
-The Guardian profile decides tone and message format.
+Both context tools require a Guardian session. `context({})` reads the base and `context({"path": "<folder>"})` reads what the place adds. Both answers follow the [context precedence rules](../../DESIGN.md#context-pack).
 
-A whole answer or the final page completes a read for the calling launch.
-The server records the tag of the full text served and the completion time.
-Saving a choice leaves the read record alone. Edits during paging make the next
-stop request a reread after the reader finishes its saved answer.
+A whole answer or every page of the current version in order completes a read for the session and answer. The server records the version and completion time. Edits during paging require a new read from page one. `context_write` names the calls to make before retrying if a required read is missing.
 
 The turn-end hook requests a reread when the record is missing or invalid,
 the context changes or the `reread_hours` interval elapses.

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from legion.core._context import ContextFiles, overseer_pack
+from legion.core._context import read_prompt, required_reads
 from legion.core._home import (
     find_repo_root,
     owner_path_safe,
@@ -17,7 +17,6 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._launch_context import READ_CONTEXT
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -27,7 +26,8 @@ from legion.core._launch_record import (
     is_member,
     read_guardian_launch,
 )
-from legion.core._pack import context_read_tag
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -92,13 +92,17 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
 
 
 def _context_reason(home: Path, launch: GuardianLaunch) -> str:
-    prior = ContextFiles(home, launch).read_state()
-    if prior is None:
-        return READ_CONTEXT
-    if prior.tag != context_read_tag(overseer_pack(home, launch).text):
-        return f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
+    if not launch.session_id:
+        return ""
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
-    return f"Your context reread is due. {READ_CONTEXT}" if hours > 0 and time.time() - prior.read_at >= hours * 3600 else ""
+    launch_place = find_place(launch.repo, home)
+    places = {launch_place.key: launch_place}
+    for path in Reads(home, launch).places():
+        if path.is_dir():
+            place = find_place(path, home)
+            places[place.key] = place
+    calls = required_reads(home, launch, list(places.values()), hours=hours)
+    return read_prompt(calls) if calls else ""

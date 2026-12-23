@@ -130,6 +130,9 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "reportsCompaction": {
+          "type": "boolean"
         }
       },
       "required": [

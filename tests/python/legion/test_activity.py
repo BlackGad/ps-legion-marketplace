@@ -66,6 +66,7 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     (repo / STATE).mkdir(parents=True)
     write_scaffold(repo)
     authorize(repo, monkeypatch)

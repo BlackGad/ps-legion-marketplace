@@ -34,7 +34,7 @@
     "list": ["plugin", "list", "--json"],
     "listing": {"format": "json", "idField": "name", "marketplaceField": "marketplace", "enabledField": "enabled"}
   },
-  "hooks": {"hint": "", "rulesFile": "AGENTS.md", "importPrefix": "@", "threadEvidence": ["source", "startup|resume|new", "sessionId"], "turnEnd": ["stopReason", "end_turn"]},
+  "hooks": {"hint": "", "rulesFile": "AGENTS.md", "importPrefix": "@", "threadEvidence": ["source", "startup|resume|new", "sessionId"], "turnEnd": ["stopReason", "end_turn"], "reportsCompaction": false},
   "install": {
     "container": true,
     "sshSystems": ["windows", "linux", "macos"],

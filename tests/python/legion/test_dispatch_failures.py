@@ -103,6 +103,8 @@ def test_copilot_settlement_retains_the_admitted_session_only_on_success(tmp_pat
 def _reserve(home: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> Path:
     stderr_path = home / "wt/.legion/temp/report.md.log.member-stderr"
     stderr_path.parent.mkdir(parents=True)
+    (home / "repo/.legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(home))
     authorize(home / "repo", monkeypatch)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     assert reserve(

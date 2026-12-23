@@ -34,13 +34,13 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._launch_context import READ_CONTEXT
+from legion.core._context import context_call, read_prompt
 from legion.core._home import (
     REQUIRED_FILES,
     run_folder,
     settings_path,
 )
-from legion.core._pack import build_member_pack, build_pack, read_pack_sources
+from legion.core._pack import build_base_pack, build_member_pack
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._session_store import create_session, save_thread
@@ -284,8 +284,7 @@ class ReachedProbeError(Exception):
 
 
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
-    sources = read_pack_sources(tmp_path, tmp_path, mode="Private")
-    for render in (lambda: build_member_pack(sample.tool), lambda: build_pack(sources, tool=sample.tool).text):
+    for render in (lambda: build_member_pack(sample.tool), lambda: build_base_pack(tmp_path, "sample", tool=sample.tool).text):
         assert "`legion-fixture`" in render()
 
 
@@ -807,7 +806,8 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).touch()
-    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
+    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo, session=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
     hooks = json.loads((packaged_fixture / "plugins/legion/hooks/sample-hooks.json").read_bytes())
     assert hooks["hooks"][event["hook_event_name"]][0]["command"] == [
@@ -823,13 +823,13 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "text",
     ]
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
-    assert "context tool or `legion mcp context`" in mode_text(repo, environment, event)
+    assert "or `legion mcp context`" in mode_text(repo, environment, event)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
     assert reserve(tmp_path, "fixture-run", repo=repo)
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
-    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{read_prompt([context_call(), context_call(repo)])}"}
 
 
 @pytest.mark.parametrize("latest", ["recorded", "unrecorded", "unrecorded without hint"])
@@ -875,10 +875,11 @@ def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypat
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
 def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     repo = tmp_path / "repo"
-    authorize(repo, monkeypatch)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     project = repo / _repository.PROJECT_FILE
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    authorize(repo, monkeypatch)
     worktree = tmp_path / "wt"
     worktree.mkdir()
     write_settings(tmp_path, sample)
@@ -1118,8 +1119,8 @@ def guardian_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     run("add", ".gitignore", ".legion")
     run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
     run("worktree", "add", "-qb", "fixture", str(worktree))
-    authorize(repo, monkeypatch, home=home)
     seed_guardian(home, "guardian-a", "# Guardian\n")
+    authorize(repo, monkeypatch, home=home)
     (worktree / ".legion/temp").mkdir(parents=True)
     (worktree / ".legion/temp/brief.md").write_text("# Task\n\nRead the code.\n", encoding="utf-8")
     return repo, worktree

@@ -76,9 +76,8 @@ The reader follows `next` with the same tag, arguments and budget until the last
 If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
-A whole context answer or its last page completes the read for that launch.
-Completion records the tag of the full text the reader received. For a paged
-answer this is the tag shared by every page of the saved snapshot.
+A whole context answer or every page of the same version in order completes the read for that session and answer. A context change or session restart during paging requires starting the answer again from page one.
+Completion records the version used to check writes. The page tag identifies the full rendering shared by the pages of the saved snapshot.
 
 ## Where it applies
 

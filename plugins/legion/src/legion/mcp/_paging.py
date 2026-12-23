@@ -8,6 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Annotated
 
+import anyio
 from pydantic import BaseModel, Field
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -39,7 +40,7 @@ async def paged[T](
     page: int = 1,
     tag: str | None = None,
     max_tokens: int | None = None,
-    complete: Callable[[str], Awaitable[None]] | None = None,
+    complete: Callable[[], Awaitable[None]] | None = None,
 ) -> T | Page:
     # Protected tools must authorize the caller and supply a launch scope before entering.
     home = resolve_directory(home)
@@ -56,7 +57,13 @@ async def paged[T](
     tokens = 20_000 if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
     if tag is not None:
-        rendered = _load(_path(home, tool, scope, budget, tag))
+        path = _path(home, tool, scope, budget, tag)
+        rendered = _load(path)
+        if complete is not None:
+            snapshot = json.loads(rendered)
+            rendered = snapshot["text"]
+            if page != snapshot["next"] or rendered != await produce():
+                raise ValueError(_RESTART)
         pages = _split(rendered, budget)
     else:
         if page != 1:
@@ -69,16 +76,28 @@ async def paged[T](
         pages = _split(rendered, budget) if budget else [rendered]
         if len(pages) == 1:
             if complete is not None:
-                await complete(rendered)
+                await complete()
             return data
         tag = text_tag(rendered)
-        _save(_path(home, tool, scope, budget, tag), rendered.encode())
+        path = _path(home, tool, scope, budget, tag)
+        if complete is None:
+            _save(path, rendered.encode())
     if page > len(pages):
         raise ValueError("page is out of range")
-    if page == len(pages) and complete is not None:
-        await complete(rendered)
+    if complete is not None:
+        await _advance(path, rendered, page, len(pages), complete)
     next_page = f"Call {tool} with page {page + 1}, tag {tag} and max_tokens {tokens}. Repeat the other arguments." if page < len(pages) else ""
     return Page(text=pages[page - 1], page=page, pages=len(pages), tag=tag, next=next_page)
+
+
+async def _advance(path: Path, rendered: str, page: int, pages: int, complete: Callable[[], Awaitable[None]]) -> None:
+    if page == pages:
+        await complete()
+        with suppress(OSError):
+            await anyio.Path(path).unlink(missing_ok=True)
+    else:
+        snapshot = {"text": rendered, "next": page + 1}
+        atomic_write_bytes(path, json.dumps(snapshot, ensure_ascii=False).encode(), keep_mode=False)
 
 
 def _split(rendered: str, budget: int) -> list[str]:

@@ -12,7 +12,12 @@ import pytest
 from click.testing import CliRunner, Result
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import authorize, register_launch, write_guardian_registration
+from launch_fakes import (
+    authorize,
+    read_contexts,
+    register_launch,
+    write_guardian_registration,
+)
 import test_repository
 
 from legion.cli import main
@@ -243,7 +248,9 @@ def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest
     home = repo.parent
     if caller != "owner":
         guardian = "peer" if caller == "same-guardian" else "caller"
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian=guardian))
+        launch = register_launch(home, repo=repo, guardian=guardian, session=True)
+        read_contexts(home, launch)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo), session_id="7c1e"):
         result = legion("dismiss", text="y\n")
     assert result.exit_code == 1, result.output
@@ -278,8 +285,9 @@ def test_dismiss_only_counts_other_launches_in_this_repo(repo: Path, registered_
     set_up("private")
     home = repo.parent
     registered_path = repo if registered_repo == "current" else home / "other repo"
-    launch_id = register_launch(home, repo=registered_path)
+    launch_id = register_launch(home, repo=registered_path, session=True)
     if registered_repo == "current":
+        read_contexts(home, launch_id)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     with _stop_event.registered(home, account=("claude", "owner"), launch_id=launch_id, guardian="fixture-guardian", repo=_home.repo_key(registered_path)):
         result = legion("dismiss", "--yes")

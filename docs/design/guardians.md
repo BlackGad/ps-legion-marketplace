@@ -49,7 +49,7 @@ flowchart LR
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | **Built.** `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
-| Session: its record, its handoff part, what it has read | **Built** for the session record and conversation ID. `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. The session handoff and context read state are **not built**. | Legion writes the session record and can record a chosen conversation ID before starting the tool. The start hook updates the ID during the launch. |
+| Session: its record, its handoff part, what it has read | **Built** for the session record and conversation ID. `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. Legion records completed context reads in `reads.json` in the session folder. The session handoff is **not built**. | Legion writes the session record and can record a chosen conversation ID before starting the tool. The start hook updates the ID during the launch. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
@@ -183,9 +183,11 @@ Check these in each real app before relying on them:
 
 ## How the context is built
 
+**Built** for base and place reads, paging and write checks. The `overseer` entry point and the handoff, topic and mail rows are **not built**.
+
 The context is what Legion gives a Guardian to read before it works. It has two parts:
 
-- The base context says who the Guardian is and what the owner always wants. It is the same in every folder. The `overseer` tool returns it at the start, and `context` returns it again later.
+- The base context says who the Guardian is and what the owner always wants. It is the same in every folder. Use `context({})` to read it. The future `overseer` tool will also return it at the start.
 - `context` with a `path` says what one place adds. The Guardian asks for it when it starts to work there.
 
 ```mermaid
@@ -231,10 +233,10 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | --- | --- |
 | Fixed boundaries and safety defaults | In full |
 | Owner's overrides and notes | In full |
-| This Guardian: name, character, duties, notes | **Built** in the single context answer. In full |
+| This Guardian: name, character, duties, notes | In full |
 | Handoff | The short "Now" of this session. One line for each of the five latest other sessions, and how to read any of them in full |
 | Own mail | The number of this Guardian's unfinished letters, one line for each of the first five and which session has it. One line with the number of its messages that could not be delivered |
-| Other Guardians | **Built** in the single context answer. One line each with name and duties, or a note when setup is needed |
+| Other Guardians | One line each with name and duties, or a note when setup is needed |
 | What to send | One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
 | Skills | Names only |
 
@@ -265,7 +267,7 @@ A long context costs quota on every read and hides what matters. Each line must 
 
 - Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them.
 - Limits apply when text is entered: 120 characters for a duty (**Built**) and 200 for "What to send". Nothing is cut later without the owner seeing it.
-- Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes. **Built** for the single context answer.
+- Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes.
 
 ### When it is read again
 
@@ -277,7 +279,11 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 | --- | --- |
 | Notes, character, duties or rules | The old reading no longer counts, so Legion refuses such writes and starts. The Guardian reads that answer again before the next one, and at the latest before it ends its turn |
 | Topics, letters, other Guardians or the handoff | No reread. Post [refuses a message](post.md#the-rule) that was judged by an old topic list. The other lists are read when they are needed |
-| The tool shortened its conversation | Nothing counts as read any more. The Guardian reads the base context again, and the place it works in |
+| Session start, resume or clear, and reported compaction | The start hook clears the session's reads. The Guardian reads the base and the place it works in |
+| Compaction without a start event | The Guardian rereads the base and its current place on its own |
+| Reread interval elapsed | The turn-end hook names each answer whose read is due |
+
+Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart`. Legion has no compaction event to act on there, so the start instructions and base context tell the Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
 ## Finding the right Guardian
 

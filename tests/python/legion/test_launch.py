@@ -25,7 +25,6 @@ from launcher_fakes import (
     shipped_tool,
 )
 from legion.core import _home, _stop_event, _validate
-from legion.core._context import clean_context_folders
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
@@ -57,51 +56,15 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
     return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
 
 
-def test_guardian_launcher_warns_about_size_and_cleans_orphaned_context(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=getattr(sys, "_base_executable", sys.executable)))
     launch = guardian_launch(tmp_path, "claude-a", ["-c", "pass"])
     profile = _home.guardian_profile(tmp_path, launch.guardian)
     profile.write_text("x" * (49 * 1024), encoding="utf-8")
-    run_folder = _home.run_folder(tmp_path)
-    orphan = run_folder / (("a" * 32) + ".context")
-    active = run_folder / (("b" * 32) + ".context")
-    for folder in (orphan, active):
-        folder.mkdir(parents=True)
-        (folder / "state.json").touch()
-    active.with_suffix(".launch").touch()
-
     assert start_launch(tmp_path, launch, in_place=True) == 0
     output = capsys.readouterr().err
     assert "Legion context is " in output
     assert "Your parts: profile.md 49 KiB." in output
-    assert not orphan.exists()
-    assert (active / "state.json").is_file()
-    assert not (run_folder / f"{launch.launch_id}.context").exists()
-
-
-@pytest.mark.parametrize("case", ["linked folder", "invalid launch ID", "unreadable receipt"])
-def test_context_cleanup_keeps_folders_without_proof_of_an_orphan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    root = _home.run_folder(tmp_path)
-    root.mkdir(parents=True)
-    folder = root / ("invalid.context" if case == "invalid launch ID" else f"{'a' * 32}.context")
-    if case == "linked folder":
-        target = tmp_path / "target"
-        target.mkdir()
-        make_link(folder, target)
-    else:
-        folder.mkdir()
-    (folder / "state.json").touch()
-    if case == "unreadable receipt":
-        lstat = Path.lstat
-
-        def deny_receipt(path: Path) -> os.stat_result:
-            if path == folder.with_suffix(".launch"):
-                raise PermissionError(path)
-            return lstat(path)
-
-        monkeypatch.setattr(Path, "lstat", deny_receipt)
-    clean_context_folders(tmp_path)
-    assert (folder / "state.json").is_file()
 
 
 @pytest.mark.parametrize("before_receivers", [True, False], ids=["before_receivers", "between_receivers_and_popen"])
@@ -463,7 +426,7 @@ if launch_id not in ('missing', 'inherited'):
     assert record == {{'launchId': launch_id, 'tool': 'claude', 'account': 'claude-a'}}
     result = subprocess.run([{sys.executable!r}, '-c', {RUNNER!r}, 'mcp', 'context'], cwd={str(tmp_path)!r}, capture_output=True, text=True)
     assert result.returncode == 1, result
-    assert 'no Guardian launch for' in json.loads(result.stdout)['error']['message'], result
+    assert 'no Guardian launch' in json.loads(result.stdout)['error']['message'], result
 """
     first, second = [subprocess.check_output(command, input=script, text=True, timeout=20).splitlines()[0] for _ in range(2)]
     assert first not in ("inherited", "missing", "")
@@ -625,7 +588,7 @@ def test_context_read_without_launcher_requires_new_launch(tmp_path: Path, monke
         timeout=30,
     )
     assert result.returncode == 1
-    assert "no Guardian launch for" in json.loads(result.stdout)["error"]["message"]
+    assert "no Guardian launch" in json.loads(result.stdout)["error"]["message"]
 
 
 @pytest.mark.integration
@@ -639,7 +602,7 @@ raise SystemExit(subprocess.call([{sys.executable!r}, '-c', {RUNNER!r}, 'mcp', '
     arguments = [sys.executable, "-c", RUNNER, "--home", str(tmp_path), "run", "--account", "claude-a", "--", "-c", code]
     result = subprocess.run(arguments, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=30)
     assert result.returncode == 1
-    assert "no Guardian launch for" in json.loads(result.stdout)["error"]["message"]
+    assert "no Guardian launch" in json.loads(result.stdout)["error"]["message"]
 
 
 SESSION = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"

@@ -26,7 +26,7 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._context import clean_context_folders, overseer_pack
+from legion.core._context import overseer_pack
 from legion.core._guardian import Guardian, validate_duty, validate_name
 from legion.core._guardian_store import (
     GUARDIAN_RECORD_FIX,
@@ -577,7 +577,6 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
             if resumed and any(row.session_id == launch.session_id for row in live):
                 raise OverseerError(f"session {launch.session_id} is already running; run legion again to start a new session")
             busy = {channel: row for row in live for channel in row.channels}
-            clean_context_folders(home)
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
                 settings = _settings_io.load(home)
