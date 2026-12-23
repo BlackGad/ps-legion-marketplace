@@ -30,7 +30,7 @@ The release track uses `stable`. For an installed CLI, put `--home <home>` befor
 
 The lifecycle plan prints `Apply? [y/N]` when approval is needed. Success, a no-work plan, a successful preview and a declined plan exit 0. A failed lifecycle step exits 1. Install shows known failures in the plan and returns exit 1 when a dry run finds one. A plan with no work reports `Nothing to do.` or a more specific line beginning with that text. A completed preview reports `Nothing changed (dry run).` Skipped work can print `skip: <what> (already done)`.
 
-Bare `legion` with no registered accounts prints `No accounts yet.` followed by first-account guidance and exits 1. `legion account add` without a tool prints the guidance and exits 2. An unknown tool exits 1, prints the same guidance and suggests the tool-first form when it recognizes a prefix. The guidance shows an example when the tool is found or the install recipe can start. It keeps an explicit `--home`. Before the first Guardian exists, text status guides the owner to an eligible local account or shows how to add one. Use `legion account add <tool> <name>` and have the owner run the resulting sign-in command.
+In a terminal, bare `legion` with no registered accounts opens a page pointing to `legion account add`. That command without a tool prints the first-account guidance and exits 2. An unknown tool exits 1, prints the same guidance and suggests the tool-first form when it recognizes a prefix. The guidance shows an example when the tool is found or the install recipe can start. It keeps an explicit `--home`. Before the first Guardian exists, text status guides the owner to an eligible local account or shows how to add one. Use `legion account add <tool> <name>` and have the owner run the resulting sign-in command.
 
 In tool descriptors, `displayName` is the full name shown to the owner. It defaults to the tool ID. `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 
@@ -41,6 +41,8 @@ For the skill, descriptor and verification steps, see [Tools, roles and accounts
 ## CLI
 
 Run repository-scoped commands from the repository unless the command accepts `--repo`. Use `legion --help` for owner commands and `legion <command> --help` for options, including on hidden commands. The first table lists commands with JSON output.
+
+An unattended Guardian launch needs a prepared repository and `legion --guardian <id> --account <id>`. With input or output redirected, an omitted choice exits 1 and names both options. In a terminal, `legion` opens New session when it needs a Guardian or account choice. Cancelling the page leaves the repository, Guardian and session records as they were.
 
 Each command in the first table writes one answer to stdout in JSON mode. Progress and diagnostics go to stderr. For a text command, read its result from stdout and look for `Error: <what>` on stderr when it exits with an expected failure. Approval plans and prompts are part of stdout. Automatic first-run checks use stderr.
 

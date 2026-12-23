@@ -19,11 +19,17 @@ import psutil
 import pytest
 import test_repository
 import test_tools_index
+from cli_runner import run
 from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from launch_fakes import authorize, register_launch, seed_guardian
+from launch_fakes import (
+    authorize,
+    read_contexts,
+    register_launch,
+    seed_guardian,
+)
 from legion.cli import main
 from legion.cli._limits_view import limits_view
 from legion.console import Renderer
@@ -53,6 +59,7 @@ from legion.services.accounts._account_command import AccountCommand, account_co
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
+from legion.services.channels._guardian_choice import GuardianChoice
 from legion.services.dispatch import (
     DispatchError,
     Request,
@@ -833,7 +840,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize("latest", ["recorded", "unrecorded", "unrecorded without hint"])
-def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], latest: str) -> None:
+def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, latest: str) -> None:
     home = tmp_path
     repo = tmp_path / "repo"
     for name in REQUIRED_FILES:
@@ -852,24 +859,26 @@ def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypat
         descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
         test_tools_index.edit_json(descriptor, "hooks.hint", "")
         hint = ""
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
-    captured: list[_overseer.Launch] = []
-
-    def start(_repo: Path, launch: _overseer.Launch, **_options: object) -> int:
-        captured.append(launch)
-        return 0
-
-    monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.run(repo, home) == 0
-    (launch,) = captured
+    warnings: list[str] = []
+    launch = _overseer.prepare_launch(
+        repo,
+        home,
+        _settings_io.load(home),
+        GuardianChoice("sample", "assigned"),
+        account=None,
+        tool=None,
+        channels=(),
+        arguments=(),
+        no_channel=False,
+        pick=False,
+        warn=warnings.append,
+    )
     recorded = latest == "recorded"
     assert launch.session_id == (stored.id if recorded else "")
     assert launch.arguments == (["reopen", session] if recorded else [])
     if not recorded:
         warning = f"session {stored.id} has no recorded conversation; starting a new session."
-        assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning]
+        assert warnings == [f"{warning} {hint}" if hint else warning]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
@@ -1150,7 +1159,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     captured: list[_overseer.Launch] = []
     monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: captured.append(launch) or 0)
-    assert _overseer.run(repo, tmp_path, no_channel=True, guardian="guardian-a") == 0
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 0
     (launch,) = captured
     assert launch.arguments == []
 
@@ -1163,20 +1172,22 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
 
     with pytest.raises(ReachedChildError):
         _launch.run_account_result(page_tool, ["continue as the overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+    # The first start created the owner's notes, so the base context changed.
+    read_contexts(tmp_path, "a" * 32)
     with pytest.raises(DispatchError, match="cannot run as a member"):
         start(tmp_path, member_request(repo, worktree, page_tool))
 
 
 @pytest.mark.parametrize("page_tool", ["Member only"], indirect=True)
 @pytest.mark.usefixtures("sample")
-def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     assert get_tool(page_tool.tool).roles == ["member"]
     assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    with pytest.raises(_overseer.OverseerError, match="cannot oversee"):
-        _overseer.run(repo, tmp_path, no_channel=True, account=page_tool.id, guardian="guardian-a")
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 1
+    assert "cannot oversee" in capsys.readouterr().err
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, page_tool)
     start(tmp_path, request)

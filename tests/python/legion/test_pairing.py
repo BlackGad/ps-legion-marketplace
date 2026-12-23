@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
+from cli_runner import terminal as terminal_keys
 from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
 from legion.core import _validate
@@ -211,8 +212,8 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    input_text(monkeypatch, "2\nSecond\ndeveloper\nPlain.\n9\n2\n9\n1\nBad id\n\nmaybe\ny\n")
-    assert run(["--home", str(home)]) == 0
+    with terminal_keys(monkeypatch, "\x1b[B\rSecond\rdeveloper\rPlain.\r", "9\n2\n9\n1\nBad id\n\nmaybe\ny\n"):
+        assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
     output = capsys.readouterr().out
     assert "2) Pair a Telegram channel" in output.splitlines()
@@ -249,10 +250,9 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
     free.mkdir(parents=True)
     (free / ".env").write_text("TELEGRAM_BOT_TOKEN=fixture-secret\n", encoding="utf-8")
     free.with_name(".none").mkdir()
-    input_text(monkeypatch, "2\nSecond\n\n\n2\n1\n3\nbot\nfree\nfree-new\ny\n")
-
     # The create entry rejects both a binding and a prepared folder with the same ID.
-    assert run(["--home", str(home)]) == 0
+    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r", "2\n1\n3\nbot\nfree\nfree-new\ny\n"):
+        assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) bot (occupied by First Guardian)\n" in output
     assert "2) free" in output.splitlines()
@@ -267,8 +267,8 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
     # A different repository can reuse the unbound folder in an actual pairing session.
     repo = make_repo(repo.with_name("other"))
     (home / PROFILE).write_text("## Persona and tone\n\nUse short replies.\n", encoding="utf-8")
-    input_text(monkeypatch, "3\nThird\n\n\n2\n1\n2\ny\n")
-    assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
+    with terminal_keys(monkeypatch, "\x1b[B\x1b[B\rThird\r\r\r", "2\n1\n2\ny\n"):
+        assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
     output = capsys.readouterr().out
     assert "1) bot (occupied by First Guardian)\n" in output
     assert "bot is occupied by First Guardian.\nWhich channel?" in output
@@ -296,9 +296,8 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     for kind in ("fixture-channel", "fixture-chat"):
         shutil.copytree(fixtures / f"legion-{kind}", plugin / "skills" / f"legion-{kind}")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-    input_text(monkeypatch, "2\nSecond\n\n\n2\n1\n\ny\n")
-
-    assert run(["--home", str(home)]) == 0
+    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r", "2\n1\n\ny\n"):
+        assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
     assert "2) Pair a Fixture Chat channel" in output.splitlines()
@@ -339,8 +338,9 @@ def test_fast_start_can_abort_at_the_channel_id(
         def isatty(self) -> bool:
             return True
 
-    monkeypatch.setattr(sys, "stdin", Answers("2\nSecond\n\n\n2\n1\n"))
-    assert run(["--home", str(home)]) == 1
+    with terminal_keys(monkeypatch, "\x1b[B\rSecond\r\r\r"):
+        monkeypatch.setattr(sys, "stdin", Answers("2\n1\n"))
+        assert run(["--home", str(home)]) == 1
     output = capsys.readouterr()
     assert "Channel id [second-telegram]" in output.out
     assert output.err.strip() == "Aborted!"
@@ -495,7 +495,7 @@ def test_channel_add_from_the_pairing_session_completes(
         checks = pool.submit(competing)
         assert run(words(home, repo)) == 0
         checks.result(timeout=20)
-    assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
+    assert run(["--home", str(home), "--repo", str(repo), "--guardian", "first", "--account", "claude-a"]) == 0
     child = json.loads(record.read_text(encoding="utf-8"))
     assert child["receipt"]["channel"] == "bot"
     assert "LEGION_PAIRING" not in child["environment"]
@@ -581,8 +581,8 @@ def test_fast_start_offers_console_only_or_the_same_pairing_entry(
     home, _repo, record = session
     monkeypatch.setenv("LEGION_PAIRING", "inherited")
     monkeypatch.setenv("LEGION_PAIRING_KIND", "inherited")
-    input_text(monkeypatch, "1\n1\n1\ny\n")
-    assert run(["--home", str(home)]) == 0
+    with terminal_keys(monkeypatch, "\r\r", "1\ny\n"):
+        assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
     assert "1) Console only" in output
     assert "2) Pair a Telegram channel" in output.splitlines()
@@ -609,9 +609,8 @@ def test_fast_start_console_choice_keeps_the_owned_channel(
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     assert run(added(home)) == 0
     folder = configure(home)
-    input_text(monkeypatch, "1\n1\n1\ny\n")
-
-    assert run(["--home", str(home)]) == 0
+    with terminal_keys(monkeypatch, "\r\r", "1\ny\n"):
+        assert run(["--home", str(home)]) == 0
     output = capsys.readouterr()
     assert "1) Console only" in output.out
     assert "2) Pair a Fixture Chat channel" in output.out.splitlines()

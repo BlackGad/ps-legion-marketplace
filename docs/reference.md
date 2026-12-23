@@ -174,7 +174,7 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, install, `legion status` and bare `legion` show the tools and any prerequisites. Run `legion account add` to see the same list at any time. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance keep an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, `legion` points to `legion account add`, which lists the tools and their prerequisites. Install and `legion status` also show first-account guidance. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance keep an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
@@ -319,7 +319,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
+| `legion [--guardian <id>] [--account <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. The terminal shows the New session page when a choice is needed. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and running session IDs. If a Guardian needs a repair, the list shows its ID and the fix. |
 | `legion session list [--json]` | See sessions from every folder, most recently used first, with their short ID, Guardian name, title, account, folder name, last use and running state. The Guardian ID stands in when the name is unavailable. JSON gives the Guardian ID and name, full folder path, full title and exact last-used time. |
@@ -344,8 +344,8 @@ A bare `legion` offers to set up Private orchestration when the repository needs
 
 #### Assign and reopen a Guardian
 
-1. Set the first assignment by running `legion` in a terminal and choosing a Guardian, or pass `--guardian <id>`. To create one, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
-2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. An unattended launch needs a prepared repository, an assigned or explicit Guardian and an account selectable without prompting.
+1. Set the first assignment by running `legion` in a terminal and choosing a Guardian, or pass `--guardian <id>`. Use Up and Down to move the pointer and Enter to choose. Esc goes back and asks whether to leave on the first page. Ctrl+C cancels the launch. To create a Guardian, enter its name. Legion derives and shows a lowercase ID. It uses `guardian` if the name yields no valid ID and adds `-2`, `-3`, and so on when the ID is taken. Press Enter to skip persona and tone.
+2. Keep the local `.legion/guardian` assignment outside Git. Launch refuses a tracked assignment. A start without a terminal opens a new session and needs a prepared repository and both options in `legion --guardian <id> --account <id>`.
 3. Run `legion` for the assigned Guardian. In a second terminal in the same repository, run `legion --guardian peer-guardian` to open an existing peer and keep the current default. You can also run `legion` again for the assigned Guardian in this repository, or open the same Guardian in another repository. To choose a new default, remove `.legion/guardian` and run `legion` again.
 
 The launcher offers only accounts whose tools declare the `overseer` role, including for pairing. It skips a saved account without it, and refuses an explicit `--account` or `--tool` for a tool without it. `legion run` is unaffected. Bare launch connects the Guardian's current channels supported by the selected tool. Use `legion channel list` to see which tools support each binding. Telegram works with Claude and Codex. An explicit `--channel` request for an unsupported tool stops before launch. `--no-channel` selects console-only for this launch. [Launcher defaults](../plugins/legion/skills/legion-personalisation/references/launcher.md)
