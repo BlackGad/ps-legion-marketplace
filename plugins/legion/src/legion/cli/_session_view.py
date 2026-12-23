@@ -1,7 +1,5 @@
 from datetime import UTC, datetime
 
-from rich.cells import cell_len, set_cell_size
-
 from legion.console import (
     Cell,
     Lines,
@@ -15,18 +13,11 @@ from legion.core._session_row import SessionRow
 SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 
 
-def _title_cell(title: str) -> Cell:
-    compact_width = 30
-    if cell_len(title) <= compact_width:
-        return Cell(title)
-    return Cell(title, short=set_cell_size(title, compact_width - 1).rstrip() + "…")
-
-
 def session_cells(session: SessionRow, now: datetime) -> list[Cell]:
     return [
         Cell(session.id),
         Cell(session.guardian_name),
-        _title_cell(session.title or "no work yet"),
+        Cell(session.title or "no work yet", role="title"),
         Cell(session.account, role="account"),
         Cell(activity_text(session.last_activity, now)),
     ]

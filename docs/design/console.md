@@ -6,18 +6,20 @@ Legion shows the same things in several places: the interactive `legion` pages, 
 
 [Commands and answers](commands.md) owns the list of commands, the JSON answer, exit codes and what goes to standard output or standard error. This document owns how a view is drawn. [Visual identity](visual-identity.md) owns the approved colours, shapes and marks. Where a part marked Built here looks different, it describes the current look.
 
-## One view, four forms
+## One report, several forms
 
-A **view** is what there is to show: limits, sessions, Guardians, channels, status. It holds data and says what kind of piece each part is, such as a table or a warning. It knows nothing about colours, borders, keys or the width of the window.
+A report reads typed data and makes a view from it. A view holds pieces such as tables and warnings, with roles such as account or danger. The renderer supplies colours, borders and terminal widths. A page supplies selection and keys.
 
 ```mermaid
 flowchart LR
-    S["Service<br/>reads the data"] --> V["View"]
-    V --> E["Drawing engine"]
-    V --> J["JSON"]
-    E --> P["Interactive page"]
-    E --> C["Text with colour"]
-    E --> T["Text without colour"]
+    R["Report reads data"] --> D["Typed data"]
+    D --> J["JSON answer"]
+    D --> V["Report makes a view"]
+    V --> T["Terminal renderer + style"]
+    T --> C["Command text"]
+    T --> P["Interactive page"]
+    V -.-> H["HTML renderer · Not built"]
+    U["Data changes · Not built"] -.-> R
 ```
 
 | Form | Who reads it | How to get it |
@@ -26,6 +28,7 @@ flowchart LR
 | Text with colour | A person who wants one answer | A command in a terminal, such as `legion limits` |
 | Text without colour | A chat, a file, a log, a person who prefers it | The same command without a terminal, or with `--no-color` |
 | JSON | A program | The same command with `--json` |
+| HTML | A person in a browser | **Not built.** The dashboard uses the same view |
 
 The first three are one drawing. An interactive page adds a pointer, keys and actions. Text without colour has the same words, signs and columns in the same places. So a table that is fixed once is fixed everywhere.
 
@@ -35,11 +38,11 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 ## How a view becomes output
 
-- A service returns data. It never prints and never asks.
-- The engine turns a view into lines. It never reads data and never decides what is true.
-- The command or page chooses the form and owns the keyboard. For JSON it does not use the engine.
+- A report in `cli/reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
+- `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports on the start page. Those pages read in the background.
+- `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
 
-**Built** for those commands. The CLI describes the pieces, and the engine measures and draws them.
+**Not built.** When data changes under an open dashboard, it reads the report again, makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
 
 ## The pieces
 
@@ -54,7 +57,6 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
-| Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) | **Built** |
 
 An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
 
@@ -100,7 +102,7 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
    Paid      12 credits
 ```
 
-A page to choose from shows one line per row. When the session columns do not fit, the row shows the short ID, shortened title, last use and running mark.
+A page to choose from shows one line per row. When the session columns do not fit, the row shows the short ID, shortened title and last activity.
 
 The width comes from the terminal. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone. Heading rules extend to that width. Redirected output uses its full width by default, with rules ending at the widest line of the view.
 
@@ -111,6 +113,8 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 **Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
+
+Start and All sessions show the first read warning above the list. If there are more, a single summary gives their count and the session list command for the selected home. That command shows every warning.
 
 **Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
@@ -145,12 +149,12 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` deletes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `R` renames, `P` pins or unpins, and `X` deletes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` deletes it after confirmation |
+| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `r` and `x` |
+| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, its menu, the state of its key, messages that failed, and the abilities of an own program | Add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -167,7 +171,7 @@ Pages follow the same rules everywhere:
 - Actions that remove something form their own group.
 - Every deletion, and the right to give orders, asks in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
-- **Built.** The keys are at the bottom when the list scrolls.
+- **Built.** The keys stay at the bottom when the list scrolls. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are light grey. Only the word for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
@@ -205,9 +209,9 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## Adding a view
 
-1. Return the data from the service as a named model.
-2. Describe the view with the existing pieces. Name what may be shortened when space is tight.
-3. Add the command with `--json`, and the page if a person needs to choose something there.
-4. Check it wide, tight and very narrow, with and without colour, and as JSON.
+1. Return typed data from the service. Add a report with `read()` and `view(reading)` in `cli/reports/`.
+2. Build the view from the existing pieces. Give values semantic roles and provide shorter text where it helps.
+3. Give the report to the command's shared output and reference it from any page that shows it. Add page actions alongside the other actions in that page.
+4. Check wide, narrow, colour, plain text and JSON output.
 
-A new kind of piece needs a second view that uses it. Until then, use an existing one.
+Change the roles' appearance in `console/_style.py`. Add a new kind of piece when two views need it.

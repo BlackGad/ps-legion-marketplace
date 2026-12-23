@@ -1,5 +1,5 @@
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from functools import partial
@@ -8,6 +8,12 @@ from pathlib import Path
 from click import ClickException
 
 from legion.cli._output_options import color_enabled
+from legion.cli._report_output import ReportOutput
+from legion.cli.reports._guardians import GuardiansReport
+from legion.cli.reports._limits import LimitsReport
+from legion.cli.reports._report import Report
+from legion.cli.reports._sessions import SessionsReport
+from legion.cli.reports._status import StatusReport
 from legion.cli._session_view import SESSION_COLUMNS, session_cells
 from legion.console import (
     Action,
@@ -18,8 +24,8 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, discard_terminal_input
-from legion.core._output import NO_ACCOUNTS, error_line
-from legion.core._session_row import SessionRow, session_rows
+from legion.core._output import error_line
+from legion.core._session_row import SessionRow
 
 RECENT = 5
 
@@ -28,61 +34,80 @@ class LaunchRefused(ClickException):
     pass
 
 
-def _session_group(sessions: list[SessionRow]) -> ActionGroup:
+def _session_group(sessions: list[SessionRow], launch: Callable[[str], None], *, show_empty: bool) -> ActionGroup[None]:
     now = datetime.now(UTC)
     actions = []
     for session in sessions:
         short_id, *details = session_cells(session, now)
-        actions.append(Action(session.id, short_id, details))
-    return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet.", compact_columns=[0, 2, 4])
+        actions.append(Action(session.id, short_id, partial(launch, session.id), details, enter="Continue"))
+    return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
 
-def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int | None], views: Mapping[str, Callable[[], View]]) -> int:
+def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
-    root_selection = "new"
-    all_selection = ""
+    selected = ""
     show_all = False
     message = ""
-    while True:
-        warnings: list[str] = []
-        rows = session_rows(home, warnings.append)
+    code = None
+
+    def run_session(identity: str | None) -> None:
+        nonlocal code, message, selected
+        selected = identity or "new"
+        discard_terminal_input()
+        try:
+            code = launch(identity)
+        except LaunchRefused as error:
+            message = error.format_message()
+
+    def open_all() -> None:
+        nonlocal show_all, selected
+        show_all = True
+        selected = ""
+
+    def open_report(name: str, report: Report) -> None:
+        nonlocal selected
+        selected = name
+        existing = pending.get(name)
+        page = Page(View([Section(name)]), color=color)
+        pending[name] = page.show(partial(ReportOutput.page_view, report), pending=existing if existing is not None and not existing.done() else None)
+
+    def report_action(name: str, report: Report) -> Action[None]:
+        return Action(name, Cell(name), partial(open_report, name, report), enter="Open")
+
+    reports = ActionGroup(
+        [
+            report_action("Guardians", GuardiansReport(home, command)),
+            report_action("Limits", LimitsReport(home, command=command)),
+            report_action("Status", StatusReport(repo, home, command)),
+        ],
+        "Legion views",
+    )
+    sessions = SessionsReport(home, command)
+    while code is None:
+        reading = sessions.read()
         heading = "All sessions" if show_all else "Legion"
-        notes = [Cell(message or warnings[0], role="danger")] if message or warnings else []
+        notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
+        notes.extend(reading.warnings[:1])
+        if len(reading.warnings) > 1:
+            notes.append(f"{len(reading.warnings) - 1} more: {command} session list")
         view = View([Section(heading), Lines(notes)])
-        groups = [_session_group(rows if show_all else rows[:RECENT])]
+        groups = [_session_group(reading.data if show_all else reading.data[:RECENT], run_session, show_empty=not reading.warnings)]
         if not show_all:
-            groups.insert(0, ActionGroup([Action("new", Cell("New session", role="add"))]))
-            if len(rows) > RECENT:
-                groups.append(ActionGroup([Action("all", Cell("Show all", role="side"))]))
-            groups.append(ActionGroup([Action(name, Cell(name)) for name in views], "Legion views"))
-        selected = Page(view, groups, color=color).choose(first=not show_all, selected=all_selection if show_all else root_selection)
+            groups.insert(0, ActionGroup([Action("new", Cell("New session", role="add"), partial(run_session, None), enter="Open")]))
+            if len(reading.data) > RECENT:
+                groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), open_all, enter="Open")]))
+            groups.append(reports)
+        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected)
         message = ""
-        if selected is None:
-            if not show_all:
-                return 0
+        if action is not None:
+            action()
+        elif show_all:
             show_all = False
-            continue
-        if show_all:
-            all_selection = selected
+            selected = "all"
         else:
-            root_selection = selected
-        if selected == "all":
-            show_all = True
-            all_selection = ""
-        elif selected in views:
-            existing = pending.get(selected)
-            page = Page(View([Section(selected)]), color=color)
-            pending[selected] = page.show(views[selected], pending=existing if existing is not None and not existing.done() else None)
-        else:
-            discard_terminal_input()
-            try:
-                code = launch(None if selected == "new" else selected)
-            except LaunchRefused as error:
-                message = error.format_message()
-            else:
-                if code is not None:
-                    return code
+            return 0
+    return code
 
 
 def launch_selected(
@@ -149,52 +174,3 @@ def launch_selected(
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         refusal = LaunchRefused if interactive_page and not started else ClickException
         raise refusal(error_line(str(error)).removeprefix("Error: ")) from None
-
-
-def show_start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
-    views = {
-        "Guardians": partial(_guardians_view, home, command),
-        "Limits": partial(_limits_view, home, command),
-        "Status": partial(_status_view, repo, home, command),
-    }
-    return start_page(home, no_color=no_color, launch=launch, views=views)
-
-
-def _guardians_view(home: Path, command: str) -> View:
-    from legion.cli._guardian_view import guardian_view
-    from legion.core._guardian_row import guardian_rows
-
-    try:
-        return guardian_view(guardian_rows(home), legion=command)
-    except ValueError as error:
-        return View([Lines([Cell(str(error), role="danger")])])
-
-
-def _limits_view(home: Path, command: str) -> View:
-    from legion.cli._limits_view import limits_view
-    from legion.core._plugin import PackagedToolsError
-    from legion.services import limits
-    from legion.services.dispatch._remote_run import probe_worker_account
-    from legion.services.limits.limit_probes import LimitsError
-
-    try:
-        accounts = limits.configured_accounts(home)
-        if not accounts:
-            return View([Lines([NO_ACCOUNTS.replace("legion account add", f"{command} account add")])])
-        return limits_view(limits.limits(home, [agent.id for agent in accounts], remote_probe=probe_worker_account))
-    except (LimitsError, PackagedToolsError) as error:
-        return View([Lines([Cell(str(error), role="danger")])])
-
-
-def _status_view(repo: Path, home: Path, command: str) -> View:
-    from legion.cli._status_view import status_view
-    from legion.services.repository._repository import RepositoryError
-    from legion.services.status import status as status_report
-    from legion.services.strategy import StrategyError
-
-    try:
-        report = status_report(repo, home)
-        view = status_view(report, home=home, legion=command)
-        return View([*view.pieces, Lines([Cell(warning, role="danger") for warning in report.warnings])], note=view.note)
-    except (RepositoryError, StrategyError, OSError) as error:
-        return View([Lines([Cell(str(error), role="danger")])])

@@ -31,6 +31,7 @@ from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.cli._limits_view import limits_details_view, limits_view
 from legion.console import Renderer
+from legion.core._generated import owner_shell_literal
 from legion.core._home import (
     home_path,
     resolve_directory,
@@ -1397,16 +1398,17 @@ def test_limits_with_unreadable_settings_exits_one(bench: Bench, capsys: pytest.
 
 @pytest.mark.parametrize("fresh", [True, False])
 @pytest.mark.parametrize("as_json", [True, False])
-def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.CaptureFixture[str], fresh: bool, as_json: bool) -> None:
+@pytest.mark.parametrize("details", [True, False])
+def test_limits_without_accounts_says_to_add_one(bench: Bench, capsys: pytest.CaptureFixture[str], fresh: bool, as_json: bool, details: bool) -> None:
     if not fresh:
         write_settings(bench.home, [])
-    assert run(["--home", str(bench.home), "limits", *(["--json"] if as_json else [])]) == 0
+    assert run(["--home", str(bench.home), "limits", *(["--json"] if as_json else []), *(["--details"] if details else [])]) == 0
     output = capsys.readouterr()
     assert output.err == ""
     if as_json:
         assert json.loads(output.out) == {"ok": True, "data": [], "warnings": [], "error": None}
     else:
-        assert output.out == "No accounts yet. Run legion account add to see the tools.\n"
+        assert output.out == f"No accounts yet. Run legion --home {owner_shell_literal(str(bench.home))} account add to see the tools.\n"
 
 
 @pytest.mark.parametrize("words", [["claude-a"], ["--id", "claude-a", "codex-a"], ["--yes"], ["--ping"], ["--timeout", "8"]], ids=["positional id", "extra positional", "a flag", "ping", "timeout"])

@@ -11,15 +11,14 @@ from legion.console import (
     Table,
     View,
 )
-from legion.core._output import NO_ACCOUNTS
+from legion.console import _style
+from legion.core._plugin import packaged_skills
 from legion.core._skill_limits import load_limits
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow, LimitSnapshot
 
 _HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
-_PROVIDER_ORDER = {"claude": 0, "codex": 1, "copilot": 2}
 _LOW = 25
-_MISSING = "–"
 
 
 def _reset(label: str, at: datetime, now: datetime, *, role: CellRole | None = None, group_message: bool = False) -> Cell:
@@ -44,14 +43,14 @@ def _low(left: str) -> bool:
 
 def _window(row: LimitRow | None, now: datetime) -> Cell:
     if row is None:
-        return Cell(_MISSING)
+        return Cell(_style.MISSING)
     if not row.left.endswith("%"):
         label = row.status if row.status == "unlimited" else row.left
         if label == "unknown" and row.reset_at is not None:
             return _reset(f"{label} ", row.reset_at, now)
         return Cell(label)
     low = _low(row.left)
-    mark = "❗" if low else "  "
+    mark = _style.LOW_MARK if low else "  "
     label = f"{row.left:>4} {mark} "
     role = "empty" if row.left == "0%" else "low" if low else None
     if row.reset_at is None:
@@ -61,11 +60,11 @@ def _window(row: LimitRow | None, now: datetime) -> Cell:
 
 def _paid(row: LimitRow | None) -> Cell:
     if row is None:
-        return Cell(_MISSING)
+        return Cell(_style.MISSING)
     if row.left.endswith("%"):
         low = _low(row.left)
         role = "empty" if row.left == "0%" else "low" if low else None
-        return Cell(f"{row.left:>4}" + (" ❗" if low else ""), role=role)
+        return Cell(f"{row.left:>4}" + (f" {_style.LOW_MARK}" if low else ""), role=role)
     if row.left_amount is not None:
         return Cell(f"{row.left_amount} {row.unit or ''}".rstrip())
     return Cell({"paid usage off": "off", "-": row.left}.get(row.status, row.status))
@@ -84,21 +83,21 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> l
     first = next(iter(accounts.values()))
     report = next((item for item in accounts.values() if item.state == "current"), first)
     display = load_limits(report.tool, "ICON", "TABLE_WINDOWS", "WINDOW_SCOPES")
-    label = f"{display.ICON} {report.account}" + (" ◀" if report.account == session else "")
+    label = f"{display.ICON} {report.account}" + (f" {_style.CURRENT_SESSION}" if report.account == session else "")
     running = sum(item.running for item in accounts.values())
     if running > 0:
-        label += f" ▶{running}"
+        label += f" {_style.ACTIVE}{running}"
     if report.state == "unknown":
         cells = [Cell("unknown", group_message=True), Cell(""), Cell(""), Cell("")]
     elif report.state == "unlimited":
-        cells = [Cell(report.rows[0].status, group_message=True), Cell(""), Cell(""), Cell(_MISSING)]
+        cells = [Cell(report.rows[0].status, group_message=True), Cell(""), Cell(""), Cell(_style.MISSING)]
     else:
         paid = _paid(next((row for row in report.rows if row.window == "paid"), None))
         cells = [*_windows(report, display, now), paid]
     rows = [[Cell(label, role="account"), *cells]]
     for mate in report.pool or []:
         if mate != report.account:
-            rows.append([Cell(f"   ↳ {mate}" + (" ◀" if mate == session else ""), role="account"), *([Cell("")] * 4)])
+            rows.append([Cell(f"   {_style.POOL_MEMBER} {mate}" + (f" {_style.CURRENT_SESSION}" if mate == session else ""), role="account"), *([Cell("")] * 4)])
     if report.reset_at is not None:
         rows.append([Cell(""), _reset("out until ", report.reset_at, now, role="empty", group_message=True), Cell(""), Cell(""), Cell("")])
     return rows
@@ -107,19 +106,20 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> l
 def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None) -> View:
     if now is None:
         now = datetime.now(UTC)
+    tools = {tool: index for index, tool in enumerate(packaged_skills())}
     pools: dict[str, dict[str, AccountLimits]] = {}
-    for report in sorted(reports, key=lambda item: _PROVIDER_ORDER.get(item.tool, len(_PROVIDER_ORDER))):
+    for report in sorted(reports, key=lambda item: tools.get(item.tool, len(tools))):
         pool = report.pool[0] if report.pool else report.account
         pools.setdefault(pool, {}).setdefault(report.account, report)
     blocks = [_block(accounts, now, session) for accounts in pools.values()]
     marked = session and any(session in (report.pool or [report.account]) for report in reports)
-    legend = f"Read at {now.astimezone():%H:%M} · left, reset time [in how long]"
+    legend = f"Read at {now.astimezone():%H:%M}{_style.SEPARATOR}left, reset time [in how long]"
     if marked:
-        legend += " · ◀ this session"
+        legend += f"{_style.SEPARATOR}{_style.CURRENT_SESSION} this session"
     pieces: list[Table | Lines] = [Table(_HEADERS, blocks)]
     if any(cell.text.partition(" ")[0] == "unknown" for block in blocks for row in block for cell in row[1:]):
         pieces.append(Lines(["See legion limits --details for why."]))
-    return View(pieces, note=f"{legend} · ❗ below {_LOW}%")
+    return View(pieces, note=f"{legend}{_style.SEPARATOR}{_style.LOW_MARK} below {_LOW}%")
 
 
 _DETAIL_HEADERS = ["Account", "Tool", "Running", "Plan", "Window", "Left", "Resets at", "Status"]
@@ -143,7 +143,7 @@ def _row_display(reading: LimitSnapshot, row: LimitRow) -> list[str]:
     if reading.reset_at is not None and row.window != "paid":
         status = f"out until {_table_reset(reading.reset_at)}"
     if reading.reason:
-        status = reading.reason if status == "-" else f"{status} · {reading.reason}"
+        status = reading.reason if status == "-" else f"{status}{_style.SEPARATOR}{reading.reason}"
     return [row.left, resets, status]
 
 
@@ -187,7 +187,6 @@ def limits_details_view(reports: list[AccountLimits]) -> View:
         if outside and len(rows) > first_row:
             note = f"pool: {', '.join(outside)}"
             status = rows[-1][-1]
-            rows[-1][-1] = note if status == "-" else f"{status} · {note}"
+            rows[-1][-1] = note if status == "-" else f"{status}{_style.SEPARATOR}{note}"
     cells = [[Cell(row[0], role="account"), *(Cell(value) for value in row[1:])] for row in rows]
-    pieces = [Section("Limits"), ListPiece(_DETAIL_HEADERS, cells, NO_ACCOUNTS)] if cells else [Lines([], empty=NO_ACCOUNTS)]
-    return View(pieces)
+    return View([Section("Limits"), ListPiece(_DETAIL_HEADERS, cells)])

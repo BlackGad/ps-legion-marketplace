@@ -17,9 +17,9 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, save_session
+from legion.core._session_store import create_session, save_session, sessions_folder
 from legion.core._settings_models import Agent
-from legion.services import limits
+from legion.services import limits, status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -36,6 +36,27 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     for label in ("Guardians", "Limits", "Status", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
+
+
+def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for index in range(12):
+        folder = sessions_folder(tmp_path) / f"{index:04x}"
+        folder.mkdir(parents=True)
+        (folder / "session.json").write_text("{", encoding="utf-8")
+    session = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+
+    assert run(["--home", str(tmp_path), "session", "list"]) == 0
+    warnings = capsys.readouterr().err.splitlines()
+    assert len(warnings) == 12
+
+    with terminal(monkeypatch, "\x1b[A\r", columns=100, rows=24) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0) == 0
+    output = screen.getvalue()
+    for label in ("Sessions", session.id, "Legion views", "Exit"):
+        assert label in output
+    assert warnings[0].split(";", 1)[0] in output
+    assert all(warning.split(";", 1)[0] not in output for warning in warnings[1:])
+    assert "11 more: legion session list" in output
 
 
 @pytest.mark.parametrize("width", [100, 40])
@@ -85,7 +106,7 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
 
     publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
-        assert start_page(tmp_path, no_color=True, launch=launch, views={}) == 0
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 
@@ -164,7 +185,7 @@ def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
 
 def test_first_session_restores_the_headings_after_scrolling(monkeypatch: pytest.MonkeyPatch) -> None:
-    actions = [Action(str(index), Cell(f"{index:04d}"), [Cell(chr(65 + index) * 12)]) for index in range(15)]
+    actions = [Action(str(index), Cell(f"{index:04d}"), lambda index=index: str(index), [Cell(chr(65 + index) * 12)]) for index in range(15)]
     page = Page(View([Section("All sessions")]), [ActionGroup(actions, "Sessions", ["ID", "Title"])])
     with terminal(monkeypatch, None, rows=12) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -181,5 +202,41 @@ def test_first_session_restores_the_headings_after_scrolling(monkeypatch: pytest
                 pipe.send_text("\r")
 
         driving = driver.submit(scroll)
-        assert page.choose(first=False) == "0"
+        action = page.choose(first=False)
+        assert action is not None
+        assert action() == "0"
+        driving.result()
+
+
+def test_status_command_and_page_show_the_same_warning_before_the_report(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    warning = "The activity record could not be read."
+    report = status.status(tmp_path, tmp_path).model_copy(update={"warnings": [warning]})
+    monkeypatch.setattr(status, "status", lambda *_: report)
+    words = ["--home", str(tmp_path)]
+    assert run([*words, "status"]) == 0
+    output = capsys.readouterr()
+    assert output.err == warning + "\n"
+    assert "Guardians" in output.out
+
+    with terminal(monkeypatch, None, rows=40) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: "❯ New session" in screen.getvalue(), "start page", timeout=5)
+                start = len(screen.getvalue())
+                pipe.send_text("\x1b[B" * 3 + "\r")
+                eventually(lambda: warning in screen.getvalue() and "No Guardians yet." in screen.getvalue(), "status page with its warning", timeout=5)
+                shown = screen.getvalue()[start:]
+                assert shown.index(warning) < shown.index("No Guardians yet.")
+            finally:
+                pipe.send_text("\r\x1b\r\x03")
+
+        driving = driver.submit(visit)
+        assert run(words) == 0
         driving.result()

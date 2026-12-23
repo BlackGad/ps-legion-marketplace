@@ -5,8 +5,8 @@ from legion.console._action import Action
 
 
 @dataclass(frozen=True)
-class ActionGroup:
-    actions: Sequence[Action]
+class ActionGroup[T]:
+    actions: Sequence[Action[T]]
     heading: str = ""
     columns: list[str] = field(default_factory=list)
     empty: str = ""

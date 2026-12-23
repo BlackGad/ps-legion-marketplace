@@ -8,6 +8,7 @@ from legion.console import (
     Section,
     View,
 )
+from legion.console import _style
 from legion.core._strategy_models import (
     BacklogList,
     ClosedItem,
@@ -25,7 +26,9 @@ def _status(item: Union[Goal, Milestone, Task]) -> str:
 
 
 def _label(item: Union[Goal, Milestone, Task], name: str) -> str:
-    marker = {"active": "▶ ", "done": "✓ ", "waiting": "⏸ "}.get(item.status, "")
+    marker = {"active": _style.ACTIVE, "done": _style.DONE, "waiting": _style.WAITING}.get(item.status, "")
+    if marker:
+        marker += " "
     text = marker + name
     if isinstance(item, (Goal, Milestone)) and item.external is not None:
         text += f" [{item.external.provider}#{item.external.id}]"
