@@ -17,6 +17,7 @@ from legion.services.repository._repository import (
     code_root,
     read_guardian,
     repository_mode,
+    requesting_launch_id,
 )
 from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
 from legion.services.strategy import (
@@ -31,12 +32,15 @@ from legion.services.lifecycle._catalog import load_catalog
 from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
 from legion.core._home import (
     guardian_profile,
-    handoff_path,
     legion_home,
     owner_path_safe,
+    resolve_directory,
+    same_path,
     settings_path,
 )
-from legion.core._launch_record import read_registered_guardian_launch
+from legion.core._launch_record import read_guardian_launch, read_registered_guardian_launch
+from legion.core._session_handoff import HandoffState, read_handoff
+from legion.core._session_store import list_sessions
 from legion.services.status._awake_session import AwakeSession
 from legion.core._stop_event import awake_launches
 from legion.core._settings_models import (
@@ -106,7 +110,7 @@ class RepositoryStatus(BaseModel):
 
     mode: RepositoryMode = "none"
     newest_tag: Optional[str] = None
-    handoff: Optional[bool] = None
+    handoff: HandoffState | None = None
     guardian: Optional[str] = None
 
 
@@ -329,6 +333,23 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
+def _repository_handoff(home: Path, folder: Path, guardian: str | None, warnings: list[str]) -> HandoffState | None:
+    caller = read_guardian_launch(home, requesting_launch_id())
+    if caller is not None:
+        session_id = caller.session_id
+    elif guardian:
+        sessions = list_sessions(home, warnings.append)
+        session_id = next((row.id for row in sessions if row.guardian == guardian and same_path(resolve_directory(row.folder), folder)), "")
+    else:
+        return None
+    if not session_id:
+        return None
+    part = read_handoff(home, session_id)
+    if part.state == "damaged":
+        warnings.append(part.message)
+    return part.state
+
+
 def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     home = legion_home(home)
     settings_state, parsed_settings, problems = read_settings_state(home)
@@ -371,8 +392,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
             guardian = read_guardian(repo, home) if guardians else None
         except (OSError, RepositoryError) as error:
             warnings.append(str(error))
-        own = handoff_path(repo, guardian) if guardian is not None else None
-        repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings), "guardian": guardian, "handoff": own is not None and owner_path_safe(own, repo) and own.is_file()})
+        repository = repository.model_copy(update={"newest_tag": _newest_tag(repo, warnings), "guardian": guardian})
     awake: dict[str, list[AwakeSession]] = {guardian: [] for guardian in guardians}
     if awake:
         for row in sorted(awake_launches(home), key=lambda entry: entry.started, reverse=True):
@@ -383,6 +403,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
+    repository = repository.model_copy(update={"handoff": _repository_handoff(home, resolve_directory(dispatch_repo), repository.guardian, warnings)})
     problems.extend(_project_problems(dispatch_repo))
     return StatusReport(
         settings=settings_state,

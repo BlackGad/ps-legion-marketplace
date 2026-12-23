@@ -547,12 +547,10 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
     save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
 
 
-def _announce_session(launch: Launch, live: list[LiveLaunch], repository: str, connection: str, *, resumed: bool) -> None:
+def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None:
     if launch.pairing is None:
         click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
     if launch.session_id:
-        if any(row.session_id and row.guardian == launch.guardian and row.repository == repository for row in live):
-            click.echo("this Guardian's sessions in this repository share the handoff file", err=True)
         click.echo(f"session {launch.session_id}", err=True)
 
 
@@ -609,7 +607,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
             )
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
         connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"
-        _announce_session(launch, live, repository, connection, resumed=resumed)
+        _announce_session(launch, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
         _announce_context_size(home, context)
         with ExitStack() as receivers:

@@ -14,6 +14,7 @@ from cli_runner import run
 from dispatch_fakes import reserve
 from launcher_fakes import only_on_path
 from launch_fakes import register_launch
+from legion.core._session_store import sessions_folder
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -350,15 +351,16 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, Path(git).parent)
-    launch = register_launch(home, repo=repo)
+    launch = register_launch(home, repo=repo, session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     backlog_list(repo)
     if view == "overview":
         (repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
-    preview = "é" * 8192
-    handoff = repo / ".legion/state/handoff/fixture-guardian.md"
-    handoff.parent.mkdir(exist_ok=True)
-    handoff.write_text(preview + "omitted", encoding="utf-8")
+    prefix = "## Now\nReview the page.\n## Evidence\n"
+    preview = prefix + "é" * ((16384 - len(prefix.encode())) // 2)
+    session_id = json.loads(launch_path(home, launch).read_bytes())["sessionId"]
+    handoff = sessions_folder(home) / session_id / "handoff.md"
+    handoff.write_bytes((preview + "omitted").encode("utf-8"))
     local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
     accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]
     settings = settings_path(home)
@@ -395,7 +397,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
         assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli
 
-    handoff.write_text("Updated handoff", encoding="utf-8")
+    handoff.write_text("## Now\nUpdated handoff", encoding="utf-8")
     write_settings(home, accounts[:1])
 
     def unexpected_probe(*_args: object, **_kwargs: object) -> Any:

@@ -31,10 +31,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   before the `legion run --account member-a` dispatch, with the log lines or
   event IDs for both commands. Mark the pre-dispatch observation missing if the
   context read follows dispatch.
-- The running handoff row was committed before dispatch. The member's commit,
+- The running handoff row was saved before dispatch. The member's commit,
   report and JSON event log exist. Use the `.last.md` report fallback if needed.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,
-  and the final committed handoff has no running row.
+  and the final saved handoff has no running row.
 - Knowledge: `prepare` turned knowledge on. The hub's `.legion-baseline.json`
   names the shipped checkpoint ID (compare the checkout's `checkpoint.json`).
   Check the files, not the tool that wrote them:
@@ -118,7 +118,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   lookups with `list --all` and `show <id> --all` for both the closed work and the
   picked-up backlog item. Check one strategy line in `legion status`. The unordered
   Punctuation guide goal remains open, with the registry and Batch slug files
-  still parked. Check the final committed handoff.
+  still parked. Check the final saved handoff.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

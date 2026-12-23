@@ -1,10 +1,8 @@
-## Branch
-<branch or detached commit, and base commit>
-
-## State
+## Now
 Activity: none
 
-<!-- Set `Activity:` to the current work or `none`. -->
+## Branch
+<branch or detached commit, and base commit>
 
 ## Legion running
 none

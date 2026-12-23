@@ -163,10 +163,11 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
             {
                 "Repository": repository.mode,
                 "Newest tag": repository.newest_tag or "none",
-                "Handoff": "yes" if repository.handoff else "no",
                 "Assigned Guardian": repository.guardian or "none",
             }
         )
+    if repository.handoff is not None:
+        facts["Handoff"] = "saved" if repository.handoff == "ok" else repository.handoff
     if report.strategy is not None:
         facts.update(_strategy_facts(report.strategy))
     if facts:

@@ -1,4 +1,3 @@
-import contextlib
 import json
 import os
 import re
@@ -22,7 +21,8 @@ from strategy_fixtures import seed
 
 from legion.core._home import repo_key, settings_path
 from legion.core._stop_event import registered
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._session_store import sessions_folder
 from legion.core._pack import build_place_pack
 from legion.core._place import find_place
 from legion.mcp.server import build
@@ -30,6 +30,7 @@ from legion.services.channels import _channel
 from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
+from legion.services.status._takeover import takeover_brief
 from legion.services.strategy import backlog_list, goals_list
 
 pytest_plugins = ["status_parity"]
@@ -445,111 +446,31 @@ def take_brief(capsys: pytest.CaptureFixture[str]) -> dict:
     return read_brief(capsys)
 
 
-@pytest.mark.integration
-def test_brief_previews_callers_handoff_and_lists_peers(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
-    folder = repo / ".legion/state/handoff"
-    (folder / "zeta.md").write_text("peer", encoding="utf-8")
-    (folder / "alpha.md").write_text("peer", encoding="utf-8")
-    brief = take_brief(capsys)
-    assert brief["files"]["handoff"] == {"path": str(folder / "keeper.md"), "state": "ok", "text": "fixture", "truncated": False}
-    assert brief["handoff_peers"] == [".legion/state/handoff/alpha.md", ".legion/state/handoff/zeta.md"]
+def handoff_path(home: Path) -> Path:
+    launch = read_guardian_launch(home, os.environ["LEGION_LAUNCH_ID"])
+    assert launch is not None
+    assert launch.session_id
+    return sessions_folder(home) / launch.session_id / "handoff.md"
 
 
-@pytest.mark.integration
-def test_brief_marks_missing_handoff_for_new_guardian(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
-    (repo / ".legion/state/handoff/keeper.md").unlink()
-    (repo / ".legion/state/handoff/other.md").write_text("peer", encoding="utf-8")
-    brief = take_brief(capsys)
-    assert brief["files"]["handoff"] == {"path": str(repo / ".legion/state/handoff/keeper.md"), "state": "missing", "text": None, "truncated": False}
-    assert brief["handoff_peers"] == [".legion/state/handoff/other.md"]
-
-
-@pytest.mark.integration
-def test_peers_skip_absent_folder_invalid_stem_md_directory_and_linked_peer(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
-    folder = repo / ".legion/state/handoff"
-    shutil.rmtree(folder)
-    assert take_brief(capsys)["handoff_peers"] == []
-    folder.mkdir()
-    (folder / "good.md").write_text("peer", encoding="utf-8")
-    (folder / "Bad_Name.md").write_text("peer", encoding="utf-8")
-    (folder / "notes.txt").write_text("peer", encoding="utf-8")
-    (folder / "folder.md").mkdir()
-    outside = repo.parent / "outside"
-    outside.mkdir()
-    make_link(folder / "linked.md", outside)
-    target = folder / "target.txt"
-    target.write_text("peer", encoding="utf-8")
-    with contextlib.suppress(OSError):  # Without file-symlink rights the directory link above still runs.
-        (folder / "filelink.md").symlink_to(target)
-    assert read_brief(capsys)["handoff_peers"] == [".legion/state/handoff/good.md"]
-
-
-@pytest.mark.integration
-def test_unlistable_handoff_folder_gives_no_peers(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    repo, _ = launched
-    folder = repo / ".legion/state/handoff"
-    original = Path.iterdir
-
-    def refuse(self: Path) -> Iterator[Path]:
-        if self == folder:
-            raise PermissionError("denied")
-        return original(self)
-
-    monkeypatch.setattr(Path, "iterdir", refuse)
-    assert take_brief(capsys)["handoff_peers"] == []
-
-
-@pytest.mark.integration
-def test_linked_own_handoff_is_refused_everywhere(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> None:
     repo, home = launched
-    folder = repo / ".legion/state/handoff"
-    shutil.rmtree(folder)
-    outside = repo.parent / "outside"
-    outside.mkdir()
-    (outside / "keeper.md").write_text("peer", encoding="utf-8")
-    make_link(folder, outside)
-    assert take_brief(capsys)["files"]["handoff"]["state"] == "unreadable"
-    assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["repository"]["handoff"] is False
-
-
-@pytest.mark.integration
-def test_linked_handoff_folder_is_not_enumerated(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, _ = launched
-    folder = repo / ".legion/state/handoff"
-    outside = repo.parent / "outside"
-    shutil.move(folder, outside)
-    make_link(folder, outside)
-    before = snapshot(outside)
-    brief = take_brief(capsys)
-    assert brief["handoff_peers"] == []
-    assert brief["files"]["handoff"]["state"] == "unreadable"
-    assert snapshot(outside) == before
-
-
-@pytest.mark.integration
-def test_legacy_scaffold_keeps_working(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = launched
-    shutil.rmtree(repo / ".legion/state/handoff")
-    (repo / ".legion/state/handoff.md").write_text("legacy", encoding="utf-8")
-    brief = take_brief(capsys)
-    assert brief["handoff_peers"] == []
-    assert brief["files"]["handoff"]["state"] == "missing"
-    assert run(["--home", str(home), "status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["data"]["repository"]["mode"] == "Shared"
-
-
-@pytest.mark.integration
-def test_takeover_brief_tool_returns_handoff_peers(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = launched
-    (repo / ".legion/state/handoff/other.md").write_text("peer", encoding="utf-8")
-
-    brief = read_brief(capsys, "-p", "repo", str(repo), home=home)
-    assert brief["handoff_peers"] == [".legion/state/handoff/other.md"]
-    assert brief["files"]["handoff"]["path"] == str(repo / ".legion/state/handoff/keeper.md")
+    path = handoff_path(home)
+    legacy = repo / ".legion/state/handoff/keeper.md"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("Keep old files untouched.", encoding="utf-8")
+    for data, state, text in (
+        (None, "missing", None),
+        (b"", "empty", ""),
+        (b"## Now\nReview changes.\n", "ok", "## Now\nReview changes.\n"),
+        (b"\xff", "damaged", None),
+    ):
+        if data is not None:
+            path.write_bytes(data)
+        brief = takeover_brief(repo, home)
+        assert brief.files["handoff"].model_dump() == {"path": str(path), "state": state, "text": text, "truncated": False}
+        if state == "damaged":
+            assert any(f"damaged handoff at {path}" in warning and "restore a UTF-8 file" in warning for warning in brief.warnings)
 
 
 @pytest.mark.integration
@@ -560,10 +481,11 @@ def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[
     settings.with_name("notes.md").write_text("## Working preferences and lessons\n- Owner note: answer in short lines\n", encoding="utf-8")
     candidates = "- Candidate lesson: retry the flaky fixture once\n"
     (home / ".legion/knowledge-candidates.md").write_bytes(candidates.encode())
-    handoff = repo / ".legion/state/handoff/keeper.md"
-    preview = "é" * 8192
-    pending = "\n- Unreconciled launch: dispatch-example\n"
-    handoff.write_text(preview + pending, encoding="utf-8")
+    handoff = handoff_path(home)
+    prefix = "## Now\nCheck logs.\n## Evidence\n"
+    preview = prefix + "é" * ((16384 - len(prefix.encode())) // 2)
+    pending = "é\n- Unreconciled launch: dispatch-example\n"
+    handoff.write_bytes((preview + pending).encode("utf-8"))
     hub = home / ".legion/knowledge"
     hub.mkdir()
 
@@ -592,17 +514,15 @@ def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: 
         git(repo, "rm", "--cached", "-r", ".legion")
         git(repo / ".legion", "init", "--quiet")
         git(repo / ".legion", "add", "configuration", "scripts", "state")
-    (repo / ".legion/state/handoff/keeper.md").unlink()
     assert reserve(home, "pending", repo=repo)
     monkeypatch.chdir(repo / ".legion/configuration")
     before = snapshot(repo.parent)
 
     brief = read_brief(capsys)
-    # The deleted handoff leaves the state checkout unsaved, so the missing head cannot be rebuilt: no tags, no files.
     assert brief["strategy"]["tags"] == {}
     assert brief["strategy"]["interrupted"] == "Legion's tag record is missing or unreadable; run legion repair"
     assert brief["repository"] == {"root": str(repo.resolve()), "mode": mode}
-    assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main"}
+    assert brief["launch"] == {"guardian": "keeper", "account": "codex-a", "tool": "codex", "channel": "main", "session": handoff_path(home).parent.name}
     assert brief["settings"] == {"state": "ok", "path": str(settings_path(home).resolve())}
     assert brief["accounts"]["items"] == [{"id": "claude-a", "tool": "claude"}, {"id": "codex-a", "tool": "codex"}]
     assert set(brief["files"]) == {"project", "scripts", "handoff"}
@@ -666,12 +586,11 @@ def test_takeover_brief_refuses_callers_without_a_guardian_launch(launched: tupl
 @pytest.mark.integration
 def test_brief_accepts_a_peer_guardian_without_a_holder(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
-    (repo / ".legion/state/handoff/keeper.md").write_text("keeper handoff", encoding="utf-8")
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "claude", "claude-a", repo=repo, guardian="peer"))
     brief = read_brief(capsys)
     assert brief["launch"]["guardian"] == "peer"
-    assert brief["files"]["handoff"]["state"] == "missing"
-    assert brief["handoff_peers"] == [".legion/state/handoff/keeper.md"]
+    assert brief["launch"]["session"] is None
+    assert "handoff" not in brief["files"]
 
 
 @pytest.mark.integration

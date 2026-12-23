@@ -224,11 +224,6 @@ def check_guardian_id(guardian: str) -> None:
         raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
 
 
-def handoff_path(repo: Path, guardian: str) -> Path:
-    check_guardian_id(guardian)
-    return repo / ".legion" / "state" / "handoff" / f"{guardian}.md"
-
-
 def guardians_folder(home: Path) -> Path:
     folder = home / ".legion" / "guardians"
     if not owner_path_safe(folder, home):

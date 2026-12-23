@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from unicodedata import category
 
 from legion.core._home import guardian_profile
 from legion.core._knowledge_index import baseline_notice, knowledge_hub
@@ -9,9 +10,36 @@ from legion.core._launch_record import GuardianLaunch, tool_hooks
 from legion.core._pack import ContextPack, build_base_pack, build_place_pack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
+from legion.core._session_handoff import read_handoff
+from legion.core._session_row import running_session_ids
+from legion.core._session_store import list_sessions
 
 
-def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_knowledge: bool = True) -> ContextPack:
+def _one_line(text: str, limit: int = 120) -> str:
+    plain = " ".join("".join(char for char in text if char.isspace() or category(char) not in {"Cc", "Cf", "Cs"}).split())
+    return plain if len(plain) <= limit else plain[: limit - 1] + "…"
+
+
+def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
+    if not launch.session_id:
+        return ""
+    own = read_handoff(home, launch.session_id)
+    lines = ["## Handoff", "", "### Now", "", own.message, "", "### Other sessions", ""]
+    others = [session for session in list_sessions(home, lambda _: None) if session.guardian == launch.guardian and session.id != launch.session_id][:5]
+    if not others:
+        return "\n".join([*lines, "None."])
+    lines.extend(['For information about their work. To read one in full, call `context({"session":"<short ID>"})`.', ""])
+    running = running_session_ids(home).get(launch.guardian, set())
+    for session in others:
+        part = read_handoff(home, session.id)
+        preview = "Damaged handoff. Open it for repair." if part.state == "damaged" else part.message
+        title = _one_line(session.title or "untitled")
+        active = " · running" if session.id in running else ""
+        lines.append(f"    {session.id} · {title} · {session.last_used.isoformat(timespec='seconds')}{active} · {_one_line(preview)}")
+    return "\n".join(lines)
+
+
+def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None, show_extras: bool = True) -> ContextPack:
     if place is not None:
         hooks = tool_hooks(launch.tool)
         rules = hooks.get("rulesFile", "")
@@ -20,7 +48,7 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         prefix = hooks.get("importPrefix", "") if hooks.get("expandsRuleImports") else ""
         return build_place_pack(home, place, launch_place=launch_place, auto_rules=rules, import_prefix=prefix)
     knowledge = ""
-    if show_knowledge and (hub := knowledge_hub(str(home))) is not None:
+    if show_extras and (hub := knowledge_hub(str(home))) is not None:
         knowledge = f"Knowledge hub index: {hub / '_index.md'}"
         if notice := baseline_notice(hub):
             knowledge += f"\n{notice}"
@@ -32,6 +60,7 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         tool=launch.tool,
         channel=launch.channel_kind or None,
         session=session,
+        handoff=_handoff_summary(home, launch) if show_extras else "",
         knowledge=knowledge,
         reread="After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work.",
     )
@@ -53,7 +82,7 @@ def required_reads(home: Path, launch: GuardianLaunch, places: list[Place], *, h
     if places and launch_place is None and launch.repo.is_dir():
         launch_place = find_place(launch.repo, home)
     places_by_key = {place.key: place for place in places}
-    packs = {"": overseer_pack(home, launch, show_knowledge=False)}
+    packs = {"": overseer_pack(home, launch, show_extras=False)}
     packs.update({key: overseer_pack(home, launch, place, launch_place=launch_place) for key, place in places_by_key.items()})
     unreadable = dict.fromkeys(message for pack in packs.values() for message in pack.unreadable.values())
     if problems is None and unreadable:

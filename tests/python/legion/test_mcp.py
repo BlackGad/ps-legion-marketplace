@@ -217,7 +217,7 @@ def test_mcp_status_equals_cli_and_writes_nothing(parity_home: tuple[Path, Path]
     expected = json.loads(capsys.readouterr().out)["data"]
     assert expected["repository"]["mode"] == "Shared"
     assert expected["repository"]["newest_tag"] == "0abcdefghi"
-    assert expected["repository"]["handoff"] is False
+    assert expected["repository"]["handoff"] is None
     assert [row["id"] for row in expected["dispatches"]] == ["pending"]
     assert expected["problems"] == [
         {

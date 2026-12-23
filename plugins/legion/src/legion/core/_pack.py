@@ -240,7 +240,7 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
     return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
-def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None = None, session: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
+def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None = None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
     if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid channel kind")
     _require_packaged_tool(tool)
@@ -266,6 +266,7 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
         _section("Owner notes", guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
         _section("Guardian profile", identity, problem, profile.display(profile.text)),
         "\n\n".join(part for part in (state, knowledge) if part),
+        *([handoff] if handoff else []),
         skills,
     ]
     base = "\n\n".join(sections) + "\n"

@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: built.** Guardians share a repository guard and activity log. Each Guardian has its own handoff and inbox.
+**Status: built.** Guardians share a repository guard and activity log. Each session has its own handoff. Each Guardian has its own inbox.
 
 Several overseers (Guardians) can work in one repository at the same time, and every change needs a Guardian launch receipt. State changes only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -144,7 +144,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 - **Task key:** a dispatch takes an optional `task_key`, the task's ID `<milestone-id>/<n>`. Milestone IDs are unique and survive a move to another goal, so a move does not change the key. The overseer workflow must send it for roadmap tasks; unrelated work omits it.
 - **Admission:** admission validates the caller's Guardian receipt before returning an exact repeat. Admission rechecks the receipt under the guard before reserving a new run. Then admission refuses a key held by another dispatch of the same repository that is active or awaiting settlement: `active dispatch for this task: <id>`. A resume keeps its key and skips its own row. The check runs in the journal under the existing admission lock. Protection covers only matching keys in one Legion home.
 - **Collect, abandon and close:** start, collect, abandon and close add informational log entries and need no tags. Any Guardian of the run's repository can collect, abandon or close it. A plain owner shell is refused. The runner can settle after the starting Guardian exits.
-- **Handoff:** each Guardian has `.legion/state/handoff/<guardian>.md` and only it edits that file, with file tools. Changes show as outside edits. The takeover brief previews the caller's handoff and lists the peers' paths.
+- **Handoff.** The session saves its part in the Legion home through `overseer`. The base gives the session's “Now” and short summaries of its Guardian's latest other sessions. The takeover brief previews the caller's part. [Guardian handoff](guardians.md#remembering)
 - **Inbox:** each Guardian has its own inbox under `<home>/.legion/inbox/<guardian>/`. A send names the recipient Guardian, or only a repository to reach its assigned Guardian. Repository-addressed messages carry the resolved repository folder in `repo`. The sender comes from the launch receipt. Messages wait for a sleeping recipient. The nudge goes only to the recipient's live session, when its tool supports nudges and its thread is known. `inbox` uses the live launch to read the caller's own queue in batches and marks the returned messages read. The takeover brief uses `inbox_pending` to report that Guardian's unread messages.
 - **Notes:** `context_write` merges or skips notes under a lock, takes no tags, and logs `notes: saved to <scope>` under the saving Guardian with an empty file list.
 
