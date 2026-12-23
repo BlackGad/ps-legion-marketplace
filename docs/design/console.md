@@ -156,7 +156,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
-| One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
+| One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and delete topics, switch the mode, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 

@@ -33,19 +33,18 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 
 ## Colours
 
-A colour says what something is or how much attention it needs. Each kind of name has a colour of its own, the same on every page. Only titles of work are ordinary bright text, so they stand out.
+A colour says what something is or how much attention it needs. Each kind of name has a colour of its own, the same on every page. Titles of work and topics are ordinary bright text, so they stand out.
 
 | Role | On dark | On light | Used for |
 | --- | --- | --- | --- |
 | Name | `#00FAFE` | `#007E87` | The name in the header and its double line |
 | Legion | `#00CADD` | `#006B73` | Titles of sections, arrows, work that runs, a command to run |
-| Text | `#E4EAF2` | `#1B2733` | Titles of work, and the time left |
+| Text | `#E4EAF2` | `#1B2733` | Titles of work, topics, and the time left |
 | Muted | `#8C9BAE` | `#5A6877` | Keys, side actions, explanations, less important facts |
 | Line | `#3B4D63` | `#B9C6D2` | Lines, borders, and the empty part of a bar |
 | Column | `#5FA8B8` | `#36656F` | Column names |
 | Guardian | `#E29CD2` | `#8A2F78` | Guardians |
 | Channel | `#B8D86B` | `#4F6B0E` | Channels |
-| Topic | `#E8CF9A` | `#74571A` | Topics |
 | ID | `#6FA8DC` | `#2B5F94` | Short IDs and repositories |
 | Action | `#8EC5FF` | `#1F5FA8` | What a person can choose, and the word beside a key |
 | Claude | `#E8835A` | `#A5421A` | Accounts of Claude |
@@ -81,7 +80,7 @@ A terminal with 16 colours shows the nearest ones:
 | Name, Legion | Bright cyan |
 | Guardian | Magenta |
 | Channel | Green |
-| Topic, Copilot | White |
+| Copilot | White |
 | ID, Action, Codex | Bright blue |
 | Claude | Red |
 | Owner | Bright yellow |
@@ -100,7 +99,7 @@ Straight lines, right angles and free space. Lines are thin.
 | Hexagon outline | An independent review | `⬡` |
 | Stacked outlines | A handoff or another saved record | `≡` |
 | Line with squares | A path of work and its steps | Only in diagrams |
-| Arrow | Which way messages go | `◄─►` `──►` `◄──` |
+| Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
@@ -264,7 +263,7 @@ River · Character ────────────────────�
 │                                                              │
 │ ── Will also be deleted ──────────────────────────────────── │
 │                                                              │
-│ Links       @my_test_bot / main                              │
+│ Links       @my_test_bot / outside topics                    │
 │             @my_test_bot / reviews                           │
 │                                                              │
 │ This cannot be undone.                                       │
@@ -294,20 +293,95 @@ River · Character ────────────────────�
 ### Channels
 
 ```text
-Channels ──────────────────────────────────────────────────────────────
+Channels ─────────────────────────────────────────────────────────────
 
-  ■ @my_test_bot   Telegram                                    Connected
-  ├─ main          ◄─► talk with River
-  ├─ shop          ──► follow shop: releases and anything broken
-  └─ reviews       ◄─► talk with Stone · ◆ you can give orders
+  ■ @my_test_bot     Telegram                                Connected
+❯ ├─ outside topics  ⇄  River
+  ├─ shop            →  shop  releases and anything that is broken…
+  └─ reviews         ⇄  Stone  ◆ you can give orders
 
-  ■ build.example  Build alerts                         1 message failed
-  └─ all messages  ◄── leave messages for blog
+  ■ build.example    Build alerts                     1 message failed
+  └─ all messages    ←  blog
 
-❯ + Connect a channel
+  ■ fern.example     My own program                          Connected
+  └─ all messages    ⇄  no Guardian         Stopped: choose a Guardian
+
+  ⇄ talk with a Guardian · → follow the work · ← leave messages
+
+  + Connect a channel
+──────────────────────────────────────────────────────────────────────
+  Back
 ```
 
-A channel is lime, a topic sand, a Guardian rose and a repository blue. The arrow shows which way messages go. The state stands on the right in green, yellow or red.
+One channel:
+
+```text
+@my_test_bot · Telegram ──────────────────────────────────────────────
+
+Topics ───────────────────────────────────────────────────────────────
+❯ outside topics  ⇄  River
+  shop            →  shop  releases and anything that is broken, but…
+  reviews         ⇄  Stone  ◆ you can give orders
+
+  + Add a topic
+
+Connection ───────────────────────────────────────────────────────────
+  Key             works  checked 2 min ago
+  Messages        none failed
+  Mode            topics
+
+  Send a test message
+  Change the key
+
+  Delete this channel
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+One topic:
+
+```text
+@my_test_bot / shop ──────────────────────────────────────────────────
+
+Used for ─────────────────────────────────────────────────────────────
+❯ Purpose         →  Follow the work
+  Repository      C:\Projects\shop
+  Guardians       any
+  What to send    releases and anything that is broken, but no reviews
+                  and no questions
+
+Topic ────────────────────────────────────────────────────────────────
+  Name            shop
+
+  Send a test message
+
+  Delete this topic
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+- A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
+- The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
+- The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
+- A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
+- The state stands on the right in green, yellow or red. A topic that stopped says what to do.
+- Delete opens [the danger box](#the-danger-box).
+- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+
+```text
+╭─ Switch to simple mode? ─────────────────────────────────────╮
+│                                                              │
+│ Channel     @my_test_bot                                     │
+│                                                              │
+│ ── Will be deleted ───────────────────────────────────────── │
+│                                                              │
+│ Links       shop            →  shop                          │
+│             reviews         ⇄  Stone                         │
+│                                                              │
+│ Switching back does not restore them.                        │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to switch:
+```
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
 
