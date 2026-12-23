@@ -1,5 +1,8 @@
 """Guardians and their duties: the questions and pages, the same everywhere in the demo."""
 import look
+from rich.markup import escape
+from rich.text import Text
+
 from sessions import Guardian, Memory
 from state import State
 
@@ -58,6 +61,9 @@ def rename_guardian(name: str) -> str:
     state = State.load()
     for place in state.places:
         place.guardians = [new if item == name else item for item in place.guardians]
+    for letter in state.letters:
+        if letter.guardian == name:
+            letter.guardian = new
     state.save()
     return new
 
@@ -76,13 +82,19 @@ def remove_guardian(name: str) -> bool:
 
 def forget_guardian(name: str) -> None:
     memory, state = Memory.load(), State.load()
+    sessions = [item for item in memory.sessions if item.guardian == name]
     del memory.guardians[name]
     memory.sessions = [item for item in memory.sessions if item.guardian != name]
     memory.save()
     for place in [place for place in state.places if name in place.guardians]:
         place.guardians.remove(name)
         if not place.guardians:  # an empty list would mean "any Guardian"
-            place.purpose, place.repos, place.send, place.send_id, place.orders = None, [], "", "", False
+            state.end_orders(place)
+            place.purpose, place.repos, place.send, place.send_id = None, [], "", ""
+            place.revision += 1
+    for letter in state.unfinished():
+        if letter.taken in {item.id for item in sessions}:
+            letter.taken = ""
     state.save()
 
 
@@ -134,7 +146,7 @@ def notes_page(name: str) -> None:
         selected = answer
         try:
             if kind == "new":
-                notes.append(look.write("New note:", check=lambda value: bool(value.strip()) or "Write the note."))
+                notes.append(" ".join(look.write("New note:", check=lambda value: bool(value.strip()) or "Write the note.").split()))
                 selected = f"= {len(notes) - 1}"
             elif kind == "x":
                 selected, number = rest, int(rest.removeprefix("= "))
@@ -147,3 +159,31 @@ def notes_page(name: str) -> None:
         except look.Back:
             continue
         memory.save()
+
+def compact_notes(name: str) -> None:
+    memory = Memory.load()
+    notes = memory.guardians[name].notes.copy()
+    if len(" ".join(notes)) < max(180, memory.compaction_declined.get(name, 0) + 120):
+        return
+    seen, removed = [], []
+    for note in notes:
+        if note.casefold() in [line.casefold() for line in seen]:
+            removed.append((note, "This rule is already in the notes."))
+        else:
+            seen.append(note)
+    if not removed:
+        return
+    look.box(Text("\n".join(f"• {look.clean(note)}\n  {reason}" for note, reason in removed)), f"Compact {escape(name)}’s notes")
+    yes = look.yes("Replace the notes with the shorter copy?", default=False)
+    memory = Memory.load()
+    if memory.guardians[name].notes != notes:
+        look.bad("The notes changed while you were reading. Nothing was replaced.")
+    elif yes:
+        memory.note_backups[name] = notes
+        memory.guardians[name].notes = seen
+        memory.save()
+        look.good("Shorter notes saved. The previous copy is kept.")
+    else:
+        memory.compaction_declined[name] = len(" ".join(notes))
+        memory.save()
+        look.quiet("Kept the current notes.")

@@ -118,7 +118,7 @@ Each interactive page that shows something has a command with the same view:
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
 | Sessions | `legion session list` | Not built |
 | Guardians | `legion guardian list` | Not built |
-| Mail | `legion mail list` | Not built |
+| Inbox | `legion inbox list` | Not built |
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
@@ -128,16 +128,16 @@ An interactive page needs a person at a terminal. Without one, `legion` does not
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Mail with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
+| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
 | New session | First the Guardian, then the account | A Guardian can be created here. Without an account, the page shows the command that adds one |
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Mail | Every unfinished letter: address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
+| Inbox | Every unfinished letter: address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
 
-- The start page shows eight sessions, pinned ones first, and a row that shows all.
+- The start page shows five sessions, pinned ones first. If there are more, a row shows all.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
 
