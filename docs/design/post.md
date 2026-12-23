@@ -595,15 +595,13 @@ sequenceDiagram
     L-->>O: address and key, shown once
     O->>X: put both into its settings and start it
     X->>P: first call with the key
-    P-->>L: a program connected with this key
-    L->>O: Is this your program?
-    O->>L: yes
-    L->>P: pair it
+    P->>P: pair it
+    P-->>L: connected
     L->>O: What is it for?
     X->>P: messages, each call with the key
 ```
 
-Until the yes, the program can only ask whether its key is accepted. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
+The first call with the key connects the program. Only the owner has seen the key, so there is no other question. A new channel has no purpose yet, so until the owner chooses one it carries nothing. A key that nobody uses within ten minutes expires.
 
 ### Orders
 

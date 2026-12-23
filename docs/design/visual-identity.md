@@ -579,7 +579,7 @@ Connect a channel / Own program ────────────────
   Back
 ```
 
-After the first call of the program the page asks "Is this your program?".
+The first call of the program connects it, and the page goes on by itself.
 
 Every way ends with the same question:
 
