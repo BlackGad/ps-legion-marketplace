@@ -21,6 +21,7 @@ from legion.core._guardian_store import create_guardian
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._session_store import create_session, save_session, sessions_folder
 from legion.core._settings_models import Agent
+from legion.services.repository._repository import RepositoryError
 from legion.services import limits, status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -175,6 +176,25 @@ def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch:
 
         checking = driver.submit(check)
         assert start_page(tmp_path, home, "legion", no_color=True, launch=lambda _: 0) == 0
+        checking.result()
+
+
+def test_unreadable_status_counts_as_a_problem(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def read(*_args: object, **_kwargs: object) -> status.StatusReport:
+        raise RepositoryError("status is unreadable")
+
+    monkeypatch.setattr(status, "status", read)
+    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def exit_after_count() -> None:
+            try:
+                eventually(lambda: "1 problem" in screen.getvalue(), "problem beside Status", timeout=5)
+            finally:
+                pipe.send_text("\x1b[A\r")
+
+        checking = driver.submit(exit_after_count)
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: 0) == 0
         checking.result()
 
 
