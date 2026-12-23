@@ -445,7 +445,12 @@ Both steps need a person in `legion`. A script can prepare a purpose, which then
 
 ### Capabilities
 
-What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) keeps it in its `channel.json`. An own program sends the same JSON with `PUT /channel/capabilities`.
+What a channel can do is one piece of JSON:
+
+| Channel | Who sets it | Can the owner change it? |
+| --- | --- | --- |
+| From [a skill](#a-channel-from-a-skill) | The manifest `channel.json` of the skill | No. The pages only show it |
+| [Own program](#an-own-program) | The owner, when connecting it | Yes, at any time on the page of the channel |
 
 ```json
 {
@@ -470,8 +475,8 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 
 - **A direction is supported when its group holds anything.** There is no separate switch for it. A channel needs at least one direction and at least one mode.
 - The pages in `legion` show the full list, also what the channel cannot do.
-- For an own program the owner sees the list before saying yes. Post refuses anything that is not in the accepted list.
-- The program sends its list again each time it starts, because a new version can do more. What is gone counts at once. What is new waits for the owner's yes on the page of the channel, and the rest keeps working meanwhile.
+- An own program does not report what it can do. It reads what it may do with `GET /channel`, and Post refuses anything else.
+- A change counts at once. If a purpose needs what the owner takes away, that topic stops and the page says so. Taking away the mode that is on is [a switch to the other mode](#the-mode-of-a-channel).
 - Post does not accept a letter with something that the group `fromLegion` does not hold, such as a file, and tells the Guardian.
 - The channel splits a long text itself.
 
@@ -483,7 +488,7 @@ With both modes the owner switches between them on the page of the channel. A sc
 
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
-- If the mode that is on disappears from the capabilities, the channel stops and its page says so. The owner chooses the other mode, with the same question.
+- A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
@@ -583,22 +588,22 @@ sequenceDiagram
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: connect a channel: own program, ID
+    O->>L: connect a channel: own program, ID, capabilities
     L->>P: make a key
     P->>P: keep only its fingerprint
     P-->>L: key
     L-->>O: address and key, shown once
     O->>X: put both into its settings and start it
-    X->>P: first call with the key, its capabilities
-    P-->>L: a program connected, with this list
-    L->>O: the full list. Connect this program?
+    X->>P: first call with the key
+    P-->>L: a program connected with this key
+    L->>O: Is this your program?
     O->>L: yes
     L->>P: pair it
     L->>O: What is it for?
     X->>P: messages, each call with the key
 ```
 
-Until the yes, the program can only ask whether its key is accepted and send its capabilities. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
+Until the yes, the program can only ask whether its key is accepted. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
 
 ### Orders
 
@@ -645,7 +650,6 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
-| `PUT /channel/capabilities` | Say [what the program can do](#capabilities) |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
 | `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |

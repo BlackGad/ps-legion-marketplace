@@ -448,7 +448,7 @@ Actions ────────────────────────
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. Nothing can be changed there.
+- Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
 - Changing the key and deleting are red and open [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
@@ -538,7 +538,31 @@ Is this you? ──────────────────────�
   Back
 ```
 
-An own program gets its key and answers with its capabilities:
+For an own program the owner ticks what it can do, and then makes the key:
+
+```text
+Connect a channel / Own program ──────────────────────────────────────
+
+  ID              fern
+  Name            Fern
+
+  The ID stays forever. Everything else can be changed at any time.
+
+Capabilities ─────────────────────────────────────────────────────────
+  To Legion       ✓ text
+❯                 ✓ files
+                  – menu
+  From Legion     ✓ text
+                  – files
+                  – emojis
+  Modes           ✓ simple
+                  – topics
+
+Actions ──────────────────────────────────────────────────────────────
+  Make the key
+──────────────────────────────────────────────────────────────────────
+  Back
+```
 
 ```text
 Connect a channel / Own program ──────────────────────────────────────
@@ -555,22 +579,7 @@ Connect a channel / Own program ────────────────
   Back
 ```
 
-```text
-Connect a channel / Own program ──────────────────────────────────────
-
-  Channel         Fern
-
-Capabilities ─────────────────────────────────────────────────────────
-  To Legion       ✓ text      ✓ files     – menu
-  From Legion     ✓ text      – files     – emojis
-  Modes           ✓ simple    – topics
-
-Connect this program? ────────────────────────────────────────────────
-❯ Yes, connect      It can do what the list says, and nothing else
-  No                Nothing is connected. The key stops
-──────────────────────────────────────────────────────────────────────
-  Back
-```
+After the first call of the program the page asks "Is this your program?".
 
 Every way ends with the same question:
 
