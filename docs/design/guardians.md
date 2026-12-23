@@ -235,7 +235,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short "Now" of this session. One line for each of the five latest other sessions, and how to read any of them in full |
-| Own mail | The number of this Guardian's unfinished letters, one line for each of the first five and which session has it. One line with the number of its messages that could not be delivered |
+| Own mail | The number of this Guardian's unfinished letters, one line for each of the first five and which session has it. One line with the number of its messages that could not be delivered, and of those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | What to send | One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
 | Skills | Names only |
