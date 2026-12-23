@@ -80,7 +80,13 @@ class _Source:
     text: str = ""
     issue: Literal["missing", "unreadable"] | None = None
     path: Path | None = None
-    repair: str = ""
+    reason: str = ""
+
+    @property
+    def repair(self) -> str:
+        if self.issue != "unreadable":
+            return ""
+        return self.reason or f"Legion cannot read `{self.path}`. Repair it before continuing."
 
     def display(self, text: str) -> str:
         if self.issue:
@@ -102,24 +108,20 @@ class _Notes:
         return self.source.display(self.overrides) if self.overrides and self.overrides.strip() else ""
 
 
-def _read(path: Path, root: Path, label: str, *, rules_file: bool = False) -> _Source:
-    repair = ""
+def _read(path: Path, root: Path, label: str) -> _Source:
+    reason = ""
     try:
         if not owner_path_safe(path, root):
-            if rules_file:
-                repair = f"`{path}` goes through a link. Name the real rules file in `workflow.md`."
+            reason = f"`{path}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
         elif stat.S_ISREG(path.stat().st_mode):
             return _Source(label, path.read_text(encoding="utf-8-sig"), path=path)
     except FileNotFoundError:
         return _Source(label, issue="missing", path=path)
     except UnicodeError:
-        if rules_file:
-            repair = f"`{path}` is not UTF-8. Save it as UTF-8."
+        reason = f"`{path}` is not UTF-8. Save it as UTF-8."
     except OSError:
         pass
-    if rules_file and not repair:
-        repair = f"Legion cannot read `{path}`. Repair it before continuing."
-    return _Source(label, issue="unreadable", path=path, repair=repair)
+    return _Source(label, issue="unreadable", path=path, reason=reason)
 
 
 # Return the Overrides body (None when absent) and all non-override text.
@@ -234,7 +236,7 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
             warning += f" Your parts: {', '.join(sizes)}."
         text += f"\n{warning}\n"
     sources = {part.path: None if part.issue else text_tag(part.text) for part in parts if part.path is not None}
-    unreadable = {part.path: part.repair or f"Legion cannot read `{part.path}`. Repair it before continuing." for part in parts if part.path is not None and part.issue == "unreadable"}
+    unreadable = {part.path: part.repair for part in parts if part.path is not None and part.issue == "unreadable"}
     return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
@@ -288,7 +290,7 @@ def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = N
     workflow = _Notes.parse(_read(workflow_root / ".legion/configuration/workflow.md", workflow_root, "workflow.md"))
     personal = workflow if place.private else _Notes.parse(_read(repository_notes_path(home, place.main), home, "repository notes.md"))
     rules_name = _rules_reference(workflow.body)
-    rules = _read(path / rules_name, path, rules_name, rules_file=True) if rules_name else _Source("")
+    rules = _read(path / rules_name, path, rules_name) if rules_name else _Source("")
     rules_text = rules.display(rules.text)
     if (
         rules_name

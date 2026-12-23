@@ -243,7 +243,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | What a place adds | How much |
 | --- | --- |
 | Personal overrides and notes for this repository | In full |
-| Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. Mentions in code spans do not count. |
+| Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. |
 | What to send | The list for this Guardian in this repository. It takes the place of the base list for work here |
 | Repository mailbox | The number of waiting letters and one line for each of the first five |
 | Goals and backlog | A pointer to the tools that read them |

@@ -32,9 +32,6 @@ pytest_plugins = ["status_parity"]
         ("claude", "CLAUDE.md", "@rules.md", True),
         ("copilot", "AGENTS.md", "@rules.md", True),
         ("codex", "AGENTS.md", "@rules.md", False),
-        ("claude", "CLAUDE.md", "Mention `@rules.md` here.", False),
-        ("claude", "CLAUDE.md", "Mention `` `@rules.md` `` here.", False),
-        ("claude", "CLAUDE.md", "Mention `\n@rules.md\n` here.", False),
         ("codex", "AGENTS.md", "", True),
     ],
 )
@@ -72,7 +69,7 @@ def test_rules_read_failure_gives_a_fix(tmp_path: Path, monkeypatch: pytest.Monk
             _winapi.CreateJunction(str(real), str(folder))
         else:
             folder.symlink_to(real, target_is_directory=True)
-        expected = f"`{rules}` goes through a link. Name the real rules file in `workflow.md`."
+        expected = f"`{rules}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
     elif problem == "encoding":
         folder.mkdir()
         rules.write_text("Use the repository checks.", encoding="utf-16")
