@@ -372,8 +372,8 @@ def _repo(row: _journal.Row) -> Path:
 
 @contextmanager
 def _collection_guard(home: Path, repo: Path, *, background: bool, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
-    with _guard.guard(repo, timeout=60 if background else 5) as guard:
-        caller = "" if background else _repository.require_guardian(repo, home).guardian
+    with _guard.guard(repo, timeout=60) as guard:
+        caller = "" if background else _repository.calling_guardian(home, repo).guardian
 
         def note(what: str) -> None:
             warning = _activity.note(repo, home, guard, what, caller)

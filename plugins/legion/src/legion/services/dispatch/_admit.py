@@ -26,7 +26,6 @@ from typing import (
 )
 from uuid import uuid4
 
-from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field, model_validator
 
 from legion.core import (
@@ -69,6 +68,7 @@ from legion.services.dispatch._attention import attention
 from legion.services.dispatch._contained_engine import guest_layout, placement_directories
 from legion.services.dispatch._container_base import BaseEngine
 from legion.services.dispatch._journal import DispatchError
+from legion.services.dispatch._lock_wait import wait_for_lock
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import require_local_member_version, require_member_version
@@ -173,17 +173,7 @@ def dispatch_lock(home: Path, *, progress: Callable[[str], None] | None = None, 
     if not _home.owner_path_safe(path, home):
         raise _RefusalError(_home.link_refusal(path))
     remove_on_exit = remove_new_file and sys.platform != "win32" and not path.exists()
-    lock = FileLock(path)
-    try:
-        acquired = lock.acquire(timeout=0)
-    except Timeout:
-        message = "Waiting for another start or worker update on this computer..."
-        if progress is None:
-            print(message, file=sys.stderr, flush=True)
-        else:
-            progress(message)
-        acquired = lock.acquire()
-    with acquired:
+    with wait_for_lock(path, "Waiting for another start or worker update on this computer...", progress):
         try:
             yield
         finally:
@@ -845,9 +835,6 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
         request = _normalize(request)
         _require_orchestrated(request.repo, check_tracked=False)
         _repository.require_guardian(request.repo, home)
-        preflight_error: Exception | None = None
-        plan = agent = previous = None
-        bound_account = worker = None
         container = None
         # A repeat checks the project and recorded account binding without contacting a worker.
         _security.project_settings(request.repo)
@@ -905,20 +892,14 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
                 RunRefusalError,
                 OSError,
                 ValueError,
-            ) as error:
-                preflight_error = error
-                snapshot = None
+            ):
+                if row := _journal.get(home, request.id):
+                    return request, _repeat(home, request, row)
+                raise
             with dispatch_lock(home, progress=copy_progress):
                 _security.project_settings(request.repo)
                 if row := _journal.get(home, request.id):
                     return request, _repeat(home, request, row)
-                if preflight_error is not None:
-                    raise preflight_error
-                assert plan is not None
-                assert agent is not None
-                assert worker is not None
-                assert bound_account is not None
-                assert snapshot is not None
                 assert layout is not None
                 _require_repository(request.repo)
                 with _guard.guard(request.repo) as guard, ExitStack() as preparing:

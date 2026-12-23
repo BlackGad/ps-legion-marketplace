@@ -13,8 +13,10 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
+import anyio
 import psutil
 import pytest
 from click.testing import CliRunner
@@ -272,10 +274,24 @@ def test_concurrent_image_preflights_wait_and_share_the_build(containers: Contai
     hold = containers.state / "hold-build"
     hold.touch()
     messages: list[str] = []
+
+    async def cancel_wait() -> None:
+        with anyio.CancelScope() as scope:
+
+            def stop(message: str) -> None:
+                messages.append(message)
+                anyio.from_thread.run_sync(scope.cancel)
+
+            await anyio.to_thread.run_sync(partial(_contained.preflight, home=home, tool="codex", progress=stop))
+        assert scope.cancel_called
+
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(_contained.preflight, home=home, tool="codex")
         try:
             wait_for_guest_file(containers.state / "build-entered")
+            pool.submit(anyio.run, cancel_wait).result(timeout=15)
+            assert messages == ["Waiting for container image preparation on this engine..."]
+            messages.clear()
             second = pool.submit(_contained.preflight, home=home, tool="codex", progress=messages.append)
             eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=15)
             assert messages == ["Waiting for container image preparation on this engine..."]

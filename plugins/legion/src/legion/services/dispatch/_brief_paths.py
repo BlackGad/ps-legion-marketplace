@@ -1,5 +1,6 @@
 # Recognize literal file references in the owner's brief without opening the files.
 
+import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path, PureWindowsPath
@@ -44,7 +45,7 @@ def unseen_path(brief: str, worktree: Path, repo: Path, commit_paths: Callable[[
         if (PureWindowsPath(token).drive and not literal.is_absolute()) or any(":" in part for part in literal.parts if part != literal.anchor):
             continue
         # An overlong component can be quoted prose. The link check treats stat errors as unsafe.
-        if any(len(part) > 255 for part in literal.parts if part != literal.anchor):
+        if any(len(os.fsencode(part)) > 255 for part in literal.parts if part != literal.anchor):
             continue
         lexical = worktree / literal
         path = _home.full_path(lexical)

@@ -67,6 +67,8 @@ For a Foundry agent, match the requested tier against deployment names or models
 
 If dispatch says a tool cannot run as a member, choose a member account for that work.
 
+Cancelling while a start waits for another start or worker update ends the wait before a run is reserved. Once Legion has the admission lock, it finishes admission even if the call is cancelled. Retry with the same ID and inputs to recover the receipt if the run was reserved.
+
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
 
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
