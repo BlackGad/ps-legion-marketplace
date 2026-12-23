@@ -150,11 +150,22 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. The character and the notes open on a page of their own, where Enter begins a new line. Esc goes back. After a change it asks first: Save, Leave without saving or Go on writing, with Save chosen. On a duty also `r` and `x` |
+| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. The character and the notes open on the [text page](#the-text-page). On a duty also `r` and `x` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
+
+### The text page
+
+**Not built.** One page edits every field with several lines, such as the character and the notes of a Guardian. The page that opens it gives the title, one line of explanation and the text.
+
+| Key | What it does |
+| --- | --- |
+| Enter | Begins a new line |
+| Esc | Finishes. Without a change it goes back at once. After a change it offers Save, Discard and Continue editing, with Save chosen |
+
+If the text was changed somewhere else in the meantime, the page keeps what the owner wrote, says so and offers the same choices.
 
 - **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.

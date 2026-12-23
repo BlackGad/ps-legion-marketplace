@@ -245,7 +245,7 @@ River · Character ────────────────────�
   │ Tells bad news first, with the reason and the next step.         │
   └──────────────────────────────────────────────────────────────────┘
 ───────────────────────────────────────────────────────────────────────
-[Enter] New line · [Esc] Back
+[Enter] New line · [Esc] Finish
 ```
 
 - A muted dot begins each duty on both pages.
@@ -253,7 +253,7 @@ River · Character ────────────────────�
 - The page of a Guardian shows every duty in full. Its lines are about equally long, so no word stands alone.
 - The character shows its first three lines and how many more there are.
 - The row of the current choice covers all its lines.
-- A longer text, such as the character or the notes, is written on a page of its own in a quiet box.
+- Every field with several lines, such as the character or the notes, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
 ### Channels
 
