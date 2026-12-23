@@ -4,7 +4,7 @@ Legion shows the same things in several places: the interactive `legion` pages, 
 
 **Built** means the code does this. **Not built** is approved design. Except where a part says Built, everything here is not built.
 
-[Commands and answers](commands.md) owns the list of commands, the JSON answer, exit codes and what goes to standard output or standard error. This document owns how things look.
+[Commands and answers](commands.md) owns the list of commands, the JSON answer, exit codes and what goes to standard output or standard error. This document owns how a view is drawn. [Visual identity](visual-identity.md) owns the approved colours, shapes and marks. Where a part marked Built here looks different, it describes the current look.
 
 ## One view, four forms
 

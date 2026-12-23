@@ -1,0 +1,190 @@
+# Visual identity
+
+How Legion looks: in the terminal, in diagrams and in the README. It is for people who design a page, a command's output or a picture.
+
+**Built** means the code does this. **Not built** is approved design. Except where a part says Built, everything here is not built.
+
+[Console output](console.md) owns how a view is drawn, its width and its keys. This document owns colours, shapes and marks.
+
+![The start page of Legion in its dark look: an amber diamond, the name in cyan with a double line, a list of sessions with an amber pointer, and the keys below.](../images/identity-start.svg)
+
+## The idea
+
+Legion is one team that works for its owner. The owner gives direction, a Guardian keeps the work moving, members do the work, and a separate member reviews it.
+
+So Legion looks like a precise command system: quiet when nothing needs attention, clear about what runs, and easy to notice when the owner has to decide.
+
+The order comes from Overlord. The thin lit lines, plain shapes and dark space come from TRON. Both are influences only. Legion uses no characters, costumes, scenery or marks from them.
+
+**Why:** the same look has to work in a terminal, a small diagram and a large picture. A few lines and shapes can do that. A character cannot.
+
+## The mark
+
+**Built.** The mark is an amber diamond above two cyan bars. The diamond is the owner, the bars are the team. The mark and the name keep their [existing artwork](../images/banner.svg).
+
+| Place | What to use |
+| --- | --- |
+| README, a wide header | The mark with the name |
+| An icon | The mark alone |
+| The first page in a terminal | `◆ L E G I O N ═══════` |
+| A narrow terminal | `◆ LEGION` |
+
+There is one mark. A command, a Guardian or a provider gets no logo of its own. The mark is not a button and does not show a state.
+
+## Colours
+
+A colour says what something is or how much attention it needs. Most of a page is ordinary text and quiet lines. Bright colours stay small.
+
+| Role | On dark | On light | Used for |
+| --- | --- | --- | --- |
+| Text | `#E4EAF2` | `#1B2733` | Names, values, titles |
+| Muted | `#8C9BAE` | `#5A6877` | Lines, keys, column names, less important facts |
+| Legion | `#00CADD` | `#006B73` | The system, its connections, work that runs |
+| Owner | `#F5A524` | `#875000` | The current choice, and a question to the owner |
+| Review | `#9294E8` | `#5145A6` | An independent review |
+| Success | `#58C98B` | `#1F7A4A` | Something finished well |
+| Warning | `#E6C15A` | `#7A5C00` | Something needs attention |
+| Error | `#F06474` | `#B3263A` | A failure, and an action that destroys something |
+| Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
+| Surface | `#142334` | `#EEF2F6` | A panel, where one is needed |
+
+- A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
+- Green, yellow and red show real results and conditions. They are not decoration, so an account or a new item is not green.
+- The name in a header has the cyan of the mark, `#00FAFE`.
+
+**Colour is not the only sign.** A word or a mark carries the same meaning, so a page without colour loses nothing. See [text with and without colour](console.md#text-with-and-without-colour).
+
+### In a terminal
+
+The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark, because Legion cannot tell in every terminal which background it has. On a light background, `--no-color` gives plain readable text.
+
+A terminal with 16 colours shows the nearest ones:
+
+| Role | 16 colours |
+| --- | --- |
+| Muted | Grey |
+| Legion | Bright cyan |
+| Owner | Bright yellow |
+| Review | Bright magenta |
+| Success, Warning, Error | Green, yellow, red |
+
+## Lines and shapes
+
+Straight lines, right angles and free space. Lines are thin.
+
+| Shape | Meaning | In a terminal |
+| --- | --- | --- |
+| Diamond | The owner | `◆` |
+| Slanted bar | A Guardian | `▰` |
+| Square | A member, or a piece of work | `■` |
+| Hexagon outline | An independent review | `⬡` |
+| Stacked outlines | A handoff or another saved record | `≡` |
+| Line with squares | A path of work and its steps | `□──■──□` |
+| Double line | Belongs to the header only | `═══` |
+| Single line | Separates groups | `───` |
+
+- A shape stands beside its name, not in place of it.
+- A line connects things that really are connected. A step on a path is a real step.
+- When a terminal cannot show a shape, the name stands alone.
+
+There are no rounded frames, circuit boards, chrome, strong gradients or realistic objects. A picture may give a line a little light. A terminal page has none.
+
+## A page in the terminal
+
+A page is a tool, not a picture of a command centre. The look belongs to its header, lines, pointer and states.
+
+```text
+◆ L E G I O N ═════════════════════════════════════════════════════════
+
+❯ + New session
+
+Sessions ──────────────────────────────────────────────────────────────
+  ID     Guardian   Title                     Account    Last activity
+  7c1e   River      Fix the login page        codex-a    active just now
+  a2f0   Stone      Write the release notes   claude-a   active 2 min ago
+  Show all
+
+Legion views ──────────────────────────────────────────────────────────
+  Guardians
+  Limits
+  Status
+
+  Exit
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+```
+
+| Part | How it looks |
+| --- | --- |
+| Header | On the first page: amber diamond, cyan name, cyan double line to the edge. Other pages start with their title |
+| Title of a section | Bold text, then a muted line to the edge |
+| List | Aligned columns with muted column names and no boxes |
+| Table of numbers | Muted lines between the groups, no vertical lines |
+| Current choice | Amber `❯`. The row stays readable without colour |
+| A short list of states | Shape, name, and the state in a column on the right |
+| Work that runs | Cyan, with a word such as `Running` |
+| Review | Violet shape. The state is a word such as `In progress` |
+| Result | Green, yellow or red word |
+| Side action, such as Back or Show all | Muted |
+| Question to the owner | Amber `❯` before the question. The question itself is ordinary text |
+| Keys | One muted line above them. Keys are muted, their words are ordinary text, and the word of an action that destroys something is red |
+
+The limits in this look:
+
+```text
+Limits ────────────────────────────────────────────────────────────────
+  Account        5 hours                Week
+  codex-a        88%  [in 4 hrs]        73%  [in 5 days]
+  ↳ codex-b
+  ─────────────────────────────────────────────────────────────────────
+  claude-a       92%  [in 2 hrs]        18% ❗ [in 3 days]
+```
+
+And a short list of states:
+
+```text
+  ■  Build                                                     Complete
+  ⬡  Independent review                                     In progress
+  ≡  Handoff                                                      Saved
+```
+
+Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
+
+When space is tight, the double line goes first, then the wide letters of the name. Useful text stays. [Width](console.md#width) says how lists and tables shrink.
+
+JSON holds data only. Files, logs and chat text have the same words and lines without colour.
+
+## Where the look lives
+
+A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
+
+So a change of the look is a change of that file. The HTML form of a view uses the same roles with its own styles.
+
+**Why:** one place keeps every page alike, and nobody has to search for colours.
+
+## Diagrams and pictures
+
+A picture shows one idea with as few shapes as possible. It uses the shapes and colours above, so a diamond is the owner there too.
+
+- **A technical diagram** names its real parts and connections. It is clear without colour.
+- **A picture for the README** can be freer: dark background, few lit lines, much free space. It still shows something Legion really does.
+
+Cyan leads, amber is rare, and violet appears where a review matters. SVG is the first choice, PNG is fine for a rich picture. The files are in `docs/images/`, with the source beside a generated one. A picture has to be readable at the size of the README, on the light and the dark page.
+
+## What must stay true
+
+- Legion looks like a professional tool, not a game or a fantasy world.
+- The owner gives direction. No picture shows a Guardian above the owner.
+- Every page and picture is clear to a person who does not know the look or cannot tell the colours apart.
+- Facts and actions come before decoration.
+- Each colour and shape has one meaning everywhere.
+- The look changes nothing about data, permissions or commands.
+
+## Checking a page
+
+Look at a list, a table of numbers, a question and a problem:
+
+1. In a wide and a narrow terminal.
+2. On a dark and a light background.
+3. With full colour, 16 colours and no colour.
+4. As JSON, which stays the same.

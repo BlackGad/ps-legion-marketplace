@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" role="img" aria-labelledby="title" font-family="'Cascadia Mono','JetBrains Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="17" fill="#E4EAF2">
+  <title id="title">The start page of Legion</title>
+  <rect width="1000" height="560" fill="#080D18"/>
+  <!-- header -->
+  <path d="M51 35l12 12-12 12-12-12z" fill="#F5A524"/>
+  <text x="82" y="56" font-size="26" font-weight="700" letter-spacing="13" fill="#00FAFE">LEGION</text>
+  <path d="M278 42H960M278 52H960" stroke="#00FAFE" stroke-width="2.5"/>
+  <!-- new session, selected -->
+  <path d="M42 98l8 8-8 8" fill="none" stroke="#F5A524" stroke-width="2.5"/>
+  <text x="64" y="112">+ New session</text>
+  <!-- sessions -->
+  <text x="40" y="162" font-weight="700">Sessions</text>
+  <path d="M136 157H960" stroke="#8C9BAE" opacity=".6"/>
+  <g fill="#8C9BAE"><text x="64" y="194">ID</text><text x="140" y="194">Guardian</text><text x="260" y="194">Title</text><text x="560" y="194">Account</text><text x="700" y="194">Last activity</text></g>
+  <text x="64" y="224">7c1e</text><text x="140" y="224">River</text><text x="260" y="224">Fix the login page</text><text x="560" y="224">codex-a</text><text x="700" y="224">active just now</text>
+  <text x="64" y="252">a2f0</text><text x="140" y="252">Stone</text><text x="260" y="252">Write the release notes</text><text x="560" y="252">claude-a</text><text x="700" y="252">active 2 min ago</text>
+  <text x="64" y="280">51bd</text><text x="140" y="280">River</text><text x="260" y="280">Look at the slow tests</text><text x="560" y="280">claude-b</text><text x="700" y="280">active 3 hours ago</text>
+  <text x="64" y="308" fill="#8C9BAE">Show all</text>
+  <!-- views -->
+  <text x="40" y="358" font-weight="700">Legion views</text>
+  <path d="M178 353H960" stroke="#8C9BAE" opacity=".6"/>
+  <text x="64" y="390">Guardians</text><text x="64" y="418">Limits</text><text x="64" y="446">Status</text>
+  <text x="64" y="484" fill="#8C9BAE">Exit</text>
+  <!-- keys -->
+  <path d="M40 506H960" stroke="#8C9BAE" opacity=".6"/>
+  <text x="40" y="536" fill="#8C9BAE" xml:space="preserve">↑/↓<tspan fill="#E4EAF2"> Move</tspan> · [Enter]<tspan fill="#E4EAF2"> Open</tspan> · [R]<tspan fill="#E4EAF2"> Rename</tspan> · [P]<tspan fill="#E4EAF2"> Pin</tspan> · [X]<tspan fill="#F06474"> Delete</tspan> · [Esc]<tspan fill="#E4EAF2"> Leave</tspan></text>
+</svg>
