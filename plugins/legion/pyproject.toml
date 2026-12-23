@@ -10,6 +10,7 @@ dependencies = [
     "ps-dependency-injection>=0.2.38,<0.3",
     "pydantic>=2.11,<3",
     "psutil>=7,<8",
+    "rich>=14.2,<16",
     "tomlkit>=0.15.3,<0.16",
     "truststore>=0.10,<1",
 ]
