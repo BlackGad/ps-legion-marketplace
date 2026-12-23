@@ -191,7 +191,7 @@ def write_session(home: Path, identifier: str, folder: Path, last_used: datetime
 def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "home"
     folder = home / "Projects" / "client" / "shop"
-    last_used = datetime.now(UTC).replace(microsecond=123456) - timedelta(minutes=20)
+    last_used = datetime.now(UTC).replace(microsecond=123456) - timedelta(minutes=20, seconds=30)
     write_session(home, "a101", folder, last_used - timedelta(days=1))
     write_session(home, "a100", folder, last_used)
     save_thread(home, "a100", "private-conversation")
