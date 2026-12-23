@@ -319,7 +319,6 @@ One channel:
 @my_test_bot · Telegram ──────────────────────────────────────────────
 
 Topics ───────────────────────────────────────────────────────────────
-  Topic           Used for
 ❯ main            ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
