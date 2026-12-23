@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -535,11 +535,12 @@ def settle(
     row: _journal.Row,
     *,
     receive: Callable[[IO[bytes]], None],
-    record: Callable[[Outcome, bool], bool],
+    importing: AbstractContextManager[Callable[[str], None]],
+    record: Callable[[Outcome, bool, Callable[[str], None]], bool],
     discard: Callable[[], None],
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
-    # The caller holds the dispatch settlement lock and repository takeover guard.
+    # The caller holds the dispatch settlement lock through transfer, import and discard.
     launch = json.loads(row["launch"])
     phase = launch.get("remote")
     remove_scratch(directory, directory.parent)
@@ -553,24 +554,26 @@ def settle(
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
-                worktree = Path(request["worktree"])
-                file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
-                result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
-                stopped = row["state"] == "stopped" or stop_requested()
-                bundle = result.folder / RESULT_BUNDLE
-                if row["mode"] == "build" and bundle.is_file():
-                    if outcome.succeeded and not stopped:
-                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
-                        stopped = tip is None
-                    if stopped or not outcome.succeeded:
-                        publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
-                if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
-                    outcome = replace(outcome, session=None)
-                if outcome.exit_code and not (stopped or outcome.stopped):
-                    reason = _failure_reason(result, tool=request["tool"], model=request.get("model"), account=request["account"], log=request["log"], streams=streams)
-                    outcome = replace(outcome, failure_reason=reason)
-                if not record(outcome, stopped):
-                    raise DispatchError(f"dispatch {id} changed during collection")
+                # Archive extraction and cleanup stay outside the repository guard.
+                with importing as note:
+                    worktree = Path(request["worktree"])
+                    file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
+                    result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                    stopped = row["state"] == "stopped" or stop_requested()
+                    bundle = result.folder / RESULT_BUNDLE
+                    if row["mode"] == "build" and bundle.is_file():
+                        if outcome.succeeded and not stopped:
+                            tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
+                            stopped = tip is None
+                        if stopped or not outcome.succeeded:
+                            publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
+                    if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
+                        outcome = replace(outcome, session=None)
+                    if outcome.exit_code and not (stopped or outcome.stopped):
+                        reason = _failure_reason(result, tool=request["tool"], model=request.get("model"), account=request["account"], log=request["log"], streams=streams)
+                        outcome = replace(outcome, failure_reason=reason)
+                    if not record(outcome, stopped, note):
+                        raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
         if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
             raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")

@@ -208,6 +208,8 @@ elif args[:1] == ["build"]:
             "dockerfile": Path(value("--file")).read_text(encoding="utf-8"),
             "files": sorted(path.relative_to(context_path).as_posix() for path in context_path.rglob("*") if path.is_file()),
         }
+    (state / "build-entered").touch()
+    wait_for_release("hold-build")
     builds_file = state / "build.json"
     builds = json.loads(builds_file.read_text(encoding="utf-8")) if builds_file.exists() else []
     builds_file.write_text(json.dumps([*builds, capture]), encoding="utf-8")

@@ -67,6 +67,8 @@ For a Foundry agent, match the requested tier against deployment names or models
 
 If dispatch says a tool cannot run as a member, choose a member account for that work.
 
+Cancelling while a start waits for another start or worker update ends the wait before a run is reserved. Once Legion has the admission lock, it finishes admission even if the call is cancelled. Retry with the same ID and inputs to recover the receipt if the run was reserved.
+
 Local dispatch needs a fresh run folder. If admission reports a leftover folder or a link in the run path, tell the owner which path Legion refused and relay the correction in the message.
 
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
@@ -91,7 +93,7 @@ Use [pending results](pending-results.md) to wait. `legion wait <id>` reconciles
 
 ### Settle and close
 
-Any Guardian of the run's repository can settle it. Keep its ID, worktree and outputs reserved in the handoff until settlement. Use the runner's collected result when available. If a named run is lost or stopped (including by an update), or reports pending collection or cleanup, use `dispatch` with `action: collect` and the ID. From the shell, run `legion mcp dispatch -p action collect -p id <id>`. When `data.state` is `unreachable`, retry after connectivity returns or Docker confirms the stop or cleanup. When it is `active`, wait before retrying. Keep the reservations in either case. A late result can settle as done or failed. A stopped run keeps its stop reason and can return sealed diagnostics. For an unsettled result, follow [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) and report unconfirmed cleanup to the owner. Ask the owner before abandoning an indeterminate result with `abandon: true` or `legion mcp dispatch -p action collect -p id <id> -p abandon true`. Explain that abandonment releases the reservation and ends collection. If a target folder is missing and the result is already sealed, Legion reports unconfirmed cleanup and leaves the copy for manual recovery.
+Any Guardian of the run's repository can settle it. Goals and backlog writes can continue during result transfer and cleanup. Keep its ID, worktree and outputs reserved in the handoff until settlement. Use the runner's collected result when available. If a named run is lost or stopped (including by an update), or reports pending collection or cleanup, use `dispatch` with `action: collect` and the ID. From the shell, run `legion mcp dispatch -p action collect -p id <id>`. When `data.state` is `unreachable`, retry after connectivity returns or Docker confirms the stop or cleanup. When it is `active`, wait before retrying. Keep the reservations in either case. A late result can settle as done or failed. A stopped run keeps its stop reason and can return sealed diagnostics. For an unsettled result, follow [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) and report unconfirmed cleanup to the owner. Ask the owner before abandoning an indeterminate result with `abandon: true` or `legion mcp dispatch -p action collect -p id <id> -p abandon true`. Explain that abandonment releases the reservation and ends collection. If the run's repository or a target folder is missing and the result is already sealed, Legion reports unconfirmed cleanup and leaves the copy for manual recovery.
 
 After late collection, read the updated wait result for the published evidence. For every review, first apply the [frozen checkout checks](reviews.md#frozen-checkout-checks). Read the report or the fallback named by `legion wait` under the [legion-member](../../legion-member/SKILL.md) report contract, plus the log, any task commit and worktree changes. Wait and the collect action's `data.message` show recorded failure reasons. Local run I/O errors include the affected path. For tool-specific failures, use the selected tool skill's run guidance. For other nonzero exits without a report, use the member error output path when shown. Read intermediate output with `dispatch` using `action: progress` and the ID, or run `legion mcp dispatch -p action progress -p id <id>`.
 
@@ -115,6 +117,8 @@ legion status --json > <file>
 ```
 
 ## Dispatches and updates
+
+A new dispatch can report that it is waiting for another start or worker update on the same computer. Keep the request in flight. If the call is interrupted, use the same ID and inputs to recover its receipt.
 
 Each dispatch registers its runner so an update's global stop reaches it. The terminal update shows affected dispatches before asking for approval. A dispatch force-stopped by an update keeps its worktree reserved. Follow [settlement](#settle-and-close) before reusing that worktree. An overseer restart leaves member runs in progress when no global stop was issued.
 
