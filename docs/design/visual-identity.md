@@ -267,11 +267,12 @@ River · Character ────────────────────�
 │ Links       @my_test_bot / main                              │
 │             @my_test_bot / reviews                           │
 │                                                              │
+│ This cannot be undone.                                       │
 ╰──────────────────────────────────────────────────────────────╯
 ❯ Type yes to delete:
 ```
 
-- Every deletion uses the same box: a Guardian, a session, a channel, a topic or a duty. The frame and its title are red.
+- Every deletion uses the same box: a Guardian, a session, a channel, a topic or a duty. The frame, its title and the last line are red.
 - The box names the thing. Below a muted line it lists the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. Esc goes back.
