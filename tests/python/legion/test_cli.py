@@ -63,7 +63,7 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
     assert ("channel", "check") in paths
     assert ("account", "signin") in paths
-    for words in [*paths, (), ("pick",)]:
+    for words in [*paths, ()]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
         assert (plain.exit_code, plain.stderr) == (1, f"Error: {message}\n"), words
         typed = runner.invoke(main, ["--home", str(invalid_home), *words, "--json"])
@@ -677,7 +677,7 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     assert result.exit_code == 0, result.output
     assert "--home" in result.output
     assert "--version" in result.output
-    expected = ["legion", "pick", "run", "status", "limits", "guardian", "session", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"]
+    expected = ["legion", "run", "status", "limits", "guardian", "session", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"]
     section = result.output.partition("Start work:\n")[2]
     rows = [line for line in section.splitlines() if line.startswith("  ")]
     assert [row.split()[0] for row in rows] == expected

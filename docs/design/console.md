@@ -100,6 +100,8 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
    Paid      12 credits
 ```
 
+A page to choose from shows one line per row. When the session columns do not fit, the row shows the short ID, shortened title, last use and running mark.
+
 The width comes from the terminal. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone. Heading rules extend to that width. Redirected output uses its full width by default, with rules ending at the widest line of the view.
 
 **Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
@@ -133,28 +135,30 @@ Each interactive page that shows something has a command with the same view:
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list shows short ID, Guardian name, title, account, folder, last use and running state, newest use first. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
+The session list shows short ID, Guardian name, title, account, folder, last use and running state, with pinned sessions first and each group ordered by most recent use. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
 ## Interactive pages
 
-An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in a prepared repository. **Built.**
+An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in a prepared repository or `legion --session <short id>` to continue in its saved repository. **Built.**
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of open letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
-| New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one, and the command stays in the terminal after the page closes |
-| Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
-| One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
-| Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last use and a running mark. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status and shows the number of open letters | Enter continues a session on its own account with its conversation, including when the row is marked running. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
+| New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
+| Guardians | **Built.** The Guardian list with duties and running sessions | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
+| Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
+| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
+| Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Inbox | Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
+| Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
-- The start page shows five sessions, pinned ones first. If there are more, a row shows all.
+- **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
-- Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
+- Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 Pages follow the same rules everywhere:
 
@@ -167,7 +171,7 @@ Pages follow the same rules everywhere:
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
-**Built** for New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the pages before finishing a choice leaves the configuration and sessions as they were.
+**Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 **Not built.** Channel pairing still uses numbered prompts in the terminal.
 

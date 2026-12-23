@@ -348,20 +348,21 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("channel", ["other-chat", ""])
-def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
+@pytest.mark.parametrize("channel", ["main", "removed-chat", ""])
+def test_awake_guardian_shows_its_configured_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
     repo, home = parity_home
     seed_guardian(home, "keeper", "# Keeper\n")
     launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
     path = home / ".legion/run" / f"{launch_id}.launch"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(receipt | {"channel": channel}), encoding="utf-8")
+    path.write_text(json.dumps(receipt | {"channel": channel, "channelKind": "telegram" if channel else ""}), encoding="utf-8")
     location = str(repo.resolve())
+    shown = "main" if channel == "main" else None
     with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
         assert run(["--home", str(home), "status", "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "sessions": [{"id": None, "repository": location, "channel": channel or None}]}]
+        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "sessions": [{"id": None, "repository": location, "channel": shown}]}]
         assert run(["--home", str(home), "status"]) == 0
-        choice = channel or "console only"
+        choice = shown or "console only"
         assert f"keeper awake in {location} {choice}".split() in [line.split() for line in capsys.readouterr().out.splitlines()]
 
 

@@ -1,9 +1,16 @@
+from __future__ import annotations
+
 import json
+import subprocess
+import sys
+from dataclasses import asdict
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+
 from legion.core._context import overseer_pack
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
@@ -12,6 +19,10 @@ from legion.core._launch_record import launch_path, publish_launch, read_guardia
 from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._session_store import create_session
+
+
+if TYPE_CHECKING:
+    from legion.services.channels._overseer import Launch
 
 
 def seed_guardian(home: Path, identifier: str, profile: str) -> Path:
@@ -64,3 +75,27 @@ ACCOUNT_RUNNER = (
     "import sys; from pathlib import Path; from legion.core import _home; from legion.services.accounts._launch import run_account; "
     "sys.exit(run_account(sys.argv[2], sys.argv[3:], _home.legion_home(Path(sys.argv[1]))))"
 )
+
+
+def launch_payload(launch: Launch) -> str:
+    return json.dumps(asdict(launch))
+
+
+def start_prepared(repo: Path, launch: Launch) -> subprocess.Popen[str]:
+    launcher = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from legion.services.channels import _overseer\n"
+        "values = json.loads(sys.argv[2])\n"
+        "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
+        "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values))\n"
+        "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
+        "sys.exit(code)\n"
+    )
+    return subprocess.Popen(
+        [sys.executable, "-c", launcher, str(repo), launch_payload(launch)],
+        cwd=repo,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )

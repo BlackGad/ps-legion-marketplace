@@ -469,8 +469,11 @@ def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> Non
             path.write_bytes(data)
         brief = takeover_brief(repo, home)
         assert brief.files["handoff"].model_dump() == {"path": str(path), "state": state, "text": text, "truncated": False}
+        assert ("handoff.md" in brief.tags) == (state != "damaged")
+        if state == "missing":
+            assert brief.tags == {"handoff.md": "none"}
         if state == "damaged":
-            assert any(f"damaged handoff at {path}" in warning and "restore a UTF-8 file" in warning for warning in brief.warnings)
+            assert any(f"damaged handoff at {path}" in warning and "Restore a regular UTF-8 file" in warning for warning in brief.warnings)
 
 
 def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> None:
@@ -512,6 +515,7 @@ def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[
     brief = read_brief(capsys)
     assert "knowledge_candidates" not in brief["files"]
     assert brief["files"]["handoff"] == {"path": str(handoff), "state": "ok", "text": preview, "truncated": True}
+    assert brief["tags"] == {}
     assert Path(brief["files"]["handoff"]["path"]).read_text(encoding="utf-8") == preview + pending
 
     assert read_brief(capsys, home=home) == brief

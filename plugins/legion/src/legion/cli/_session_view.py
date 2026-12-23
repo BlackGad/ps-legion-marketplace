@@ -11,6 +11,8 @@ from legion.console import (
 )
 from legion.core._session_row import SessionRow
 
+SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last used"]
+
 
 def _age(last_used: datetime, now: datetime) -> str:
     minutes = (now - last_used) // timedelta(minutes=1)
@@ -32,20 +34,23 @@ def _title_cell(title: str) -> Cell:
     return Cell(title, short=set_cell_size(title, compact_width - 1).rstrip() + "…")
 
 
+def session_cells(session: SessionRow, now: datetime) -> list[Cell]:
+    return [
+        Cell(session.id),
+        Cell(session.guardian_name),
+        _title_cell(session.title or "no work yet"),
+        Cell(session.account, role="account"),
+        Cell(_age(session.last_used, now)),
+    ]
+
+
 def session_view(sessions: list[SessionRow], *, legion: str = "legion") -> View:
     if not sessions:
         return View([Lines([], empty=f"No sessions yet. Run {legion} to start one.")])
     now = datetime.now(UTC)
-    rows = [
-        [
-            Cell(session.id),
-            Cell(session.guardian_name),
-            _title_cell(session.title or "no work yet"),
-            Cell(session.account, role="account"),
-            Cell(session.folder.name or session.folder.anchor),
-            Cell(_age(session.last_used, now)),
-            Cell("yes" if session.running else "no"),
-        ]
-        for session in sessions
-    ]
-    return View([Section("Sessions"), ListPiece(["ID", "Guardian", "Title", "Account", "Folder", "Last used", "Running"], rows)])
+    rows = []
+    for session in sessions:
+        *identity, used = session_cells(session, now)
+        rows.append([*identity, Cell(session.folder.name or session.folder.anchor), used, Cell("yes" if session.running else "no")])
+    *identity_columns, used_column = SESSION_COLUMNS
+    return View([Section("Sessions"), ListPiece([*identity_columns, "Folder", used_column, "Running"], rows)])

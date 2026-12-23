@@ -287,7 +287,7 @@ def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer
         receipt = read_guardian_launch(home, launch)
         assert receipt is not None
         with _stop_event.registered(home, account=(receipt.tool, receipt.account), launch_id=launch, guardian=receipt.guardian, repo=_home.repo_key(repo), session_id=receipt.session_id):
-            handoff = legion("mcp", "overseer", "-p", "session", receipt.call_id, "-p", "handoff", "## Now\nKeep working.")
+            handoff = legion("mcp", "overseer", "-p", "session", receipt.call_id, "-p", "handoff", "## Now\nKeep working.", "-p", "tags", '{"handoff.md": "none"}')
             assert handoff.exit_code == 0, handoff.output
             assert "Handoff saved." in handoff.output
 

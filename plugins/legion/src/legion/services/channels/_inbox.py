@@ -34,7 +34,6 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, read_registered_guardian_launch
-from legion.core._session_store import read_thread
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
 from legion.core._stop_event import awake_launches
@@ -223,17 +222,16 @@ def send(
 
 # Return whether the launch was eligible for a wake attempt.
 def nudge(launch: GuardianLaunch, pointer: str, home: Path, warn: Callable[[str], None]) -> bool:
-    if not launch.session_id:
+    if not launch.session_id or not launch.thread:
         return False
     try:
         template = get_tool(launch.tool).inbox_queue_args
-        session = read_thread(home, launch.session_id) if template else ""
     except (AccountError, OSError, ValueError):
         warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
         return False
-    if not template or not session:
+    if not template:
         return False
-    if not _queue_pointer(launch.account, session, pointer, home, template):
+    if not _queue_pointer(launch.account, launch.thread, pointer, home, template):
         warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
     return True
 

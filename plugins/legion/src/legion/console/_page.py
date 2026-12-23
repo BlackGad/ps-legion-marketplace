@@ -1,6 +1,12 @@
+import os
+import ctypes
+import sys
+from contextlib import suppress
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from functools import lru_cache
 from io import StringIO
+from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
@@ -19,22 +25,30 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.validation import ValidationError
 
 from legion.console._action import Action
+from legion.console._action_group import ActionGroup
 from legion.console._cell import Cell
 from legion.console._lines import Lines
+from legion.console._list_piece import ListPiece
 from legion.console._renderer import Renderer
 from legion.console._section import Section
 from legion.console._view import View
 
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import termios
+
+
 class Page:
-    def __init__(self, view: View, groups: Sequence[Sequence[Action]] = (), *, color: bool = False) -> None:
+    def __init__(self, view: View, groups: Sequence[ActionGroup] = (), *, color: bool = False) -> None:
         self.view = view
-        self.groups = [group for group in groups if group]
+        self.groups = groups
         self.color = color
 
     def choose(self, *, first: bool, selected: str = "") -> str | None:
-        groups = [*self.groups, [Action("", Cell("Exit" if first else "Back", role="side"))]]
-        actions = [action for group in groups for action in group]
+        groups = [*self.groups, ActionGroup([Action("", Cell("Exit" if first else "Back", role="side"))])]
+        actions = [action for group in groups for action in group.actions]
         at = next((index for index, action in enumerate(actions) if action.key == selected and selected), 0)
         keys = KeyBindings()
 
@@ -59,11 +73,21 @@ class Page:
             event.app.exit(result=None)
 
         @lru_cache(maxsize=1024)
-        def render_label(label: Cell, width: int) -> str:
-            return self._render(View([Lines([label])]), width)
+        def render_group(index: int, width: int) -> list[str]:
+            group = groups[index]
+            if not group.actions:
+                return []
+            rows = [[action.label, *action.cells] for action in group.actions]
+            return Renderer(width=width - 2, color=self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns)
 
-        control = FormattedTextControl(lambda: self._rows(groups, at, render_label), focusable=True)
-        body = Window(control, height=Dimension(min=1, preferred=1), always_hide_cursor=True, cursorline=self.color)
+        control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
+        body = Window(
+            control,
+            height=Dimension(min=1, preferred=1),
+            get_vertical_scroll=lambda window: 0 if at == 0 else window.vertical_scroll,
+            always_hide_cursor=True,
+            cursorline=self.color,
+        )
         hint = View([], note=f"↑/↓ Move · Enter Select · Esc {'Leave' if first else 'Back'} · Ctrl+C Cancel")
         heading = self._view_window(lambda: self.view)
 
@@ -79,24 +103,101 @@ class Page:
             if not first or self._confirm_leave():
                 return None
 
-    def _rows(self, groups: Sequence[Sequence[Action]], at: int, render_label: Callable[[Cell, int], str]) -> StyleAndTextTuples:
+    def _rows(self, groups: Sequence[ActionGroup], at: int, render_group: Callable[[int, int], list[str]]) -> StyleAndTextTuples:
         width = get_app().output.get_size().columns
         fragments: StyleAndTextTuples = []
         index = 0
-        for group in groups:
+        for number, group in enumerate(groups):
+            if not group.actions and not group.heading:
+                continue
             if fragments:
                 fragments.append(("", "\n"))
-            for action in group:
-                label = render_label(action.label, width - 2)
-                for part, line in enumerate(label.split("\n")):
-                    current = index == at and part == 0
-                    if current:
-                        fragments.append(("[SetCursorPosition]", ""))
-                    fragments.append(("class:pointer" if current and self.color else "", "❯ " if current else "  "))
-                    fragments.extend(ANSI(line).__pt_formatted_text__())
-                    fragments.append(("", "\n"))
+            if group.heading:
+                fragments.extend(ANSI(self._render(View([Section(group.heading)]), width)).__pt_formatted_text__())
+                fragments.append(("", "\n"))
+            if not group.actions and group.empty:
+                empty = View([Lines([Cell(group.empty, role="side")])])
+                fragments.extend(ANSI(self._render(empty, width)).__pt_formatted_text__())
+                fragments.append(("", "\n"))
+            labels = render_group(number, width)
+            if group.columns and labels:
+                columns, *labels = labels
+                fragments.append(("", "  "))
+                fragments.extend(ANSI(columns).__pt_formatted_text__())
+                fragments.append(("", "\n"))
+            for label in labels:
+                current = index == at
+                if current:
+                    fragments.append(("[SetCursorPosition]", ""))
+                fragments.append(("class:pointer" if current and self.color else "", "❯ " if current else "  "))
+                fragments.extend(ANSI(label).__pt_formatted_text__())
+                fragments.append(("", "\n"))
                 index += 1
         return fragments[:-1]
+
+    # Paint the loading message before starting the report reader.
+    def show(self, load: Callable[[], View], *, pending: Future[View] | None = None) -> Future[View]:
+        result: Future[View] = pending if pending is not None else Future()
+        keys = KeyBindings()
+        line = 0
+
+        @keys.add("up")
+        @keys.add("down")
+        def scroll(event: KeyPressEvent) -> None:
+            nonlocal line
+            if body.render_info is None:
+                return
+            info = body.render_info
+            count = control.create_content(event.app.output.get_size().columns, info.window_height).line_count
+            last = max(0, count - info.window_height)
+            line = min(last, max(0, line + (1 if event.key_sequence[0].key == "down" else -1)))
+
+        @keys.add("enter")
+        @keys.add("escape", eager=True)
+        def back(event: KeyPressEvent) -> None:
+            event.app.exit()
+
+        @lru_cache(maxsize=8)
+        def render(loaded: bool, width: int) -> str:
+            return self._render(result.result() if loaded else View([Lines(["Loading…"])]), width)
+
+        def content() -> StyleAndTextTuples:
+            rendered = render(result.done() and result.exception() is None, get_app().output.get_size().columns)
+            fragments: StyleAndTextTuples = []
+            lines = rendered.split("\n")
+            for index, text in enumerate(lines):
+                if index == min(line, len(lines) - 1):
+                    fragments.append(("[SetCursorPosition]", ""))
+                fragments.extend(ANSI(text).__pt_formatted_text__())
+                fragments.append(("", "\n"))
+            return fragments[:-1]
+
+        def read() -> None:
+            try:
+                result.set_result(load())
+            except Exception as error:
+                result.set_exception(error)
+
+        observing = False
+
+        def after_render(app: Application[str | None]) -> None:
+            nonlocal observing
+            if not observing:
+                observing = True
+                result.add_done_callback(lambda _result: app.invalidate())
+                if pending is None:
+                    Thread(target=read, daemon=True).start()
+            if result.done() and result.exception() is not None and not app.is_done:
+                app.exit()
+
+        control = FormattedTextControl(content, focusable=True)
+        body = Window(control, always_hide_cursor=True, get_vertical_scroll=lambda _window: line)
+        back_line = self._view_window(lambda: View([Lines([Cell("❯ Back", role="side")])], note="↑/↓ Scroll · Enter or Esc Back · Ctrl+C Cancel"))
+        layout = Layout(HSplit([self._view_window(lambda: self.view), body, Window(height=1), back_line]), focused_element=body)
+        self._run(layout, keys, after_render=after_render)
+        if result.done():
+            result.result()
+        return result
 
     def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None) -> str | None:
         buffer = Buffer()
@@ -157,7 +258,7 @@ class Page:
         control = FormattedTextControl(lambda: ANSI(self._render(view(), get_app().output.get_size().columns)))
         return Window(control, dont_extend_height=True, always_hide_cursor=True)
 
-    def _run(self, layout: Layout, keys: KeyBindings) -> str | None:
+    def _run(self, layout: Layout, keys: KeyBindings, *, after_render: Callable[[Application[str | None]], None] | None = None) -> str | None:
         common = KeyBindings()
 
         @common.add("c-c")
@@ -167,10 +268,24 @@ class Page:
         style = Style.from_dict({"pointer": "ansimagenta bold", "cursor-line": "bg:#173255"}) if self.color else None
         depth = None if self.color else ColorDepth.DEPTH_1_BIT
         app: Application[str | None] = Application(
-            layout=layout, key_bindings=merge_key_bindings([keys, common]), full_screen=True, style=style, color_depth=depth, include_default_pygments_style=False
+            layout=layout,
+            key_bindings=merge_key_bindings([keys, common]),
+            full_screen=True,
+            style=style,
+            color_depth=depth,
+            include_default_pygments_style=False,
+            after_render=after_render,
         )
         app.ttimeoutlen = 0.1
-        try:
-            return app.run()
-        finally:
-            app.renderer.reset()
+        return app.run()
+
+
+def discard_terminal_input() -> None:
+    with suppress(OSError, ValueError):
+        fd = sys.stdin.fileno()
+        if not os.isatty(fd):
+            return
+        if sys.platform == "win32":
+            ctypes.WinDLL("kernel32").FlushConsoleInputBuffer(ctypes.c_void_p(msvcrt.get_osfhandle(fd)))
+        else:
+            termios.tcflush(fd, termios.TCIFLUSH)

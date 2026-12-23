@@ -10,6 +10,7 @@ import pytest
 from launch_fakes import register_launch
 
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._reads import Reads
 from legion.core._session_store import read_thread, sessions_folder
 from legion.hook import _hook
 from legion.core import _plugin
@@ -91,7 +92,7 @@ def test_unwritable_reads_keep_hook_guidance(tmp_path: Path) -> None:
     launch_id = register_launch(home, "codex", "codex-a", repo=tmp_path, session=True)
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
-    (sessions_folder(home) / receipt.session_id / "reads.json").mkdir()
+    Reads(home, receipt).path.mkdir()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "source": "compact"})
 
