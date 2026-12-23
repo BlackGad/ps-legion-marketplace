@@ -331,8 +331,8 @@ after the owner's yes.
 
 ### One look
 
-[Console output](console.md) is the approved design for one engine that
-draws this text and the interactive pages. It is not built.
+The default `legion limits` table uses the shared drawing engine described in
+[Console output](console.md). Other commands draw their own text.
 
 | Rule | Example |
 | --- | --- |

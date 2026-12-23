@@ -6,13 +6,11 @@ from dataclasses import dataclass, field
 class Channel:
     id: str
     name: str
-    color: str
     summary: str
     key_name: str
     key_question: str
     key_steps: list[str]
     code_hint: str
-    try_hint: str
     topics: bool = False
     legion_makes_key: bool = False  # the person names the program and gives it a key, instead of bringing one
     incoming: bool = True

@@ -1,8 +1,9 @@
 """Channels in the demo: screens for `legion`, plain commands for scripts. General code: it never names a channel."""
-import json
 import secrets
-import sys
 from dataclasses import asdict, replace
+
+from rich.markup import escape
+from rich.text import Text
 
 import click
 
@@ -12,21 +13,16 @@ from channels._contract import Channel
 from guardians import ask_guardian, unique
 from sessions import Memory
 from state import FILE as FILE
-from state import Place, State
-
-
-def by_hand() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+from state import Letter as Letter
+from state import OldIds, Place, State
 
 
 def stop(text: str) -> None:
-    look.close_screen()
-    look.bad(text)
-    raise SystemExit(2)
+    raise click.ClickException(text)
 
 
 def wait(text: str, seconds: float) -> None:
-    look.wait(text, seconds) if by_hand() else look.show(text)
+    look.wait(text, seconds)
 
 
 # ---------- pair: connection and security ----------
@@ -41,7 +37,7 @@ def ask_key(channel: Channel) -> None:
     def key() -> None:
         if needs_help[0]:
             look.steps(channel.key_steps, f"Get your {channel.key_name.lower()}")
-        look.secret(f"{channel.key_name} (stays hidden):")
+        look.secret(f"{channel.key_name} (invented text only):")
 
     look.walk(have_it, key)
 
@@ -58,7 +54,7 @@ def prove(channel: Channel) -> str:
     look.box(f"{channel.code_hint.format(address=address)}\n\n[bold green]{code}[/]\n\n[bright_black]The code works once, for five minutes.[/]", "Prove it's you")
     wait("Waiting for your code…  (demo: it arrives by itself)", 3)
     look.good(f"Code received from [bold]{channel.demo_sender}[/]")
-    if by_hand() and not look.yes("Is this you?"):
+    if not look.yes("Is this you?"):
         look.bad(f"Then it isn't connected. Check the {channel.key_name.lower()} and try again.")
         look.pause("Press any key to go back")
         raise look.Back
@@ -89,7 +85,7 @@ def ask_program(channel: Channel) -> str:
 
 
 def show_new_key(channel: Channel, name: str) -> None:
-    lines = f"address   http://127.0.0.1:4747\nkey       ps-{secrets.token_urlsafe(24)}"
+    lines = "address   http://channel.example\nkey       ps-<demo key>"
     look.box(f"{channel.code_hint.format(address=name)}\n\n[bold green]{lines}[/]\n\n[bright_black]The key is shown only now and opens only this channel.[/]", "A key for your program")
 
 
@@ -100,7 +96,7 @@ def prove_program(channel: Channel, name: str, can: list[str]) -> str:
     look.good(f"[sandy_brown]{name}[/] connected with this key.")
     for ability in can:
         look.show(f"  {ABILITIES[ability]}")
-    if by_hand() and not look.yes("Is this your program?"):
+    if not look.yes("Is this your program?"):
         look.bad("Then it isn't connected, and the key no longer works.")
         look.pause("Press any key to go back")
         raise look.Back
@@ -128,7 +124,7 @@ PURPOSES = {"talk": "Talk with a Guardian", "follow": "Follow the work", "mail":
 
 def ask_repo(any_word: str = "", current: str = "") -> str:
     """`any_word` says what leaving it empty means; without it a path is needed."""
-    return look.folder(f"Path of the repository on this computer{f' (empty = {any_word})' if any_word else ''}:", current, bool(any_word))
+    return look.folder(f"Absolute demo folder{f' (empty = {any_word})' if any_word else ''}:", current, bool(any_word))
 
 
 def ask_repos(repos: list[str]) -> list[str]:
@@ -181,19 +177,35 @@ def ask_purpose(place: Place, channel: Channel) -> Place:
 
 
 def allow_orders(place: Place) -> bool:
-    look.box(f"Anyone who controls [sandy_brown]{place.address}[/] can give {place.guardians[0]} orders in your name,\nincluding approving a merge or other dangerous work.", "Orders", "red")
-    return look.write("Type yes to allow orders:").lower() == "yes"
+    name = f"{place.address} / {place.topic or 'all messages'} · {place.guardians[0]} · {place.repos[0] if place.repos else 'any repository'}"
+    look.box(Text(f"{name}\n\nAnyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."), "Allow orders?", "red")
+    return look.write("Type yes to allow orders:") == "yes"
 
 
 def test_message(state: State, place: Place) -> None:
-    channel = state.channel(place.address)
-    look.show(channel.try_hint.format(place=f"“{place.topic}”" if place.topic else place.address))
-    wait("Waiting for your message…  (demo: it arrives by itself)", 2)
-    if place.purpose == "mail":
-        look.box(f"Hello Post\n\n[bright_black]from {channel.demo_sender} · information\nIt waits until a Guardian works in {look.short(place.repos[0])}. That one takes it, delegates it or puts it back.[/]", f"In the mailbox of {look.short(place.repos[0])}", "green")
-        return
-    about = f" · about {look.short(place.repos[0])}" if place.repos else ""
-    look.box(f"Hello Post\n\n[bright_black]from {channel.demo_sender}{about} · counts as {'your order' if place.orders else 'information'}[/]", f"{place.guardians[0]} received", "green")
+    action = look.choose("Simulate an incoming message", {
+        "fresh": "Send Hello Post",
+        "old": "Send a message written before the topic changed",
+        "reply": "Reply to a message from before the topic changed",
+        "wrong": "Send from an unpaired writer",
+        **({"voice": "Send an unclear voice message", "current": "Reply to the last Guardian message"} if place.purpose == "talk" else {}),
+    })
+    if action == "wrong":
+        look.quiet("Post drops the message without answering the writer.")
+    elif action == "voice":
+        look.quiet("I heard something about merging shop 7. I’m not sure what you meant.")
+        answer = look.write("To merge shop 7, say “green mountain”. To leave it, say “stop”:")
+        if answer == "green mountain" and not place.orders:
+            look.quiet("Orders are off here. Approve in the Guardian’s session on the computer.")
+        elif answer == "green mountain":
+            look.box(Text(state.incoming(place, "Approve merge shop 7")), "Post")
+        else:
+            look.quiet("No merge was approved.")
+    else:
+        response = state.incoming(place, "Hello Post", stale=action in ("old", "reply") and bool(place.revision),
+                                  reply_to=place.last_writer if action == "current" else "")
+        look.box(Text(response), "Post")
+    look.pause("Press any key to go back")
 
 
 def rows_of(place: Place, channel: Channel) -> dict[str, list[look.Parts]]:
@@ -201,8 +213,9 @@ def rows_of(place: Place, channel: Channel) -> dict[str, list[look.Parts]]:
         return [(kind, ", ".join(names))] if names else [("quiet", "any")]
 
     row = lambda name, value: [[("", name)], value]
-    rows = {"name": row("Name", [("", place.topic)])} if place.topic else {}
-    rows["purpose"] = row("Purpose", [("", PURPOSES[place.purpose] if channel.outgoing or place.purpose == "mail" else "Tell a Guardian")])
+    rows = {"purpose": row("Purpose", [("", PURPOSES[place.purpose] if channel.outgoing or place.purpose == "mail" else "Tell a Guardian")])}
+    if place.topic:
+        rows["name"] = row("Name", [("", place.topic)])
     if place.purpose != "mail":
         rows["guardian"] = row("Guardian", values(place.guardians, "guardian"))
     rows["repo"] = row("Repository", values(place.repos, "repo"))
@@ -229,7 +242,15 @@ def place_screen(place_id: str) -> None:
         place = state.place(place_id)
         channel = state.channel(place.address)
         if not place.purpose:
-            state.replace(ask_purpose(place, channel))
+            prepared = state.prepared.get(place.id)
+            if prepared:
+                look.show(Text("Prepared: " + "".join(value for _, value in look.used_for(prepared))))
+                if not look.yes(f"Allow this purpose for {place.address} / {place.topic or 'all messages'}?", default=False):
+                    return
+                state.prepared.pop(place.id)
+                state.replace(replace(prepared, waiting=False))
+            else:
+                state.replace(ask_purpose(place, channel))
             news = "Ready."
             continue
         if news:
@@ -237,15 +258,24 @@ def place_screen(place_id: str) -> None:
             look.show()
         news = None
         title: look.Parts = ([("", f"Topic “{place.topic}” in ")] if place.topic else []) + [("channel", place.address), ("quiet", f", {channel.name}")]
-        actions = {**({"allow": "Allow what a script prepared"} if place.waiting else {}), **({"test": "Send a test message"} if place.purpose != "follow" and not place.waiting else {}), **({"remove": "! Remove this topic"} if place.topic else {})}
+        actions = {**({"allow": "Review what a script prepared"} if place.id in state.prepared else {}),
+                   "test": "Send a test message", **({"remove": "! Remove this topic"} if place.topic else {})}
         part = look.settings(title, rows_of(place, channel), actions, part)
         look.rewind(start)
         try:
             if part == "test":
                 test_message(state, place)
-                look.pause("Press any key to go back")
+            elif part == "allow":
+                prepared = state.prepared[place.id]
+                look.show(Text("Prepared: " + "".join(value for _, value in look.used_for(prepared))))
+                if look.yes(f"Allow this purpose for {place.address} / {place.topic or 'all messages'}?", default=False):
+                    state.prepared.pop(place.id)
+                    state.replace(replace(prepared, waiting=False))
+                part = "purpose"
             elif part == "remove":
                 if look.yes(f"Remove the topic “{place.topic}” from Legion?", default=False):
+                    state.end_orders(place)
+                    state.prepared.pop(place.id, None)
                     state.places.remove(place)
                     state.save()
                     return
@@ -253,7 +283,7 @@ def place_screen(place_id: str) -> None:
                 had_orders = place.orders
                 new = change(place, part, channel)
                 state.replace(new)
-                news = "Saved. You can't give orders here now." if had_orders and not new.orders and part != "orders" else "Saved."
+                news = "Saved. Orders ended here." if had_orders and not state.place(place.id).orders else "Saved."
         except look.Back:
             continue
 
@@ -300,23 +330,82 @@ def new_topic(address: str) -> None:
 
 
 def channel_screen(address: str) -> None:
-    channel = State.load().channel(address)
-    look.box(f"[bright_black]Type[/]     {channel.name}\n[bright_black]Can do[/]   {', '.join([*channel.permissions, *(['topics'] if channel.topics else [])])}", f"[sandy_brown]{address}[/]")
-    topics = [place.topic for place in State.load().of(address) if place.topic]
-    single = {"single": "Use it for one thing   removes its topics, all messages come to one place"} if topics else {}
-    own = {"abilities": "Change what it can do", "key": "Make a new key"} if channel.legion_makes_key else {}
-    what = look.choose("What do you want to do?", {**single, **own, "remove": "! Remove this channel"})
-    if what == "single":
-        use_for_one_thing(address, channel)
-    elif what == "abilities":
-        change_abilities(address)
-    elif what == "key":
-        look.quiet("For a key that was lost or that somebody copied. What you set up for this channel stays.")
-        if look.yes(f"Make a new key? The old key of {address} stops working at once.", default=False):
-            show_new_key(channel, address)
-            look.pause("Press any key when you have copied it")
-    elif look.yes(f"Remove {address} and everything set up in it?", default=False):
-        do_unpair(address)
+    start, selected = len(look.page), None
+    while True:
+        look.rewind(start)
+        state = State.load()
+        channel = state.channel(address)
+        phase = state.changing_keys.get(address, "active")
+        key_notes = {"active": "active", "off": "off · the replacement expired", "overlap": "both keys work until the new one is used",
+                     "stopped": "old key stopped · waiting for the new one"}
+        look.box(Text(f"Type       {channel.name}\nAbilities  {', '.join([*channel.permissions, *(['topics'] if channel.topics else [])])}\nKey state  {key_notes[phase]}\nFailed     {len(state.failed.get(address, []))}"), escape(address))
+        topics = {f"topic {place.id}": look.place_name(state, place) for place in state.of(address)}
+        actions = {**topics, **({"new": "+ Add a topic"} if channel.topics else {}),
+                   **({"abilities": "Change what it can do"} if channel.legion_makes_key else {}),
+                   "key": "~ Make a new key" if channel.legion_makes_key else "~ Change bot token",
+                   **({"connect": "~ Simulate first use of the new key", "expire": "~ Simulate the unused key expiring"} if phase in ("overlap", "stopped") else {}),
+                   "~failed": "~ Show failed deliveries", "check": "~ Check the connection",
+                   **({"stop": "! Stop the old key now"} if phase == "overlap" else {}),
+                   **({"single": "! Use it for one thing…"} if any(place.topic for place in state.of(address)) else {}),
+                   "remove": "! Remove this channel"}
+        selected = look.choose("Channel settings", actions, selected if selected in actions else None)
+        look.rewind(start)
+        try:
+            if selected.startswith("topic "):
+                place_screen(selected.removeprefix("topic "))
+            elif selected == "new":
+                new_topic(address)
+            elif selected == "abilities":
+                change_abilities(address)
+            elif selected == "key":
+                change_key(state, address, channel)
+            elif selected in ("connect", "expire", "stop"):
+                if selected != "stop" or look.yes(f"Stop the old key of {address} now?", default=False):
+                    state.changing_keys[address] = ("stopped" if selected == "stop" else
+                                                    "off" if selected == "expire" and phase == "stopped" else "active")
+                    state.save()
+            elif selected == "single":
+                use_for_one_thing(address, channel)
+            elif selected == "~failed":
+                look.box(Text("\n".join(state.failed.get(address, [])) or "No failed deliveries."), "Failed deliveries")
+                look.pause("Press any key to go back")
+            elif selected == "check":
+                look.quiet("Demo channel checked. No connection was opened.")
+                look.pause("Press any key to go back")
+            elif look.yes(f"Remove {address} and everything set up in it?", default=False):
+                do_unpair(address)
+                return
+        except look.Back:
+            continue
+
+
+def change_key(state: State, address: str, channel: Channel) -> None:
+    reason = look.choose(f"Change the {'key' if channel.legion_makes_key else 'token'} of {address}?", {
+        "routine": "Just changing it", "lost": "! It was lost or somebody got it",
+    })
+    if reason == "lost":
+        topics = ", ".join(f"{look.place_name(state, place)} ({', '.join(place.guardians) or 'any Guardian'} · {', '.join(place.repos) or 'any repository'})" for place in state.of(address))
+        if not look.yes(f"Stop the old key and end orders in {address}: {topics}?", default=False):
+            return
+        for place in state.of(address):
+            state.end_orders(place)
+        state.changing_keys[address] = "stopped"
+        state.save()
+    if channel.legion_makes_key:
+        if reason == "routine":
+            state.changing_keys[address] = "overlap"
+            state.save()
+        show_new_key(channel, address)
+        look.pause("Press any key to go back")
+        return
+    look.secret("New bot token (invented text only):")
+    if not look.yes(f"The demo provider found {address}. Is this a token for the same bot?", default=False):
+        look.bad("Token refused. It must be for the same bot.")
+    else:
+        state.changing_keys[address] = "active"
+        state.save()
+        look.good("Replacement accepted. The old token stopped.")
+    look.pause("Press any key to go back")
 
 
 def change_abilities(address: str) -> None:
@@ -328,7 +417,8 @@ def change_abilities(address: str) -> None:
     state.abilities[address] = can
     lost = [place for place in state.of(address) if place.purpose and not fits(place.purpose, state.channel(address))]
     for place in lost:
-        state.places[state.places.index(place)] = Place(place.id, address, place.topic)
+        state.end_orders(place)
+        state.places[state.places.index(place)] = Place(place.id, address, place.topic, revision=place.revision + 1)
     state.save()
     if lost:
         look.bad(f"Not used any more, because the program can't do it now: {', '.join(look.place_name(state, place) for place in lost)}")
@@ -350,15 +440,23 @@ def use_for_one_thing(address: str, channel: Channel) -> None:
 
     look.walk(purpose, sure)
     state = State.load()
-    state.places = [picked["main"] if place.id == picked["main"].id else place for place in state.places if place.address != address or not place.topic]
-    state.save()
+    for place in state.of(address):
+        state.end_orders(place)
+        state.prepared.pop(place.id, None)
+    state.places = [place for place in state.places if place.address != address or not place.topic]
+    state.replace(picked["main"])
     look.rewind(start)
     place_screen(picked["main"].id)
 
 
 def do_unpair(address: str) -> None:
     state = State.load()
+    for place in state.of(address):
+        state.end_orders(place)
+        state.prepared.pop(place.id, None)
     state.places = [place for place in state.places if place.address != address]
+    state.changing_keys.pop(address, None)
+    state.failed.pop(address, None)
     del state.pairs[address]
     state.abilities.pop(address, None)
     state.save()
@@ -392,7 +490,9 @@ def try_routing() -> None:
 
     def ids() -> str | None:
         who, repo = picked["guardian"], picked["repo"]
-        choices = State.load().choices(who, repo)
+        state = State.load()
+        picked['version'] = state.version(who, repo)
+        choices = state.choices(who, repo)
         picked["ids"] = []
         if not choices:
             return "skipped"
@@ -403,7 +503,12 @@ def try_routing() -> None:
     look.rewind(start)
     state = State.load()
     look.show(f"[bold sky_blue1]{picked['guardian']}[/] sends a message" + (f" about [orchid1]{look.short(picked['repo'])}[/]" if picked["repo"] else "") + (f" with the ids {', '.join(picked['ids'])}" if picked["ids"] else "") + ".\n")
-    found = state.route(**picked)
+    try:
+        found = state.route(**picked)
+    except OldIds:
+        look.bad('Topic list changed. Read the current list and choose again.')
+        look.show(Text(str(state.choices(picked['guardian'], picked['repo']))))
+        return look.pause('Press any key to go back')
     for place in found:
         look.good(f"[sandy_brown]{place.address}[/] {look.place_name(state, place)}   {look.rich(look.used_for(place))}")
     if not found:
@@ -442,7 +547,7 @@ def post() -> None:
 
 def the_place(state: State, address: str, topic: str | None) -> Place:
     if address not in state.pairs:
-        stop(f"I don't know {address}. See: legion post status")
+        stop(f"I don't know {address}. See: legion channel list")
     if topic and not state.channel(address).topics:
         stop(f"{state.channel(address).name} has no topics. Leave --topic out.")
     return state.find(address, topic) or state.add(address, topic)
@@ -456,22 +561,9 @@ def known(guardian: str | None) -> None:
 
 @post.command()
 @click.argument("channel", required=False, type=click.Choice(list(CHANNELS)))
-@click.option("--name", help="Name of your own program.")
-@click.option("--can", multiple=True, type=click.Choice(list(ABILITIES)), help="What your own program can do.")
-@click.option("--key-stdin", is_flag=True, help="Read the key from standard input.")
-def pair(channel: str | None, key_stdin: bool, name: str | None, can: list[str]) -> None:
+def pair(channel: str | None) -> None:
     """Connect a channel."""
-    if channel and CHANNELS[channel].legion_makes_key:
-        if not name or name in State.load().pairs:
-            stop("Give your program a new name: --name")
-        if not {"incoming", "outgoing"} & set(can):
-            stop("Say what it can do: --can incoming, --can outgoing, --can topics")
-        prove_program(CHANNELS[channel], name, list(can))
-        return
-    if not channel or not key_stdin:
-        stop("Name the channel and give --key-stdin, for example: legion post pair telegram --key-stdin. By hand: legion, Channels.")
-    sys.stdin.read()
-    prove(CHANNELS[channel])
+    stop("Pair in legion → Channels. Pairing requires the owner at the console.")
 
 
 @post.command()
@@ -479,26 +571,35 @@ def pair(channel: str | None, key_stdin: bool, name: str | None, can: list[str])
 @click.option("--topic")
 @click.option("--for", "purpose", required=True, type=click.Choice(list(PURPOSES)))
 @click.option("--guardian", "guardians", multiple=True)
-@click.option("--repo", "repos", multiple=True, type=click.Path(exists=True, file_okay=False, resolve_path=True), help="Folder on this computer.")
+@click.option("--repo", "repos", multiple=True, help=r"Absolute demo folder, such as X:\demo\shop.")
 @click.option("--send", default="", help="What to send, in your own words. Empty means everything.")
 def use(address: str, topic: str | None, purpose: str, guardians: list[str], repos: list[str], send: str) -> None:
     """Prepare what a channel or topic is used for. A person allows it in `legion`."""
     for name in guardians:
         known(name)
+    if any(repo not in look.DEMO_REPOS for repo in repos):
+        stop(r"Enter an absolute demo repository: X:\demo\shop or X:\demo\blog.")
     state = State.load()
-    channel = state.channel(address) if address in state.pairs else stop(f"I don't know {address}. See: legion post status")
+    channel = state.channel(address) if address in state.pairs else stop(f"I don't know {address}. See: legion channel list")
     if purpose == "talk" and (len(guardians) != 1 or len(repos) > 1 or send):
         stop("To talk, give one --guardian and at most one --repo.")
     if purpose == "mail" and (len(repos) != 1 or guardians or send):
         stop("To leave messages, give one --repo.")
     if not fits(purpose, channel):
         stop(f"{address} can only {'send messages to Legion' if channel.incoming else 'receive messages'}, so this purpose doesn't fit.")
-    place = the_place(state, address, topic)
+    place = state.find(address, topic)
+    if place and place.purpose == purpose and (
+        (place.guardians and (not guardians or set(guardians) - set(place.guardians))) or
+        (place.repos and (not repos or set(repos) - set(place.repos))) or (place.send and not send)
+    ):
+        stop("A script cannot make a topic wider. Change its filters in legion → Channels.")
+    place = place or the_place(state, address, topic)
     new = state.with_send(Place(place.id, address, topic, purpose, list(guardians), list(repos), send=place.send, send_id=place.send_id, waiting=True), send)
-    if replace(new, waiting=False) == replace(place, waiting=False, orders=False):
+    if new == state.prepared.get(place.id) or replace(new, waiting=False) == replace(place, waiting=False, orders=False):
         return look.show("skip: already done")
-    state.replace(new)
-    look.good("Prepared. A person must allow it: run legion, then Channels.")
+    state.prepared[place.id] = new
+    state.save()
+    click.echo("Prepared. A person must allow it: run legion, then Channels.")
 
 
 @post.command()
@@ -508,7 +609,7 @@ def use(address: str, topic: str | None, purpose: str, guardians: list[str], rep
 def rename(address: str, topic: str, name: str) -> None:
     """Give a topic another name."""
     state = State.load()
-    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion post status")
+    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion channel list")
     if state.find(address, name):
         stop(f"The topic “{name}” already exists.")
     state.replace(replace(place, topic=name))
@@ -521,7 +622,10 @@ def rename(address: str, topic: str, name: str) -> None:
 def remove(address: str, topic: str) -> None:
     """Remove a topic from Legion."""
     state = State.load()
-    state.places.remove(state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion post status"))
+    place = state.find(address, topic) or stop(f"There is no topic “{topic}” in {address}. See: legion channel list")
+    state.end_orders(place)
+    state.prepared.pop(place.id, None)
+    state.places.remove(place)
     state.save()
     look.good(f"“{topic}” is removed.")
 
@@ -530,11 +634,27 @@ def remove(address: str, topic: str) -> None:
 @click.argument("address")
 def unpair(address: str) -> None:
     """Remove a channel, its key and everything set up in it."""
-    do_unpair(address) if address in State.load().pairs else stop(f"I don't know {address}. See: legion post status")
+    do_unpair(address) if address in State.load().pairs else stop(f"I don't know {address}. See: legion channel list")
 
 
 @post.command()
-@click.option("--json", "as_json", is_flag=True)
-def status(as_json: bool) -> None:
+@look.view_options
+def status(as_json, no_color, width) -> None:
     """Show what each channel and topic is used for."""
-    click.echo(json.dumps(asdict(State.load()), indent=2, ensure_ascii=False)) if as_json else look.picture(State.load())
+    state = State.load()
+    items = [{"name": address, "type": kind, "topics": [asdict(place) for place in state.of(address)]}
+             for address, kind in state.pairs.items()]
+    look.print_view(items, lambda _: look.channel_view(state), as_json, no_color, width)
+
+
+@post.command("revoke-orders")
+@click.argument("address")
+@click.option("--topic")
+def revoke_orders(address, topic) -> None:
+    state = State.load()
+    place = state.find(address, topic)
+    if not place:
+        stop("No such topic. See legion channel list.")
+    state.end_orders(place)
+    state.save()
+    click.echo("Orders are off.")

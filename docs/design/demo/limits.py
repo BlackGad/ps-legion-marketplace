@@ -1,4 +1,5 @@
 """The table of `legion limits`, drawn like the real one, with demo accounts."""
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from unicodedata import east_asian_width
 
@@ -46,10 +47,24 @@ def draw(blocks: list[list[list[str]]]) -> list[str]:
     return [*lines, "└" + "┴".join(rules) + "┘"]
 
 
-def table(columns: int | None = None) -> str:
+def data(now=None) -> list[dict]:
+    now = now or datetime.now().astimezone()
+    return [{**asdict(item), "resets": {
+        name: (now + timedelta(hours=hours)).isoformat()
+        for name, hours in (("five_hours", item.hours), ("week", item.week_hours), ("month", item.month_hours)) if hours
+    }} for item in ACCOUNTS]
+
+
+def table(columns: int | None = None, narrow_blocks: bool = False) -> str:
     now = datetime.now().astimezone()
     accounts = sorted((item for item in ACCOUNTS if not item.shares), key=lambda item: list(ICONS).index(item.tool))
     lines = draw([block(item, now, narrow=False) for item in accounts])
     if columns is not None and len(lines[0]) > columns:
         lines = draw([block(item, now, narrow=True) for item in accounts])
+    if narrow_blocks and columns is not None and len(lines[0]) > columns:
+        lines = []
+        for item in accounts:
+            main, *mates = block(item, now, narrow=True)
+            lines += [main[0], *(f"  {head:<7} {value}" for head, value in zip(HEADERS[1:], main[1:], strict=True)),
+                      *(mate[0] for mate in mates), ""]
     return "\n".join([*lines, f"Read at {now:%H:%M} · left, reset time [in how long] · ❗ below {LOW}%"])
