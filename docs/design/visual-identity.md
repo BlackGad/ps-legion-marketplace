@@ -346,20 +346,19 @@ Connection ───────────────────────
   Back
 ```
 
-One topic:
+One topic, here for a talk with a Guardian:
 
 ```text
-@my_test_bot / shop ──────────────────────────────────────────────────
-
-Used for ─────────────────────────────────────────────────────────────
-❯ Purpose         →  Follow the work
-  Repository      C:\Projects\shop
-  Guardians       any
-  What to send    releases and anything that is broken, but no reviews
-                  and no questions
+@my_test_bot / reviews ───────────────────────────────────────────────
 
 Topic ────────────────────────────────────────────────────────────────
-  Name            shop
+❯ Name            reviews
+
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         ⇄  Talk with a Guardian
+  Guardian        Stone
+  Repository      any
+  Orders          ◆ you can give orders
 
   Send a test message
 
@@ -367,6 +366,27 @@ Topic ────────────────────────�
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
+
+The rows below the purpose change with it:
+
+```text
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         →  Follow the work
+  Repository      C:\Projects\shop
+  Guardians       any
+  What to send    releases and anything that is broken, but no reviews
+                  and no questions
+```
+
+```text
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         ←  Leave messages for a repository
+  Repository      C:\Projects\blog
+```
+
+- The part outside the topics has the same page without the section Topic and without Delete.
+- Turning on Orders asks in [the danger box](#the-danger-box).
+- A topic that only receives has no "Send a test message".
 
 One item of [the menu](post.md#the-menu):
 
