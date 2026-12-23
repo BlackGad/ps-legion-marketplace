@@ -150,7 +150,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
+| One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. The character and the notes open on a page of their own, where Enter begins a new line. Esc goes back. After a change it asks first: Save, Leave without saving or Go on writing, with Save chosen. On a duty also `r` and `x` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |

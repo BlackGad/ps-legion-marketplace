@@ -235,11 +235,25 @@ Duties ────────────────────────�
 ↑/↓ Move · [Enter] Change · [R] Rename · [X] Remove · [Esc] Back
 ```
 
+```text
+River · Character ─────────────────────────────────────────────────────
+  How this Guardian speaks and behaves, in your own words.
+
+  ┌──────────────────────────────────────────────────────────────────┐
+  │ Calm and short. Says what changed and what is left.              │
+  │ Asks one question at a time and says what it recommends.         │
+  │ Tells bad news first, with the reason and the next step.         │
+  └──────────────────────────────────────────────────────────────────┘
+───────────────────────────────────────────────────────────────────────
+[Enter] New line · [Esc] Back
+```
+
 - A muted dot begins each duty on both pages.
 - The list gives each duty one line. A long one ends after a whole word with `…`. After three duties it says how many more there are. An empty row separates two Guardians.
 - The page of a Guardian shows every duty in full. Its lines are about equally long, so no word stands alone.
 - The character shows its first three lines and how many more there are.
 - The row of the current choice covers all its lines.
+- A longer text, such as the character or the notes, is written on a page of its own in a quiet box.
 
 ### Channels
 
