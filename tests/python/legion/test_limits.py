@@ -25,7 +25,7 @@ from conftest import REPO
 from launch_fakes import ACCOUNT_RUNNER, register_launch, seed_guardian
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
-from legion.cli._limits_view import limits_view
+from legion.cli._limits_view import limits_details_view, limits_view
 from legion.console import Renderer
 from legion.core._home import (
     home_path,
@@ -56,7 +56,6 @@ from legion.services.limits import (
     check_login,
     login_refusal,
     limits,
-    report_lines,
 )
 from legion.services.limits._pool import enroll_identity
 from legion.services.limits._backoff import retry_deadline, save_retry_deadline
@@ -67,6 +66,12 @@ FIXTURES = REPO / "tests" / "fixtures" / "limits"
 SESSION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 CONFIG_ENVIRONMENT = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
 FOUNDRY = {"kind": "foundry", "endpoint": "https://my-resource.cognitiveservices.azure.com", "default": "model-a", "deployments": [{"name": "model-a"}]}
+
+
+def details_text(reports: list[AccountLimits]) -> list[str]:
+    output = StringIO()
+    Renderer().write(limits_details_view(reports), output)
+    return output.getvalue().splitlines()
 
 
 def table_cells(lines: list[str]) -> list[list[str]]:
@@ -293,7 +298,7 @@ def test_limits_table_rounds_resets_without_losing_json_precision() -> None:
     claude = AccountLimits(account="claude-a", tool="claude", running=0, state="current", reset_at=block_reset, rows=[claude_row])
     codex = AccountLimits(account="codex-a", tool="codex", running=0, state="current", rows=[LimitRow(used="38%", reset_at=codex_reset)])
 
-    *_, claude_line, codex_line = report_lines([claude, codex])
+    *_, claude_line, codex_line = details_text([claude, codex])
     assert claude_line.endswith("2026-12-07 10:00 UTC  out until 2026-12-07 22:01 UTC")
     assert codex_line.endswith("2026-12-10 09:14 UTC  -")
 
@@ -314,7 +319,7 @@ def test_limits_table_shows_paid_status_on_a_blocked_account() -> None:
         rows=[LimitRow(window="5h", used="100%", reset_at=reset), LimitRow(window="paid", used="-", status="no cap")],
     )
 
-    *_, window, paid = report_lines([report])
+    *_, window, paid = details_text([report])
     assert window.endswith("out until 2026-02-01 10:00 UTC")
     assert paid.endswith("no cap")
 
@@ -390,7 +395,8 @@ def test_limits_stacks_shared_account_block_as_a_group_message() -> None:
     )
     output = StringIO()
 
-    Renderer(width=40).write(limits_view([report], now=now, session="claude-b"), output)
+    mate = AccountLimits(account="claude-b", tool="claude", running=0, state="unknown", pool=report.pool, rows=[], reason="check timed out")
+    Renderer(width=40).write(limits_view([report, mate], now=now, session="claude-b"), output)
 
     *block, _, _ = output.getvalue().splitlines()
     assert block == [
@@ -405,26 +411,31 @@ def test_limits_stacks_shared_account_block_as_a_group_message() -> None:
 
 
 @pytest.mark.parametrize(
-    ("report", "messages"),
+    ("report", "messages", "note"),
     [
         (
             AccountLimits(account="codex-a", tool="codex", running=0, state="unknown", rows=[LimitRow()], reason="check timed out"),
-            ["   unknown", "   check timed out"],
+            ["   unknown"],
+            "See legion limits --details for why.",
         ),
         (
             AccountLimits(account="codex-a", tool="codex", running=0, state="unlimited", rows=[LimitRow(status="local · no limit")]),
-            ["   local · no limit"],
+            ["   local · no limit", "   Paid     –"],
+            "",
         ),
     ],
     ids=["unknown", "local"],
 )
-def test_limits_stacks_account_status_without_column_labels(report: AccountLimits, messages: list[str]) -> None:
+def test_limits_stacks_account_status_without_column_labels(report: AccountLimits, messages: list[str], note: str) -> None:
     output = StringIO()
 
     Renderer(width=40).write(limits_view([report]), output)
 
+    expected = ["🔵 codex-a", *messages]
+    if note:
+        expected.append(note)
     *block, _, _ = output.getvalue().splitlines()
-    assert block == ["🔵 codex-a", *messages, "   Paid     –"]
+    assert block == expected
 
 
 def test_cli_limits_color_keeps_the_same_text(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -471,6 +482,8 @@ def test_limits_table_shows_reset_for_a_window_without_a_percentage() -> None:
     assert full.startswith("unknown ")
     assert full.endswith(f"{reset.astimezone():%H:%M} [in 30 mins]")
     assert narrow == "unknown [in 30 mins]"
+    assert "See legion limits --details for why." in full_output.getvalue()
+    assert "See legion limits --details for why." in tight_output.getvalue()
 
 
 def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -543,7 +556,7 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
         ["🟠 claude-b", "64%    not started", "68%    not started", "–", "–"],
         ["🔵 codex-d", "–", "95%    not started", "–", "no credits"],
         ["🔵 codex-a", "55%    not started", "82%    not started", "–", "12.5 credits"],
-        ["↳ codex-b", "unknown", "worker unreachable", "", ""],
+        ["↳ codex-b", "", "", "", ""],
         ["↳ codex-c", "", "", "", ""],
         ["⚫ copilot-a", "–", "–", "0% ❗ not started", "91%"],
     ]
@@ -553,34 +566,42 @@ def test_cli_limits_displays_table_for_the_selected_pools(bench: Bench, capsys: 
     assert all(len(line) + sum(line.count(char) for char in "🟠🔵⚫❗") == len(lines[0]) for line in lines[:-1])
 
 
-def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("width", [None, 58])
+def test_cli_limits_displays_unknown_windows_and_running_members(bench: Bench, capsys: pytest.CaptureFixture[str], width: int | None) -> None:
     pool = ["codex-a", "codex-b"]
     reports = [
         AccountLimits(account="codex-b", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable"),
         AccountLimits(account="codex-a", tool="codex", running=2, pool=pool, state="unknown", rows=[LimitRow()], reason="check timed out"),
-        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow()], reason="unreadable reply"),
+        AccountLimits(account="copilot-a", tool="copilot", running=0, state="unknown", rows=[LimitRow(window="paid", used="50%")], reason="unreadable reply"),
     ]
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: reports)
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a"]) == 0
-    assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
-        ["🔵 codex-b ▶3", "unknown", "worker unreachable", "", "–"],
-        ["↳ codex-a", "unknown", "check timed out", "", ""],
-        ["⚫ copilot-a", "unknown", "unreadable reply", "", "–"],
+    options = ["--width", str(width)] if width else []
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-b", "--id", "codex-a", "--id", "copilot-a", *options]) == 0
+    output = capsys.readouterr().out
+    assert table_cells(output.splitlines())[1:] == [
+        ["🔵 codex-b ▶3", "unknown", "", "", ""],
+        ["↳ codex-a", "", "", "", ""],
+        ["⚫ copilot-a", "unknown", "", "", ""],
     ]
+    assert output.count("See legion limits --details for why.") == 1
 
 
 def test_cli_limits_uses_the_first_current_reading_in_a_pool(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     pool = ["codex-a", "codex-b", "codex-c"]
-    offline = AccountLimits(account="codex-a", tool="codex", running=1, pool=pool, state="unknown", rows=[LimitRow()], reason="worker unreachable")
+    offline = AccountLimits(account="codex-a", tool="codex", running=1, pool=pool, state="unknown", rows=[], reason="worker unreachable")
     current = AccountLimits(account="codex-b", tool="codex", running=2, pool=pool, state="current", rows=[LimitRow(window="5h", used="40%")])
     later = AccountLimits(account="codex-c", tool="codex", running=0, pool=pool, state="current", rows=[LimitRow(window="5h", used="20%")])
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [offline, current, later, current])
     assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--id", "codex-c", "--id", "codex-b"]) == 0
-    assert table_cells(capsys.readouterr().out.splitlines())[1:] == [
+    output = capsys.readouterr().out
+    assert table_cells(output.splitlines())[1:] == [
         ["🔵 codex-b ▶3", "60%    not started", "–", "–", "–"],
-        ["↳ codex-a", "unknown", "worker unreachable", "", ""],
+        ["↳ codex-a", "", "", "", ""],
         ["↳ codex-c", "", "", "", ""],
     ]
+    assert "legion limits --details" not in output
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--id", "codex-b", "--details"]) == 0
+    assert "worker unreachable" in next(line for line in capsys.readouterr().out.splitlines() if line.startswith("codex-a"))
 
 
 def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
@@ -623,16 +644,32 @@ def test_cli_limits_shows_when_an_account_block_ends_in_local_time(bench: Bench,
     assert cells[2][1] == f"out until {local.day} {local:%b %H:%M} [in 0 mins]"
 
 
-def test_cli_limits_details_prints_the_existing_table(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("width", [None, 24])
+def test_cli_limits_details_draws_every_field(bench: Bench, capsys: pytest.CaptureFixture[str], width: int | None) -> None:
     report = AccountLimits(account="codex-a", tool="codex", running=2, state="current", plan="plus", rows=[LimitRow(window="5h", used="20%")])
     bench.monkeypatch.setattr(limit_service, "limits", lambda *_args, **_kwargs: [report])
-    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--details"]) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        "limits",
-        "  Account  Tool   Running  Plan  Window  Left  Resets at  Status",
-        "  -------  ----   -------  ----  ------  ----  ---------  ------",
-        "  codex-a  codex  2        plus  5h      80%   unknown    -",
-    ]
+    options = ["--width", str(width)] if width is not None else []
+    assert run(["--home", str(bench.home), "limits", "--id", "codex-a", "--details", "--no-color", *options]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    if width is None:
+        assert lines == [
+            "Limits " + "─" * (max(map(len, lines[1:])) - len("Limits ")),
+            "Account  Tool   Running  Plan  Window  Left  Resets at  Status",
+            "codex-a  codex  2        plus  5h      80%   unknown    -",
+        ]
+    else:
+        assert all(len(line) <= width for line in lines)
+        assert lines == [
+            "Limits " + "─" * (width - len("Limits ")),
+            "codex-a",
+            "   Tool       codex",
+            "   Running    2",
+            "   Plan       plus",
+            "   Window     5h",
+            "   Left       80%",
+            "   Resets at  unknown",
+            "   Status     -",
+        ]
 
 
 def test_account_folder_starts_at_the_home_root(tmp_path: Path) -> None:
@@ -1216,7 +1253,9 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
     captured = capfd.readouterr()
     cells = table_cells(captured.out.splitlines())
     assert cells[0] == ["Account", "5 hours", "Week", "Month", "Paid"]
-    assert "deployment headroom unknown" in captured.out
+    assert "deployment headroom unknown" not in captured.out
+    assert "legion limits --details" in captured.out
+    assert next(row for row in cells if row[0] == "🟠 foundry-a")[1:] == ["unknown", "", "", ""]
     assert [row[0] for row in cells[1:]] == ["🟠 claude-a", "🟠 foundry-a", "🔵 codex-a", "⚫ copilot-a"]
     assert "Checking limits for codex-a" in captured.err
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az", "git")] == [0, 1, 1, 0, 0]
@@ -1469,18 +1508,18 @@ def test_codex_pool_json_and_text(bench: Bench, capsys: pytest.CaptureFixture[st
     assert run([*command, "--details"]) == 0
     table = capsys.readouterr().out
     assert "Plan" in table.splitlines()[1].split()
-    assert [line.split()[3] for line in table.splitlines() if line.startswith("  codex-")] == ["plus", "-", "-"]
+    assert [line.split()[3] for line in table.splitlines() if line.startswith("codex-")] == ["plus", "-", "-"]
     assert table.count("80%") == 1
     assert "same pool as codex-a" in table
     assert len(bench.calls("codex")) == 4
     first, second = (AccountLimits.model_validate(report) for report in reversed(reports))
     different = second.model_copy(update={"rows": [second.rows[0].model_copy(update={"used": "25%"}), *second.rows[1:]]})
-    table = "\n".join(report_lines([first, different]))
+    table = "\n".join(details_text([first, different]))
     assert "80%" in table
     assert "75%" in table
     assert "same pool as" not in table
     assert table.count("plus") == 1
-    table = "\n".join(report_lines([first.model_copy(update={"plan": None}), second]))
+    table = "\n".join(details_text([first.model_copy(update={"plan": None}), second]))
     assert "same pool as codex-a" in table
     assert "plus" not in table
 
@@ -1640,7 +1679,11 @@ def test_worker_set_up_before_deploy_shows_unknown_and_keeps_other_accounts(benc
     local, worker = results
     assert local.state == "current"
     assert worker.state == "unknown"
-    assert worker.display_reason == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert worker.display_reason == "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."
+    assert details_text([worker])[-1].endswith(worker.display_reason)
+    payload = worker.model_dump(mode="json")
+    assert payload["rows"][0]["status"] == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert "worker_deploy_message" not in payload
 
 
 def test_unrelated_limits_error_from_worker_probe_propagates(bench: Bench) -> None:
@@ -1690,7 +1733,7 @@ def test_pool_memory_and_account_lifecycle(bench: Bench, capsys: pytest.CaptureF
     reading = explicit_limits(bench, capsys, "codex-a")
     assert (reading["pool"], reading["plan"]) == (["codex-a"], "plus")
     assert explicit_limits(bench, capsys, "codex-mate")["pool"] == ["codex-a", "codex-mate"]
-    table = report_lines(limits(bench.home, ["codex-mate"]))
+    table = details_text(limits(bench.home, ["codex-mate"]))
     assert any("pool: codex-a" in line for line in table)
     files = bench.home / ".legion/temp/limits/pool"
     command = ["--home", str(bench.home), "account"]
@@ -1730,10 +1773,10 @@ def test_failed_and_throttled_checks_keep_pool_but_report_unknown_capacity(bench
     delayed, mate = limits(bench.home, expected)
     assert (delayed.pool, delayed.state, delayed.reason, delayed.rows[0].left) == (expected, "unknown", "check throttled", "unknown")
     assert (mate.pool, mate.state) == (expected, "current")
-    table = "\n".join(report_lines([delayed, mate]))
+    table = "\n".join(details_text([delayed, mate]))
     assert "check throttled" in table
     assert "80%" in table
-    assert [line.split()[3] for line in table.splitlines() if line.startswith("  codex-")] == ["-", "plus", "-"]
+    assert [line.split()[3] for line in table.splitlines() if line.startswith("codex-")] == ["-", "plus", "-"]
     assert len(bench.calls("codex")) == 4
 
 
@@ -1757,12 +1800,7 @@ def test_self_hosted_codex_limits(bench: Bench, placement: str, capsys: pytest.C
     )
     [reading] = limits(bench.home, ["codex-a"])
     assert (reading.state, reading.reason, reading.reset_at, reading.pool, reading.plan) == ("unlimited", None, None, None, None)
-    assert report_lines([reading]) == [
-        "limits",
-        "  Account  Tool   Running  Plan  Window  Left  Resets at  Status",
-        "  -------  ----   -------  ----  ------  ----  ---------  ------",
-        "  codex-a  codex  0        -     -       -     -          local · no limit",
-    ]
+    assert details_text([reading])[-1].split() == ["codex-a", "codex", "0", "-", "-", "-", "-", "local", "·", "no", "limit"]
     output = StringIO()
     Renderer().write(limits_view([reading]), output)
     assert table_cells(output.getvalue().splitlines())[1][:2] == ["🔵 codex-a", "local · no limit"]

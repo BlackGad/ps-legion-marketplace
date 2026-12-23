@@ -7,18 +7,26 @@ from rich.text import Text
 from rich.theme import Theme
 
 from legion.console._cell import Cell
+from legion.console._facts import Facts
+from legion.console._lines import Lines
+from legion.console._list_piece import ListPiece
+from legion.console._problem import Problem
+from legion.console._section import Section
 from legion.console._table import Table
 from legion.console._view import View
 
 _BORDER = "table.border"
 _HEADER = "table.header"
 _NOTE = "note"
-_THEME = Theme({_BORDER: "grey70", _HEADER: "italic underline grey93", _NOTE: "grey70", "account": "pale_green3", "low": "yellow", "empty": "red"})
-_STANDARD_THEME = Theme({_BORDER: "white", _HEADER: "italic underline bright_white", _NOTE: "white", "account": "green"}, inherit=False)
+_SECTION = "section.title"
+_TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
+_THEME = Theme({_BORDER: "grey70", _HEADER: "italic underline grey93", _NOTE: "grey70", _SECTION: "bold plum2", "account": "pale_green3", "low": "yellow", "empty": "red"})
+_STANDARD_THEME = Theme({_BORDER: "white", _HEADER: "italic underline bright_white", _NOTE: "white", _SECTION: "bold magenta", "account": "green"}, inherit=False)
 
 
 def _text(value: str, style: str = "") -> Text:
-    return Text("".join(char for char in value if category(char) not in {"Cc", "Cf", "Zl", "Zp"}), style=style)
+    value = value.replace("\r\n", "\n").translate(_TEXT_BREAKS)
+    return Text("".join(char for char in value if category(char) not in {"Cc", "Cf"}), style=style)
 
 
 def _cell_text(cell: Cell, *, tight: bool) -> Text:
@@ -45,6 +53,17 @@ def _bordered(headers: list[Text], blocks: list[list[list[Text]]], widths: list[
     return lines
 
 
+def _field_lines(header: Text, field: Text, label_width: int, indent: str, width: int | None, console: Console) -> list[Text]:
+    padding = " " * (label_width - cell_len(header.plain) + 2)
+    fact = Text(indent).append(header).append(padding).append(field)
+    if width is None or cell_len(fact.plain) <= width:
+        return [fact]
+    value_indent = indent + "   " if width >= len(indent) + 5 else indent
+    labels = [Text(indent).append(line) for line in header.wrap(console, width - len(indent), overflow="fold")]
+    values = [Text(value_indent).append(line) for line in field.wrap(console, width - len(value_indent), overflow="fold")]
+    return labels + values
+
+
 def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, console: Console) -> list[Text]:
     lines: list[Text] = []
     indent = "   " if width >= 12 else ""
@@ -67,13 +86,7 @@ def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, co
                     message_indent = indent if label.plain else ""
                     lines.extend(Text(message_indent).append(line) for line in field.wrap(console, width - len(message_indent), overflow="fold"))
                     continue
-                padding = " " * (label_width - cell_len(header.plain) + 2)
-                fact = Text(indent).append(header).append(padding).append(field)
-                if cell_len(fact.plain) <= width:
-                    lines.append(fact)
-                else:
-                    for part in [header, field]:
-                        lines.extend(Text(indent).append(line) for line in part.wrap(console, width - len(indent), overflow="fold"))
+                lines.extend(_field_lines(header, field, label_width, indent, width, console))
     return lines
 
 
@@ -94,12 +107,76 @@ class Renderer:
         )
         if console.color_system in {"standard", "windows"}:
             console.push_theme(_STANDARD_THEME)
-        lines = [line for piece in view.pieces for line in self._draw_table(piece, console)]
-        if view.note:
-            note = _text(view.note, _NOTE)
-            lines.extend(note.wrap(console, self.width, overflow="fold") if self.width is not None else [note])
+        lines = self._draw_view(view, console)
         if lines:
             console.print(Text("\n").join(lines), soft_wrap=True)
+
+    def _draw_view(self, view: View, console: Console) -> list[Text]:
+        lines: list[Text] = []
+        headings: list[Text] = []
+        previous = None
+        for piece in view.pieces:
+            separated = isinstance(piece, (Section, Facts)) or (isinstance(piece, Problem) and isinstance(previous, Problem)) or (isinstance(piece, Lines) and isinstance(previous, ListPiece))
+            if separated and lines and lines[-1].plain:
+                lines.append(Text())
+            if isinstance(piece, Section):
+                title_lines = self._wrap(_text(piece.title, _SECTION), console)
+                lines.extend(title_lines)
+                headings.append(title_lines[-1])
+            elif isinstance(piece, ListPiece):
+                lines.extend(self._draw_list(piece, console))
+            elif isinstance(piece, Lines):
+                lines.extend(self._draw_lines(piece, console))
+            elif isinstance(piece, Facts):
+                labels = [_text(label, _HEADER) for label in piece.values]
+                label_width = max((cell_len(label.plain) for label in labels), default=0)
+                for label, value in zip(labels, piece.values.values(), strict=True):
+                    lines.extend(_field_lines(label, _text(value), label_width, "", self.width, console))
+            elif isinstance(piece, Problem):
+                lines.extend(self._wrap(_text(piece.message, "red"), console))
+                lines.extend(self._wrap(_text("Fix: " + piece.fix), console))
+            else:
+                lines.extend(self._draw_table(piece, console))
+            previous = piece
+        if view.note:
+            lines.extend(self._wrap(_text(view.note, _NOTE), console))
+        for line in lines:
+            line.rstrip()
+        edge = self.width if self.width is not None else max((cell_len(line.plain) for line in lines), default=0)
+        for heading in headings:
+            available = edge - cell_len(heading.plain) - 1
+            if available > 0:
+                heading.append(" ").append("─" * available, _BORDER)
+        return lines
+
+    def _wrap(self, text: Text, console: Console) -> list[Text]:
+        if self.width is None or cell_len(text.plain) <= self.width:
+            return [text]
+        spaces = len(text.plain) - len(text.plain.lstrip(" "))
+        indent = " " * min(spaces, self.width // 2, self.width - 2)
+        return [Text(indent).append(line) for line in text[spaces:].wrap(console, self.width - len(indent), overflow="fold")]
+
+    def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
+        if piece.lines:
+            return [line for value in piece.lines for line in self._wrap(_text(value), console)]
+        return self._wrap(_text(piece.empty, _NOTE), console) if piece.empty else []
+
+    def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
+        if not piece.rows:
+            return self._wrap(_text(piece.empty, _NOTE), console) if piece.empty else []
+        headers = [_text(header, _HEADER) for header in piece.headers]
+        rows = [[_cell_text(cell, tight=False) for cell in row] for row in piece.rows]
+        widths = _widths(headers, [rows])
+        if self.width is not None and sum(widths) + 2 * (len(widths) - 1) > self.width:
+            return _stacked(headers, [[row] for row in piece.rows], self.width, console)
+        lines = []
+        for row in [headers, *rows]:
+            line = Text()
+            for cell, size in zip(row, widths, strict=True):
+                line.append(cell).append(" " * (size - cell_len(cell.plain) + 2))
+            line.rstrip()
+            lines.append(line)
+        return lines
 
     def _draw_table(self, table: Table, console: Console) -> list[Text]:
         headers = [_text(header, _HEADER) for header in table.headers]

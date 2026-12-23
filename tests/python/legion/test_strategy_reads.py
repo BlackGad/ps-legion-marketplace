@@ -56,6 +56,21 @@ def test_strategy_json_answers_preserve_each_payload(repo: Path, capsys: pytest.
         assert json.loads(out) == {"ok": True, "data": report.model_dump(mode="json", by_alias=True), "warnings": [], "error": None}
 
 
+def test_goals_preserve_multiline_waiting_and_wrap_long_titles(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = seed(repo)
+    milestone = state / "goals" / GOAL / "milestones" / DOCS / "milestone.json"
+    write_json(milestone, item(DOCS, "Publish the complete setup guide", "waiting", goalId=GOAL, waitingOn="the owner\nand CI"))
+
+    code, out, err = command(capsys, "goals", "list", "--width", "30", "--no-color")
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert all(len(line) <= 30 for line in lines)
+    start = next(index for index, line in enumerate(lines) if line.startswith("  ⏸ Publish the complete"))
+    assert lines[start + 1].startswith("  ")
+    assert "Publish the complete setup guide (waiting: the owner and CI)" in " ".join(out.split())
+    assert "waiting: the owner and CI" in command(capsys, "goals", "show", GOAL)[1]
+
+
 def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     state = seed(repo)
     write_json(state / "goals" / GOAL / "milestones" / DOCS / "milestone.json", item(DOCS, "Publish guide", "active", goalId=GOAL, stage="Tasks"))
@@ -81,8 +96,8 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert listed["problems"] == []
 
     code, out, _ = command(capsys, "goals", "list")
-    assert out.splitlines() == [
-        "goals",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Goals",
         "▶ Build docs",
         "  ▶ Publish guide",
         "    ✓ task 1 Write intro",
@@ -98,7 +113,8 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
         "  Review (planned)",
         "    task 1 Read it (planned)",
         "  Polish (planned)",
-        "not ordered",
+        "",
+        "Not ordered",
         "Side work [github#142] (planned)",
         "  Chores (planned)",
     ]
@@ -116,17 +132,18 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert shown["counts"] == {"milestone": 3, "task": 4}
 
     code, out, _ = command(capsys, "goals", "show", GOAL)
-    assert out.splitlines() == [
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
         "Build docs (active)",
-        "  Queue    Status   Milestone",
-        "  current  active   Publish guide",
-        "  1        planned  Review",
-        "  -        planned  Polish",
+        "Milestone      Queue    Status",
+        "Publish guide  current  active",
+        "Review         1        planned",
+        "Polish         -        planned",
+        "",
         "Tasks of Publish guide",
-        "  ✓ task 1 Write intro",
-        "  ▶ task 2 Edit",
-        "  ▶ task 2.1 Fix links",
-        "  ⏸ task 3 Ship (waiting: CI)",
+        "✓ task 1 Write intro",
+        "▶ task 2 Edit",
+        "▶ task 2.1 Fix links",
+        "⏸ task 3 Ship (waiting: CI)",
     ]
 
     code, out, _ = command(capsys, "backlog", "list", "--json")
@@ -135,7 +152,15 @@ def test_list_and_show_keep_ids_order_and_depth(repo: Path, capsys: pytest.Captu
     assert [entry["id"] for entry in backlog["items"]] == [ITEM_TWO, ITEM_ONE]
     assert backlog["counts"] == {"backlog": 2}
     code, out, _ = command(capsys, "backlog", "list")
-    assert out.splitlines() == ["backlog", "  2026-11-02 Dark mode (owner)", "not ordered", "  2026-11-02 Slugify registry (Build docs)"]
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Backlog",
+        "Item       Date        Origin",
+        "Dark mode  2026-11-02  owner",
+        "",
+        "Not ordered",
+        "Item              Date        Origin",
+        "Slugify registry  2026-11-02  Build docs",
+    ]
     code, out, _ = command(capsys, "backlog", "show", ITEM_ONE, "--json")
     assert [entry["id"] for entry in json.loads(out)["data"]["items"]] == [ITEM_ONE]
     assert tree(repo) == before
@@ -150,8 +175,8 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
 
     code, out, err = command(capsys, "goals", "list")
     assert (code, err) == (0, "")
-    assert out.splitlines() == [
-        "goals",
+    assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+        "Goals",
         "Multiple current milestones",
         "▶ Build docs",
         "  ▶ Publish guide",
@@ -170,10 +195,11 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
         "    Close-out (ahead)",
         "  Polish (paused)",
         "    Stage: Judge",
-        "not ordered",
+        "",
+        "Not ordered",
         "▶ Side work",
         "  ▶ Chores",
-        "    No tasks recorded",
+        "    No tasks recorded. Ask the overseer to add one.",
         "    Stage: Close-out",
         "    Rethink (done)",
         "    Simplify (done)",
@@ -211,11 +237,11 @@ def test_list_closing_progress_follows_the_current_pass(repo: Path, capsys: pyte
         write_json(milestone, item(DOCS, "Publish guide", "active", goalId=GOAL, stage=stage))
         code, out, err = command(capsys, "goals", "list")
         assert (code, err) == (0, "")
-        assert out.splitlines() == [
-            "goals",
+        assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
+            "Goals",
             "▶ Build docs",
             "  ▶ Publish guide",
-            "    No tasks recorded",
+            "    No tasks recorded. Ask the overseer to add one.",
             f"    Stage: {stage}",
             f"    Rethink ({rethink})",
             f"    Simplify ({simplify})",
@@ -307,7 +333,7 @@ def test_closed_show_and_ambiguous_title(repo: Path, capsys: pytest.CaptureFixtu
     assert [entry["id"] for entry in listed["closed"]] == [ITEM_THREE]
     assert any("backlog-2026.md" in problem for problem in listed["problems"])
     code, out, _ = command(capsys, "goals", "list", "--all")
-    assert "closed" in out
+    assert "Closed" in out
     assert "Shipped goal" in out
     code, out, _ = command(capsys, "goals", "show", CLOSED_GOAL, "--all", "--json")
     shown = json.loads(out)["data"]

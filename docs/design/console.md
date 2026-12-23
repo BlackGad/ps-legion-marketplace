@@ -31,7 +31,7 @@ The first three are one drawing. An interactive page adds a pointer, keys and ac
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
-**Built** for the default `legion limits` table in colour and plain text, with JSON from the account snapshots.
+**Built** in colour and plain text for status, limits, account and channel lists, and the goals and backlog reads. JSON uses the service reports directly.
 
 ## How a view becomes output
 
@@ -39,23 +39,24 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - The engine turns a view into lines. It never reads data and never decides what is true.
 - The command or page chooses the form and owns the keyboard. For JSON it does not use the engine.
 
-**Built** for the default `legion limits` table. The command describes the table, its shorter reset values and its legend. The engine measures and draws those pieces.
+**Built** for those commands. The CLI describes the pieces, and the engine measures and draws them.
 
 ## The pieces
 
 A view is built from a small set of pieces. A page or command does not draw its own.
 
-| Piece | Used for | Looks like |
-| --- | --- | --- |
-| Section | The name above a group | `Continue ─────────` |
-| List | Things to look through or pick from | Aligned columns without borders |
-| Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` |
-| Facts | A few names with one value each | `Account   codex-a, 88% left` |
-| Problem | What is wrong, and one fix | One line each |
-| Result | How it ended | One plain last line |
-| Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) |
+| Piece | Used for | Looks like | State |
+| --- | --- | --- | --- |
+| Section | The name above a group | `Accounts ────────` | **Built** |
+| List | Things to look through or pick from | Aligned columns without borders | **Built** |
+| Lines | Text such as guidance or the roadmap | Plain lines that can wrap | **Built** |
+| Table | Numbers to compare | Borders around each block, as in `legion limits`. Rows that belong together, such as accounts of one subscription, share a block and start with `↳` | **Built** |
+| Facts | A few names with one value each | `Repository   Shared` | **Built** |
+| Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
+| Result | How it ended | One plain last line | **Not built** |
+| Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) | **Not built** |
 
-An empty list says so and names the next step. **Built** in the shared engine for the bordered limits table. Other commands draw their own borderless lists.
+An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
 
 ## Text with and without colour
 
@@ -65,7 +66,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for the default limits table. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after `limits`.
+**Built** for status, limits, the account and channel lists, and the goals and backlog reads. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
 
 There is no way to force colour into a file.
 
@@ -90,7 +91,7 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
 | --- | --- |
 | Enough | Everything, such as `23 Dec 00:14 [in 2 hrs]` |
 | Tight | Each view names what it can shorten, such as only `[in 2 hrs]` |
-| Still too narrow | A table becomes one short block per row, with one name and value per line |
+| Still too narrow | A table or list with columns becomes one short block per row. Long fields wrap |
 
 ```text
 🔵 codex-a
@@ -99,11 +100,15 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
    Paid      12 credits
 ```
 
-The width comes from the terminal. Without a terminal, the text has its full width, because a file has no edge. `legion limits --width <columns>` sets it by hand, for example for a message that is read on a phone.
+The width comes from the terminal. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone. Heading rules extend to that width. Redirected output uses its full width by default, with rules ending at the widest line of the view.
 
 **Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
 
-Some characters take two columns, such as `❗` and many Asian letters. The engine measures terminal columns to keep borders straight. **Built** for `legion limits`.
+**Built** in all three forms. Each subscription gets one set of quota values, with blank quota fields for the accounts listed beneath it. A subscription or standalone account without a reading shows only `unknown` in those fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
+
+**Built** for status, detailed limits, account and channel lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+
+**Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
 ## JSON
 
@@ -166,7 +171,7 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## What must stay true
 
-- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine reads no markup in it and removes control characters, so such a text cannot recolour or clear the terminal or fake a line. **Built** for the default limits table.
+- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine replaces line breaks and tabs within a value with spaces and strips other control characters. It reads no markup in a value. **Built** for the commands that use the engine.
 - No view contains a token or the [call ID](guardians.md#the-session-id) of a session. A new key is shown once on its page, and there is no command or JSON that shows it again.
 
 ## Libraries

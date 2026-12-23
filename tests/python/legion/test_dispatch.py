@@ -2103,7 +2103,7 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
 @pytest.mark.parametrize(
     ("case", "reason", "verbs"),
     [
-        ("unknown-system", "run legion remote deploy build-box once", []),
+        ("unknown-system", "Run legion remote deploy build-box.", []),
         ("old-version", "Codex 1.0.0 is older than 2.0.0", ["hello", "versions"]),
         ("changed-evidence", "Codex does not support SSH workers running macos", []),
     ],
@@ -2183,7 +2183,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("untrusted", "the host key is not trusted; check it yourself with ssh build-box"),
         ("down", "cannot connect over ssh; check Host build-box in your SSH config"),
         ("missing", "run legion remote deploy build-box"),
-        ("missing-os", "worker build-box was set up before deploy; run legion remote deploy build-box once."),
+        ("missing-os", "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."),
         ("admin", "the SSH login is an administrator; use a dedicated standard login"),
         ("protocol", f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older."),
         ("unsupported", "Legion workers on this operating system are not supported yet"),

@@ -7,6 +7,7 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
+    Field,
     FiniteFloat,
     computed_field,
 )
@@ -83,10 +84,13 @@ class LimitSnapshot(BaseModel):
     rows: list[LimitRow]
     reset_at: ResetTime | None = None
     reason: CheckFailure | None = None
+    worker_deploy_message: str | None = Field(default=None, exclude=True)
 
     @property
     def display_reason(self) -> str | None:
-        return self.rows[0].status if self.reason in {"sign-in verification failed", "worker needs a deploy"} and self.rows else self.reason
+        if self.reason == "sign-in verification failed" and self.rows:
+            return self.rows[0].status
+        return self.worker_deploy_message or self.reason
 
 
 def reset_label(reset_at: datetime) -> str:
