@@ -568,6 +568,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | `GET /channel/entries` | List what waits for this program: messages and [commands](#commands-for-a-channel) |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
 | `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
+| `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
@@ -587,7 +588,9 @@ The text of a message is JSON and names its files:
 }
 ```
 
-Each file has its own address and comes as plain bytes with its type. So the program needs no special reader, saves a file directly to disk and fetches only a broken one again. `voice` marks a recorded message. The files stay until the program reports a result that ends the entry.
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader, saves a file directly to disk and fetches only a broken one again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again.
+
+The files stay until the program reports a result that ends the entry.
 
 #### Commands for a channel
 
