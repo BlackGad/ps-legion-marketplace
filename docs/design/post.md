@@ -507,48 +507,69 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 
 **The general code knows no provider.** Everything that belongs to one, such as Telegram, is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and the program part. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages. [Telegram](telegram.md) is the first one.
 
-| The skill brings | Post and `legion` do |
+| The skill brings | Where | Post and `legion` do |
+| --- | --- | --- |
+| Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
+| [Pairing](#pairing) | Part | Draw each step, keep the secret, ask for the last yes |
+| Reading messages, with writer, place, time and files | Part | Check rights, save and deliver |
+| Sending a letter, with its own limits | Part | Queue it, repeat it and record the result |
+| Carrying out [the commands for a channel](#commands-for-a-channel) | Part | Give the commands and wait for `done` |
+
+```json
+{
+  "id": "telegram",
+  "name": "Telegram",
+  "description": "A bot of yours. You talk to Legion from your phone",
+  "capabilities": { "incoming": true, "outgoing": true, "modes": ["simple", "topics"] }
+}
+```
+
+The part is Python code in the skill. It runs inside the service, and Post calls it only through these points. It does not decide who may write or give orders. It sees only its own channel and its own key.
+
+### Pairing
+
+Providers pair in different ways: one gives a token, another shows a picture to scan. So the skill decides the steps, and Legion draws them. The pairing of a part gets four calls from Legion and can use them in any order:
+
+| Call | What the owner sees |
 | --- | --- |
-| The name of the kind and one line about it | Show it under "Connect a channel" |
-| What it asks for: a name, a help text, and whether it is a secret | Draw the page, hide the secret and keep it in [the system's safe](#keys) |
-| [Its capabilities](#capabilities) as JSON in `channel.json` | Show them and hold to them |
-| A check of the key. It answers with the name, address and mode of the account | Show them |
-| Reading messages, with writer, place, time and files | Pair, check rights, save and deliver |
-| Sending a letter, with its own limits | Queue it, repeat it and record the result |
-| Carrying out [the commands for a channel](#commands-for-a-channel) | Give the commands and wait for `done` |
+| Ask | A field with a label and a help text. A secret stays hidden and goes into [the system's safe](#keys) |
+| Show | A text, a link or a picture |
+| Code | A one-time code from Post. It works once and for ten minutes |
+| Wait | "Waiting for the code…", until the part is done or the owner goes back |
 
-The part runs inside the service, and Post calls it only through these points. It does not decide who may write or give orders. It sees only its own channel and its own key.
+At the end the part names the account, its address, its mode, and the person and place on the other side. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
 
-The provider makes the key, and the owner proves to be its user:
+This is the way for a provider that gives a token, such as [Telegram](telegram.md):
 
 ```mermaid
 sequenceDiagram
     actor O as Owner
     participant L as legion
-    participant P as Post
     participant K as Part from the skill
     participant V as Provider
-    O->>L: connect a channel, kind, key
-    L->>P: check this key
-    P->>K: check
-    K->>V: whose key is this?
+    participant P as Post
+    O->>L: connect a channel, kind
+    L->>K: pair
+    K->>L: ask for the token
+    L->>O: field, hidden
+    O->>L: token
+    L->>K: token
+    K->>V: whose token is this?
     V-->>K: name and mode
-    K-->>P: name, address, mode
-    P-->>L: account found, one-time code
-    L-->>O: send this code there
+    K->>L: show the account, then a code
+    L->>P: make a one-time code
+    L->>O: account, capabilities, code
     O->>V: code, from the phone
-    K->>V: read messages
     V-->>K: code, with the writer and the place
-    K-->>P: the same
-    P-->>L: code received from this person
+    K-->>L: account, person, place
     L->>O: Is this you?
     O->>L: yes
     L->>P: pair this person and place
-    P->>P: key into the system's safe
+    P->>P: token into the system's safe
     L->>O: What is it for?
 ```
 
-The code works once and for ten minutes. Messages from anyone else are counted and dropped without an answer.
+Messages from anyone else are counted and dropped without an answer. [A new key](#changing-a-key) uses the same steps.
 
 ### An own program
 

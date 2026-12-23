@@ -6,8 +6,8 @@
 
 | Point | For Telegram |
 | --- | --- |
-| Asks for | The token of a bot, as a secret. Help text: "Make a bot with @BotFather in Telegram and paste its token here." |
-| Check | `getMe` gives the name, the address such as `@my_test_bot` and the mode |
+| Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
+| [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, the address such as `@my_test_bot` and the mode. Then it shows a code, and the owner sends it to the bot |
 | [Capabilities](post.md#capabilities) | Everything except threads. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
