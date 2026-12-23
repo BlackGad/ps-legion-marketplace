@@ -159,8 +159,8 @@ def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: 
     return [model.model_validate(read_channel(path)) for path in paths]
 
 
-def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
-    folder = packaged_skills(PLUGIN_ROOT).get(tool_id)
+def load_tool_descriptor(tool_id: str, *, root: Path | None = None) -> ToolDescriptor | None:
+    folder = packaged_skills(PLUGIN_ROOT if root is None else root).get(tool_id)
     if folder is None:
         return None
     tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())

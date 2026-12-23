@@ -294,11 +294,17 @@ def test_catalog(sample: Agent, tmp_path: Path) -> None:
         assert "`legion-fixture`" in render()
 
 
-def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
+def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent, monkeypatch: pytest.MonkeyPatch) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
     output = StringIO()
     Renderer().write(limits_view([report]), output)
-    assert [cell.strip() for cell in output.getvalue().splitlines()[3].split("│")[1:-1]] == ["🟩 fixture-sample", "70%    not started", "–", "–", "–"]
+    lines = output.getvalue().splitlines()
+    assert [cell.strip() for cell in lines[3].split("│")[1:-1]] == ["Sample Studio fixture-sample", "▰▰▰▰▰▰▰▱▱▱  70%", "–", "–", "–"]
+    assert "not started" in lines[4]
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    output = StringIO()
+    Renderer(color=True).write(limits_view([report]), output, screen=True)
+    assert "\x1b[38;2;100;184;120m● fixture-sample" in output.getvalue()
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])

@@ -10,7 +10,16 @@ from legion.console import (
     View,
 )
 from legion.core._guardian_row import GuardianRow
-from legion.core._session import activity_text
+from legion.cli._name_cells import activity_cell
+
+
+def _duties(duties: list[str]) -> Cell:
+    if not duties:
+        return Cell()
+    lines = [Cell(parts=[Cell(" ", mark="bullet", role="muted"), Cell(duty)]) for duty in duties[:3]]
+    if len(duties) > 3:
+        lines.append(Cell(parts=[Cell("  "), Cell(f"{len(duties) - 3} more", mark="more", role="muted")]))
+    return Cell(parts=lines[0].parts, below=lines[1:], word_limit=True)
 
 
 def guardian_view(guardians: list[GuardianRow], *, legion: str = "legion") -> View:
@@ -19,14 +28,14 @@ def guardian_view(guardians: list[GuardianRow], *, legion: str = "legion") -> Vi
     now = datetime.now(UTC)
     rows = [
         [
-            Cell(guardian.id),
-            Cell(guardian.name or ""),
-            Cell("; ".join(guardian.duties)),
-            Cell(activity_text(guardian.last_activity, now) if guardian.last_activity is not None else "none"),
+            Cell(guardian.id, role="id"),
+            Cell(guardian.name or "", role="guardian"),
+            _duties(guardian.duties),
+            activity_cell(guardian.last_activity, now),
         ]
         for guardian in guardians
     ]
-    pieces: list[Piece] = [Section("Guardians"), ListPiece(["ID", "Name", "Duties", "Last activity"], rows)]
+    pieces: list[Piece] = [Section("Guardians"), ListPiece(["ID", "Name", "Duties", "Last activity"], rows, separate_rows=True)]
     problems = [guardian.problem for guardian in guardians if guardian.problem is not None]
     if problems:
         pieces.append(Section("Problems"))

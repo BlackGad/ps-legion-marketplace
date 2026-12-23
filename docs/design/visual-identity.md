@@ -20,7 +20,7 @@ The order comes from Overlord. The thin lit lines, plain shapes and dark space c
 
 ## The mark
 
-The mark is an amber diamond above two cyan bars. The diamond is the owner, the bars are the team. **Built** as [artwork](../images/banner.svg), which keeps its own colours. The forms for a terminal are not built.
+The mark is an amber diamond above two cyan bars. The diamond is the owner, the bars are the team. **Built** as [artwork](../images/banner.svg) and as a terminal header.
 
 | Place | What to use |
 | --- | --- |
@@ -59,7 +59,7 @@ A colour says what something is or how much attention it needs. Each kind of nam
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
 | Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
 
-Each tool brings its own colour with its other settings.
+**Built.** Each tool brings its account colour with its other settings in `tool.json`. `accountColor` is RGB and `accountColor16` names a terminal colour. A 256-colour terminal uses the closest palette colour.
 
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
 - Success, warning and error show real results and conditions. They are not decoration.
@@ -71,7 +71,7 @@ Each tool brings its own colour with its other settings.
 
 The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark. Legion cannot tell in every terminal which background it has, and these colours are hard to read on a light one. `--no-color` helps there.
 
-The row of the current choice sets its background, and the colour of text that has none of its own.
+**Built.** The current choice keeps each value's colour. It adds an amber pointer and, in true-colour and 256-colour terminals, a dark background across the entry.
 
 A terminal with 16 colours shows the nearest ones:
 
@@ -116,6 +116,8 @@ There are no rounded frames, circuit boards, chrome, strong gradients or realist
 
 A page is a tool, not a picture of a command centre. The look belongs to its header, lines, pointer and states.
 
+**Built** for Start and All sessions. Start shows five sessions when available. Show all opens the full list. Channels, Inbox, switching a session to another account, and the session shortcuts are not built.
+
 ```text
 ◆ L E G I O N ═════════════════════════════════════════════════════════
 
@@ -125,21 +127,20 @@ Sessions ───────────────────────�
   ID     Guardian   Title                     Account    Last activity
   7c1e   River      Fix the login page        ● codex-a  active just now
   a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
+  b310   River      Review checkout          ● codex-a  active 8 min ago
+  f5e9   River      Update payment tests     ● codex-a  active 12 min ago
+  c338   Stone      Check the guide           ● claude-a active 1 hour ago
 
   Show all
 
-  Continue existing session on another account…
-
 Legion views ──────────────────────────────────────────────────────────
   Guardians   River, Stone
-  Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
-  Inbox       2 open letters
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+↑/↓ Move · [Enter] Open · [Esc] Leave · [Ctrl+C] Cancel
 ```
 
 | Part | How it looks |
@@ -148,7 +149,7 @@ Legion views ──────────────────────�
 | Title of a section | Bold cyan, then a quiet line to the edge |
 | List | Aligned columns without boxes, column names in italic |
 | Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
-| Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the name of the tool stands in place of the dot |
+| Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
 | Work that runs | Cyan `■`, with a word such as `Running` |
@@ -163,6 +164,8 @@ Legion views ──────────────────────�
 | Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |
 
 ### Limits
+
+**Built.** The command and page share the quota table. The page adds its title and Back action.
 
 ```text
 ┌───────────────────┬──────────────────┬──────────────────────┬──────────────────────┬────────────┐
@@ -183,31 +186,33 @@ left, and when it resets · ! below 25%
 
 - A bar and its number are green, yellow below 25% and red at 0%.
 - The reset stands below its bar. The time left is bright, the time itself muted.
-- The time left is rounded up: minutes in the last hour, then hours, then days. 107 minutes are `2 hrs`. So nobody comes back too early.
+- Time left is rounded up. The last hour uses minutes, the last day uses hours, and longer waits use days. 107 minutes are `2 hrs`.
 - Number, unit, day and time stand in fixed columns, so all rows line up.
 - Times have 24 hours. `5 hours` shows only the time. The other columns add the day of the week, and a reset more than a week away shows its date in place of the time.
 - The page shows limits only. How many members run on an account belongs to status.
 
 ### Guardians
 
+`legion guardian list` and the Guardians page are **Built** with the same list. The page scrolls and has a Back action.
+
 ```text
 Guardians ─────────────────────────────────────────────────────────────
-  Name       Duties                                     Last activity
-❯ River      • developer of the shop: pages, payment…   active just now
-             • release news
-             • developing random stuff
+ID     Name    Duties                                     Last activity
+river  River   • developer of the shop: pages, payment…   active just now
+               • release news
+               • developing random stuff
 
-  Stone      • reviewer                                 active 2 min ago
-             • release news
-             • look at the slow tests every Monday…
-               +2 more
-
-  + New Guardian
+stone  Stone   • reviewer                                 active 2 min ago
+               • release news
+               • look at the slow tests every Monday…
+                 +2 more
 ───────────────────────────────────────────────────────────────────────
-  Back
+❯ Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [R] Rename · [X] Delete · [Esc] Back
+↑/↓ Scroll · [Enter]/[Esc] Back · [Ctrl+C] Cancel
 ```
+
+**Not built.** The page for one Guardian and the text page.
 
 ```text
 River ─────────────────────────────────────────────────────────────────
@@ -252,7 +257,7 @@ River · Character ────────────────────�
 - The list gives each duty one line. A long one ends after a whole word with `…`. After three duties it says how many more there are. An empty row separates two Guardians.
 - The page of a Guardian shows every duty in full. Its lines are about equally long, so no word stands alone.
 - The character shows its first three lines and how many more there are.
-- The row of the current choice covers all its lines.
+- **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
 ### The danger box
@@ -321,13 +326,14 @@ A view says what a value is, such as "account", "running" or "destroys something
 
 So the look is changed in that file. The HTML form of a view uses the same roles with its own styles.
 
-The drawing engine stays the one that exists. For this look it needs:
+**Built.** The terminal renderer draws a view from these pieces:
 
 - the roles above
 - a header
 - a bar with a filled and an empty part
 - a cell with a second row and several colours
 - a state at the right edge of a row
+- an action with side information and a choice that keeps its ID
 - a line of keys, where each key has its word and may destroy something
 - a fix whose command has its own colour
 

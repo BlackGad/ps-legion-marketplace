@@ -11,3 +11,4 @@ class ActionGroup[T]:
     columns: list[str] = field(default_factory=list)
     empty: str = ""
     compact_columns: list[int] = field(default_factory=list)
+    rule: bool = False

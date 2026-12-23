@@ -28,6 +28,7 @@ from legion.services.strategy import (
 )
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
+from legion.core._stop_event import running_members
 from legion.services.lifecycle._catalog import load_catalog
 from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
 from legion.core._home import (
@@ -85,6 +86,7 @@ class AccountStatus(BaseModel):
     login_file_present: bool | None = None
     local_login_file_present: bool | None = Field(default=None, exclude=True)
     can_lead: bool = Field(default=False, exclude=True)
+    running: int = Field(default=0, exclude=True)
 
 
 class OutlanderStatus(BaseModel):
@@ -344,7 +346,7 @@ def _repository_handoff(home: Path, folder: Path, guardian: str | None, session_
     return part.state
 
 
-def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
+def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) -> StatusReport:
     home = legion_home(home)
     settings_state, parsed_settings, problems = read_settings_state(home)
     tools, kinds = validation_descriptors()
@@ -363,6 +365,9 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
                 problems.append(finding(error.problem, error.fix))
     warnings = []
     accounts, missing_wiki = _account_status(home, settings, tools or [])
+    if accounts:
+        running = running_members(home)
+        accounts = [account.model_copy(update={"running": running[account.tool, account.id]}) for account in accounts]
     knowledge = settings.knowledge_enabled if settings else None
     outlanders = [
         OutlanderStatus(tool=tool.id, config_dir=str(target[0]), legion_version=_targets.installed_version(target[0], tool))
@@ -373,7 +378,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     handover_failure = _uv_tool.handover_failure(home)
     if handover_failure:
         warnings.append(handover_failure)
-    uv = _uv_tool.find_uv()
+    uv = _uv_tool.find_uv() if check_uv else None
     version = _uv_tool.installed_version(uv) if uv is not None else None
     if uv is not None and version is not None and (notice := _uv_tool.path_notice(uv, version)):
         warnings.append(notice)

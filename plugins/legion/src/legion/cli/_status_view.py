@@ -14,7 +14,7 @@ from legion.console import (
 )
 from legion.core._home import resolve_directory
 from legion.core._output import NO_ACCOUNTS
-from legion.core._session import activity_text
+from legion.cli._name_cells import account_cell, activity_cell
 from legion.core._validate import DESCRIPTOR_PROBLEM
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_setup_guidance
@@ -39,8 +39,11 @@ def _display_path(value: str, home: Path) -> str:
 
 def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = None) -> ListPiece:
     headers = ["Account", "Tool", "Placement", "Details"]
+    show_running = home is not None and any(agent.running for agent in accounts)
     if home is not None:
         headers.append("Folder")
+    if show_running:
+        headers.append("State")
     rows = []
     for agent in accounts:
         if agent.placement == "ssh":
@@ -51,16 +54,18 @@ def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = Non
             detail = f"legion {agent.legion_version or 'missing'}"
             if home is not None and agent.local_login_file_present is False:
                 detail += ", sign-in needed"
-        row = [Cell(agent.id, role="account"), Cell(agent.tool), Cell(agent.placement), Cell(detail)]
+        row = [account_cell(agent.id, agent.tool, tool_in_columns=True), Cell(agent.tool, role="muted"), Cell(agent.placement), Cell(detail)]
         if home is not None:
             folder = _display_path(agent.config_dir, home) if agent.config_dir else "unknown"
-            row.append(Cell(folder if agent.placement == "local" else ""))
+            row.append(Cell(folder if agent.placement == "local" else "", role="id"))
+        if show_running:
+            row.append(Cell(f" {agent.running} running", mark="running", role="running") if agent.running else Cell())
         rows.append(row)
-    return ListPiece(headers, rows, NO_ACCOUNTS)
+    return ListPiece(headers, rows, NO_ACCOUNTS, right_state=show_running)
 
 
 def channel_list_piece(channels: list[ChannelStatus]) -> ListPiece:
-    rows = [[Cell(channel.id), Cell(channel.kind), Cell(channel.guardian), Cell(", ".join(channel.tools) or "none")] for channel in channels]
+    rows = [[Cell(channel.id, role="channel"), Cell(channel.kind), Cell(channel.guardian, role="guardian"), Cell(", ".join(channel.tools) or "none")] for channel in channels]
     empty = "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"
     return ListPiece(["Channel", "Kind", "Guardian", "Supports"], rows, empty)
 
@@ -77,8 +82,11 @@ def _guardian_rows(guardians: list[GuardianStatus], home: Path, *, more_sessions
         key=lambda row: (row[1].last_activity, row[1].id),
         reverse=True,
     )
-    rows = [[Cell(guardian), Cell(session.id), Cell(_display_path(session.repository, home)), Cell(activity_text(session.last_activity, now))] for guardian, session in sessions]
-    rows.extend([Cell(guardian.id), Cell(""), Cell(""), Cell("" if more_sessions else "none")] for guardian in guardians if not guardian.sessions)
+    rows = [
+        [Cell(guardian, role="guardian"), Cell(session.id, role="id"), Cell(_display_path(session.repository, home), role="id"), activity_cell(session.last_activity, now)]
+        for guardian, session in sessions
+    ]
+    rows.extend([Cell(guardian.id, role="guardian"), Cell(), Cell(), Cell("" if more_sessions else "none", role="muted")] for guardian in guardians if not guardian.sessions)
     return rows
 
 
@@ -179,19 +187,20 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
     if facts:
         pieces.append(Facts(facts))
     if report.dispatches:
+        tools = {account.id: account.tool for account in report.accounts}
         rows = [
             [
-                Cell(row.id),
+                Cell(row.id, role="id"),
                 Cell(row.task or "untitled"),
-                Cell(row.account, role="account"),
+                account_cell(row.account, tools.get(row.account, "")),
                 Cell(row.mode),
-                Cell(row.state),
                 Cell(row.started or "pending"),
-                Cell(_display_path(row.report, home)),
+                Cell(_display_path(row.report, home), role="id"),
+                Cell(f" {row.state}", mark="running", role="running") if row.state == "running" else Cell(row.state),
             ]
             for row in report.dispatches
         ]
-        pieces.extend([Section("Dispatches"), ListPiece(["Dispatch", "Task", "Account", "Mode", "State", "Started", "Report"], rows)])
+        pieces.extend([Section("Dispatches"), ListPiece(["Dispatch", "Task", "Account", "Mode", "Started", "Report", "State"], rows, right_state=True)])
     if report.problems:
         pieces.append(Section("Problems"))
         for problem in report.problems:

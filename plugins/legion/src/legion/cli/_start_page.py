@@ -11,7 +11,7 @@ from legion.cli._output_options import color_enabled
 from legion.cli._report_output import ReportOutput
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._report import Report
+from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
 from legion.cli._session_view import SESSION_COLUMNS, session_cells
@@ -43,6 +43,20 @@ def _session_group(sessions: list[SessionRow], launch: Callable[[str], None], *,
     return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
 
+def _report_view(name: str, report: Report) -> View:
+    view = ReportOutput.page_view(report)
+    title = Section(name)
+    return view if view.pieces and view.pieces[0] == title else View([title, *view.pieces], note=view.note)
+
+
+def _status_problems(report: StatusReport) -> Cell:
+    try:
+        count = len(report.read(check_uv=False).data.problems)
+    except ReportError:
+        count = 1
+    return Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
+
+
 def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
@@ -69,36 +83,43 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         nonlocal selected
         selected = name
         existing = pending.get(name)
-        page = Page(View([Section(name)]), color=color)
-        pending[name] = page.show(partial(ReportOutput.page_view, report), pending=existing if existing is not None and not existing.done() else None)
+
+        page = Page(View([]), color=color)
+        pending[name] = page.show(partial(_report_view, name, report), pending=existing if existing is not None and not existing.done() else None)
 
     def report_action(name: str, report: Report) -> Action[None]:
-        return Action(name, Cell(name), partial(open_report, name, report), enter="Open")
+        return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
+
+    guardians = GuardiansReport(home, command)
+    status = StatusReport(repo, home, command)
+
+    def guardian_names() -> Cell:
+        return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
 
     reports = ActionGroup(
         [
-            report_action("Guardians", GuardiansReport(home, command)),
+            report_action("Guardians", guardians),
             report_action("Limits", LimitsReport(home, command=command)),
-            report_action("Status", StatusReport(repo, home, command)),
+            report_action("Status", status),
         ],
         "Legion views",
     )
     sessions = SessionsReport(home, command)
     while code is None:
         reading = sessions.read()
-        heading = "All sessions" if show_all else "Legion"
         notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
         notes.extend(reading.warnings[:1])
         if len(reading.warnings) > 1:
             notes.append(f"{len(reading.warnings) - 1} more: {command} session list")
-        view = View([Section(heading), Lines(notes)])
+        view = View([Section("All sessions"), Lines(notes)] if show_all else [Lines(notes)], header=not show_all)
         groups = [_session_group(reading.data if show_all else reading.data[:RECENT], run_session, show_empty=not reading.warnings)]
         if not show_all:
-            groups.insert(0, ActionGroup([Action("new", Cell("New session", role="add"), partial(run_session, None), enter="Open")]))
+            groups.insert(0, ActionGroup([Action("new", Cell(" New session", mark="add", role="add"), partial(run_session, None), enter="Open")]))
             if len(reading.data) > RECENT:
                 groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), open_all, enter="Open")]))
             groups.append(reports)
-        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected)
+        previews = None if show_all else {"Guardians": guardian_names, "Status": partial(_status_problems, status)}
+        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected, details=previews)
         message = ""
         if action is not None:
             action()

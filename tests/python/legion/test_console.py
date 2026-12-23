@@ -4,6 +4,7 @@ import pytest
 from rich import console as rich_console
 from rich.cells import cell_len
 
+from legion.cli._name_cells import account_cell
 from legion.console import (
     Cell,
     Facts,
@@ -38,30 +39,32 @@ def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
 
 
 @pytest.mark.parametrize(
-    ("term", "account_style", "border_style"),
+    ("term", "colorterm", "account_style"),
     [
-        ("xterm-256color", "\x1b[38;5;114m", "\x1b[38;5;249m"),
-        ("xterm", "\x1b[32m", "\x1b[37m"),
+        ("xterm-256color", "truecolor", "\x1b[38;2;91;140;255m"),
+        ("xterm-256color", "", "\x1b[38;5;"),
+        ("xterm", "", "\x1b[94m"),
         ("dumb", "", ""),
     ],
 )
-def test_renderer_draws_account_names_in_green(monkeypatch: pytest.MonkeyPatch, term: str, account_style: str, border_style: str) -> None:
+def test_renderer_uses_tool_colour_or_tool_name(monkeypatch: pytest.MonkeyPatch, term: str, colorterm: str, account_style: str) -> None:
     monkeypatch.setattr(rich_console, "WINDOWS", False)
     monkeypatch.setenv("TERM", term)
-    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.setenv("COLORTERM", colorterm)
     monkeypatch.delenv("NO_COLOR", raising=False)
     output = StringIO()
-    view = View([Table(["Account"], [[[Cell("codex-a", role="account")]]])], note="Read at 12:00")
+    view = View([Table(["Account"], [[[account_cell("sample", "codex")]]])], note="Read at 12:00")
 
     Renderer(color=True).write(view, output)
 
     drawn = output.getvalue()
     if account_style:
-        assert f"{account_style}codex-a\x1b[0m" in drawn
-        assert f"{border_style}┌" in drawn
-        assert f"{border_style}Read at 12:00\x1b[0m" in drawn
+        row = next(line for line in drawn.splitlines() if "sample" in line)
+        assert account_style in row
+        assert "● sample" in row
     else:
         assert "\x1b" not in drawn
+        assert "Codex sample" in drawn
 
 
 def test_renderer_keeps_limit_colors_in_a_16_color_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,7 +78,14 @@ def test_renderer_keeps_limit_colors_in_a_16_color_terminal(monkeypatch: pytest.
     Renderer(color=True).write(view, output)
 
     assert "\x1b[33m18%\x1b[0m" in output.getvalue()
-    assert "\x1b[31m0%\x1b[0m" in output.getvalue()
+    assert "\x1b[91m0%\x1b[0m" in output.getvalue()
+
+
+@pytest.mark.parametrize(("width", "header"), [(25, "◆ L E G I O N " + "═" * 11), (12, "◆ LEGION")])
+def test_renderer_fits_the_first_page_header(width: int, header: str) -> None:
+    output = StringIO()
+    Renderer(width=width).write(View([], header=True), output)
+    assert output.getvalue().splitlines() == [header]
 
 
 @pytest.mark.parametrize(

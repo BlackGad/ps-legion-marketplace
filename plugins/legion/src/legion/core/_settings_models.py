@@ -588,6 +588,8 @@ class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
     display_name: Text | None = None
+    account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]

@@ -24,8 +24,20 @@ def test_arrow_keys_keep_the_guardian_selected(monkeypatch: pytest.MonkeyPatch, 
     assert "\x1b[?1049l" in screen.getvalue()
 
 
+def test_choice_keeps_its_id_when_an_entry_is_added_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    river = Action("river", Cell("River", role="guardian", below=[Cell(" Review changes", mark="bullet")]), lambda: "river")
+    stone = Action("stone", Cell("Stone"), lambda: "stone")
+    page = Page(View([Section("Guardians")]), [ActionGroup([stone, river])])
+    with terminal(monkeypatch, "\r") as screen:
+        chosen = page.choose(first=False, selected="river")
+        assert chosen is not None
+        assert chosen() == "river"
+    assert "❯ River" in screen.getvalue()
+    assert "• Review changes" in screen.getvalue()
+
+
 def test_long_account_list_keeps_the_pointer_and_keys_visible(monkeypatch: pytest.MonkeyPatch) -> None:
-    actions = [Action(f"account-{index:02}", Cell(f"Account {index:02}", role="account"), partial(str, f"account-{index:02}")) for index in range(24)]
+    actions = [Action(f"account-{index:02}", Cell(f"Account {index:02}"), partial(str, f"account-{index:02}")) for index in range(24)]
     page = Page(View([Section("New session"), Lines(["Which account?"])]), [ActionGroup(actions)])
     with terminal(monkeypatch, "\x1b[B\x1b[A\r", columns=40, rows=5) as screen:
         action = page.choose(first=False, selected="account-20")

@@ -16,6 +16,8 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import create_guardian
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._session_store import create_session, save_session, sessions_folder
 from legion.core._settings_models import Agent
@@ -31,7 +33,8 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     with terminal(monkeypatch, "\x1b\x1b\x1b[A\r", rows=24) as screen:
         assert run(["--home", str(home)]) == 0
     output = screen.getvalue()
-    assert "❯ New session" in output
+    assert "❯ + New session" in output
+    assert "◆ L E G I O N" in output
     assert "No sessions yet." in output
     for label in ("Guardians", "Limits", "Status", "Leave Legion?", "Exit"):
         assert label in output
@@ -134,16 +137,49 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
     eventually(finished.is_set, "limits read finished")
 
 
+def test_start_page_shows_names_and_refreshes_after_the_status_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    create_guardian(home, Guardian("river", "River", ["Review changes"]), "# River")
+    report = status.status(tmp_path, home).model_copy(update={"problems": [{"problem": "Worker needs an update", "fix": "Deploy the worker"}]})
+    started = Event()
+    release = Event()
+
+    def read(*_args: object, check_uv: bool = True) -> status.StatusReport:
+        if not check_uv:
+            started.set()
+            release.wait()
+        return report
+
+    monkeypatch.setattr(status, "status", read)
+    with terminal(monkeypatch, None, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def check() -> None:
+            try:
+                eventually(started.is_set, "status read started", timeout=5)
+                eventually(lambda: "River" in screen.getvalue(), "Guardian name appeared while status waits", timeout=5)
+                assert "1 problem" not in screen.getvalue()
+                release.set()
+                eventually(lambda: "1 problem" in screen.getvalue(), "problem count appeared", timeout=5)
+            finally:
+                release.set()
+                pipe.send_text("\x1b[A\r")
+
+        checking = driver.submit(check)
+        assert start_page(tmp_path, home, "legion", no_color=True, launch=lambda _: 0) == 0
+        checking.result()
+
+
 def test_report_scrolls_on_the_first_down_press(monkeypatch: pytest.MonkeyPatch) -> None:
     with terminal(monkeypatch, None, rows=15) as screen, ThreadPoolExecutor(max_workers=1) as keys:
         pipe = cast(PipeInput, get_app_session().input)
 
         def move() -> None:
             try:
-                eventually(lambda: "K" * 12 in screen.getvalue(), "first report screen", timeout=5)
-                assert "L" * 12 not in screen.getvalue()
+                eventually(lambda: "I" * 12 in screen.getvalue(), "first report screen", timeout=5)
+                assert "J" * 12 not in screen.getvalue()
                 pipe.send_text("\x1b[B")
-                eventually(lambda: "L" * 12 in screen.getvalue(), "new line after one Down", timeout=5)
+                eventually(lambda: "J" * 12 in screen.getvalue(), "new line after one Down", timeout=5)
             finally:
                 pipe.send_text("\r")
 
@@ -172,7 +208,7 @@ def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
         def visit() -> None:
             try:
-                eventually(lambda: "❯ New session" in screen.getvalue(), "start page", timeout=5)
+                eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 pipe.send_text(keys + "\r")
                 eventually(lambda: visible in screen.getvalue(), "finished report", timeout=5)
             finally:
@@ -216,7 +252,7 @@ def test_status_command_and_page_show_the_same_warning_before_the_report(
     monkeypatch.chdir(tmp_path)
     warning = "The activity record could not be read."
     report = status.status(tmp_path, tmp_path).model_copy(update={"warnings": [warning]})
-    monkeypatch.setattr(status, "status", lambda *_: report)
+    monkeypatch.setattr(status, "status", lambda *_, **_options: report)
     words = ["--home", str(tmp_path)]
     assert run([*words, "status"]) == 0
     output = capsys.readouterr()
@@ -228,7 +264,7 @@ def test_status_command_and_page_show_the_same_warning_before_the_report(
 
         def visit() -> None:
             try:
-                eventually(lambda: "❯ New session" in screen.getvalue(), "start page", timeout=5)
+                eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 start = len(screen.getvalue())
                 pipe.send_text("\x1b[B" * 3 + "\r")
                 eventually(lambda: warning in screen.getvalue() and "No Guardians yet." in screen.getvalue(), "status page with its warning", timeout=5)

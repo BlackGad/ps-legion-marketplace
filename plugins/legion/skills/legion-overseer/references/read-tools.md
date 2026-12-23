@@ -35,7 +35,7 @@ Include the plan once per pool when `plan` is available.
 
 For `unlimited` accounts, route based on the machine's load without a subscription quota constraint.
 
-Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live check for missing windows, pool membership or running counts. Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A failed check gives a short reason. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
+Use the quota lines from takeover and dispatch close to route work. They share a five-minute cache. Make a live quota check for missing windows or pool membership. Use the Accounts section of `legion status` for running counts, or read `running` in structured limits results. Read the column header, bucket and window before reporting percent left. A reading reserves no quota. A failed check gives a short reason. If every window has unknown capacity, report capacity as unknown with the reason. [Account limits guide](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#account-limits) · [JSON and MCP fields](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli)
 
 ## Overseer account warnings
 

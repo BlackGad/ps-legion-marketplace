@@ -634,6 +634,14 @@
       "minLength": 1,
       "type": "string"
     },
+    "accountColor": {
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "type": "string"
+    },
+    "accountColor16": {
+      "pattern": "^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$",
+      "type": "string"
+    },
     "command": {
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"

@@ -1,12 +1,22 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
-CellRole = Literal["account", "low", "empty", "side", "add", "danger", "hint_key", "hint", "title"]
+CellRole = Literal["tool", "guardian", "channel", "id", "recent", "muted", "low", "empty", "side", "add", "danger", "hint_key", "hint", "title", "text", "running", "done", "line", "column"]
+Mark = Literal["account", "pool_member", "current", "running", "done", "waiting", "low", "missing", "add", "bullet", "more", "filled", "unfilled"]
 
 
 @dataclass(frozen=True)
 class Cell:
-    text: str
-    short: str | None = None
+    text: str = ""
     role: CellRole | None = None
     group_message: bool = False
+    parts: list["Cell"] = field(default_factory=list)
+    below: list["Cell"] = field(default_factory=list)
+    mark: Mark | None = None
+    repeat: int = 1
+    tool_color: str | None = None
+    tool_color_16: str | None = None
+    fallback: str | None = None
+    hide_when_tight: bool = False
+    hide_without_bar: bool = False
+    word_limit: bool = False

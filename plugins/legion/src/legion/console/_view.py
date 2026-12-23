@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from legion.console._cell import Cell
 from legion.console._facts import Facts
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
@@ -14,4 +15,5 @@ Piece = Section | Table | ListPiece | Lines | Facts | Problem
 @dataclass(frozen=True)
 class View:
     pieces: Sequence[Piece]
-    note: str = ""
+    note: str | Cell = ""
+    header: bool = False
