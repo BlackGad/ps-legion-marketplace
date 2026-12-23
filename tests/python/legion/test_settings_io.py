@@ -13,7 +13,8 @@ from legion.core import _settings_io
 from legion.services.foundry import _discovery
 from legion.services.channels import _channel
 from filelock import FileLock
-from legion.core._home import create_guardian, settings_path
+from launch_fakes import seed_guardian
+from legion.core._home import settings_path
 from legion.core._settings_io import SCHEMA_URL, SettingsError
 from legion.core import _settings_models
 from legion.core._settings_models import PersonalisationSettings
@@ -318,8 +319,8 @@ def test_channel_load_and_replace_hold_the_writer_lock(tmp_path: Path) -> None:
         assert held, "settings replaced without the writer lock"
         real_save(home, settings, verify=verify)
 
-    create_guardian(tmp_path, "keeper", "# Keeper")
-    create_guardian(tmp_path, "other", "# Other")
+    seed_guardian(tmp_path, "keeper", "# Keeper")
+    seed_guardian(tmp_path, "other", "# Other")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_settings_io, "FileLock", checked_lock)
         patch.setattr(_settings_io._validate, "read_text", checked_read)

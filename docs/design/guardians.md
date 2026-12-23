@@ -44,7 +44,7 @@ flowchart LR
 
 | Thing | Home | Only writer |
 | --- | --- | --- |
-| Guardian: name, character, notes, duties | One folder per permanent ID in the Legion home | Legion, or the owner by hand |
+| Guardian: name, character, notes, duties | **Built.** `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
 | Session: its record, its handoff part, what it has read | One folder per session in the Legion home | Legion, for a call from that session or for the owner in `legion` |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
@@ -227,10 +227,10 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | --- | --- |
 | Fixed boundaries and safety defaults | In full |
 | Owner's overrides and notes | In full |
-| This Guardian: name, character, duties, notes | In full |
+| This Guardian: name, character, duties, notes | **Built** in the single context answer. In full |
 | Handoff | The short "Now" of this session. One line for each of the five latest other sessions, and how to read any of them in full |
 | Own mail | The number of this Guardian's unfinished letters, one line for each of the first five and which session has it. One line with the number of its messages that could not be delivered |
-| Other Guardians | One line each: name and duties |
+| Other Guardians | **Built** in the single context answer. One line each with name and duties, or a note when setup is needed |
 | What to send | One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
 | Skills | Names only |
 
@@ -260,7 +260,7 @@ The narrower note wins over the wider one. Tone and message format follow the Gu
 A long context costs quota on every read and hides what matters. Each line must pass one test: **does this Guardian need it, in this place, before it starts?** If not, the context holds a hint and the way to open the rest.
 
 - Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them.
-- Limits apply when text is entered: 120 characters for a duty and 200 for "What to send". Nothing is cut later without the owner seeing it.
+- Limits apply when text is entered: 120 characters for a duty (**Built**) and 200 for "What to send". Nothing is cut later without the owner seeing it.
 - Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes. **Built** for the single context answer.
 
 ### When it is read again

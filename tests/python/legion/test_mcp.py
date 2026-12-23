@@ -110,7 +110,7 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     assert set(properties) == {"action", "text", "scope", "repo", "override"}
     assert writer["required"] == ["action", "text"]
     assert properties["scope"]["default"] == "repo"
-    assert set(properties["scope"]["enum"]) == {"repo", "global", "team", "knowledge"}
+    assert set(properties["scope"]["enum"]) == {"repo", "guardian", "global", "team", "knowledge"}
     assert properties["override"]["type"] == "boolean"
     assert properties["override"]["default"] is False
     dispatch = next(tool for tool in tools if tool["name"] == "dispatch")

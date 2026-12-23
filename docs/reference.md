@@ -215,7 +215,7 @@ The footprint index is `~/.legion/footprints.json`. It records what legion needs
 #### Settings and Claude permissions
 
 - `~/.legion/configuration/personalisation.json` holds account folders, verified channels owned by Guardians and runtime settings. Each Guardian can own one channel per kind. Validate edits against `plugins/legion/schemas/personalisation.schema.json`. Keep tokens out of this file.
-- The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook asks for a whole context read when the launch's read record is missing or invalid, the context changed or the interval elapsed. When the context changed, it asks the overseer to tell the owner in one line if the change affects work in progress.
+- The context reread interval, `reread_hours`, is a nonnegative integer and defaults to 2 hours. Zero disables the timer. The turn-end hook asks for a whole context read when the launch's read record is missing or invalid, its own context changed or the interval elapsed. Changes to other Guardians leave the read record current. When the context changed, the hook asks the overseer to tell the owner in one line if the change affects work in progress.
 - `~/.legion/configuration/notes.md`: free-form preferences and lessons.
 
 For local Claude accounts, install and account add supply the permission rule `Bash(LEGION_ROLE=member *)` to `settings.json` so the overseer can start Legion members without a prompt. They also fill missing `attribution.commit` and `attribution.pr` values with empty strings to turn off Claude's default commit and pull request attribution. Both preserve existing permission entries and attribution values. On repeat, it reports `skip: attribution in <folder> (already done)` and leaves the file untouched when no edits are due.
@@ -230,7 +230,7 @@ For a read-only check, use `legion status --json`. It reads local plugin version
 
 Status, limits, account and channel lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
 
-Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID and a usable `profile.md`. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
+Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID a usable `profile.md` and a `guardian.json` with a name and duties. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
 
 `legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`.
 
@@ -252,7 +252,9 @@ During first setup, text status ends with the next step for adding an account, s
 - "Add an Azure Foundry agent."
 - "What was learned elsewhere?"
 
-Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and everything else in notes. A session not started by `legion` in the repository has no Guardian and follows the notes.
+Add preferences later in your own words. The overseer saves how it talks to you (tone, format, question style, voice) in its Guardian's profile, `~/.legion/guardians/<id>/profile.md`, and saves choices that apply to this Guardian across repositories in its `notes.md`. A session not started by `legion` in the repository has no Guardian and follows the notes.
+
+A Guardian has a permanent folder ID, a display name and one or more duties. A duty is one line of free text, up to 120 characters. Guardians can share a duty. The terminal asks for a name and duty when they are missing. Press Enter to accept the suggested name or duty. A start without a terminal reports the Guardian ID and the command to finish setup. If a Guardian's record is unreadable, selecting that Guardian names the file and gives the fix. Status names the same file and keeps the Guardian's channel binding visible when its profile is usable.
 
 Open the repository with `legion` and read the Guardian's context with `context` or `legion mcp context`. Context, the takeover brief, saved notes and changes to goals or the backlog need a session opened through Legion for the repository. Several Guardians can work in one repository, each with its own handoff.
 
@@ -491,7 +493,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 | `legion channel list [--json]` | List channel IDs, kinds, Guardians and supported tools. |
 | `legion channel remove --id <id>` | Remove a channel binding while its Guardian is asleep |
 
-On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion uses the Guardian ID when the profile has no name heading. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
+On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion shows the display name. Until a Guardian has one, it uses the profile heading or the ID. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
 
 To pair explicitly, close the Guardian's session and run `legion --guardian <g> --pair <id>` from the repository terminal. You can omit `--guardian` for the assigned Guardian. When the credential file is missing, Legion prepares the folder and prints the channel kind's setup steps and the path where you save the credential privately. In the pairing session, message the bot privately and approve access with `/telegram:access`. At turn end, Legion saves the binding when exactly one chat is approved and that approval is still current. If several chats are approved, use `/telegram:access` to leave only the intended chat approved. This revokes access for the other chats. If Legion reports a retry, another turn will check access again. Once Legion confirms pairing, close the session and relaunch with `--channel <id>`. [Telegram connection steps](../plugins/legion/skills/legion-telegram/references/connect.md)
 
@@ -543,15 +545,15 @@ A session you start yourself is never a legion member.
 
 Read the launch context in full at takeover, including after a resume and after context compaction, then recover current work from the takeover brief. Both MCP status views can return pages. Follow `next` and join the text before using the brief, or use `max_tokens: 0` for the whole view in one response. Read the full handoff if its preview is truncated and reconcile it with the full set of open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md) · [Paging details](design/paged-answers.md)
 
-- **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. Owner notes, Guardian profile and workflow come from `context`, which the overseer reads in full.
+- **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. The overseer reads `context` in full for owner notes, its own name, duties, profile and notes, one line per other Guardian, and the workflow.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
 - **Messages.** If the brief reports pending messages, call `inbox` from the Guardian session or run `legion mcp inbox` in its shell. Use `inbox_write` to send as that Guardian. Sending saves the message first. A supported tool can then nudge the recipient's live thread once Legion knows its ID. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 
-A Guardian session for the repository can use `context_write` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `global` for a personal choice across repositories, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
+A Guardian session for the repository can use `context_write` to save one line in the owner's words. The default scope, `repo`, saves a personal repository choice in the Legion home in Shared mode and in the inner workflow file in Private mode. Use `guardian` for a choice that follows only the current Guardian across repositories, `global` for a choice that follows all Guardians, `team` for the tracked workflow in Shared mode, or `knowledge` to queue a lesson candidate for Reflect. Filing a candidate in the knowledge hub requires the owner's approval.
 
-Use `--override` for an explicit owner override in either personal layer. It files the line under `## Overrides`. Put task requirements for members in the brief. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
+Use `-p override true` for an explicit owner override in the `repo` or `global` scope. It files the line under `## Overrides`. Put task requirements for members in the brief. A repeated line in the same section keeps its original date. The receipt gives the scope, file path and whether Legion saved or skipped the line. [Shared memory contract](../AI.md#shared-memory)
 
 The overseer follows your recorded review preferences. The reviewer is separate from the agent that wrote the change. For task and ad hoc reviews your notes leave open, the overseer prefers another provider when you have an eligible account there. Otherwise it uses a distinct eligible account on the builder's provider. The milestone Judge uses another provider where one is eligible. For the remaining choices, the overseer picks among eligible accounts by task, capacity and cost, and says which account it chose. Runs pass no model flag by default; a flag is passed only when owner notes name a model or allow a tier ([model tiers](../plugins/legion/skills/legion-overseer/references/task-loop.md#model-tiers)). See [default routing](../plugins/legion/skills/legion-overseer/references/task-loop.md#default-routing).
 
@@ -824,7 +826,9 @@ These paths belong to the selected home and sit outside the code repository's hi
 | Purpose | Location |
 | --- | --- |
 | Owner settings and notes | `~/.legion/configuration/` |
+| Guardian name and duties | `~/.legion/guardians/<id>/guardian.json` |
 | Guardian profile | `~/.legion/guardians/<id>/profile.md` |
+| Guardian notes | `~/.legion/guardians/<id>/notes.md` |
 | Account profiles, including copies | `~/.legion/agents/<id>/` |
 | Legion uv tool and command | `uv tool dir` and `uv tool dir --bin` |
 | Portable prerequisites | `~/.legion/tools/<tool>/` |

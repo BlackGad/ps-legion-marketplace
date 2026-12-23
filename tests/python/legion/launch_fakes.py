@@ -3,9 +3,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import create_guardian
 from legion.core._home import run_folder
 from legion.core._launch_record import launch_path, publish_launch
+
+
+def seed_guardian(home: Path, identifier: str, profile: str) -> Path:
+    return create_guardian(home, Guardian(identifier, identifier, ["developer"]), profile)
 
 
 def register_launch(home: Path, tool: str = "claude", account: str = "owner", *, repo: Path | None = None, guardian: str = "fixture-guardian") -> str:

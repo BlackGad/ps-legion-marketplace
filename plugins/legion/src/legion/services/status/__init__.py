@@ -28,12 +28,12 @@ from legion.services.strategy import (
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
+from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
 from legion.core._home import (
     guardian_profile,
     handoff_path,
     legion_home,
     owner_path_safe,
-    scan_guardians,
     settings_path,
 )
 from legion.core._launch_record import read_registered_guardian_launch
@@ -262,16 +262,12 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
 
 def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
     try:
-        guardians, issues = scan_guardians(home)
+        listing = list_guardians(home)
     except (OSError, ValueError) as error:
-        problems.append(finding(" ".join(str(error).split()), "Use a readable .legion/guardians folder without links"))
+        problems.append(finding(" ".join(str(error).split()), GUARDIAN_FOLDER_FIX))
         return []
-    fix = (
-        "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
-    )
-    for issue in issues:
-        problems.append(finding(" ".join(issue.split()), fix))
-    return guardians
+    problems.extend(listing.problems.values())
+    return list(listing.guardians)
 
 
 def _channel_status(

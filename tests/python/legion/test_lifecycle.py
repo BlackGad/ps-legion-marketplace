@@ -39,6 +39,7 @@ from fake_cli import (
     plugin_root,
     write_shim,
 )
+from launch_fakes import seed_guardian
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
 from legion.core import _process, _stop_event, _validate
@@ -50,7 +51,6 @@ from legion.core._apply import (
     StepResult,
     apply,
 )
-from legion.core._home import create_guardian
 from legion.core._run import CommandTimeoutError, RunResult
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
@@ -390,7 +390,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert any(line.split()[:4] == ["claude-personal", "claude", "local", "legion"] and ", sign-in needed" in line for line in out.splitlines())
     assert out.split("\nNext: set up your Guardian ─", 1)[1].endswith("\n" + guardian_step)
 
-    create_guardian(lifecycle.home, "keeper", "# Keeper\n")
+    seed_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
     assert "Guardians ─" in out
     assert out.endswith("\nGuardian  State   Channel\nkeeper    asleep\n")
@@ -2569,7 +2569,7 @@ def test_install_records_the_version_only_after_approval(lifecycle: Lifecycle) -
 
 @pytest.mark.integration
 def test_install_leaves_an_existing_guardian_alone(lifecycle: Lifecycle) -> None:
-    profile = create_guardian(lifecycle.home, "from-launch", "# From launch\n")
+    profile = seed_guardian(lifecycle.home, "from-launch", "# From launch\n")
     lifecycle.invoke("install", "--yes")
     assert list(profile.parents[1].iterdir()) == [profile.parent]
     assert profile.read_bytes() == b"# From launch\n"
@@ -2756,7 +2756,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
     stamp.write_bytes(b"0.0.1\n")
     old_channel_rows[stamp] = stamp.read_bytes()
     for index in range(guardians):
-        profile = create_guardian(lifecycle.home, f"fixture-{index}", "# Fixture\n")
+        profile = seed_guardian(lifecycle.home, f"fixture-{index}", "# Fixture\n")
         old_channel_rows[profile] = profile.read_bytes()
     monkeypatch.chdir(configured_repo)
     for args in ((), ("pick",)):
@@ -3778,7 +3778,7 @@ def launch_repo(lifecycle: Lifecycle, configured_repo: Path) -> Path:
     for name in ("configuration/workflow.md", "scripts/index.md"):
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text("fixture", encoding="utf-8")
-    create_guardian(lifecycle.home, "fixture", "# Fixture\n")
+    seed_guardian(lifecycle.home, "fixture", "# Fixture\n")
     write_guardian(repo, "fixture")
     return repo
 

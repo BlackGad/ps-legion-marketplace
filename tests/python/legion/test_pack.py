@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 
 import pytest
-
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import create_guardian
 from legion.core._home import repository_notes_path
 from legion.core._pack import (
     ContextPack,
@@ -33,6 +34,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     workflow.write_text("## Overrides\nRepo override\n## Repository choices\nRepo choice\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
     notes.write_text("## Overrides\nGlobal override\n## Preferences\nGlobal preference\n", encoding="utf-8")
     profile.write_text("Profile tone\n", encoding="utf-8")
+    profile.with_name("notes.md").write_text("Guardian preference\n", encoding="utf-8")
     (repo / "AGENTS.md").write_text("Read me separately\n", encoding="utf-8")
     handoff = repo / ".legion/state/handoff/example.md"
     handoff.parent.mkdir(parents=True)
@@ -43,12 +45,14 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     ordered = [
         "Fixed boundaries no override can lift:",
         "The owner's own words",
+        "Repository personal notes come before Guardian notes, and those before global notes, regardless of date.",
         "## Overrides",
         "Repo override",
         "Global override",
         "## Safety defaults",
         "## Owner notes",
         "Repo choice",
+        "Guardian preference",
         "Global preference",
         "## Guardian profile",
         "Profile tone",
@@ -67,6 +71,56 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     assert "Current activity" not in pack.text
     boundary = pack.text.splitlines()[1]
     assert all(word in boundary for word in ("secrets", "credentials", "owner-only approvals", "member never starts agents or messages the owner"))
+
+
+def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    repo = tmp_path / "repo"
+    profile = create_guardian(home, Guardian("river", "River Keeper", ["developer", "release news"]), "Keep it short.")
+    profile.with_name("notes.md").write_text("My recurring preference.", encoding="utf-8")
+    peer = create_guardian(home, Guardian("stone", "Stone Keeper", ["reviewer", "release news"]), "Peer character.")
+    peer.with_name("notes.md").write_text("Peer preference.", encoding="utf-8")
+    unfinished = create_guardian(home, Guardian("fern", "Fern", ["developer"]), "Other character.")
+    unfinished.with_name("guardian.json").unlink()
+    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="river"), tool="codex")
+    assert "River Keeper (river)\n\nDuties\n\n- developer\n- release news" in pack.text
+    assert "Keep it short." in pack.text
+    assert "My recurring preference." in pack.text
+    assert pack.text.split("## Other Guardians\n\n", 1)[1].split("\n\n", 1)[0].splitlines() == [
+        "- fern/guardian.json is missing. Fix: Run legion --guardian fern in a terminal to set its name and duty.",
+        "- Stone Keeper (stone) — reviewer | release news",
+    ]
+    assert "Peer character." not in pack.text
+    assert "Peer preference." not in pack.text
+
+
+@pytest.mark.parametrize("own_record", [None, '{"name":"River","duties":["developer"],}'])
+def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_record: str | None) -> None:
+    home = tmp_path / "home"
+    own = create_guardian(home, Guardian("river", "River", ["developer"]), "Keep it short.")
+    peer = create_guardian(home, Guardian("stone", "Stone", ["reviewer"]), "Peer profile")
+    missing_profile = create_guardian(home, Guardian("fern", "Fern", ["developer"]), "Other profile")
+    record = own.with_name("guardian.json")
+    if own_record is None:
+        record.unlink()
+    else:
+        record.write_text(own_record, encoding="utf-8")
+    peer.with_name("guardian.json").write_text('{"name":"Stone","duties":["reviewer"],}', encoding="utf-8")
+    missing_profile.unlink()
+
+    pack = build_pack(read_pack_sources(home, tmp_path / "repo", mode="Private", guardian="river"), tool="codex")
+
+    own_issue = (
+        "river/guardian.json is missing. Fix: Run legion --guardian river in a terminal to set its name and duty."
+        if own_record is None
+        else "river/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties."
+    )
+    own_section, peers = pack.text.split("## Other Guardians\n\n")
+    assert own_issue in own_section
+    assert "Keep it short." in own_section
+    assert "stone/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties." in peers
+    assert "fern/profile.md is missing. Fix:" in peers
+    assert "stone/guardian.json is missing" not in peers
 
 
 @pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])
@@ -113,7 +167,7 @@ def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, 
     pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex")
 
     header = pack.text.split("\n\n", 1)[0]
-    instruction = "Repository personal notes and Overrides take precedence over their global counterparts regardless of date."
+    instruction = "Repository personal notes come before Guardian notes, and those before global notes, regardless of date."
     assert instruction in header
     assert pack.text.count(instruction) == 1
     assert "A newer dated line wins only within the same source and precedence tier." in header

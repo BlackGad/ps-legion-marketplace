@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
+from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
-
 from legion.core import _validate
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import save_guardian
 from legion.core._home import REQUIRED_FILES
 from waiting import eventually
 
@@ -32,9 +34,7 @@ def make_repo(repo: Path) -> Path:
 
 
 def make_profile(home: Path, guardian: str) -> None:
-    path = home / ".legion/guardians" / guardian / "profile.md"
-    path.parent.mkdir(parents=True)
-    path.write_text(f"# {guardian}\n", encoding="utf-8")
+    seed_guardian(home, guardian, f"# {guardian}\n")
 
 
 def input_text(monkeypatch: pytest.MonkeyPatch, text: str = "", *, terminal: bool = True) -> None:
@@ -210,7 +210,7 @@ def test_first_run_creates_the_folder_exclusively_and_persists_a_new_guardian(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     home, repo, record = session
-    input_text(monkeypatch, "2\nSecond\nPlain.\n9\n2\n9\n1\nBad id\n\nmaybe\ny\n")
+    input_text(monkeypatch, "2\nSecond\ndeveloper\nPlain.\n9\n2\n9\n1\nBad id\n\nmaybe\ny\n")
     assert run(["--home", str(home)]) == 0
     folder = (home / FOLDER).with_name("second-telegram")
     output = capsys.readouterr().out
@@ -243,12 +243,12 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
 ) -> None:
     home, repo, record = session
     assert run(added(home)) == 0
-    (home / PROFILE).write_text("# First Guardian\n", encoding="utf-8")
+    save_guardian(home, Guardian("first", "First Guardian", ["developer"]))
     free = (home / FOLDER).with_name("free")
     free.mkdir(parents=True)
     (free / ".env").write_text("TELEGRAM_BOT_TOKEN=fixture-secret\n", encoding="utf-8")
     free.with_name(".none").mkdir()
-    input_text(monkeypatch, "2\nSecond\n\n2\n1\n3\nbot\nfree\nfree-new\ny\n")
+    input_text(monkeypatch, "2\nSecond\n\n\n2\n1\n3\nbot\nfree\nfree-new\ny\n")
 
     # The create entry rejects both a binding and a prepared folder with the same ID.
     assert run(["--home", str(home)]) == 0
@@ -266,11 +266,11 @@ def test_fast_start_lists_channel_owners_and_pairs_the_free_folder(
     # A different repository can reuse the unbound folder in an actual pairing session.
     repo = make_repo(repo.with_name("other"))
     (home / PROFILE).write_text("## Persona and tone\n\nUse short replies.\n", encoding="utf-8")
-    input_text(monkeypatch, "3\nThird\n\n2\n1\n2\ny\n")
+    input_text(monkeypatch, "3\nThird\n\n\n2\n1\n2\ny\n")
     assert run(["--home", str(home), "--repo", str(repo), "--account", "claude-a"]) == 0
     output = capsys.readouterr().out
-    assert "1) bot (occupied by first)\n" in output
-    assert "bot is occupied by first.\nWhich channel?" in output
+    assert "1) bot (occupied by First Guardian)\n" in output
+    assert "bot is occupied by First Guardian.\nWhich channel?" in output
     assert "fixture-secret" not in output
     child = json.loads(record.read_bytes())
     assert child["environment"]["TELEGRAM_STATE_DIR"] == str(free)
@@ -295,7 +295,7 @@ def test_fast_start_uses_pairing_kind_and_steps_from_a_second_descriptor(
     for kind in ("fixture-channel", "fixture-chat"):
         shutil.copytree(fixtures / f"legion-{kind}", plugin / "skills" / f"legion-{kind}")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
-    input_text(monkeypatch, "2\nSecond\n\n2\n1\n\ny\n")
+    input_text(monkeypatch, "2\nSecond\n\n\n2\n1\n\ny\n")
 
     assert run(["--home", str(home)]) == 0
     output = capsys.readouterr().out
@@ -338,7 +338,7 @@ def test_fast_start_can_abort_at_the_channel_id(
         def isatty(self) -> bool:
             return True
 
-    monkeypatch.setattr(sys, "stdin", Answers("2\nSecond\n\n2\n1\n"))
+    monkeypatch.setattr(sys, "stdin", Answers("2\nSecond\n\n\n2\n1\n"))
     assert run(["--home", str(home)]) == 1
     output = capsys.readouterr()
     assert "Channel id [second-telegram]" in output.out

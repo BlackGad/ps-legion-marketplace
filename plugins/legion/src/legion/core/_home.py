@@ -244,42 +244,6 @@ def guardian_profile(home: Path, guardian: str) -> Path:
     return profile
 
 
-# Return valid Guardian IDs and issues with individual records.
-def scan_guardians(home: Path) -> tuple[list[str], list[str]]:
-    try:
-        entries = sorted(guardians_folder(home).iterdir())
-    except FileNotFoundError:
-        return [], []
-    guardians: list[str] = []
-    issues: list[str] = []
-    for entry in entries:
-        try:
-            if not is_reparse(entry) and not entry.is_dir():
-                continue
-            profile = guardian_profile(home, entry.name)
-            if profile.is_file():
-                guardians.append(entry.name)
-            elif profile.is_dir():
-                issues.append(f"{entry.name}/profile.md is a directory")
-            else:
-                issues.append(f"{entry.name}/profile.md is missing")
-        except (OSError, ValueError) as error:
-            issues.append(str(error))
-    return guardians, issues
-
-
-def create_guardian(home: Path, guardian: str, text: str) -> Path:
-    profile = guardian_profile(home, guardian)
-    profile.parent.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        profile.parent.mkdir()
-    except FileExistsError:
-        raise ValueError(f"{guardian} already exists") from None
-    with profile.open("x", encoding="utf-8", newline="\n") as stream:
-        stream.write(text)
-    return profile
-
-
 def update_cache_path(home: Path) -> Path:
     return home / ".legion" / "temp" / "update.json"
 

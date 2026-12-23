@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from launch_fakes import register_launch
-
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import create_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path
-
 
 pytest_plugins = ["status_parity"]
 
@@ -18,6 +18,8 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     monkeypatch.setenv("LEGION_HOME", str(home))
     launch = register_launch(home, "codex", "codex-a", repo=repo)
     peer = register_launch(home, "claude", "claude-a", repo=repo, guardian="peer-guardian")
+    profile = create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "My profile")
+    create_guardian(home, Guardian("peer-guardian", "Stone", ["reviewer"]), "Peer profile")
     monkeypatch.setenv(LAUNCH_ID, launch)
     notes = settings_path(home).with_name("notes.md")
     notes.write_text("Owner example café.\n" * 150, encoding="utf-8")
@@ -54,6 +56,14 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     with monkeypatch.context() as outside:
         outside.chdir(home)
         assert "no Guardian launch" in answer(continuation(2), 1)["error"]["message"]
+    own = ["mcp", "context_write", "-p", "action", "add", "-p", "text", "Keep this Guardian's notes local", "-p", "scope", "guardian"]
+    guardian_notes = profile.with_name("notes.md")
+    assert answer(own)["data"] == {"status": "saved", "scope": "guardian", "path": str(guardian_notes)}
+    assert answer(own)["data"]["status"] == "skipped"
+    assert "Keep this Guardian's notes local" in answer(["mcp", "context"])["data"]
+    monkeypatch.setenv(LAUNCH_ID, peer)
+    assert "Keep this Guardian's notes local" not in answer(["mcp", "context"])["data"]
+    monkeypatch.setenv(LAUNCH_ID, launch)
     launch_path(home, launch).unlink()
     assert "no Guardian launch" in answer(continuation(2), 1)["error"]["message"]
     assert "no Guardian launch" in answer(write, 1)["error"]["message"]
