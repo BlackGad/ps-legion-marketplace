@@ -58,7 +58,7 @@ A colour says what something is or how much attention it needs. Each kind of nam
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
 | Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
 
-**Built.** Each tool brings its account colour with its other settings in `tool.json`. `accountColor` is RGB and `accountColor16` names a terminal colour. A 256-colour terminal uses the closest palette colour.
+Each tool brings its own colour with its other settings.
 
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
 - Success, warning and error show real results and conditions. They are not decoration.
@@ -70,7 +70,7 @@ A colour says what something is or how much attention it needs. Each kind of nam
 
 The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark. Legion cannot tell in every terminal which background it has, and these colours are hard to read on a light one. `--no-color` helps there.
 
-**Built.** The current choice keeps each value's colour. It adds an amber pointer and, in true-colour and 256-colour terminals, a dark background across the entry.
+The row of the current choice sets its background, and the colour of text that has none of its own.
 
 A terminal with 16 colours shows the nearest ones:
 
@@ -114,8 +114,6 @@ There are no rounded frames, circuit boards, chrome, strong gradients or realist
 ## A page in the terminal
 
 A page is a tool, not a picture of a command centre. The look belongs to its header, lines, pointer and states.
-
-**Built** for Start and All sessions. Start shows five sessions when available. Show all opens the full list. Channels, Inbox, switching a session to another account, and the session shortcuts are not built.
 
 ```text
 ◆ L E G I O N ═════════════════════════════════════════════════════════
@@ -192,23 +190,25 @@ left, and when it resets · ! below 25%
 
 ### Guardians
 
-`legion guardian list` and the Guardians page are **Built** with the same list. The page scrolls and has a Back action.
+**Built** as a list, for `legion guardian list` and on its page. Choosing a Guardian, New Guardian and the row shortcuts are not built.
 
 ```text
 Guardians ─────────────────────────────────────────────────────────────
-ID     Name    Duties                                     Last activity
-river  River   • developer of the shop: pages, payment…   active just now
-               • release news
-               • developing random stuff
+  Name       Duties                                     Last activity
+❯ River      • developer of the shop: pages, payment…   active just now
+             • release news
+             • developing random stuff
 
-stone  Stone   • reviewer                                 active 2 min ago
-               • release news
-               • look at the slow tests every Monday…
-                 +2 more
+  Stone      • reviewer                                 active 2 min ago
+             • release news
+             • look at the slow tests every Monday…
+               +2 more
+
+  + New Guardian
 ───────────────────────────────────────────────────────────────────────
-❯ Back
+  Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Scroll · [Enter]/[Esc] Back
+↑/↓ Move · [Enter] Open · [R] Rename · [X] Delete · [Esc] Back
 ```
 
 **Not built.** The page for one Guardian and the text page.
@@ -224,8 +224,6 @@ Guardian ───────────────────────�
                 +6 more lines
   Notes         3 notes
 
-  Delete this Guardian
-
 Duties ────────────────────────────────────────────────────────────────
   • developer of the shop: pages, payment and search
 ❯ • release news: write what changed in plain words,
@@ -233,6 +231,9 @@ Duties ────────────────────────�
   • developing random stuff
 
   + Add a duty
+
+Actions ───────────────────────────────────────────────────────────────
+  Delete this Guardian
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
@@ -259,6 +260,19 @@ River · Character ────────────────────�
 - **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
+### Actions
+
+What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
+
+| Page | Actions |
+| --- | --- |
+| Guardian | Delete |
+| Channel | Send a test message, change the key, delete |
+| Topic | Send a test message, delete |
+| Menu item | Delete |
+
+"+ Add" stays with its list, because it adds a row there.
+
 ### The danger box
 
 ```text
@@ -268,8 +282,8 @@ River · Character ────────────────────�
 │                                                              │
 │ ── Will also be deleted ──────────────────────────────────── │
 │                                                              │
-│ Links       @my_test_bot / outside topics                    │
-│             @my_test_bot / reviews                           │
+│ Links       My test bot / outside topics                     │
+│             My test bot / reviews                            │
 │                                                              │
 │ This cannot be undone.                                       │
 ╰──────────────────────────────────────────────────────────────╯
@@ -277,9 +291,20 @@ River · Character ────────────────────�
 ```
 
 ```text
+╭─ Change the key? ────────────────────────────────────────────╮
+│                                                              │
+│ Channel     Fern                                             │
+│                                                              │
+│ The old key stops working at once. The channel is off until  │
+│ the new key is in place.                                     │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to change the key:
+```
+
+```text
 ╭─ Allow orders? ──────────────────────────────────────────────╮
 │                                                              │
-│ Channel     @my_test_bot / reviews                           │
+│ Channel     My test bot / reviews                            │
 │ Guardian    Stone                                            │
 │ Repository  any repository                                   │
 │                                                              │
@@ -289,7 +314,7 @@ River · Character ────────────────────�
 ❯ Type yes to allow orders:
 ```
 
-- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic or a duty, and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -300,15 +325,15 @@ River · Character ────────────────────�
 ```text
 Channels ─────────────────────────────────────────────────────────────
 
-  ■ @my_test_bot     Telegram                                Connected
+  ■ My test bot      Telegram · @my_test_bot                Connected
 ❯ ├─ outside topics  ⇄  River
   ├─ shop            →  shop  releases and anything that is broken…
   └─ reviews         ⇄  Stone  ◆ you can give orders
 
-  ■ build.example    Build alerts                     1 message failed
+  ■ Build alerts     Own program                     1 message failed
   └─ all messages    ←  blog
 
-  ■ fern.example     My own program                          Connected
+  ■ Fern             Own program                            Connected
   └─ all messages    ⇄  no Guardian         Stopped: choose a Guardian
 
   ⇄ talk with a Guardian · → follow the work · ← leave messages
@@ -321,62 +346,121 @@ Channels ───────────────────────�
 One channel:
 
 ```text
-@my_test_bot · Telegram ──────────────────────────────────────────────
+My test bot · Telegram · @my_test_bot ────────────────────────────────
+
+Channel ──────────────────────────────────────────────────────────────
+❯ Name            My test bot
+  ID              my-test-bot
 
 Topics ───────────────────────────────────────────────────────────────
-❯ outside topics  ⇄  River
+  outside topics  ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
 
   + Add a topic
+
+Menu ─────────────────────────────────────────────────────────────────
+  /status         Status   What is running and what needs you
+  /limits         Limits   How much is left on each account
+  /inbox          Inbox    Letters that wait for me
+  /review         Message  Check the open pull requests
+
+  + Add a menu item
 
 Connection ───────────────────────────────────────────────────────────
   Key             works  checked 2 min ago
   Messages        none failed
   Mode            topics
 
+Capabilities ─────────────────────────────────────────────────────────
+  To Legion       ✓ text      ✓ files     ✓ menu
+  From Legion     ✓ text      ✓ files     ✓ emojis
+  Modes           ✓ simple    ✓ topics
+
+Actions ──────────────────────────────────────────────────────────────
   Send a test message
   Change the key
-
   Delete this channel
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
 
-One topic:
+One topic, here for a talk with a Guardian:
 
 ```text
-@my_test_bot / shop ──────────────────────────────────────────────────
-
-Used for ─────────────────────────────────────────────────────────────
-❯ Purpose         →  Follow the work
-  Repository      C:\Projects\shop
-  Guardians       any
-  What to send    releases and anything that is broken, but no reviews
-                  and no questions
+My test bot / reviews ────────────────────────────────────────────────
 
 Topic ────────────────────────────────────────────────────────────────
-  Name            shop
+❯ Name            reviews
 
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         ⇄  Talk with a Guardian
+  Guardian        Stone
+  Repository      any
+  Orders          ◆ you can give orders
+
+Actions ──────────────────────────────────────────────────────────────
   Send a test message
-
   Delete this topic
 ──────────────────────────────────────────────────────────────────────
   Back
 ```
 
+The rows below the purpose change with it:
+
+```text
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         →  Follow the work
+  Repository      C:\Projects\shop
+  Guardians       any
+  What to send    releases and anything that is broken, but no reviews
+                  and no questions
+```
+
+```text
+Used for ─────────────────────────────────────────────────────────────
+  Purpose         ←  Leave messages for a repository
+  Repository      C:\Projects\blog
+```
+
+- The part outside the topics has the same page without the section Topic and without Delete.
+- Turning on Orders asks in [the danger box](#the-danger-box).
+- A topic that only receives has no "Send a test message".
+
+One item of [the menu](post.md#the-menu):
+
+```text
+My test bot / menu ───────────────────────────────────────────────────
+
+Menu item ────────────────────────────────────────────────────────────
+  Command         /review
+  Description     Check the open pull requests
+❯ Action          Message
+  Text            Look at all open pull requests in this repository.
+                  Tell me which ones I can merge now, which ones are red
+                  and why, and what you do next.
+
+Actions ──────────────────────────────────────────────────────────────
+  Delete this menu item
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+- Only the action Message has the row Text. Enter opens it on the text page.
+- Every channel shows the name that its owner gave it. The ID stands below the name on its page, muted, because it never changes. The provider and its own address, such as `@my_test_bot`, stand beside it in muted text.
 - A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
 - The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- Delete opens [the danger box](#the-danger-box).
-- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+- Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
+- Changing the key and deleting are red and open [the danger box](#the-danger-box).
+- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
 ╭─ Switch to simple mode? ─────────────────────────────────────╮
 │                                                              │
-│ Channel     @my_test_bot                                     │
+│ Channel     My test bot                                      │
 │                                                              │
 │ ── Will be deleted ───────────────────────────────────────── │
 │                                                              │
@@ -393,6 +477,133 @@ Commands use the same sections, lists and colours, without the header. A command
 When space is tight, the double line goes first, then the wide letters of the name. In the limits the time of the reset goes first, then the bars. After that [lists and tables shrink](console.md#width) as they do today.
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
+
+### Connecting a channel
+
+First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
+
+```text
+Connect a channel ────────────────────────────────────────────────────
+
+❯ Telegram          A bot of yours. You talk to Legion from your phone
+  Own program       Any program on this computer that calls Legion
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+Then the ID and the name, the same for every kind:
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+❯ ID              my-test-bot
+  Name            My test bot
+
+  The ID stays forever. The name can be changed at any time.
+
+Actions ──────────────────────────────────────────────────────────────
+  Continue
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+A skill brings [its own steps for pairing](post.md#pairing). For Telegram these are the token, which stays hidden, and the code:
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+  Bot             My test bot  @my_test_bot
+
+Capabilities ─────────────────────────────────────────────────────────
+  To Legion       ✓ text      ✓ files     ✓ menu
+  From Legion     ✓ text      ✓ files     ✓ emojis
+  Modes           ✓ simple    ✓ topics
+
+Is it your bot? ──────────────────────────────────────────────────────
+  Your code       482 913
+
+  Send this code to the bot from your phone. It works once,
+  for 10 minutes.
+
+  Waiting for the code…
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+  Bot             My test bot  @my_test_bot
+  Code sent by    Alex  @alex_example
+
+Is this you? ─────────────────────────────────────────────────────────
+❯ Yes, connect      Only this person can write to Legion here
+  No                Nothing is connected. You get a new code
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+For an own program the owner ticks what it can do, and then makes the key:
+
+```text
+Connect a channel / Own program ──────────────────────────────────────
+
+  ID              fern
+  Name            Fern
+
+  The ID stays forever. Everything else can be changed at any time.
+
+Capabilities ─────────────────────────────────────────────────────────
+  To Legion       ✓ text
+❯                 ✓ files
+                  – menu
+  From Legion     ✓ text
+                  – files
+                  – emojis
+  Modes           ✓ simple
+                  – topics
+
+Actions ──────────────────────────────────────────────────────────────
+  Make the key
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+```text
+Connect a channel / Own program ──────────────────────────────────────
+
+  Channel         Fern
+  Address file    ~\.legion\post\address.json
+  Key             ps-EXAMPLE-SHOWN-ONLY-ONCE
+
+  Put both into the settings of the program and start it.
+  The key is shown only now. Nobody can read it later.
+
+  Waiting for the program…
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+The first call of the program connects it, and the page goes on by itself.
+
+Every way ends with the same question:
+
+```text
+Connect a channel / My test bot ──────────────────────────────────────
+
+  ✓ Connected
+
+What is it for? ──────────────────────────────────────────────────────
+❯ ⇄  Talk with a Guardian   You write, a Guardian answers
+  →  Follow the work        Guardians tell you what happens
+  ←  Leave messages         You write, the letters wait
+
+  Decide later
+──────────────────────────────────────────────────────────────────────
+```
+
+- A key is amber, because it is something that only the owner gets.
+- While Legion waits for the other side, the line is yellow and the page goes on by itself.
 
 ## Where the look lives
 
