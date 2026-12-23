@@ -154,7 +154,7 @@ The console also does what must happen before a tool runs: it picks the account,
 
 ### Naming, pinning and deleting
 
-A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
+A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
 
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |

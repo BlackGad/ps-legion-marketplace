@@ -608,7 +608,8 @@ def session_list(context: click.Context, as_json: bool, no_color: bool, width: i
     if as_json:
         print_answer([row.model_dump(mode="json") for row in rows], warnings=warnings)
     else:
-        _write_view(session_view(rows, legion=_owner_command(context)), no_color=no_color, width=width)
+        if rows or not warnings:
+            _write_view(session_view(rows, legion=_owner_command(context)), no_color=no_color, width=width)
         _write_diagnostics(warnings, as_json, no_color=no_color, width=width)
 
 

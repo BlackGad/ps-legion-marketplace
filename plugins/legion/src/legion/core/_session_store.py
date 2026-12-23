@@ -85,10 +85,12 @@ def list_sessions(home: Path, warn: Callable[[str], None]) -> list[Session]:
         if not owner_path_safe(root, home):
             raise OSError
         for path in root.iterdir():
-            if not SHORT_ID.fullmatch(path.name) or not owner_path_safe(path, home):
+            if not SHORT_ID.fullmatch(path.name):
                 continue
             record = path / "session.json"
             try:
+                if not owner_path_safe(path, home):
+                    raise OSError
                 record.lstat()
                 sessions.append(read_session(home, path.name))
             except (FileNotFoundError, NotADirectoryError):

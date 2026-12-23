@@ -322,8 +322,8 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and running session IDs. If a Guardian needs a repair, the list shows its ID and the fix. |
-| `legion session list [--json]` | See sessions from every folder, most recently used first, with their short ID, Guardian, title, account, folder, last use and running state. JSON gives the exact last-used time. |
-| `legion session rename <short id> <title>` | Give a session an owner-chosen title. Use the full short ID or a unique prefix and quote titles with spaces, such as `legion session rename 7c1e "Shop payments"`. |
+| `legion session list [--json]` | See sessions from every folder, most recently used first, with their short ID, Guardian name, title, account, folder name, last use and running state. The Guardian ID stands in when the name is unavailable. JSON gives the Guardian ID and name, full folder path, full title and exact last-used time. |
+| `legion session rename <short id> <title>` | Give a session a one-line title of at most 60 characters. Use the full short ID or a unique prefix and quote titles with spaces, as in `legion session rename 7c1e "Shop payments"`. |
 | `legion mcp context` | Read this Guardian launch's full context as Markdown in `data`. Run it from the launch's repository. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading all of the launch context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |

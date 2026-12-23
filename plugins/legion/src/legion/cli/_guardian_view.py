@@ -17,7 +17,7 @@ def guardian_view(guardians: list[GuardianRow], *, legion: str = "legion") -> Vi
         [
             Cell(guardian.id),
             Cell(guardian.name or ""),
-            Cell(", ".join(guardian.duties)),
+            Cell("; ".join(guardian.duties)),
             Cell(", ".join(guardian.running_sessions) or "none"),
         ]
         for guardian in guardians

@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+from rich.cells import cell_len, set_cell_size
+
 from legion.console import (
     Cell,
     Lines,
@@ -23,6 +25,13 @@ def _age(last_used: datetime, now: datetime) -> str:
     return f"{days} {'day' if days == 1 else 'days'} ago"
 
 
+def _title_cell(title: str) -> Cell:
+    compact_width = 30
+    if cell_len(title) <= compact_width:
+        return Cell(title)
+    return Cell(title, short=set_cell_size(title, compact_width - 1).rstrip() + "…")
+
+
 def session_view(sessions: list[SessionRow], *, legion: str = "legion") -> View:
     if not sessions:
         return View([Lines([], empty=f"No sessions yet. Run {legion} to start one.")])
@@ -30,10 +39,10 @@ def session_view(sessions: list[SessionRow], *, legion: str = "legion") -> View:
     rows = [
         [
             Cell(session.id),
-            Cell(session.guardian),
-            Cell(session.title or "no work yet"),
+            Cell(session.guardian_name),
+            _title_cell(session.title or "no work yet"),
             Cell(session.account, role="account"),
-            Cell(str(session.folder)),
+            Cell(session.folder.name or session.folder.anchor),
             Cell(_age(session.last_used, now)),
             Cell("yes" if session.running else "no"),
         ]

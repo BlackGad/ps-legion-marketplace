@@ -6,12 +6,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from app_fakes import make_link
 from cli_runner import run
 from filelock import FileLock
 from rich import console as rich_console
 
 from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian
+from legion.core._guardian_store import create_guardian, save_guardian
 from legion.core._home import guardians_lock, repo_key, run_folder
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._output import error_line
@@ -167,7 +168,7 @@ def test_a_failed_report_prints_a_text_error(tmp_path: Path, capsys: pytest.Capt
     assert output.err == "Error: cannot read the repository\n"
 
 
-def write_session(home: Path, identifier: str, folder: Path, last_used: datetime) -> None:
+def write_session(home: Path, identifier: str, folder: Path, last_used: datetime, *, title: str | None = None) -> None:
     record = sessions_folder(home) / identifier / "session.json"
     record.parent.mkdir(parents=True)
     record.write_text(
@@ -180,6 +181,7 @@ def write_session(home: Path, identifier: str, folder: Path, last_used: datetime
                 "folder": str(folder),
                 "created": (last_used - timedelta(days=1)).isoformat(),
                 "last_used": last_used.isoformat(),
+                "title": title,
             }
         ),
         encoding="utf-8",
@@ -187,7 +189,8 @@ def write_session(home: Path, identifier: str, folder: Path, last_used: datetime
 
 
 def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    home, folder = tmp_path / "home", tmp_path / "shop"
+    home = tmp_path / "home"
+    folder = home / "Projects" / "client" / "shop"
     last_used = datetime.now(UTC).replace(microsecond=123456) - timedelta(minutes=20)
     write_session(home, "a101", folder, last_used - timedelta(days=1))
     write_session(home, "a100", folder, last_used)
@@ -199,6 +202,8 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     assert "no work yet" in output
     assert "20 min ago" in output
     assert "writer-a" in output
+    assert "Folder     shop" in output
+    assert str(folder) not in output
     assert all(len(line) <= 40 for line in output.splitlines())
     assert "private-conversation" not in output
     assert run([*words, "--json"]) == 0
@@ -206,6 +211,7 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     assert answer["data"][0] == {
         "id": "a100",
         "guardian": "river",
+        "guardian_name": "river",
         "title": None,
         "account": "writer-a",
         "folder": str(folder),
@@ -215,9 +221,57 @@ def test_session_list_orders_by_last_use_and_keeps_conversation_ids_private(tmp_
     assert answer["data"][1]["id"] == "a101"
 
 
+def test_twenty_sessions_fit_in_one_row_each_at_100_columns(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    folder = home / "Projects" / "client" / "shop-frontend"
+    create_guardian(home, Guardian("river", "River Ledger", ["Build the shop"]), "# River")
+    titles = [
+        "Payment page",
+        "Review checkout changes",
+        "Fix discount totals",
+        "Update checkout for customers with saved payment details",
+        "Inventory alerts",
+    ]
+    now = datetime.now(UTC)
+    identifiers = [f"{index:04x}" for index in range(20)]
+    for index, identifier in enumerate(identifiers):
+        write_session(home, identifier, folder, now - timedelta(minutes=index), title=titles[index % len(titles)])
+    words = ["--home", str(home), "session", "list"]
+    assert run([*words, "--width", "100", "--no-color"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert all(len(line) <= 100 for line in lines)
+    assert [line.split()[0] for line in lines[2:]] == identifiers
+    assert all("River Ledger" in line and "shop-frontend" in line for line in lines[2:])
+    assert "…" in lines[5]
+    assert run([*words, "--width", "80", "--no-color"]) == 0
+    assert titles[3] in capsys.readouterr().out
+    assert run([*words, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"][3]["title"] == titles[3]
+
+
+def test_session_list_reads_the_current_guardian_name_and_falls_back_to_id(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Build the shop"]), "# River")
+    write_session(tmp_path, "a100", tmp_path / "shop", datetime.now(UTC))
+    save_guardian(tmp_path, Guardian("river", "Harbor", ["Build the shop"]))
+    words = ["--home", str(tmp_path), "session", "list"]
+    assert run([*words, "--width", "100"]) == 0
+    assert "Harbor" in capsys.readouterr().out
+    assert run([*words, "--json"]) == 0
+    row = json.loads(capsys.readouterr().out)["data"][0]
+    assert row["guardian"] == "river"
+    assert row["guardian_name"] == "Harbor"
+    profile.unlink()
+    assert run([*words, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"][0]["guardian_name"] == "river"
+    profile.write_text("# River", encoding="utf-8")
+    profile.with_name("guardian.json").write_text("{", encoding="utf-8")
+    assert run([*words, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"][0]["guardian_name"] == "river"
+
+
 def test_lists_match_each_live_registration_and_keep_broken_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, folder = tmp_path / "home", tmp_path / "shop"
-    create_guardian(home, Guardian("river", "River", ["Build the shop", "Review changes"]), "# River")
+    create_guardian(home, Guardian("river", "River", ["Build the shop, including checkout", "Review changes"]), "# River")
     broken = create_guardian(home, Guardian("stone", "Stone", ["Write guides"]), "# Stone")
     broken.with_name("guardian.json").write_text("{", encoding="utf-8")
     for identifier in ["a100", "a101", "a102", "a103"]:
@@ -235,12 +289,12 @@ def test_lists_match_each_live_registration_and_keep_broken_guardians(tmp_path: 
         assert {row["id"] for row in sessions if row["running"]} == {"a100", "a101"}
         assert run([*root, "guardian", "list", "--json"]) == 0
         guardians = json.loads(capsys.readouterr().out)["data"]
-        assert guardians[0] == {"id": "river", "name": "River", "duties": ["Build the shop", "Review changes"], "running_sessions": ["a100", "a101"], "problem": None}
+        assert guardians[0] == {"id": "river", "name": "River", "duties": ["Build the shop, including checkout", "Review changes"], "running_sessions": ["a100", "a101"], "problem": None}
         assert guardians[1]["id"] == "stone"
         assert "stone/guardian.json is unreadable" in guardians[1]["problem"]["problem"]
-        assert run([*root, "guardian", "list", "--width", "40"]) == 0
+        assert run([*root, "guardian", "list", "--width", "100"]) == 0
         output = capsys.readouterr().out
-        assert "Build the shop" in output
+        assert "Build the shop, including checkout; Review changes" in output
         assert "a100, a101" in output
         assert "Fix:" in output
 
@@ -284,6 +338,63 @@ def test_session_list_warns_about_an_unreadable_record_beside_the_rows(tmp_path:
     assert output.err == ""
     assert [row["id"] for row in answer["data"]] == ["a101"]
     assert answer["warnings"][0].startswith("session a100 record is unreadable")
+
+
+@pytest.mark.parametrize("problem", ["record", "root", "link"])
+def test_session_list_reports_unreadable_data_without_claiming_it_is_empty(tmp_path: Path, capsys: pytest.CaptureFixture[str], problem: str) -> None:
+    root = sessions_folder(tmp_path)
+    if problem == "root":
+        root.parent.mkdir()
+        root.write_text("{", encoding="utf-8")
+    elif problem == "link":
+        root.mkdir(parents=True)
+        target = tmp_path / "linked-session"
+        target.mkdir()
+        make_link(root / "a100", target)
+    else:
+        write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
+        (root / "a100" / "session.json").write_text("{", encoding="utf-8")
+    assert run(["--home", str(tmp_path), "session", "list"]) == 0
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "unreadable" in output.err
+
+
+def test_session_rename_reports_an_unreadable_exact_match(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
+    record = sessions_folder(tmp_path) / "a100" / "session.json"
+    record.write_text("{", encoding="utf-8")
+    assert run(["--home", str(tmp_path), "session", "rename", "A100", "Payment page"]) == 1
+    assert "session a100 is missing or unreadable" in capsys.readouterr().err
+    assert record.read_text(encoding="utf-8") == "{"
+
+
+@pytest.mark.parametrize("title", ["👩‍💻 pairing", "می‌خواهم", "x" * 60])
+def test_session_rename_accepts_joiners_and_titles_up_to_60_characters(tmp_path: Path, title: str) -> None:
+    write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
+    assert run(["--home", str(tmp_path), "session", "rename", "a100", title]) == 0
+    assert read_session(tmp_path, "a100").title == title
+
+
+def test_session_rename_explains_the_title_length_limit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
+    assert run(["--home", str(tmp_path), "session", "rename", "a100", "x" * 61]) == 1
+    assert "at most 60 characters" in capsys.readouterr().err
+    assert read_session(tmp_path, "a100").title is None
+
+
+@pytest.mark.parametrize(("name", "duty"), [("Ri\x9bver", "Build the shop"), ("River", "Build\x1b the shop")])
+def test_guardian_list_json_reports_control_characters_as_a_record_problem(tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, duty: str) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Build the shop"]), "# River")
+    profile.with_name("guardian.json").write_text(json.dumps({"name": name, "duties": [duty]}), encoding="utf-8")
+    assert run(["--home", str(tmp_path), "guardian", "list", "--json"]) == 0
+    output = capsys.readouterr().out
+    assert "\x9b" not in output
+    row = json.loads(output)["data"][0]
+    assert row["id"] == "river"
+    assert row["name"] is None
+    assert row["duties"] == []
+    assert "control characters" in row["problem"]["problem"]
 
 
 @pytest.mark.parametrize("title", ["\x1b[31mred", "\x9b31mred", "two\nlines", "two\u2028lines", "tab\there", "  "])

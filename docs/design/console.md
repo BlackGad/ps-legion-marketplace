@@ -108,6 +108,8 @@ The width comes from the terminal. Set it by hand with `--width <columns>` after
 
 **Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
 
+The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
+
 **Built** under Problems in status. A worker set up by an older Legion that needs an update gets a finding with `legion remote deploy <worker>` as the fix. Status reads the recorded worker settings without connecting.
 
 ## JSON
@@ -131,7 +133,7 @@ Each interactive page that shows something has a command with the same view:
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list shows short ID, Guardian, title, account, folder, last use and running state, newest use first. Text shows the age, such as “20 min ago”. JSON gives the exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. A Guardian with a broken record keeps its row and a repair hint.
+The session list shows short ID, Guardian name, title, account, folder, last use and running state, newest use first. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 

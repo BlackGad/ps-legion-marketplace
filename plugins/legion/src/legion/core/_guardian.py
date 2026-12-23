@@ -1,16 +1,17 @@
 from dataclasses import dataclass
+from unicodedata import category
 
 from legion.core._home import check_guardian_id
 
 
 def validate_name(name: str) -> None:
-    if not name.strip() or name.splitlines() != [name] or "\0" in name:
-        raise ValueError("Guardian name must be one non-empty line.")
+    if not name.strip() or name.splitlines() != [name] or any(category(char) in {"Cc", "Cs"} for char in name):
+        raise ValueError("Guardian name must be one non-empty line without control characters.")
 
 
 def validate_duty(duty: str) -> None:
-    if not duty.strip() or duty.splitlines() != [duty] or "\0" in duty or len(duty) > 120:
-        raise ValueError("A duty must be one non-empty line of at most 120 characters.")
+    if not duty.strip() or duty.splitlines() != [duty] or any(category(char) in {"Cc", "Cs"} for char in duty) or len(duty) > 120:
+        raise ValueError("A duty must be one non-empty line of at most 120 characters without control characters.")
 
 
 @dataclass(frozen=True)
