@@ -68,7 +68,8 @@ def test_session_start_records_the_tool_conversation(tmp_path: Path, tool: str, 
         assert "start overseer" in mode_text(env, event | {id_field: thread, "source": source})
         assert read_thread(home, receipt.session_id) == thread
         if source == "startup":
-            mode_text(env, event | {id_field: "nested-thread", "source": "startup"})
+            assert "start overseer" in mode_text(env, event | {id_field: thread, "source": "startup"})
+            assert mode_text(env, event | {id_field: "nested-thread", "source": "startup"}) == ""
             assert read_thread(home, receipt.session_id) == thread
     bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
     assert "start overseer" in mode_text(env, bad_event)
@@ -112,7 +113,10 @@ def test_start_hook_delivers_only_its_call_id_in_an_unprepared_folder(tmp_path: 
     launch = read_guardian_launch(home, launch_id)
     assert launch is not None
     result = run_hook("--format", format, cwd=folder, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
-    expected = f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. If it is missing or fails, tell the owner and do not act as a Guardian."
+    expected = (
+        f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. Follow any recovery call in the answer. "
+        "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
+    )
     assert result.returncode == 0
     assert result.stderr == ""
     assert result.stdout == (json.dumps({"additionalContext": expected}, separators=(",", ":")) if format == "context-json" else expected) + "\n"

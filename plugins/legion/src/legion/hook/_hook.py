@@ -60,11 +60,15 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
     if not launch.call_id:
         return ""
     if event:
-        record_thread(home, launch, event)
+        if not record_thread(home, launch, event):
+            return ""
         if event.get("source") in ("resume", "clear", "compact", "fork", "new"):
             with suppress(OSError, ValueError):
                 Reads(home, launch).reset()
-    return f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. If it is missing or fails, tell the owner and do not act as a Guardian."
+    return (
+        f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. Follow any recovery call in the answer. "
+        "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
+    )
 
 
 def session_input(stdin: Optional[TextIO]) -> dict[str, object]:

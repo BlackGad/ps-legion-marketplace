@@ -480,7 +480,7 @@ def test_start_event_clears_this_sessions_reads(tmp_path: Path, tool: str, sourc
 
     assert required_reads(home, launch, places) == [context_call(), context_call(repo), context_call(peer)]
     assert "start overseer" in notice
-    assert "If it is missing or fails, tell the owner and do not act as a Guardian." in notice
+    assert "If the tool is missing or still fails, tell the owner and do not act as a Guardian." in notice
 
 
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])

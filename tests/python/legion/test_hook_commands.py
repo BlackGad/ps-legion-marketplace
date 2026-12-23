@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from launch_fakes import register_launch
 
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
@@ -124,13 +125,9 @@ def test_windows_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str
 
 
 @pytest.mark.integration
-def test_orchestrated_hook_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    (repo / ".legion" / "state").mkdir(parents=True)
-    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
-        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / ".legion" / name).write_text("fixture", encoding="utf-8")
+def test_guardian_start_hook_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", repo=tmp_path, session=True)
     script = """
 import runpy, sys
 hook = sys.argv[1]
@@ -144,9 +141,9 @@ loaded = sorted(name for name in sys.modules if name.split(".")[0] in ("pydantic
 sys.stderr.write(",".join(loaded))
 """
     env = {key: value for key, value in os.environ.items() if key == "LEGION_TEST_USER_PATH_FILE" or not key.startswith("LEGION_")}
-    env.update(HOME=str(home), USERPROFILE=str(home))
-    stdin = json.dumps({"cwd": str(repo)})
+    env.update(HOME=str(home), USERPROFILE=str(home), LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    stdin = json.dumps({"hook_event_name": "SessionStart", "session_id": "fixture-thread", "source": "startup"})
     result = subprocess.run([sys.executable, "-c", script, str(plugin / "hooks" / "session_start.py")], input=stdin, capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 0
     assert result.stderr == ""
-    assert result.stdout == ""
+    assert result.stdout.startswith("start overseer, session ")

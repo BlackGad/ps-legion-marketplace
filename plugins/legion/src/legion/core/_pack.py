@@ -257,7 +257,7 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
     issue = listing.problems.get(guardian)
     identity = _guardian_identity(listing.guardians.get(guardian))
     problem = problem_line(issue) if issue else ""
-    state = _section("State", session, knowledge, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread)
+    state = _section("State", session, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread)
     skills = _section("Skills", _skills(tool, channel))
     sections = [
         _HEADER,
@@ -265,7 +265,7 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
         _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
         _section("Owner notes", guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
         _section("Guardian profile", identity, problem, profile.display(profile.text)),
-        state,
+        "\n\n".join(part for part in (state, knowledge) if part),
         skills,
     ]
     base = "\n\n".join(sections) + "\n"

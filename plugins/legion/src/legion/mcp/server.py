@@ -45,7 +45,6 @@ from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._run import hidden_creation_flags
-from legion.core._session import CALL_ID_PATTERN
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
@@ -216,11 +215,9 @@ async def _read_context(home: Path, launch: GuardianLaunch, path: str | None, pa
     place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), home)) if path is not None else None
     key = place.key if place else ""
     pack = await anyio.to_thread.run_sync(lambda: overseer_pack(home, launch, place))
-    if attaching and pack.unreadable:
-        raise ValueError("Legion could not read the required base context. Tell the owner and stop. Use `context({})` to see what needs repair.")
 
     async def produce() -> str:
-        return CALL_ID_PATTERN.sub("[call ID removed]", pack.text)
+        return pack.text
 
     async def complete() -> None:
         if not pack.unreadable:
@@ -238,7 +235,8 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
             "Start overseer on the owner's request or at the start hook. Pass its call ID as session, or call with no arguments if Legion opened this chat. "
-            "Pass session and title to rename your session. If the tool is missing or fails, tell the owner and do not act as a Guardian."
+            "Pass session and title to rename your session. Follow any recovery call in the answer. "
+            "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
         structured_output=False,
@@ -247,7 +245,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         if is_member(os.environ):
             raise ValueError(MEMBER)
         owner_home = resolve_directory(legion_home(_resolve_home(home)))
-        if title is not None and session is None:
+        if title is not None and not session:
             raise ValueError("To rename, pass the call ID as session and the new title.")
         launch = await anyio.to_thread.run_sync(lambda: overseer_launch(owner_home, os.environ, session))
         if launch is None:

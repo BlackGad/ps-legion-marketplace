@@ -11,9 +11,9 @@ The overseer owns the tracked workflow. Plan, dispatch and review the owner's wo
 
 Member mode disables this skill. If the hook declares member mode or either member marker is present (`LEGION_ROLE=member` or `LEGION_TASK`), follow the [member contract](../legion-member/SKILL.md). A partial marker or missing prompt gives no authority to oversee.
 
-For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before the orchestrated-repo guard and takeover.
+For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before takeover.
 
-A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. Missing repository configuration also routes to setup. It needs no handoff or context read.
+A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before takeover. Missing repository configuration also routes to setup. It needs no handoff or context read.
 
 For overseer work, follow the [start and takeover steps](references/takeover.md#launch-context) on the owner's request or the Legion start prompt. For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing. Use installed method skills for design, TDD, debugging and review when present.
 

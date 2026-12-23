@@ -553,7 +553,7 @@ def test_takeover_brief_tool_returns_handoff_peers(launched: tuple[Path, Path], 
 
 
 @pytest.mark.integration
-def test_context_holds_owner_text_hub_continuation_and_candidates_path(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     settings = settings_path(home)
     settings.write_text(json.dumps({**json.loads(settings.read_bytes()), "knowledgeEnabled": True}), encoding="utf-8")
@@ -565,15 +565,12 @@ def test_context_holds_owner_text_hub_continuation_and_candidates_path(launched:
     pending = "\n- Unreconciled launch: dispatch-example\n"
     handoff.write_text(preview + pending, encoding="utf-8")
     hub = home / ".legion/knowledge"
-    for number in range(41):
-        topic = hub / "topics" / f"topic-{number:02d}"
-        topic.mkdir(parents=True)
-        (topic / "_index.md").write_text(f"# Topic {number:02d}\n", encoding="utf-8")
+    hub.mkdir()
 
     assert run(["mcp", "context"]) == 0
     pack = json.loads(capsys.readouterr().out)["data"]
     assert "Owner note: answer in short lines" in pack
-    assert f"Knowledge hub: {hub}" in pack
+    assert f"Knowledge hub index: {hub / '_index.md'}" in pack
     assert f"Lesson candidates: {home / '.legion/knowledge-candidates.md'}" in pack
     assert candidates not in pack
     assert "Unreconciled launch" not in pack

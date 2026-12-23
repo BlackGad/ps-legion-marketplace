@@ -145,7 +145,7 @@ Every placement checks the selected account live in the runner before staging in
 
 ### Takeover brief
 
-Start with `overseer` on the owner's request or the start prompt. If the hook supplied a call ID, pass it as `session`. Without a hook, call `overseer({})` from the launch. If it returns a list, open a session through `legion`. If the tool is missing or fails, tell the owner and stop Guardian work. Keep the call ID in the calling chat. The shell form `legion mcp overseer` prints successful answers as text and refusals with the JSON error envelope.
+Start with `overseer` on the owner's request or the start prompt. If the hook supplied a call ID, pass it as `session`. If the hook gave no ID or the answer says the ID is for a different launch, call `overseer({})` from the launch. If it returns a list, open a session through `legion`. If the tool is missing or still fails, tell the owner and stop Guardian work. If the base names an unreadable file, follow the repair it gives and reread the base before writes or dispatch. Keep the call ID in the calling chat. The shell form `legion mcp overseer` prints successful answers as text and refusals with the JSON error envelope.
 
 Use the shared [paged read instructions](plugins/legion/skills/legion-overseer/references/read-tools.md#paged-reads). Each continuation requires the same Guardian launch and a valid receipt.
 
