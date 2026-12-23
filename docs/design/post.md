@@ -351,7 +351,9 @@ One letter has one destination. It carries the sender's stable message ID, an op
 
 Legion sets no limit for the size of a file, their number or the size of a letter with its files.
 
-- Files go directly to disk and from there to the reader, piece by piece. Legion does not hold a whole file in memory.
+- A video of several gigabytes is an ordinary case. Files go directly to disk and from there to the reader, piece by piece. Legion does not hold a whole file in memory.
+- A transfer has no time limit as long as data still moves.
+- An upload that breaks starts again, and Post keeps nothing of it.
 - If the disk is full, Post refuses the letter, says so and removes what already arrived. It does not delete waiting mail to make room.
 - A provider or a program can have a limit of its own, for example Telegram. Post then does not accept the letter for that topic and tells the Guardian the limit.
 
@@ -588,30 +590,50 @@ The text of a message is JSON and names its files:
 }
 ```
 
-Each file has its own address and comes as plain bytes with its type. So the program needs no special reader, saves a file directly to disk and fetches only a broken one again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again.
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
 
 The files stay until the program reports a result that ends the entry.
 
 #### Commands for a channel
 
-A program with topics mode gets the owner's changes as entries too:
+A program gets the owner's changes as entries too:
 
 ```json
-{ "id": "e42", "kind": "command", "command": "rename_topic", "topic": "t7", "name": "releases" }
+{ "id": "e42", "kind": "command", "command": "topic_update", "topic": "t7", "name": "releases" }
 ```
 
 | Command | Carries | Counts in Legion |
 | --- | --- | --- |
-| `set_mode` | `simple` or `topics` | After `done`. A switch to simple mode removes the topics then |
-| `create_topic` | Topic ID and name | After `done`. No message goes there before |
-| `rename_topic` | Topic ID and new name. The ID stays | After `done` |
-| `delete_topic` | Topic ID | At once. Nothing more goes there |
+| `mode_update` | `simple` or `topics` | After `done`. A switch to simple mode removes the topics then |
+| `topic_add` | Topic ID and name | After `done`. No message goes there before |
+| `topic_update` | Topic ID and new name. The ID stays | After `done` |
+| `topic_delete` | Topic ID | At once. Nothing more goes there |
+| `menu_update` | The whole [menu](#the-menu) | After `done` |
 
+- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` when it can show a menu.
 - A command names the wanted state, so a repeat does no harm.
 - The program answers `done`, `retry` or `failed`. Until then the page of the channel shows "waiting for the program". After `failed`, or without an answer for seven days, the old state stays and the page shows why.
 - A newer change of the same thing replaces a command that still waits.
 - After a restart the program can compare its topics with `GET /channel`.
 - A built-in channel gets the same commands and turns them into calls of its provider. Post needs no special rule for one channel.
+
+#### The menu
+
+A channel that can show a menu offers the owner a list to choose from, such as the menu of a Telegram bot. `menu_update` always carries the whole list:
+
+```json
+{
+  "id": "e44", "kind": "command", "command": "menu_update",
+  "items": [
+    { "name": "status", "text": "What is running and what needs you" },
+    { "name": "limits", "text": "How much is left on each account" }
+  ]
+}
+```
+
+- A choice comes back as an ordinary message with `"menu": "status"`. It has the same rights as text that the owner types in that topic, not more.
+- An empty list removes the menu.
+- `GET /channel` gives the current menu too.
 
 #### What a program can carry
 
@@ -620,6 +642,7 @@ A program says this after the owner's yes and each time it starts, because a new
 - files, images and recorded messages, separately for each direction, and their largest size if the program has one
 - its text format and the longest text of one message
 - whether it knows replies and threads
+- whether it can show a menu
 
 In the same call, the program can state narrower limits for a topic. Without this call, Post sends only plain text. If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the program says later that it cannot carry the file, the waiting entry fails.
 
@@ -723,6 +746,8 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
 - The part for Telegram carries out [the commands for a channel](#commands-for-a-channel).
+- Telegram takes files up to 50 MB from a bot and gives it files up to 20 MB. For a larger file Post tells the sender this limit.
+- A bot can show [a menu](#the-menu).
 - A bot has all four abilities. [Post switches the mode](#switching-the-mode-of-a-bot) in Telegram itself.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
