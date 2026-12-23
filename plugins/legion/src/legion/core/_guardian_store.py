@@ -97,7 +97,10 @@ def _record_bytes(guardian: Guardian) -> bytes:
 
 def create_guardian(home: Path, guardian: Guardian, text: str) -> Path:
     profile = guardian_profile(home, guardian.id)
-    profile.parent.mkdir(parents=True)
+    try:
+        profile.parent.mkdir(parents=True)
+    except FileExistsError:
+        raise ValueError(f"{guardian.id} already exists") from None
     profile.write_text(text, encoding="utf-8", newline="\n")
     save_guardian(home, guardian)
     return profile

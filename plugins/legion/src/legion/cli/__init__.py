@@ -16,6 +16,12 @@ from typing import (
 
 import click
 
+from legion.cli._output_options import (
+    color_enabled,
+    no_color_option,
+    terminal_width,
+    width_option,
+)
 from legion.core import _home, _plugin, _self_replacement
 from legion.core._exchange_archive import EXCHANGE_TOOLS
 from legion.core._output import NO_ACCOUNTS, error_line
@@ -109,8 +115,11 @@ class _LegionGroup(click.Group):
 @click.group(cls=_LegionGroup, invoke_without_command=True, context_settings={"ignore_unknown_options": True}, help="Legion commands")
 @click.option("--version", is_flag=True, is_eager=True, expose_value=False, callback=_show_version, help="Show the version and exit.")
 @click.option("--home", type=click.Path(path_type=Path), help="Use this folder as the parent of .legion.")
+@no_color_option
 @click.pass_context
-def main(context: click.Context, home: Optional[Path]) -> None:
+def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
+    if no_color:
+        context.color = False
     # A pipe on Windows defaults to the ANSI code page; messages carry any text.
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -537,8 +546,10 @@ def status(context: click.Context, as_json: bool) -> None:
 @click.option("--id", "accounts", multiple=True, help="Account to check. Repeat to select several.")
 @click.option("--details", is_flag=True, help="Show all windows and resets in the detailed text table.")
 @click.option("--json", "as_json", is_flag=True, help="Print typed limits as JSON. Use --id to name accounts.")
+@no_color_option
+@width_option
 @click.pass_context
-def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool) -> None:
+def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_json: bool, no_color: bool, width: int | None) -> None:
     from legion.cli._answer import exit_with_error, print_answer
     from legion.core._launch_record import LAUNCH_ID, read_launch_account
     from legion.core._plugin import PackagedToolsError
@@ -548,7 +559,6 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         configured_accounts,
         limits as limits_report,
         report_lines,
-        table_lines,
     )
 
     _select_home(context, context.obj, as_json=as_json)
@@ -571,13 +581,13 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         if details:
             lines = report_lines(reports)
         else:
-            columns = None
-            if sys.stdout.isatty():
-                with suppress(OSError, ValueError):
-                    columns = os.get_terminal_size(sys.stdout.fileno()).columns
+            from legion.cli._limits_view import limits_view
+            from legion.console import Renderer
+
             session = read_launch_account(_home.legion_home(context.obj), os.environ.get(LAUNCH_ID, ""))
-            table = "\n".join(table_lines(reports, session=session, columns=columns))
-            click.echo(table.encode("utf-8") if hasattr(sys.stdout, "buffer") else table)
+            color = color_enabled(sys.stdout, no_color=no_color or context.color is False)
+            renderer = Renderer(width=width if width is not None else terminal_width(sys.stdout), color=color)
+            renderer.write(limits_view(reports, session=session), sys.stdout)
             return
     except (LimitsError, PackagedToolsError) as error:
         if as_json:

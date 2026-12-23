@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Optional, TextIO
 
-from legion.core._context import READ_CONTEXT, guardian_text
 from legion.core._home import (
     REQUIRED_FILES,
     find_repo_root,
@@ -16,6 +15,7 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
+from legion.core._launch_context import READ_CONTEXT, guardian_text
 from legion.core._launch_record import (
     LAUNCH_ID,
     is_member,

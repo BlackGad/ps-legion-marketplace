@@ -1,45 +1,48 @@
 # Playable demo
 
-A mock of the interactive `legion` pages described in [Guardians and their context](../guardians.md), [Post](../post.md) and [Console output](../console.md). Accounts, limits, bots and sessions are invented. It starts no tool, sends no message and opens no connection. It keeps what you enter in two `*-state.json` files in this folder, which Git ignores.
-
-This folder is temporary. Remove it when `legion` has these pages. The documents decide where the demo and a document differ, and no product code imports from here.
+Play the pages in [Guardians and their context](../guardians.md), [Post](../post.md) and [Console output](../console.md). The demo keeps invented state in two ignored `*-state.json` files beside the script. Tools, messages, key changes, and repository setup are simulated. Use invented text for every token prompt.
 
 ## Start
 
-You need [uv](https://docs.astral.sh/uv/). The first start downloads Python 3.12 if needed, and the libraries. Nothing is installed into the repository.
+The launcher uses [uv](https://docs.astral.sh/uv/) with Python 3.12 and the demo's pinned requirements. With those already cached, set `UV_OFFLINE=1` to run offline.
 
 ```powershell
+.\demo.cmd sample
 .\demo.cmd
 ```
 
-On Linux and macOS, from this folder:
+You can call `demo.cmd` by its path from another folder. On Linux and macOS, run these from the demo folder:
 
 ```sh
+uv run --no-project --python 3.12 --with-requirements requirements.txt python legion.py sample
 uv run --no-project --python 3.12 --with-requirements requirements.txt python legion.py
 ```
 
-| Command | What it does |
-| --- | --- |
-| `.\demo.cmd` | The interactive pages |
-| `.\demo.cmd sample` | Replaces the demo data with two Guardians, three sessions and some channels |
-| `.\demo.cmd reset` | Clears the demo data, like on a new computer |
-| `.\demo.cmd limits` | The limits table as a plain command |
-| `.\demo.cmd mcp overseer` | What a chat gets when the owner says "start overseer" |
-| `.\demo.cmd post` | Channels as plain commands |
+- **Sessions.** Enter on a recent session to return to its conversation. Press `r`, `p` or `x` to rename, pin or delete it. Use **Continue existing session on another account…** to start with a copy of its handoff. Use `sample --many` for a longer list or `sample --no-accounts` for the account setup hint.
+- **Try a chat.** This page stands in for an open chat in a tool, and is only in the demo. Say `start overseer`, pick river, then try `rename session shop checkout`, `read shop`, `fix login in shop`, or `check mail in blog`. Say `review the change in shop` to try delegation. To trigger notes compaction, repeat a long note using `remember` followed by the note.
+- **Inbox.** Open a letter to see its conversation. Sample letters `101a` and `101b` move together when you give either of them to another Guardian.
+- **Channels.** Try a test message in a topic, enable orders with the typed answer `yes`, change its repository, then try an earlier reply. The bot is `@my_test_bot` and the own program is `fern.example`. Its key page lets you simulate first use, expiration, or stopping the old key. For repository prompts, use `X:\demo\shop` or `X:\demo\blog`. Tab completes the invented paths, including `X:\demo\shop\src`.
+- **Exit.** Press Esc to go back. On the first page, Esc asks “Leave Legion?” and selecting **Exit** leaves at once.
 
-Do not type a real bot token. Any text works.
+## Plain commands
 
-## Not in the demo
+Use `session list`, `guardian list`, `channel list`, `inbox list`, `status`, or `limits` after `demo.cmd`. For example:
 
-- `--json`, `--no-color`, and the layout for a very narrow window
-- Renaming a session from a chat
-- Letters for a repository, and delegating to another Guardian
-- Changing the token of a bot, and two keys working at the same time
+```powershell
+.\demo.cmd session list --width 70 --no-color
+.\demo.cmd inbox list --json
+.\demo.cmd session rename 7c1e "shop checkout"
+.\demo.cmd mcp overseer
+.\demo.cmd mcp overseer --guardian river --chat shop-demo
+```
 
-## Check
+The shell tool lists short IDs and returns the call ID only when it attaches to or starts a session. Give that ID to `--session` together with `--title` or `--handoff` to change the calling session. `post` has plain commands to prepare a purpose, rename or remove a topic, revoke orders, and remove a channel. Review prepared purposes and pair channels in the interactive window. `reset` clears only the demo state.
 
-`check.py` and `check_legion.py` play the pages with scripted keys and use their own temporary data:
+## Scripted plays
+
+Run these from the demo folder. The scripts use separate scratch state. Pass a group name to run just that play or use `--pictures 70` or `--pictures 120` to save text pictures under `.legion/temp/` in the checkout.
 
 ```sh
-uv run --no-project --python 3.12 --with-requirements requirements.txt python check.py
+uv run --offline --no-project --python 3.12 --with-requirements requirements.txt python check.py
+uv run --offline --no-project --python 3.12 --with-requirements requirements.txt python check_legion.py
 ```

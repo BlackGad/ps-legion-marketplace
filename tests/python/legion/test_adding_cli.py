@@ -25,6 +25,8 @@ from dispatch_fakes import reserve
 from fake_cli import sample_listing
 from launch_fakes import authorize, register_launch, seed_guardian
 from legion.cli import main
+from legion.cli._limits_view import limits_view
+from legion.console import Renderer
 from legion.core import (
     _lifetime,
     _plugin,
@@ -32,7 +34,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._context import READ_CONTEXT
+from legion.core._launch_context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
     run_folder,
@@ -70,7 +72,7 @@ from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.installation import _update
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
-from legion.services.limits import AccountLimits, check_account, table_lines
+from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import (
     LimitRow,
@@ -289,7 +291,9 @@ def test_catalog(sample: Agent, tmp_path: Path) -> None:
 
 def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
-    assert [cell.strip() for cell in table_lines([report])[3].split("│")[1:-1]] == ["🟩 fixture-sample", "70%    not started", "–", "–", "–"]
+    output = StringIO()
+    Renderer().write(limits_view([report]), output)
+    assert [cell.strip() for cell in output.getvalue().splitlines()[3].split("│")[1:-1]] == ["🟩 fixture-sample", "70%    not started", "–", "–", "–"]
 
 
 @pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])

@@ -652,7 +652,7 @@ def test_help_does_not_import_command_modules() -> None:
         "except SystemExit:\n"
         "    pass\n"
         "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._inbox', "
-        "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio') if name in sys.modules]\n"
+        "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio', 'rich') if name in sys.modules]\n"
         "assert not loaded, loaded\n"
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)

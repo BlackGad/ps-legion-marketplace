@@ -1,108 +1,188 @@
-"""Plays `legion` with scripted keys."""
-import time
+"""Play the start, Guardian, chat and Inbox screens with invented data."""
+import json
+import re
 
 import replay
-from replay import DOWN, ENTER, ESC, UP
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.output import DummyOutput
+from click.testing import CliRunner
+from rich.cells import cell_len
 
 import legion
 import look
 import post
-from sessions import FILE, Memory, Session
+from replay import ENTER, ESC
+from sessions import Memory
 
 
-def play(name, keys, output=None):
-    print(f"\n######## {name}")
-    replay.play(lambda: legion.legion([], standalone_mode=False), keys, output)
-    return Memory.load()
+def root():
+    legion.legion([], standalone_mode=False)
 
 
-def duties(memory, name):
-    return list(memory.guardians[name].duties)
+def data():
+    Memory.sample().save()
+    post.State.sample().save()
 
 
-FILE.unlink(missing_ok=True)
-m = play("clean computer", ENTER + "river" + ENTER + "developer" + ENTER + ENTER + "fix login" + ENTER)
-assert list(m.guardians) == ["river"] and duties(m, "river") == ["developer"] and m.sessions[0].work == "fix login" and m.sessions[0].account == "claude-a", m
-Memory.sample().save()
-m = play("continue: one step", DOWN + ENTER)
-assert m.session("7c1e").account == "claude-a" and m.session("7c1e").ago == "just now" and len(m.sessions) == 3, m
-m = play("empty account offers another", DOWN * 3 + ENTER + ENTER + ENTER)
-new = m.sessions[-1]
-assert len(m.sessions) == 4 and (new.came_from, new.account, new.guardian, new.work) == ("e94a", "claude-a", "river", "blog: search") and m.session("e94a").account == "claude-b", m
-assert [item.id for item in m.recent()] == [new.id, "7c1e", "b20d"] and len(m.recent(True)) == 4, m
-m = play("show the older one too and continue it", DOWN * 4 + ENTER + "p" + ESC + ENTER)                # "Show all 4 sessions" selects the first hidden one
-assert m.session("e94a").pinned, m
-Memory.sample().save()
-m = play("move by hand", DOWN * 4 + ENTER + ENTER + ENTER)
-assert m.session("7c1e").account == "claude-a" and (m.sessions[-1].came_from, m.sessions[-1].account, m.sessions[-1].work) == ("7c1e", "codex-a", "shop: payment page"), m
-Memory.sample().save()
-before = Memory.load()
-assert play("Esc everywhere", ENTER + DOWN + ENTER + ESC + ESC + DOWN * 3 + ENTER + ESC + DOWN * 4 + ENTER + ENTER + ESC + ESC + ESC + ENTER) == before
-m = play("empty account refused, new Guardian", ENTER + DOWN + DOWN + ENTER + "fern" + ENTER + ESC + ENTER + "news" + ENTER + DOWN + DOWN + ENTER + UP + ENTER + "write news" + ENTER)
-assert duties(m, "fern") == ["news"] and m.sessions[-1].guardian == "fern" and m.sessions[-1].account == "codex-a", m
-Memory.sample().save()
-m = play("pin the last, it goes on top", DOWN * 3 + "p" + UP + UP + ENTER + ESC + ESC + ENTER)
-assert [item.id for item in m.recent()] == ["e94a", "7c1e", "b20d"], m
-m = play("unpin", DOWN + "p" + ESC + ENTER)
-assert [item.id for item in m.recent()] == ["7c1e", "b20d", "e94a"], m
-m = play("rename adds to the name; Esc keeps it", DOWN + "r" + " 2" + ENTER + "r" + "zzz" + ESC + ESC + ENTER)
-assert m.session("7c1e").work == "shop: payment page 2", m
-m = play("delete: Enter means no, Esc too, y deletes", DOWN * 2 + "x" + ENTER + "x" + ESC + "x" + "y" + ESC + ENTER)
-assert [item.id for item in m.recent()] == ["7c1e", "e94a"], m
-before = Memory.load()
-assert play("letters do nothing elsewhere", "x" + "r" + "p" + UP + "x" + ESC + ENTER) == before
-Memory.sample().save()
-m = play("Guardian page: new duty", DOWN * 5 + ENTER * 2 + DOWN * 5 + ENTER + "tester" + ENTER + ESC * 3 + ENTER)
-assert duties(m, "river") == ["developer", "tester"], m
-Memory.sample().save()
-before = Memory.load()
-assert play("Channels, Limits, Status and back", DOWN * 6 + ENTER + UP + ENTER + DOWN + ENTER + DOWN + ENTER + DOWN + ENTER) == before
-Memory.sample().save()
-post.State.sample().save()
-GUARDIANS = DOWN * 5 + ENTER
-RIVER = GUARDIANS + ENTER  # name (selected), character, notes, remove, developer, + new duty, back
-m = play("duty: Enter changes it, r too; the only duty stays", RIVER + DOWN * 4 + ENTER + "s" + ENTER + "r" + " and more" + ENTER + "x" + ESC * 3 + ENTER)
-assert duties(m, "river") == ["developers and more"], m
-m = play("duty: x deletes one of two", GUARDIANS + DOWN + ENTER + DOWN * 4 + "x" + "y" + ESC * 3 + ENTER)
-assert duties(m, "stone") == ["release news"], m
-m = play("character and notes", RIVER + DOWN + ENTER + "!" + ENTER + DOWN + ENTER + DOWN * 2 + ENTER + "Speak plainly." + ENTER + UP + "x" + "y" + UP + ENTER + " Yes." + ENTER + ESC * 4 + ENTER)
-assert m.guardians["river"].character == "calm and brief!", m
-assert m.guardians["river"].notes == ["Ask me before a merge. Yes.", "Speak plainly."], m
-m = play("rename a Guardian: sessions and channels follow", GUARDIANS + "r" + "2" + ENTER + ESC * 2 + ENTER)
-assert list(m.guardians) == ["river2", "stone"] and m.session("7c1e").guardian == "river2" and post.State.load().places[0].guardians == ["river2"], m
-assert play("Esc again stays, Exit leaves without a question", ESC + ESC + ESC + "n" + UP + ENTER) == m
-before = m
-assert play("remove: Enter means no", GUARDIANS + "x" + ENTER + ESC * 2 + ENTER) == before
-m = play("remove a Guardian", GUARDIANS + ENTER + DOWN * 3 + ENTER + "y" + ESC * 2 + ENTER)
-assert list(m.guardians) == ["stone"] and all(item.guardian == "stone" for item in m.sessions) and post.State.load().places[0].purpose is None, m
-# 20 sessions on a screen of 16 lines: the selected row and the keys line are always visible
-m = Memory.sample()
-m.sessions = [Session(f"{n:04x}", "river", "claude-a", "C:/", f"work {n}", time.time() - n * 60) for n in range(20)]
-m.save()
-seen, real = [], look.TableMenu.draw
-def watch(menu):
-    menu.drawn_at = menu.at  # a fast key can move the pointer before the drawing is reported
-    if not menu.application.after_render._handlers[1:]:
-        def after(app):
-            info = menu.window.render_info
-            line = list(menu.values)[menu.drawn_at]
-            seen.append((menu.picked(), info.first_visible_line() <= line <= info.last_visible_line(), info.window_height))
-        menu.application.after_render += after
-    return real(menu)
-look.TableMenu.draw = watch
-class Small(DummyOutput):
-    def get_size(self):
-        return Size(rows=16, columns=100)
-m = play("20 sessions on a small screen", DOWN * 9 + ENTER + DOWN * 10 + "p" + ESC + ENTER, Small())
-look.TableMenu.draw = real
-assert all(visible for _, visible, _ in seen) and {height for *_, height in seen} == {13}, seen
-assert m.recent()[0].id == f"{18:04x}", m.recent()[0]
-# connect a channel and link it, starting from the main screen
-post.State().save()
-Memory.sample().save()
-play("Channels: connect", DOWN * 6 + ENTER + ENTER * 2 + "tok" + ENTER + "y" + ESC * 3 + ENTER)
-s = post.State.load()
-assert list(s.pairs) == ["@my_test_bot"] and len(s.places) == 1, s
-print("ALL LEGION PLAYS PASSED")
+def sessions(output, pictures):
+    Memory().save()
+    post.State().save()
+    replay.play(root, [
+        ("Start", "@new"), "river" + ENTER, "developer" + ENTER, "@claude-a",
+        ("First session in chat", "read shop" + ENTER), "fix login" + ENTER, "n",
+        ESC, ESC, ENTER,
+    ], output, pictures)
+    memory = Memory.load()
+    assert list(memory.guardians) == ["river"] and memory.sessions[0].work == "fix login"
+    assert memory.sessions[0].declined == ["shop"] and memory.sessions[0].account == "claude-a"
+    data()
+    replay.play(root, [
+        ("Populated start", "%p = e94a"), "%r = 7c1e", " 2" + ENTER,
+        "%x = b20d", ENTER, "%x = b20d", "y",
+        "@= 7c1e", ESC,
+        "@= e94a", ("Empty account", "@move"), "@claude-a", ("Continue from the handoff", ESC),
+        "%p = e94a", "@all", ESC, "n", "@back",
+    ], output, pictures)
+    memory = Memory.load()
+    assert not memory.session("b20d") and not memory.session("e94a").pinned
+    assert memory.session("7c1e").work == "shop: payment page 2"
+    assert len(memory.sessions) == 3 and memory.sessions[-1].came_from == "e94a"
+    assert memory.sessions[-1].account == "claude-a" and memory.session("e94a").account == "claude-b"
+
+    Memory(accounts_ready=False).save()
+    replay.play(root, ["@new", "fern" + ENTER, "editor" + ENTER,
+                       ("No accounts", ENTER), "@back"], output, pictures)
+    assert list(Memory.load().guardians) == ["fern"] and not Memory.load().sessions
+
+    data()
+    run = CliRunner().invoke
+
+    def mcp(*args):
+        result = run(legion.legion, ["mcp", "overseer", *args])
+        return json.loads(result.output)
+
+    items = mcp()["data"]["sessions"]
+    assert all("call_id" not in item for item in items)
+    started = mcp("--guardian", "river", "--chat", "first")["data"]["session"]
+    short, call = started["id"], started["call_id"]
+    assert re.fullmatch(r"[0-9a-f]{4}-[0-9a-f]{6}", call) and call.startswith(short + "-")
+    assert not mcp("--session", call, "--chat", "other")["ok"]
+    assert mcp("--session", call, "--chat", "first", "--title", "shop checkout",
+               "--handoff", "Check the test report.")["data"]["session"]["title"] == "shop checkout"
+    reopened = mcp("--session", short, "--chat", "first")["data"]["session"]
+    assert reopened["id"] == short and reopened["call_id"] != call
+    assert mcp("--session", reopened["call_id"], "--chat", "first")["data"]["session"] == reopened
+    assert not mcp("--session", call)["ok"]
+    copy = mcp("--session", short, "--chat", "other")["data"]
+    assert copy["session"]["id"] != short and copy["session"]["came_from"] == short
+    assert copy["context"]["handoff"] == "Check the test report."
+    assert not mcp("--session", short, "--title", "wrong")["ok"]
+    assert run(legion.legion, ["session", "rename", short, "shop"]).exit_code == 0
+    assert Memory.load().session(short).work == "shop"
+    assert run(legion.legion, ["sample", "--many"]).exit_code == 0
+    memory = Memory.load()
+    last = memory.recent(True)[-1].id
+    replay.play(root, ["@all", f"%p = {last}", ESC, ENTER], replay.Window(output.size.columns, rows=16))
+    assert Memory.load().recent()[0].id == last
+
+
+def guardians(output, pictures):
+    data()
+    replay.play(root, [
+        "@guardians", ("Guardians", "@= river"), ("Guardian settings", "@character"),
+        "!" + ENTER, "@notes", ("Guardian notes", "@new"), "Speak plainly." + ENTER, ESC,
+        "@add-duty", "tester" + ENTER, "%r duty tester", "s" + ENTER,
+        "%x duty testers", "y", ESC, "%r = river", "2" + ENTER, "%x = river2", ENTER, ESC,
+        "@guardians", "%x = river2", "y", ESC, "@back",
+    ], output, pictures)
+    memory = Memory.load()
+    assert "river2" not in memory.guardians and all(item.guardian != "river2" for item in memory.sessions)
+    state = post.State.load()
+    assert state.places[0].purpose is None and state.unfinished()[0].guardian == "river2"
+    assert not state.unfinished()[0].taken
+
+
+def chat(output, pictures):
+    data()
+    memory = Memory.load()
+    notes = ["Use the shop vocabulary in status updates.", "Ask before publishing owner-facing changes.",
+             "Keep the summary short and put the decision first."]
+    memory.guardians["river"].notes = [*notes, notes[0]]
+    memory.save()
+    replay.play(root, [
+        "@chat", ("Open chat", "start overseer" + ENTER), ("Overseer choice", "@guardian river"),
+        ("Attached chat", "rename session shop notes" + ENTER),
+        "read blog" + ENTER, "fix login in blog" + ENTER, ("Seal offer", "n"),
+        "fix search in blog" + ENTER, "fix login in shop" + ENTER, "y", "check mail in blog" + ENTER,
+        ("Repository letter question", "@back to mail"),
+        "check mail in blog" + ENTER, "remember " + notes[1] + ENTER, ("Compaction decline", "n"),
+        ("Conversation after decline", ESC), "@chat", "start overseer fern" + ENTER,
+        "check mail in blog" + ENTER, ESC, "@back",
+    ], output, pictures)
+    memory = Memory.load()
+    river, fern = memory.sessions[-2:]
+    assert river.work == "shop notes" and river.declined == ["blog"] and memory.sealed == ["shop"]
+    assert memory.compaction_declined["river"] and not memory.note_backups
+    letter = next(item for item in post.State.load().letters if item.id == "101c")
+    assert letter.asked and letter.passed == ["river"] and letter.taken == fern.id and letter.handled
+    assert sum("without blog" in line for line in river.conversation) == 1
+
+    memory.guardians["river"].notes += ["Keep questions next to the decision they change."] * 4
+    memory.save()
+    replay.play(root, [
+        "@chat", "start overseer river" + ENTER, "remember " + notes[2] + ENTER,
+        ("Compaction proposal", "y"), ("Compaction accepted", ESC), "@back",
+    ], output, pictures)
+    memory = Memory.load()
+    assert memory.note_backups["river"] and memory.guardians["river"].notes == [
+        *notes, "Keep questions next to the decision they change."
+    ]
+
+
+def delegation(output, pictures):
+    data()
+    state = post.State.load()
+    state.letters = [post.Letter("101c", "Proofread the welcome page.", "owner", repo="blog")]
+    state.save()
+    replay.play(root, [
+        "@chat", "start overseer river" + ENTER, "check mail in blog" + ENTER,
+        "@delegate", ("Pick a delegate", "@fern"), ("Delegate approval", "y"), ESC,
+        "@inbox", "@101c", "@give", "@stone", "y", ESC,
+        "@chat", "start overseer fern" + ENTER, "check mail" + ENTER, ESC,
+        "@chat", "start overseer stone" + ENTER, "check mail" + ENTER,
+        ("Delegated result in chat", ESC), "@back",
+    ], output, pictures)
+    first, request, result = post.State.load().letters
+    assert request.guardian == "fern" and result.guardian == first.guardian == "stone"
+    assert request.first == result.first == first.id and result.result
+    assert first.handled and request.handled and result.handled
+
+
+def mail_and_output(output, pictures):
+    data()
+    replay.play(root, [
+        "@inbox", ("Inbox", "@101b"), ("Letter conversation", "@give"),
+        ("Inbox recipient", "@fern"), ("Move both letters", "n"), "@101a", "@give", "@fern", "y",
+        "@101f", "@remove", ("Remove a letter", "y"), ESC, "@status", ENTER, "@limits", ENTER, "@back",
+    ], output, pictures)
+    state = post.State.load()
+    first, result, _, _, _, gone = state.letters
+    assert first.guardian == result.guardian == "fern" and first.first_address == "river · shop"
+    assert all(item.level == "Information" and not item.source and not item.taken for item in (first, result))
+    assert gone.handled and first.id in [letter.id for letter in state.unfinished()]
+    run = CliRunner().invoke
+    for command, word in ((["session", "list"], "7c1e"), (["guardian", "list"], "river"),
+                          (["channel", "list"], "@my_test_bot"), (["inbox", "list"], "101a"),
+                          (["status"], "Service"), (["limits"], "codex-a")):
+        wide = run(legion.legion, [*command, "--no-color", "--width", "120"])
+        narrow = run(legion.legion, [*command, "--width", "28"])
+        view = run(legion.legion, [*command, "--json", "--width", "16", "--no-color"])
+        assert wide.exit_code == narrow.exit_code == view.exit_code == 0, (wide.exception, narrow.exception, view.exception, wide.output, narrow.output, view.output)
+        assert word in wide.output and word in narrow.output and "\x1b" not in narrow.output
+        assert max(map(cell_len, narrow.output.splitlines())) <= 28, narrow.output
+        assert json.loads(view.output)["ok"] and "call_id" not in view.output
+        if pictures is not None:
+            rendered = run(legion.legion, [*command, "--no-color", "--width", str(output.size.columns)])
+            pictures["Plain " + " ".join(command)] = rendered.output.strip()
+
+
+if __name__ == "__main__":
+    replay.run_plays({"sessions": sessions, "guardians": guardians, "chat": chat, "delegation": delegation, "mail-output": mail_and_output})
