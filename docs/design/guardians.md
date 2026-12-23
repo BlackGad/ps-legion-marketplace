@@ -149,13 +149,13 @@ The console also does what must happen before a tool runs: it picks the account,
 
 ### Naming, pinning and deleting
 
-A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
+A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. A rename waits briefly for a launch to finish its session update. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
 
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
 | Rename | Any session | **Built.** `legion session rename <id> <title>` | **Built.** Only the calling session, when its title is Guardian-owned or empty |
 | Pin, so that it stays on top of the list | Any session | No | No |
-| Delete | Any session, after a question | No | No |
+| Delete | **Not built.** Any session, after a question | No | No |
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
@@ -386,9 +386,11 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 ## Changing and removing a Guardian
 
+**Not built.**
+
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
-- **Not built.** Removing a Guardian lists its character, notes, duties, handoff and sessions. One confirmation removes them, including [running sessions](#naming-pinning-and-deleting).
+- Removing a Guardian lists its character, notes, duties, handoff and sessions. One confirmation removes them, including [running sessions](#naming-pinning-and-deleting).
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
 - Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 

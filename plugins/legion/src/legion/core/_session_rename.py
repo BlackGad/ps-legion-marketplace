@@ -13,6 +13,7 @@ from legion.core._session_store import (
     read_session,
     save_session,
     sessions_folder,
+    SESSION_LOCK_SECONDS,
     SHORT_ID,
 )
 
@@ -36,7 +37,7 @@ def rename_session(home: Path, prefix: str, title: str, *, list_command: str = "
 
     # Launch admission updates last_used under this same lock.
     try:
-        with FileLock(guardians_lock(home), timeout=0):
+        with FileLock(guardians_lock(home), timeout=SESSION_LOCK_SECONDS):
             by_owner = launch_id is None
             if launch_id is not None:
                 registration = guardian_registration(home, launch_id)

@@ -42,7 +42,6 @@ from legion.core._launch_record import (
     launch_path,
     publish_launch,
 )
-from legion.core._live_launch import LiveLaunch
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._session_store import (
     create_session,
@@ -239,16 +238,7 @@ def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
         raise OverseerError(f"{token} is missing; {state.setup}")
 
 
-def _check_requested_channels(home: Path, settings: PersonalisationSettings, guardian: str, channels: tuple[str, ...]) -> None:
-    if channels:
-        busy = {channel: row for row in _stop_event.awake_launches(home) for channel in row.channels}
-        for channel in channels:
-            if holder := busy.get(channel):
-                _owned_channel(settings, channel, guardian)
-                raise OverseerError(f"channel {channel} is used by {holder.session_label}; close it first")
-
-
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: dict[str, LiveLaunch]) -> dict[str, Path]:
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
@@ -260,14 +250,6 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             raise OverseerError(CHANNEL_CHANGED)
         state = descriptor.states.get(agent.tool)
         folder = _home.channel_folder(state.folder, channel_id, home) if state is not None else None
-        holder = busy.get(channel_id)
-        if holder is not None:
-            reason = f"channel {channel_id} is used by {holder.session_label}"
-            if channel_id in launch.required_channels:
-                raise OverseerError(f"{reason}; close it first")
-            del launch.channels[kind]
-            click.echo(f"{reason}; starting without it", err=True)
-            continue
         if state is not None and folder is not None:
             if reason := _receivers.check_receiver(folder, descriptor, home):
                 if channel_id in launch.required_channels:
@@ -499,7 +481,6 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
             live = list(_stop_event.awake_launches(home))
             if resumed and any(row.session_id == launch.session_id for row in live):
                 raise OverseerError(f"session {launch.session_id} is already running; run legion again to start a new session")
-            busy = {channel: row for row in live for channel in row.channels}
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
                 settings = _settings_io.load(home)
@@ -510,7 +491,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
                 _require_overseer(agent.tool)
-                folders = _admit_channels(settings, agent, launch, home, busy)
+                folders = _admit_channels(settings, agent, launch, home)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
                     token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
@@ -729,7 +710,6 @@ def _select_launch(
 ) -> Launch:
     use_saved_account = not (account or tool or channels)
     continues = use_saved_account and not no_channel
-    _check_requested_channels(home, settings, guardian, channels)
     known = {agent.id: agent for agent in settings.agents if _leads(settings, agent)}
     sessions = []
     if use_saved_account or pick:

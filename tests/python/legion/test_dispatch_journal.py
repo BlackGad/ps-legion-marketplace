@@ -92,7 +92,6 @@ def collect(home: Path, id: str, capsys: pytest.CaptureFixture[str], *extra: str
 def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
     assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
     assert _journal.worktree_conflict(tmp_path, "wt") == ("task-1", "pending")
-    assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
     message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion mcp dispatch -p action collect -p id task-1\."
     with pytest.raises(_journal.DispatchError, match="dispatch task-1 is still starting"):
         _journal.close_dispatch(tmp_path, "task-1")
@@ -134,20 +133,6 @@ def test_task_key_in_other_repository_is_not_refused(tmp_path: Path) -> None:
     reserve_task_key(tmp_path, repo, key)
     assert _journal.task_dispatch(tmp_path, other / ".." / "repo", key, skip=None) == "task-1"
     assert _journal.task_dispatch(tmp_path, other, key, skip=None) is None
-
-
-@pytest.mark.parametrize(
-    ("worker", "holds_folder", "contained"),
-    [("local", True, False), ("container", True, True), ("container:analysis", True, True), ("build-box", False, False), ("ssh:local", False, False)],
-)
-def test_account_folder_hold_uses_the_recorded_worker(tmp_path: Path, worker: str, holds_folder: bool, contained: bool) -> None:
-    folder = tmp_path / "profile"
-    launch = {"worker": worker, "fingerprint": ["claude", None, str(folder)], "remote": "pending"}
-    assert reserve(tmp_path, launch=launch)
-    assert _journal.account_dispatch(tmp_path, "claude-a", folder) == ("task-1" if holds_folder else None)
-    assert _journal.account_dispatch(tmp_path, "renamed", folder / "nested") == ("task-1" if holds_folder else None)
-    assert _journal.account_dispatch(tmp_path, "claude-a", folder, contained_only=True) == ("task-1" if contained else None)
-    assert _journal.worktree_conflict(tmp_path, "wt") == ("task-1", "pending")
 
 
 def test_unstarted_dispatch_without_a_worker_releases_its_reservation(tmp_path: Path) -> None:

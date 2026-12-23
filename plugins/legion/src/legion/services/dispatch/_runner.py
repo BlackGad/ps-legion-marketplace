@@ -5,7 +5,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -402,10 +402,16 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, wa
     except CollectError:
         stopped = None
     if stopped == "sealed":
-        raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        request = json.loads(row["request"])
+        target_exists = Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
+        if target_exists:
+            raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        stopped = None  # Keep the sealed result available for manual recovery.
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
-    with _collection_guard(home, _repo(row), background=False, warn=warn) as note:
+    repo = _repo(row)
+    # Without the checkout there is no activity log to write.
+    with _collection_guard(home, repo, background=False, warn=warn) if repo.is_dir() else nullcontext(lambda _what: None) as note:
         if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
             raise DispatchError(f"dispatch {id} changed during abandonment")
         note(f"dispatch: abandoned {id}")
@@ -435,7 +441,8 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
 def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
         repo = _repo(_row(home, id))
-        _repository.require_guardian(repo, home)
+        # An abandoned run can outlive its checkout.
+        _repository.require_guardian(None if abandon and not repo.is_dir() else repo, home)
         _journal.reconcile(home, recover_contained=False, dispatch_id=id)
         row = _row(home, id)
         launch = json.loads(row["launch"])

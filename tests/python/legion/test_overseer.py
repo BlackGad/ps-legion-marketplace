@@ -932,6 +932,8 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
     first, queued = live_codex
     original = _launch_record.read_guardian_launch(home, first.launch_id)
     assert original is not None
+    receiver = home / ".legion/channels/telegram/main/listener.pid"
+    receiver.write_text(str(os.getpid()), encoding="utf-8")
     monkeypatch.chdir(repo)
     older = create_session(home, "fixture", "codex", "codex-a", repo)
     past = datetime(2025, 1, 1, tzinfo=UTC)
@@ -948,6 +950,7 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         assert receipt is not None
         assert receipt.session_id not in (original.session_id, older.id)
 
+        receiver.unlink()
         assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
         _inbox.send("fixture", "repo-a", "message before the newest has a thread", home)
         save_thread(home, receipt.session_id, "newest-thread")
@@ -960,7 +963,7 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         assert run(["--home", str(home), "status", "--json"]) == 0
         output = capsys.readouterr()
         assert f"session {original.session_id} is already running; starting a new session" in output.err.splitlines()
-        assert f"channel main is used by session {original.session_id}; starting without it" in output.err.splitlines()
+        assert f"channel main is busy; starting without it. {receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in output.err.splitlines()
         assert "starting overseer: codex-a, console only" in output.err.splitlines()
         assert json.loads(output.out)["data"]["guardians"] == [
             {
@@ -975,17 +978,14 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         lines = [line.split() for line in capsys.readouterr().out.splitlines()]
         assert f"fixture {receipt.session_id} awake in {receipt.repo} console only".split() in lines
         assert f"fixture {original.session_id} awake in {original.repo} main".split() in lines
-        with pytest.raises(_channel.ChannelError, match=f"channel main is used by session {original.session_id}; close it first"):
-            _channel.remove(home, "main")
         _inbox.send("fixture", "repo-a", "message for the newest", home)
         pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", console_only)
-    with terminal_keys(monkeypatch):
-        assert run(["--home", str(home), "--repo", str(repo), "--channel", "main"]) == 1
-    assert f"channel main is used by session {original.session_id}; close it first" in capsys.readouterr().err
+    assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "codex-a", "--channel", "main"]) == 1
+    assert f"{receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in capsys.readouterr().err
     with terminal_keys(monkeypatch):
         assert run(["--home", str(home), "--repo", str(repo)]) == 0
     [guardian] = status(repo, home).guardians
@@ -993,6 +993,39 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
     assert (session.id, session.channel) == (original.session_id, "main")
     _inbox.send("fixture", "repo-a", "message after closing", home)
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
+    assert _channel.remove(home, "main") == (f"removed: channel main from session {original.session_id}. Unread messages stay saved; add the channel again for fixture to read them.")
+    [guardian] = status(repo, home).guardians
+    [session] = guardian.sessions
+    assert (session.id, session.channel) == (original.session_id, None)
+
+    # The removed binding's listener has stopped, while the old tool is still registered.
+    seed_guardian(home, "another", "# Another Guardian\n")
+    assert _channel.add(home, "main", "telegram", "123", "another") == "added: channel main"
+
+    def connected(_agent: Agent, _arguments: list[str], _home_dir: Path, **options: Any) -> int:
+        assert options["channels"] == {"telegram": receiver.parent}
+        assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", connected)
+    next_launch = _overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="another", selection="explicit", channels={"telegram": "main"}, required_channels=["main"])
+    assert _overseer.start_launch(repo, next_launch, in_place=True) == 0
+
+
+@pytest.mark.integration
+def test_channel_and_inbox_work_after_dismiss(repo: Path, home: Path, live_codex: tuple[_overseer.Launch, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    launch, _ = live_codex
+    monkeypatch.chdir(repo)
+    assert run(["--home", str(home), "dismiss", "--yes"]) == 0
+    capsys.readouterr()
+
+    assert deliver_owner_messages(repo, home, launch.launch_id, 1) == _receivers.STOPPED
+    _inbox.send("fixture", "repo-a", "A Guardian letter after dismiss", home)
+    monkeypatch.setenv(_launch_record.LAUNCH_ID, launch.launch_id)
+    for tool, text in (("channel", "hello"), ("inbox", "A Guardian letter after dismiss")):
+        assert run(["--home", str(home), "mcp", tool]) == 0
+        assert text in capsys.readouterr().out
+    assert not (repo / ".legion").exists()
 
 
 @pytest.mark.integration
@@ -1616,19 +1649,27 @@ def test_codex_listener_warns_once_on_the_bound_chat_unless_stopped_intentionall
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("scenario", ["send-fails", "stopped"])
+@pytest.mark.parametrize("scenario", ["send-fails", "stopped", "removed", "changed", "unreadable"])
 def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], scenario: str) -> None:
     folder = home / ".legion/channels/telegram/main"
     folder.mkdir(parents=True)
     (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
     script = recording_account.parent / "bin/record.py"
     with script.open("a", encoding="utf-8") as stream:
-        stream.write("import time\ntime.sleep(2)\n" if scenario == "send-fails" else "")
-    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 1 if scenario == "send-fails" else 60)
+        stream.write("import time\ntime.sleep(2)\n" if scenario != "stopped" else "")
+    monkeypatch.setattr(_receivers, "RECEIVER_START_TIMEOUT", 60 if scenario == "stopped" else 1)
     sends = []
 
     def post(_token, method, fields, files, **_options):
         if method == "getMyCommands":
+            if scenario == "removed":
+                _channel.remove(home, "main")
+            if scenario == "changed":
+                settings = _settings_io.load(home)
+                settings.channels[0] = settings.channels[0].model_copy(update={"target": "456"})
+                save_settings(home, settings)
+            if scenario == "unreadable":
+                _home.settings_path(home).write_text("{", encoding="utf-8")
             return []
         if method == "setMyCommands":
             return True
@@ -1639,7 +1680,7 @@ def test_claude_receiver_warning_while_the_fake_tool_runs(repo: Path, home: Path
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "claude-a"]) == 0
     output = capsys.readouterr()
-    if scenario == "stopped":
+    if scenario in ("stopped", "removed"):
         assert sends == []
         assert output.err.splitlines() == ["starting overseer: claude-a, channel main", f"session {saved_launch(repo, home).id}", "checking: telegram menu"]
     else:

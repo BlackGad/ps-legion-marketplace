@@ -41,7 +41,10 @@ from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._launch_record import (
+    GuardianLaunch,
+    is_member,
+)
 from legion.core._place import find_place
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import SHORT_ID, read_session

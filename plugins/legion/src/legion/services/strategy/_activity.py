@@ -364,7 +364,7 @@ def _open(
     _no_links(legion, state, temp)
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
-        raise error("this repository is not orchestrated")
+        raise error(_repository.MISSING_REPOSITORY_SETUP)
     author = _repository.require_guardian(repo, legion_home(home)).guardian if operation in ("write", "repair") else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
     current.author = author
@@ -413,13 +413,13 @@ def session(
     try:
         repo = repo if resolved else code_root(resolve_directory(repo))
     except (OSError, RepositoryError, RuntimeError):
-        raise refuse("this repository is not orchestrated") from None
+        raise refuse(_repository.MISSING_REPOSITORY_SETUP) from None
     try:
         if _guard.linked_worktree(repo):
             raise refuse(LINKED_REFUSAL.get(operation, ""))
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
         if repository_mode(repo) == "none":
-            raise refuse("this repository is not orchestrated")
+            raise refuse(_repository.MISSING_REPOSITORY_SETUP)
         with _guard.guard(repo) as guard:
             yield _open(repo, home, guard, operation)
     except _guard.GuardBusyError:

@@ -15,7 +15,7 @@ else:
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe
 from legion.core._launch_record import GuardianLaunch
-from legion.core._session_store import SHORT_ID, sessions_folder
+from legion.core._session_store import SESSION_LOCK_SECONDS, SHORT_ID, sessions_folder
 
 
 class Reads:
@@ -35,7 +35,7 @@ class Reads:
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open("a+b") as stream:
             stream.seek(0)
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + SESSION_LOCK_SECONDS
             while True:
                 try:
                     if os.name == "nt":

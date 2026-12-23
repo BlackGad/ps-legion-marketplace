@@ -36,6 +36,7 @@ from legion.core._text import (
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
+MISSING_REPOSITORY_SETUP = "This repository has no Legion setup."
 GENERATED_FILES = (
     *REQUIRED_FILES,
     "scripts/check-task.ps1",
