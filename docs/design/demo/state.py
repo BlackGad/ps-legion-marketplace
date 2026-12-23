@@ -48,14 +48,12 @@ class Letter:
     sender: str
     guardian: str = ""
     repo: str = ""
-    taken: str = ""
     level: str = "Information"
     age: str = "just now"
     source: str = ""
     first: str = ""
     handled: bool = False
     asked: bool = False
-    passed: list[str] = field(default_factory=list)
     conversation: list[str] = field(default_factory=list)
     source_revision: int = 0
     first_address: str = ""
@@ -105,9 +103,9 @@ class State:
         return cls({bot: "telegram", "build.example": "alerts", "fern.example": "program"}, places + [
             Place("c003", "fern.example", None, "talk", ["fern"]),
         ], {"fern.example": ["incoming", "outgoing"]}, [
-            Letter("101a", "Review the checkout change.", "owner", "river", "shop", "7c1e", "Order", "20 min ago", "a001",
+            Letter("101a", "Review the checkout change.", "owner", "river", "shop", "Order", "20 min ago", "a001",
                    conversation=["owner: Review the checkout change.", "river: I asked stone to review it."]),
-            Letter("101b", "The checkout review passed.", "stone", "river", "shop", "7c1e", age="10 min ago", first="101a", result=True),
+            Letter("101b", "The checkout review passed.", "stone", "river", "shop", age="10 min ago", first="101a", result=True),
             Letter("101c", "Proofread the welcome page.", "owner", repo="blog", age="1 h ago"),
             Letter("101d", "The preview moved.", "owner", "fern", "blog", age="2 h ago"),
             Letter("101e", "Keep the old wording.", "owner", "fern", "blog", handled=True),
@@ -178,9 +176,9 @@ class State:
             if not letter.first_address:
                 letter.first_address = letter.address
             if letter.guardian != guardian:
-                letter.level, letter.source = "Information", ""
+                letter.level, letter.source, letter.reply_session = "Information", "", ""
             letter.conversation.append(f"owner gave this letter to {guardian}.")
-            letter.guardian, letter.taken = guardian, ""
+            letter.guardian = guardian
         self.save()
 
     def incoming(self, place: Place, message: str, stale: bool = False, reply_to: str = "") -> str:
@@ -191,7 +189,8 @@ class State:
         level = "Information" if place.purpose == "mail" else "Order" if place.orders else "Owner's word"
         self.letters.append(Letter(self.new_id(), message, "owner", (place.guardians or [""])[0],
                                   PureWindowsPath((place.repos or [""])[0]).name,
-                                  reply_to or place.last_writer, level=level, source=place.id, source_revision=place.revision))
+                                  level=level, source=place.id, source_revision=place.revision,
+                                  reply_session=reply_to or place.last_writer))
         self.save()
         return f"Letter accepted · {level}"
 

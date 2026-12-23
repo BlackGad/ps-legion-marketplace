@@ -141,12 +141,12 @@ An answer goes back the way the letter came:
 | The letter came from | The answer goes to |
 | --- | --- |
 | A talk topic | That topic, unless it has [changed](#when-a-topic-changes) since or the owner gave the letter to another Guardian |
-| Another Guardian | That Guardian, or whoever has [the first letter](#which-session-gets-it) now |
+| Another Guardian | That Guardian. A delegated result follows the [first letter](#answering-a-letter) |
 | A topic for leaving messages | Nowhere. That topic only takes messages in |
 
 The repository that the answer is about does not matter: who asks about blog in the shop topic gets the answer there. An answer reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
 
-If there is no way back, Post tells the session and sends nothing else by itself. The session tells the owner in its chat or with an ordinary message.
+If there is no way back, Post tells the session. The session can tell the owner in its chat or with an ordinary message.
 
 ### Example
 
@@ -216,7 +216,7 @@ Post gives each letter one of three levels:
 | Owner's word | The paired person's own text in a talk topic | Yes | Yes | No |
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
-- **Ordinary work** includes to delegate, take a letter, add a duty or create `.legion`.
+- **Ordinary work** includes delegating, answering a letter, adding a duty or creating `.legion`.
 - **Only the owner may approve** to merge, release, install, delete or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
@@ -242,78 +242,62 @@ A topic changes when its Guardian, repository, purpose or pairing changes. This 
 
 For Telegram, the time of the message says when it was written. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
 
-### Which session gets it
+### Which session gets the notice
 
 **Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. A Guardian letter wakes the newest live session of its recipient with a supported tool and a known conversation ID. The Post routing rules below are **not built**.
 
 A Guardian can have several sessions. Post records the sending session with each outgoing message, and a message in a topic shows the title of that session, or its short ID.
 
-| Letter | Session |
+| Letter | Session to notify |
 | --- | --- |
-| The result of [delegated](guardians.md#finding-the-right-guardian) work linked to an open first letter | The session that has the first letter now. If nobody has it, the result waits with it. Without a first letter, use the ordinary reply rule below |
+| The result of [delegated](guardians.md#finding-the-right-guardian) work linked to an open first letter | Use the notice rule for the first letter at its current address |
 | Any other reply, from the owner or from a Guardian | The one that sent the message it answers |
 | A message in a talk topic of an own program that names only its thread | The one of this Guardian that sent the last message in that thread, in this topic and since its last change. If there is none, the next row counts |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
-| Any other letter to a Guardian | Any session of that Guardian |
+| Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Any session that works there |
 
-If a talk topic has no last writer yet, any session of the Guardian takes the letter without asking. If the named session is closed or not known, another session of the Guardian can take it after asking the owner.
+If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Notices leave access to the mailbox unchanged.
 
 If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again.
 
 If a message names only its thread, Post says so in the letter. A bare answer such as “yes” in it answers nothing, because it could mean an old question. The session asks again and offers [one phrase for each action](#messages-from-outside). Such a phrase is not a bare answer.
 
-## One worker per letter
+## Answering a letter
 
 **Not built.**
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Waiting
-    Waiting --> Taken: a session takes it
-    Taken --> Handled: the work is done
-    Taken --> Waiting: put back
-    Taken --> Taken: another session, after the owner's yes
+    [*] --> Open
+    Open --> Handled: settle
     Handled --> [*]
 ```
 
-- Reading is not taking, and neither is confirming that the pack arrived.
-- Taking records the session in one step. If two try at once, the first one gets the letter and the other is told who has it.
-- Only that session acts on the letter, answers it and settles it. Putting it back releases it.
-- Another session takes over only after the owner agrees. This also holds when Legion cannot tell whether the first session is still open. Post then refuses the first one. No letter is released by a timeout, and no Guardian is locked.
-- Post keeps the first address and the first sender of a letter, whoever has it now. So a repeated send is still recognised.
-- **If the letter has a [way back](#the-way-back), send the answer first, then settle.** A stop between the two can repeat an answer, but it does not lose one. A letter without a way back is settled when the work is done.
-- When a letter is delegated, the letter to the other Guardian is linked to it. The first letter stays open until the result is there. Taking over the first letter or the result takes over both, with one question.
+Any session that can read an open letter can work on it and answer it. Post records no session as its worker. If nobody finishes, it stays open.
 
-The page [Inbox](console.md#interactive-pages) in `legion` shows every unfinished letter. The owner can remove a letter, which settles it, or give it to a Guardian. Giving either the open first letter or its result moves both together with one confirmation. Release them from their session and let them wait for the chosen Guardian. If the result arrives later, it follows the first letter. The delegate keeps its own work request. Each letter given to a different Guardian becomes information and loses its way back through the topic it came from.
+An answer or settlement names the version read. Post checks it as part of the write. A changed letter gets a new version, including when a question or result arrives. On a mismatch Post sends and settles nothing. It returns the current state and answer if the session still has access. The session decides whether anything is missing without asking the owner.
+
+Send the answer by its [way back](#the-way-back) before settling. Post queues the answer and settles in one write. If there is no way back, settle when the work is done.
+
+An approved delegation saves one linked request against the first letter's version. The first letter stays open. The result goes to its current mailbox. Any session there can use the result to answer and settle the first letter.
+
+In [Inbox](console.md#interactive-pages) the owner can settle an open letter by removing it, or give it to a Guardian. One confirmation moves the first letter and its result together. A later result follows the first letter. The delegate keeps its request. A moved letter becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
 
 ## Letters left for a repository
 
 **Not built.**
 
-Such a letter names no Guardian. The first Guardian that works in the repository and finds it fitting takes it.
+The repository [context](guardians.md#what-is-in-it) shows how many letters wait. Any session that works there can read them. A Guardian with a fitting duty can answer without asking.
 
-- The [context](guardians.md#what-is-in-it) of a repository shows how many letters wait, and any Guardian there can read them.
-- A Guardian takes the letter before it asks the owner about it, so two Guardians do not ask the same question. If one of its duties fits, it does not ask.
-- Putting back adds a note with the Guardian's name and reason. That Guardian is not offered the letter again, in any of its sessions.
-
-If the letter fits none of the Guardian's duties, it asks the owner once:
-
-| Choice | What happens |
-| --- | --- |
-| Delegate | The Guardian sends a linked letter to the one the owner agrees to. The result settles this one |
-| Do it this once | The Guardian does it. Its duties stay as they are |
-| Do it, and add the duty | The Guardian does it and gets the new duty |
-| Put it back | It waits for another Guardian, with the note |
-
-If the owner has not answered when the session goes on with other work, it puts the letter back, and the note says that the owner was asked. Another Guardian takes it if its duty fits, and otherwise does not ask again. A late answer goes to the session that asked. After "put it back" the letter keeps waiting. After any other choice the session takes it if it still waits, and otherwise tells the owner who has it.
+Otherwise, ask the owner once whether to delegate, do it once, do it and add the duty, or leave it open. Save the question on the letter against the version read before showing it. Other sessions see the question and can still act if a duty fits. A late reply follows the [notice rule](#which-session-gets-the-notice). Use it only if the letter is still open and the question still applies.
 
 ## Addresses and access
 
 | | One Guardian in one repository | A Guardian, or a repository |
 | --- | --- | --- |
 | State | **Built** | **Not built**. It takes the place of the first one |
-| Mailbox | `guardian@repository` | One per Guardian, and one per repository for [letters without a Guardian](#letters-left-for-a-repository). A Guardian also sees the letters that its sessions have taken |
+| Mailbox | `guardian@repository` | One per Guardian, and one per repository for [letters without a Guardian](#letters-left-for-a-repository) |
 | The repository of a letter | Part of the address | A label that says what the letter is about. It can be empty |
 | Proof of the sender | The launch that Legion made | The [call ID](guardians.md#the-session-id) of the session, also in a chat that Legion did not open |
 
@@ -410,7 +394,9 @@ Two sessions can fetch the same letter. The first delivery confirmation verifies
 
 If a session exits after delivery, another session at that address sees the letter as delivered and unfinished. It can inspect the work and finish it without waiting for a timeout. Post can record settlement once. It cannot guarantee that two readers never act on the same text. Check the result of a real-world action before repeating it.
 
-**Not built.** Delivery says only that the pack arrived. [Taking](#one-worker-per-letter) decides who works on the letter. The notice that mail waits goes to [the session that the letter is for](#which-session-gets-it), otherwise to every open session of the Guardian.
+**Not built.** [Version checks](#answering-a-letter) guard answers and settlement. Delivery confirms receipt only. [Notices](#which-session-gets-the-notice) point sessions to mail.
+
+Test two sessions reading the same letter. Only the first answer and settlement count. A stale call returns the new state. Test an exit with open mail, one question to the owner, and a delegated result that follows an Inbox move.
 
 On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
 
@@ -512,7 +498,7 @@ A message is not an order if it was [written](#when-a-topic-changes) before the 
 
 **Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
 
-- This session has the letter.
+- The letter is open and this session can read it.
 - The letter is still an order. Its original right is still alive and belongs to this session's Guardian.
 - The topic allows that repository. A topic for shop cannot approve a merge in blog, or an action outside any repository. A topic for any repository can.
 

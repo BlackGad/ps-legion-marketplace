@@ -150,7 +150,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Inbox | Every unfinished letter: address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
+| Inbox | Every open letter with its address, sender and age. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
 - The start page shows five sessions, pinned ones first. If there are more, a row shows all.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
