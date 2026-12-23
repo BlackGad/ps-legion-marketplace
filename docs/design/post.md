@@ -58,7 +58,7 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 | Only outgoing | Follow the work |
 | Only incoming | Leave messages for a repository |
 
-If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
+If a capability goes away later, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
 
 ## Who gets a message
 
@@ -446,22 +446,58 @@ Connecting has two separate steps. **Pairing** proves who is on the other side, 
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
-A channel has up to four abilities:
+### Capabilities
 
-| Ability | Meaning |
+What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) keeps it in its `channel.json`. An own program sends the same JSON with `PUT /channel/capabilities`.
+
+```json
+{
+  "capabilities": {
+    "incoming": true,
+    "outgoing": true,
+    "modes": ["simple", "topics"],
+    "menu": true,
+    "rename": true,
+    "replies": true,
+    "threads": false,
+    "text": { "format": "markdown", "maxCharacters": 4096 },
+    "files": {
+      "incoming": { "kinds": ["file", "image", "voice"], "maxMegabytes": 20 },
+      "outgoing": { "kinds": ["file", "image", "voice"], "maxMegabytes": 50 }
+    }
+  }
+}
+```
+
+| Capability | Meaning |
 | --- | --- |
-| Incoming | Brings messages to Legion |
-| Outgoing | Carries messages from Legion |
-| Simple mode | The whole channel is one place |
-| Topics mode | The channel has separate places inside |
+| `incoming` | Brings messages to Legion |
+| `outgoing` | Carries messages from Legion |
+| `modes` | `simple`: the whole channel is one place. `topics`: it has separate places inside |
+| `menu` | Can show [a menu](#the-menu) |
+| `rename` | Can take a new name from Legion |
+| `replies`, `threads` | Shows what a message answers, and to which thread it belongs |
+| `text` | Its text format and the longest text of one message |
+| `files` | The kinds of files for each direction, and the largest size if the channel has a limit |
 
-It needs incoming, outgoing or both, and simple mode, topics mode or both. With both modes the owner switches between them on the page of the channel. A script cannot switch.
+- A channel needs incoming, outgoing or both, and at least one mode. Anything else that is missing counts as no. Then Post sends plain text and no files.
+- The pages in `legion` show the full list, also what the channel cannot do.
+- For an own program the owner sees the list before saying yes. Post refuses anything that is not in the accepted list.
+- The program sends its list again each time it starts, because a new version can do more. What is gone counts at once. What is new waits for the owner's yes on the page of the channel, and the rest keeps working meanwhile.
+- If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the capability goes away later, the waiting entry fails.
+- The channel splits a long text itself, because it knows its own format.
+
+### The mode of a channel
+
+With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
-- Taking away the ability for the mode that is on is a switch to the other mode, with the same question.
+- If the mode that is on disappears from the capabilities, the channel stops and its page says so. The owner chooses the other mode, with the same question.
 
-A channel from a skill states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
+The channel gets `mode_update` and changes first. After `done` Post removes the topics. If the channel refuses or does not answer, Post removes nothing and `legion` shows why. If somebody changed the mode on the other side, the page shows both modes in yellow and the owner chooses one. Post removes no topics on its own.
+
+### The name of a channel
 
 Every channel has a name that Legion shows everywhere. At first it is the name that the provider gives, or the one that the owner enters for an own program. The owner can change it at any time. A channel that can take the new name gets it as [a command](#commands-for-a-channel). In the others it changes only in Legion. A name proves nothing: the channel is known by its ID and key.
 
@@ -475,12 +511,13 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
 | --- | --- |
 | The name of the kind and one line about it | Show it under "Connect a channel" |
 | What it asks for: a name, a help text, and whether it is a secret | Draw the page, hide the secret and keep it in [the system's safe](#keys) |
-| A check of the key. It answers with the name, address, abilities and mode of the account | Show them |
+| [Its capabilities](#capabilities) as JSON in `channel.json` | Show them and hold to them |
+| A check of the key. It answers with the name, address and mode of the account | Show them |
 | Reading messages, with writer, place, time and files | Pair, check rights, save and deliver |
 | Sending a letter, with its own limits | Queue it, repeat it and record the result |
 | Carrying out [the commands for a channel](#commands-for-a-channel) | Give the commands and wait for `done` |
 
-The part runs inside the service, and Post calls it only through these six points. It does not decide who may write or give orders. It sees only its own channel and its own key.
+The part runs inside the service, and Post calls it only through these points. It does not decide who may write or give orders. It sees only its own channel and its own key.
 
 The provider makes the key, and the owner proves to be its user:
 
@@ -496,7 +533,7 @@ sequenceDiagram
     P->>K: check
     K->>V: whose key is this?
     V-->>K: name and mode
-    K-->>P: name, address, abilities, mode
+    K-->>P: name, address, mode
     P-->>L: account found, one-time code
     L-->>O: send this code there
     O->>V: code, from the phone
@@ -523,22 +560,22 @@ sequenceDiagram
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: new channel, own program, name, abilities
+    O->>L: connect a channel, own program, name
     L->>P: make a key
     P->>P: keep only its fingerprint
     P-->>L: key
     L-->>O: address and key, shown once
     O->>X: put both into its settings and start it
-    X->>P: first call with the key
-    P-->>L: a program connected with this key
-    L->>O: Is this your program?
+    X->>P: first call with the key, its capabilities
+    P-->>L: a program connected, with this list
+    L->>O: the full list. Connect this program?
     O->>L: yes
     L->>P: pair it
     L->>O: What is it for?
     X->>P: messages, each call with the key
 ```
 
-Until the yes, the program can only ask whether its key is accepted. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
+Until the yes, the program can only ask whether its key is accepted and send its capabilities. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
 
 ### Orders
 
@@ -547,7 +584,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the channel and the Guardian and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off.
-4. The right ends when [the topic changes](#when-a-topic-changes), and when the owner takes away an ability that it needs. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
+4. The right ends when [the topic changes](#when-a-topic-changes), and when a capability that it needs goes away. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. When a right ends, its open orders become information. A new right does not revive them.
 
@@ -585,7 +622,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | Call | Meaning |
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the program's name, what may it do, which mode is on, and which topics are there, each with its ID and name? |
-| `PUT /channel/capabilities` | Say [what the program can carry](#what-a-program-can-carry) |
+| `PUT /channel/capabilities` | Say [what the program can do](#capabilities) |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
 | `GET /channel/entries` | List what waits for this program: messages and [commands](#commands-for-a-channel) |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
@@ -668,20 +705,6 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - The menu is only for a channel with incoming and outgoing that can show one. An empty list removes it.
 - `GET /channel` gives the current menu too.
 
-#### What a program can carry
-
-A program says this after the owner's yes and each time it starts, because a new version can do more. Each call replaces the last one. It describes the program and gives it no right. What the program may do stays the [owner's choice](#connecting-a-channel).
-
-- whether it carries files at all, and which: files, images and recorded messages, separately for each direction, and their largest size if the program has one
-- its text format and the longest text of one message
-- whether it knows replies and threads
-- whether it can show a menu
-- whether it can take a new name
-
-In the same call, the program can state narrower limits for a topic. Without this call, Post sends only plain text. If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the program says later that it cannot carry the file, the waiting entry fails.
-
-The program splits a long text itself, because it knows its own format.
-
 #### Results and message IDs
 
 | Result | Meaning | What Post does |
@@ -763,23 +786,13 @@ sequenceDiagram
 | Everything else | The service's own key, new at each start | The state file of the service, readable by this user |
 
 - The key is checked before a message is read. One key is not tried in place of the other.
-- Each call of a program is also checked against its abilities, its topics and, for a waiting message, whether it is meant for this program.
+- Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
 - Limits for the rate and the number of messages apply per channel. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The address of the service is written to a separate file without a key while it runs. A program reads it again after a restart, because the port can change.
 
 A channel that carries orders must be trusted: it can lie about who wrote a message. A program that runs as the same user can read that user's files. These checks do not protect against it.
-
-## Switching the mode of a channel
-
-A channel with both modes is switched on its page in `legion`:
-
-1. When there are topics and the owner chooses simple mode, [the danger box](visual-identity.md#the-danger-box) lists them and asks.
-2. The channel gets `mode_update` and switches on its side.
-3. After `done` Post removes the topics. To topics mode works the same way, without the question and without removing anything.
-
-The channel changes first. If it refuses or does not answer, Post removes nothing and `legion` shows why. If somebody changed the mode on the other side, the page shows both modes in yellow and the owner chooses one. Post removes no topics on its own.
 
 ## Service boundary and extension
 

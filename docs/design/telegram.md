@@ -8,7 +8,7 @@
 | --- | --- |
 | Asks for | The token of a bot, as a secret. Help text: "Make a bot with @BotFather in Telegram and paste its token here." |
 | Check | `getMe` gives the name, the address such as `@my_test_bot` and the mode |
-| Abilities | All four: incoming, outgoing, simple mode and topics mode |
+| [Capabilities](post.md#capabilities) | Everything except threads. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
 | Commands | All of them |

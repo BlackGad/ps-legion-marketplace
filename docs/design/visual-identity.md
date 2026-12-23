@@ -366,6 +366,19 @@ Connection ───────────────────────
   Messages        none failed
   Mode            topics
 
+Capabilities ─────────────────────────────────────────────────────────
+  ✓ Incoming      brings messages to Legion
+  ✓ Outgoing      carries messages from Legion
+  ✓ Simple mode   the whole channel is one place
+  ✓ Topics mode   separate places inside
+  ✓ Menu          shows your list of commands
+  ✓ New name      takes the name from Legion
+  ✓ Replies       shows what a message answers
+  – Threads       no
+  ✓ Files in      files, images, voice · up to 20 MB
+  ✓ Files out     files, images, voice · up to 50 MB
+  ✓ Text          Markdown · up to 4,096 characters
+
 Actions ──────────────────────────────────────────────────────────────
   Send a test message
   Change the key
@@ -442,6 +455,7 @@ Actions ────────────────────────
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
+- Capabilities show the full list. What the channel cannot do is muted and says "no". Nothing can be changed there.
 - Changing the key and deleting are red and open [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When the provider is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
