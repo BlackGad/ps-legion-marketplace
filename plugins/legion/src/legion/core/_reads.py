@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import time
@@ -34,10 +35,21 @@ class Reads:
         lock.parent.mkdir(parents=True, exist_ok=True)
         with lock.open("a+b") as stream:
             stream.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    if os.name == "nt":
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN):
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError("The session context is busy. Try again shortly.") from None
+                    time.sleep(min(0.02, remaining))
             yield
 
     def _load(self) -> dict:

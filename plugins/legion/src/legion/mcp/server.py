@@ -210,7 +210,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         context_home = resolve_directory(legion_home(_resolve_home(home)))
         launch = await anyio.to_thread.run_sync(lambda: calling_guardian(context_home))
         reads = Reads(context_home, launch)
-        generation = reads.generation
+        generation = await anyio.to_thread.run_sync(lambda: reads.generation)
         place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), context_home)) if path is not None else None
         key = place.key if place else ""
         pack = await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch, place))

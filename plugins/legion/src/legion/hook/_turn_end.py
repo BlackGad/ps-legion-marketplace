@@ -87,15 +87,18 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         if found.error:
             return {}
         reason = attention_reason(found)
+    if time.monotonic() >= deadline:
+        return {}
+    context_messages = ""
     try:
-        if time.monotonic() < deadline and (context_reason := _context_reason(home, launch)):
-            reason = f"{reason}\n{context_reason}" if reason else context_reason
-            if versions := stale_skills(launch.tool, environment):
-                loaded, installed = versions
-                reason += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
+        if (context_messages := _context_reason(home, launch)) and (versions := stale_skills(launch.tool, environment)):
+            loaded, installed = versions
+            context_messages += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     except (OSError, RuntimeError, ValueError):
         pass  # A context error still permits an attention reminder.
-    return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
+    if context_messages and time.monotonic() < deadline:
+        reason = f"{reason}\n{context_messages}" if reason else context_messages
+    return {"decision": "block", "reason": reason} if reason else {}
 
 
 def _context_reason(home: Path, launch: GuardianLaunch) -> str:
@@ -111,8 +114,8 @@ def _context_reason(home: Path, launch: GuardianLaunch) -> str:
         if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
             place = find_place(path, home)
             places[place.key] = place
-    try:
-        calls = required_reads(home, launch, list(places.values()), hours=hours, launch_place=launch_place)
-    except ValueError as error:
-        return str(error)
-    return read_prompt(calls) if calls else ""
+    problems: list[str] = []
+    calls = required_reads(home, launch, list(places.values()), hours=hours, launch_place=launch_place, problems=problems)
+    if calls:
+        problems.insert(0, read_prompt(calls))
+    return "\n".join(problems)

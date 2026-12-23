@@ -243,7 +243,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | What a place adds | How much |
 | --- | --- |
 | Personal overrides and notes for this repository | In full |
-| Repository rules | In full. A rules file such as `AGENTS.md` is only named when the tool was opened in this worktree and loads that file itself or imports it from its own rules file |
+| Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. Mentions in code spans do not count. |
 | What to send | The list for this Guardian in this repository. It takes the place of the base list for work here |
 | Repository mailbox | The number of waiting letters and one line for each of the first five |
 | Goals and backlog | A pointer to the tools that read them |
@@ -285,6 +285,8 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 | Reread interval elapsed | The turn-end hook names each answer whose read is due |
 
 Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The start instructions and base context tell every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
+
+The turn-end hook reports due reads alongside unreadable files. If the session reads lock is busy, a read or note asks the Guardian to try again. The start hook still gives its reading instructions and the turn-end hook keeps any dispatch reminder it already found.
 
 ## Finding the right Guardian
 
@@ -415,4 +417,4 @@ Code cannot check these rules, so nothing may rely on them as a barrier:
 - The console, an open chat and the shell lead to the same sessions through the same code. Only the trigger differs.
 - Members get [their own fixed context](members.md) and none of this one.
 - The context names places and tools. It never contains keys, tokens or credential paths.
-- If a part cannot be read, the context says so by name and does not count as read. A write refusal names the file to repair. A missing optional part is shown as missing.
+- If a part cannot be read, the context says so by name and does not count as read. For a rules path through a link, name the real file in `workflow.md`. For an encoding failure, save the file as UTF-8. Other unreadable files need repair. A missing optional part is shown as missing.

@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -8,7 +9,7 @@ from threading import Barrier
 import pytest
 from cli_runner import run
 from launch_fakes import read_contexts, register_launch
-from legion.core._context import context_call, required_reads
+from legion.core._context import context_call, overseer_pack, required_reads
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
 from legion.core._home import settings_path
@@ -19,7 +20,73 @@ from legion.core._reads import Reads
 from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import MemoryScope, remember
 
+if sys.platform == "win32":
+    import _winapi
+
 pytest_plugins = ["status_parity"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "source", "reference", "pointer"),
+    [
+        ("claude", "CLAUDE.md", "@rules.md", True),
+        ("copilot", "AGENTS.md", "@rules.md", True),
+        ("codex", "AGENTS.md", "@rules.md", False),
+        ("claude", "CLAUDE.md", "Mention `@rules.md` here.", False),
+        ("claude", "CLAUDE.md", "Mention `` `@rules.md` `` here.", False),
+        ("claude", "CLAUDE.md", "Mention `\n@rules.md\n` here.", False),
+        ("codex", "AGENTS.md", "", True),
+    ],
+)
+def test_place_context_only_uses_confirmed_imports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, source: str, reference: str, pointer: bool) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    workflow = repo / ".legion/configuration/workflow.md"
+    workflow.parent.mkdir(parents=True)
+    rules = "rules.md" if reference else source
+    workflow.write_text(f"- Rules file: `{rules}`\n", encoding="utf-8")
+    (repo / source).write_text(reference, encoding="utf-8")
+    (repo / rules).write_text("Use the repository checks.", encoding="utf-8")
+    launch = read_guardian_launch(home, register_launch(home, tool, repo=repo, session=True))
+    assert launch is not None
+
+    answer = overseer_pack(home, launch, find_place(repo, home)).text
+    assert ("Open it directly" in answer) == pointer
+    assert ("Use the repository checks." in answer) != pointer
+
+
+@pytest.mark.parametrize("problem", ["link", "encoding", "directory"])
+def test_rules_read_failure_gives_a_fix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    workflow = repo / ".legion/configuration/workflow.md"
+    workflow.parent.mkdir(parents=True)
+    folder = repo / "rules"
+    rules = folder / "project.md"
+    workflow.write_text("- Rules file: `rules/project.md`\n", encoding="utf-8")
+    if problem == "link":
+        real = repo / "real"
+        real.mkdir()
+        (real / rules.name).write_text("Use the repository checks.", encoding="utf-8")
+        if sys.platform == "win32":
+            _winapi.CreateJunction(str(real), str(folder))
+        else:
+            folder.symlink_to(real, target_is_directory=True)
+        expected = f"`{rules}` goes through a link. Name the real rules file in `workflow.md`."
+    elif problem == "encoding":
+        folder.mkdir()
+        rules.write_text("Use the repository checks.", encoding="utf-16")
+        expected = f"`{rules}` is not UTF-8. Save it as UTF-8."
+    else:
+        rules.mkdir(parents=True)
+        expected = f"Legion cannot read `{rules}`. Repair it before continuing."
+    launch = read_guardian_launch(home, register_launch(home, repo=repo, session=True))
+    assert launch is not None
+    place = find_place(repo, home)
+    assert expected in overseer_pack(home, launch, place).text
+    with pytest.raises(ValueError) as error:
+        required_reads(home, launch, [place])
+    assert str(error.value) == expected
 
 
 def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:

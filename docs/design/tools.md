@@ -504,8 +504,9 @@ Shared checklist:
   probe sees standard output only: for a tool that reports sign-in on its
   error output or exit code, `probe_command` runs a helper that turns it
   into a reply.
-- [ ] **Rules file** *(optional)*. Set `hooks.rulesFile` and
-  `hooks.importPrefix` when the tool reads one by itself.
+- [ ] **Rules file** *(optional)*. Set `hooks.rulesFile` for a file the tool reads by itself.
+  Set `hooks.importPrefix` for repository setup to detect references between rules files.
+  Set `hooks.expandsRuleImports` to `true` only when the tool is confirmed to load those imports.
 - [ ] **Startup hook** *(optional)*. Without it, ship no template.
   With it, follow [Hook payloads](#hook-payloads) and set `hooks.hint` to
   any first-run approval step. Name the template like
@@ -673,7 +674,8 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `plugin.defaultConfigDir`, `plugin.listingEnv` | Tool needs them | O, M | Default profile folder and extra environment for listings. |
 | `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv` | `installedRoot` unless `installed_manifests` | O, M | Cache path relative to the profile, searched for copies; manifest path in each copy (`plugin.json` by default); the plugin root variable the hook command uses. |
 | `hooks`, `hooks.hint` | Required | O, M | The first-run hook approval step, or `""`. |
-| `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. |
+| `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. Repository setup uses the prefix to detect references between rules files. |
+| `hooks.expandsRuleImports` | Tool expands rules imports | O | Defaults to false. Claude Code and Copilot CLI declare true. Codex gets the full text of imported rules in place context. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |

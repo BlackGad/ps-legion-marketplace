@@ -68,7 +68,11 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
 
 
 def imports_rules(text: str, prefix: str, target: str) -> bool:
-    visible = "\n".join(outside_fences(text.splitlines()).values())
+    lines = text.splitlines()
+    outside = outside_fences(lines)
+    visible = "\n".join(outside.get(index, "") for index in range(len(lines)))
+    # A code span closes with a backtick run of the same length within the paragraph.
+    visible = re.sub(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)", " ", visible, flags=re.DOTALL)
     return re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible) is not None
 
 

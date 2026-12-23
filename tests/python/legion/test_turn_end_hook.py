@@ -8,6 +8,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from threading import Timer
 
 import psutil
 import pytest
@@ -400,6 +401,60 @@ def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]
 
 def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
     return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
+
+
+def test_turn_end_names_due_base_alongside_unreadable_place(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    workflow = repo / ".legion/configuration/workflow.md"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("- Rules file: `AGENTS.md`\n", encoding="utf-8")
+    rules = repo / "AGENTS.md"
+    rules.write_bytes(b"\xff")
+
+    answer = stop(home, repo)
+    assert answer["decision"] == "block"
+    assert read_prompt([context_call()]) in answer["reason"]
+    assert f"`{rules}` is not UTF-8. Save it as UTF-8." in answer["reason"]
+
+
+@pytest.mark.parametrize("operation", ["read", "note", "start", "stop"])
+def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
+    home, repo = reader
+    read_current(home)
+    open_runs(home, repo)
+    lock = read_state_file(home).with_suffix(".lock")
+    # Exercise a stop with part of its budget already spent on startup.
+    if operation == "stop":
+        monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time() - 1.5)
+    with FileLock(lock, thread_local=False) as held:
+        release = Timer(5, held.release, kwargs={"force": True})  # wait-ok: cap the test even if locking regresses to a blocking call
+        release.start()
+        started = time.monotonic()
+        try:
+            if operation == "read":
+                result = bridge()
+            elif operation == "note":
+                result = bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")
+            elif operation == "start":
+                result = {"notice": mode_text(repo, {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}, {"source": "compact"})}
+            else:
+                result = stop(home, repo)
+        finally:
+            release.cancel()
+            release.join()
+
+    assert 1.9 <= time.monotonic() - started < 5
+    if operation in ("read", "note"):
+        assert not result["ok"]
+        error = result["error"]
+        assert isinstance(error, dict)
+        assert "The session context is busy. Try again shortly." in error["message"]
+    elif operation == "start":
+        assert "Read the base" in result["notice"]
+    else:
+        assert result["decision"] == "block"
+        assert "build-a" in result["reason"]
+        assert "build-b" in result["reason"]
 
 
 @pytest.mark.parametrize(
