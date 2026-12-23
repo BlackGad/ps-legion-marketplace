@@ -36,7 +36,7 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import create_session, sessions_folder
+from legion.core._session_store import create_session
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
@@ -125,7 +125,7 @@ def read_current(home: Path) -> None:
 def read_state_file(home: Path) -> Path:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    return sessions_folder(home) / launch.session_id / "reads.json"
+    return Reads(home, launch).path
 
 
 def initial_prompt(repo: Path) -> str:
@@ -403,6 +403,21 @@ def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
     return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
 
 
+def test_turn_end_uses_the_reads_of_its_own_window(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    first = read_guardian_launch(home, LAUNCH)
+    assert first is not None
+    second = "b" * 32
+    publish_launch(launch_path(home, second), first.tool, first.account, guardian=first.guardian, repo=repo, channel="", session_id=first.session_id)
+    read_current(home)
+    assert stop(home, repo) == {}
+    assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
+    read_contexts(home, second)
+    mode_text({"LEGION_HOME": str(home), LAUNCH_ID: second}, {"source": "compact"})
+    assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
+    assert stop(home, repo) == {}
+
+
 def test_turn_end_names_due_base_alongside_unreadable_place(reader: tuple[Path, Path]) -> None:
     home, repo = reader
     workflow = repo / ".legion/configuration/workflow.md"
@@ -422,7 +437,7 @@ def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch
     home, repo = reader
     read_current(home)
     open_runs(home, repo)
-    lock = read_state_file(home).with_suffix(".lock")
+    lock = read_state_file(home).with_suffix(".reads-lock")
     # Exercise a stop with part of its budget already spent on startup.
     if operation == "stop":
         monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time() - 1.5)
@@ -459,9 +474,9 @@ def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch
 
 @pytest.mark.parametrize(
     ("tool", "source"),
-    [("claude", "compact"), ("codex", "clear"), ("copilot", "new")],
+    [("claude", "compact"), ("codex", "clear"), ("copilot", "new"), ("codex", "startup")],
 )
-def test_start_event_clears_this_sessions_reads(tmp_path: Path, tool: str, source: str) -> None:
+def test_start_event_clears_this_launchs_reads(tmp_path: Path, tool: str, source: str) -> None:
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
@@ -474,8 +489,6 @@ def test_start_event_clears_this_sessions_reads(tmp_path: Path, tool: str, sourc
 
     event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
     env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
-    mode_text(env, {**event, "source": "startup"})
-    assert required_reads(home, launch, places) == []
     notice = mode_text(env, event)
 
     assert required_reads(home, launch, places) == [context_call(), context_call(repo), context_call(peer)]

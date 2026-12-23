@@ -18,7 +18,7 @@ When the owner tells you a file changed or a tool names a required read, read th
 
 After the full context read, call `status` once with `view=takeover` and finish any pages using the shared rule above. If discovery or startup fails, report the fallback and run `legion mcp status -p view takeover`. Add `-p repo <repo>` from a different directory. On refusal, follow the [takeover checks](#takeover-checks).
 
-Use the session handoff preview. If it is `truncated`, read all pages of `context({"session":"<short ID>"})` using `launch.session` from the brief. Start from the [template](handoff-template.md) for a missing or empty handoff. If the part is damaged, follow the repair shown and continue from the brief and available evidence. Check the project and scripts files the brief points to. For a collection marked `partial`, run its `full_read` command from the brief's repository. If strategy reports `interrupted`, show the owner the message before any roadmap write and follow the [strategy recovery and tag rules](read-tools.md#strategy).
+Use the session handoff preview. If it is `truncated`, read all pages of `context({"session":"<short ID>"})` using `launch.session` from the brief. Start from the [template](handoff-template.md) for a missing or empty handoff. If the part is damaged, use the same context call to read its available text and repair message. Keep the work you can recover and save a replacement with the returned tag. Check the project and scripts files the brief points to. For a collection marked `partial`, run its `full_read` command from the brief's repository. If strategy reports `interrupted`, show the owner the message before any roadmap write and follow the [strategy recovery and tag rules](read-tools.md#strategy).
 
 At the first takeover of a repository, ask the owner once whether any code must stay unchanged, and save the answer through [Durable choices](../../legion-personalisation/SKILL.md#durable-choices), with shared scope only when the team shares the choice. Every member brief carries that list.
 
@@ -38,7 +38,7 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 At takeover, continue only after a complete context read and a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check whether this session has read the current base and the relevant place.
 
-For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read. To reopen the conversation, [save the handoff](#save-the-handoff) and close its launch first.
+For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read.
 
 ## Save the handoff
 
@@ -48,7 +48,7 @@ Use the [template](handoff-template.md). Start with `## Now` on the first line, 
 
 Each save replaces the whole part, so send everything still needed. If you no longer have the full text in view, read it first with `context({"session":"<short ID>"})` and follow its pages. Keep it short because every save and full read uses context for the entire text.
 
-Call `overseer({"session":"<call ID>","handoff":"<complete handoff text>"})`. Continue after `Handoff saved.` For a refusal, fix the named problem and retry. If Legion cannot read the file, retry the read and check file access before saving. The base shows summaries of other sessions of this Guardian for information about their work. Keep your session's work in its own part.
+Read the full handoff with `context({"session":"<short ID>"})` and follow every page. Use the returned `tags` in `overseer({"session":"<call ID>","handoff":"<complete handoff text>","tags":{"handoff.md":"<tag from the read>"}})`. The save returns the new tag. If Legion says the file changed, follow its read call, join the saved work with your changes and retry with the current tag. If Legion cannot read the file, retry the read and check file access before saving. The base shows summaries of other sessions of this Guardian for information about their work. Keep your session's work in its own part.
 
 ## Reconcile running work
 

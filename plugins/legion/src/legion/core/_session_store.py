@@ -50,7 +50,16 @@ def save_session(home: Path, session: Session) -> None:
     if not path.parent.is_dir():
         raise ValueError(f"session {session.id} is missing")
     data = asdict(session) | {"folder": str(session.folder), "created": session.created.isoformat(), "last_used": session.last_used.isoformat()}
+    if not session.pinned:
+        del data["pinned"]
     atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False)
+
+
+def remove_unstarted_session(home: Path, session_id: str) -> None:
+    record = _record_path(home, session_id, "session.json")
+    record.unlink(missing_ok=True)
+    _record_path(home, session_id, "thread.json").unlink(missing_ok=True)
+    record.parent.rmdir()
 
 
 def read_session(home: Path, session_id: str) -> Session:
@@ -71,9 +80,10 @@ def read_session(home: Path, session_id: str) -> Session:
             if not isinstance(title, str):
                 raise ValueError
             validate_title(title)
-        if not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
+        pinned = data.get("pinned", False)
+        if not isinstance(pinned, bool) or not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
             raise ValueError
-        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner)
+        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned)
     except (ValueError, OSError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
 

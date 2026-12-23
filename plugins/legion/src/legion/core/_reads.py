@@ -3,7 +3,7 @@ import json
 import os
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,23 +13,28 @@ else:
     import fcntl
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe
+from legion.core._home import owner_path_safe, run_folder
 from legion.core._launch_record import GuardianLaunch
-from legion.core._session_store import SHORT_ID, sessions_folder
+from legion.core._session_store import SHORT_ID
 
 
 class Reads:
     def __init__(self, home: Path, launch: GuardianLaunch) -> None:
         if not SHORT_ID.fullmatch(launch.session_id):
             raise ValueError("Context needs a Legion session; reopen this Guardian through Legion.")
-        self.path = sessions_folder(home) / launch.session_id / "reads.json"
+        self.path = run_folder(home) / f"{launch.launch_id}.reads"
         self.home = home
         self.launch = launch.launch_id
+
+    def discard(self) -> None:
+        for path in (self.path, self.path.with_suffix(".reads-lock")):
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
         # The start hook also uses this lock and runs with only the standard library.
-        lock = self.path.with_suffix(".lock")
+        lock = self.path.with_suffix(".reads-lock")
         if not owner_path_safe(lock, self.home):
             raise ValueError(f"Repair the session reads lock at {lock}.")
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -57,13 +62,13 @@ class Reads:
             raise ValueError(f"Repair the session reads file at {self.path}.")
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("launch") == self.launch and isinstance(data.get("generation"), str) and isinstance(data.get("texts"), dict):
+            if isinstance(data, dict) and isinstance(data.get("generation"), str) and isinstance(data.get("texts"), dict):
                 return data
         except (FileNotFoundError, ValueError, RecursionError):
             pass
         except OSError:
             raise ValueError(f"Repair the session reads file at {self.path}.") from None
-        return {"launch": self.launch, "generation": self.launch, "texts": {}}
+        return {"generation": self.launch, "texts": {}}
 
     def _save(self, data: dict) -> None:
         if not owner_path_safe(self.path, self.home):
@@ -72,7 +77,7 @@ class Reads:
 
     def reset(self) -> None:
         with self._locked():
-            self._save({"launch": self.launch, "generation": uuid4().hex, "texts": {}})
+            self._save({"generation": uuid4().hex, "texts": {}})
 
     @property
     def generation(self) -> str:

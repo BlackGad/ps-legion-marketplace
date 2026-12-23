@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from legion.console._cell import Cell
 
@@ -7,3 +7,4 @@ from legion.console._cell import Cell
 class Action:
     key: str
     label: Cell
+    cells: list[Cell] = field(default_factory=list)

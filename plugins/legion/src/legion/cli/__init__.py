@@ -54,9 +54,9 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
 # hook, the runner Legion starts for the member, and `mcp` (which keeps its own refusal).
 _MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
 
-_LAUNCH_HELP = "Start the overseer"
+_LAUNCH_HELP = "Open the start page or launch a session"
 _OWNER_COMMAND_GROUPS = (
-    ("Start work", ("pick", "run")),
+    ("Start work", ("run",)),
     ("See how things are", ("status", "limits", "guardian", "session", "goals", "backlog")),
     ("Keep Legion installed", ("install", "update", "uninstall", "service")),
     ("Accounts and machines", ("account", "remote", "container")),
@@ -108,11 +108,19 @@ class _LegionGroup(click.Group):
 
     def resolve_command(self, ctx: click.Context, args: list[str]) -> tuple[Optional[str], Optional[click.Command], list[str]]:
         if args and args[0].startswith("-"):
-            return "", _launch_command(""), args
+            return "", _launch_command(), args
         return super().resolve_command(ctx, args)
 
 
-@click.group(cls=_LegionGroup, invoke_without_command=True, context_settings={"ignore_unknown_options": True}, help="Legion commands")
+@click.group(
+    cls=_LegionGroup,
+    invoke_without_command=True,
+    context_settings={"ignore_unknown_options": True},
+    help=(
+        "Open the start page with legion. The tool opens in the current terminal. "
+        "Without an interactive page, use --session <short id> to continue or --guardian <id> --account <id> to start a new session."
+    ),
+)
 @click.option("--version", is_flag=True, is_eager=True, expose_value=False, callback=_show_version, help="Show the version and exit.")
 @click.option("--home", type=click.Path(path_type=Path), help="Use this folder as the parent of .legion.")
 @no_color_option
@@ -133,7 +141,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         return
     _select_home(context, home)
     if command is None:
-        _report_overseer(context, Path.cwd())
+        _report_overseer(context, Path.cwd(), show_start=True)
 
 
 @main.command(help="Check or manage the Legion service for this home.")
@@ -210,43 +218,44 @@ def _report_overseer(
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
     arguments: tuple[str, ...] = (),
-    pick: bool = False,
+    session_id: str | None = None,
     pair: str | None = None,
     kind: str | None = None,
+    show_start: bool = False,
 ) -> None:
-    from legion.cli._new_session_page import launch
-    from legion.core._settings_io import SettingsError
-    from legion.services.accounts._accounts import AccountError
-    from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels import _overseer
-    from legion.services.channels._channel import ChannelError
-    from legion.services.repository._repository import RepositoryError
-
     home = _home.legion_home(context.obj)
-    try:
-        code = launch(
-            repo,
-            home,
-            owner_command=_owner_command(context),
-            no_color=context.find_root().color is False,
-            account=account,
-            guardian=guardian,
-            tool=tool,
-            channels=channels,
-            no_channel=no_channel,
-            arguments=arguments,
-            pick=pick,
-            pair=pair,
-            kind=kind,
-        )
-        context.exit(code)
-    except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
-        click.echo(error_line(str(error)), err=True)
-        context.exit(1)
+    owner_command = _owner_command(context)
+    no_color = context.find_root().color is False
+
+    interactive_page = show_start and sys.stdin.isatty() and sys.stdout.isatty()
+
+    from functools import partial
+
+    from legion.cli._start_page import launch_selected, show_start_page
+
+    launch = partial(
+        launch_selected,
+        repo=repo,
+        home=home,
+        owner_command=owner_command,
+        no_color=no_color,
+        account=account,
+        guardian=guardian,
+        tool=tool,
+        channels=channels,
+        no_channel=no_channel,
+        arguments=arguments,
+        pair=pair,
+        kind=kind,
+        interactive_page=interactive_page,
+    )
+    code = show_start_page(repo, home, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(session_id)
+    context.exit(code or 0)
 
 
-def _launch_command(verb: str) -> click.Command:
-    @click.command(verb, help="Choose which account leads the overseer" if verb else _LAUNCH_HELP)
+def _launch_command() -> click.Command:
+    @click.command("", help=_LAUNCH_HELP)
+    @click.option("--session", "session_id", help="Open the conversation with this short session ID, including when it is running.")
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")
@@ -254,6 +263,8 @@ def _launch_command(verb: str) -> click.Command:
     @click.option("--no-channel", is_flag=True)
     @click.option("--repo", type=click.Path(path_type=Path))
     @click.option("--argument", "arguments", multiple=True, help="A literal tool argument; repeat for each word (use --argument=--flag for flags).")
+    @click.option("--pair", help="Pair a new channel from an interactive session.")
+    @click.option("--kind", help="Channel kind for --pair (default: telegram).")
     @click.pass_context
     def launch(
         context: click.Context,
@@ -264,16 +275,16 @@ def _launch_command(verb: str) -> click.Command:
         no_channel: bool,
         repo: Optional[Path],
         arguments: tuple[str, ...],
+        session_id: str | None,
         pair: str | None = None,
         kind: str | None = None,
     ) -> None:
+        if session_id is not None and any(value is not None for value in (account, guardian, tool, repo, pair, kind)):
+            raise click.UsageError("--session uses the session's saved Guardian, account and repository and cannot be combined with pairing")
         _report_overseer(
-            context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, pick=verb == "pick", pair=pair, kind=kind
+            context, repo=repo or Path.cwd(), account=account, guardian=guardian, tool=tool, channels=channels, no_channel=no_channel, arguments=arguments, session_id=session_id, pair=pair, kind=kind
         )
 
-    if not verb:
-        click.option("--pair", help="Pair a new channel from an interactive Claude session.")(launch)
-        click.option("--kind", help="Channel kind for --pair (default: telegram).")(launch)
     return launch
 
 
@@ -603,7 +614,7 @@ def session() -> None:
     pass
 
 
-@session.command("list", help="List sessions, newest first")
+@session.command("list", help="List sessions by last use, with pinned sessions first")
 @click.option("--json", "as_json", is_flag=True, help="Print session rows as JSON.")
 @no_color_option
 @width_option
@@ -1319,9 +1330,6 @@ def account_remove(context: click.Context, account_id: str, forget: bool) -> Non
     from legion.services.accounts import _remove
 
     _report_account(context, lambda: _remove.remove(_home.legion_home(context.obj), account_id, forget=forget))
-
-
-main.add_command(_launch_command("pick"))
 
 
 @main.command("_remote", hidden=True, context_settings={"ignore_unknown_options": True, "help_option_names": []})

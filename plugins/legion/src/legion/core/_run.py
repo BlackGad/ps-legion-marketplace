@@ -43,11 +43,6 @@ def display_command(words: Sequence[str]) -> str:
     return subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
 
 
-def terminal_accepts(arguments: Sequence[str]) -> bool:
-    # Terminal interprets literal semicolons as command separators.
-    return all(";" not in argument for argument in arguments)
-
-
 def hidden_creation_flags() -> int:
     return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
