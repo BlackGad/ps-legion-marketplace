@@ -279,7 +279,7 @@ A letter for river can be read and answered by every session of river. A letter 
 
 Reading a letter returns `tags` with its ID and tag, as for [goals and backlog](coordination.md#tags). The tag is a hash of the current letter state. It changes with a question, the owner's reply, a delegation, a result, an answer or a move.
 
-**Answering settles the letter in one write.** Post saves the answer and queues its [way back](#the-way-back) in that same write.
+**Answering settles the letter in one write.** In that write Post also queues the answer for its [way back](#the-way-back).
 
 Every change by a session sends the `tags` it read. A [repeat](#the-rule) returns the first result before Post checks the tag. Without a tag Post says "read `101a` first". With an old tag it changes and sends nothing and says
 
