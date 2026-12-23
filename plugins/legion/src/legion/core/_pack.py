@@ -2,7 +2,6 @@
 
 import re
 import stat
-from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
@@ -10,7 +9,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from legion.core._guardian import Guardian
-from legion.core._guardian_store import list_guardians
+from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, GuardianListing, list_guardians
 from legion.core._home import (
     check_guardian_id,
     handoff_path,
@@ -25,6 +24,7 @@ from legion.core._text import (
     markdown_headings,
     outside_fences,
 )
+from legion.core._validate import finding, problem_line
 
 _FIXED_HEADER = (
     "Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n"
@@ -35,7 +35,8 @@ _FIXED_HEADER = (
 _HEADER = (
     f"{_FIXED_HEADER}\n"
     "The Guardian profile decides tone, persona, question style and message format; on those topics it wins over the notes.\n"
-    "Repository personal notes and Overrides take precedence over their global counterparts regardless of date. "
+    "Repository personal notes come before Guardian notes, and those before global notes, regardless of date. "
+    "Repository Overrides come before global Overrides regardless of date. "
     "A newer dated line wins only within the same source and precedence tier. If still unclear, ask the owner.\n"
     "State is facts, not rules."
 )
@@ -45,6 +46,7 @@ _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the reposi
 KNOWLEDGE_CANDIDATES = Path(".legion/knowledge-candidates.md")
 _LIMIT_BYTES = 48 * 1024
 _SHARED_OVERRIDES = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
+_OTHER_GUARDIANS = "Other Guardians"
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,7 @@ class PackSources:
     workflow: _Notes
     profile: _Source
     guardian_notes: _Source
-    guardians: dict[str, Guardian | None]
+    guardian_listing: GuardianListing
     shared: bool
     guardian: str | None
 
@@ -121,6 +123,11 @@ def _note_parts(text: str) -> tuple[str | None, str]:
 
 def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
+
+
+def context_read_tag(text: str) -> str:
+    # The final section and size warning can change without invalidating a complete read.
+    return text_tag(text.rsplit(f"\n\n## {_OTHER_GUARDIANS}\n\n", 1)[0])
 
 
 def _relative_reference(value: str) -> bool:
@@ -194,13 +201,15 @@ def read_pack_sources(home: Path, repo: Path, *, mode: str, guardian: str | None
     personal = _Notes.parse(_read(repository_notes_path(home, repo), home, "repository notes.md")) if shared else workflow
     profile = _Source("profile.md", issue="missing")
     guardian_notes = _Source("Guardian notes.md")
-    guardians = {}
+    guardians = GuardianListing({}, {})
     if guardian:
         folder = home / ".legion/guardians" / guardian
         profile = _read(folder / "profile.md", home, "profile.md")
         guardian_notes = _read(folder / "notes.md", home, "Guardian notes.md")
-        with suppress(OSError, ValueError):
+        try:
             guardians = list_guardians(home)
+        except (OSError, ValueError) as error:
+            guardians.problems[guardian] = finding(str(error), GUARDIAN_FOLDER_FIX)
     return PackSources(home, repo, personal, global_notes, workflow, profile, guardian_notes, guardians, shared, guardian)
 
 
@@ -213,14 +222,15 @@ def _guardian_identity(guardian: Guardian | None) -> str:
 
 def _other_guardians(sources: PackSources) -> str:
     lines = []
-    for identifier, guardian in sources.guardians.items():
+    listing = sources.guardian_listing
+    for identifier in sorted(listing.guardians.keys() | listing.problems.keys()):
         if identifier == sources.guardian:
             continue
-        if guardian is None:
-            lines.append(f"- {identifier} — name and duty needed")
-        else:
+        if issue := listing.problems.get(identifier):
+            lines.append(f"- {problem_line(issue)}")
+        elif guardian := listing.guardians[identifier]:
             lines.append(f"- {guardian.name} ({identifier}) — {' | '.join(guardian.duties)}")
-    return "\n".join(lines)
+    return "\n".join(lines) or "No other Guardians."
 
 
 # Callers supply session facts.
@@ -238,8 +248,13 @@ def build_pack(
 
     personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
     guardian_notes = sources.guardian_notes
-    identity = sources.guardians.get(sources.guardian) if sources.guardian else None
-    other_guardians = _other_guardians(sources)
+    identity = None
+    identity_issue = ""
+    if sources.guardian:
+        identity = sources.guardian_listing.guardians.get(sources.guardian)
+        issue = sources.guardian_listing.problems.get(sources.guardian)
+        if issue is not None:
+            identity_issue = problem_line(issue)
     handoff_line = f"Handoff: {handoff_path(sources.repo, sources.guardian)}\n" if sources.guardian else ""
     candidates = sources.home / KNOWLEDGE_CANDIDATES
     sections = [
@@ -247,7 +262,7 @@ def build_pack(
         _section(OVERRIDES_HEADING, personal.display_overrides(), global_notes.display_overrides()),
         _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
         _section("Owner notes", personal.source.display(personal.body), guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
-        _section("Guardian profile", _guardian_identity(identity), profile.display(profile.text)),
+        _section("Guardian profile", _guardian_identity(identity), identity_issue, profile.display(profile.text)),
         _section(
             "Repository rules",
             _SHARED_OVERRIDES if sources.shared and workflow.overrides is not None else "",
@@ -255,8 +270,8 @@ def build_pack(
             _rules_reference(workflow.body if sources.shared else workflow.source.text),
         ),
         _section("State", f"{handoff_line}Use the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
-        _section("Other Guardians", other_guardians) if other_guardians else "",
         _section("Skills", _skills(tool, channel)),
+        _section(_OTHER_GUARDIANS, _other_guardians(sources)) if sources.guardian else "",
     ]
 
     text = "\n\n".join(filter(None, sections)) + "\n"

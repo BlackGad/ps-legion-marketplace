@@ -66,6 +66,18 @@ def test_guardian_without_duties_requires_a_terminal(repo: Path, home: Path, mon
     assert not (folder / "guardian.json").exists()
 
 
+def test_launcher_lists_and_refuses_a_guardian_with_a_broken_record(unassigned_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    record = _home.guardian_profile(home, "fixture").with_name("guardian.json")
+    record.write_text('{"name":"Fixture","duties":["developer"],}', encoding="utf-8")
+    scripted_input(monkeypatch, "1\n")
+
+    with pytest.raises(_overseer.OverseerError, match=r"fixture/guardian\.json is unreadable\. Fix: Restore a regular guardian\.json"):
+        _overseer.run(unassigned_repo, home, account="copilot-a", no_channel=True)
+
+    assert "1) fixture" in capsys.readouterr().out
+    assert not (unassigned_repo / ".legion/guardian").exists()
+
+
 @pytest.mark.integration
 def test_existing_guardian_gets_details_once_without_changing_its_id(repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     profile = _home.guardian_profile(home, "fixture")

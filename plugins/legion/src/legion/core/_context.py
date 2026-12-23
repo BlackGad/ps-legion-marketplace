@@ -1,5 +1,7 @@
 # Build and store overseer context without importing any service or client.
 
+from __future__ import annotations
+
 import json
 import math
 import re
@@ -8,18 +10,16 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import guardian_profile, owner_path_safe, run_folder
 from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, context_path
-from legion.core._pack import (
-    ContextPack,
-    PackSources,
-    build_pack,
-    read_pack_sources,
-)
 from legion.core._plugin import channel_pairing_tool
+
+if TYPE_CHECKING:
+    from legion.core._pack import ContextPack, PackSources
 
 READ_CONTEXT = "Read your launch context with the context tool or `legion mcp context`. Follow next through every page."
 
@@ -36,6 +36,8 @@ def guardian_text(home: Path, launch: GuardianLaunch) -> str:
 
 
 def overseer_sources(home: Path, launch: GuardianLaunch) -> PackSources:
+    from legion.core._pack import read_pack_sources  # noqa: PLC0415 - Session start imports guardian_text without validation dependencies.
+
     # Setup puts an inner Git repository here in Private mode. The hook does not run Git.
     inner_git = launch.repo / ".legion/.git"
     mode = "Private" if owner_path_safe(inner_git, launch.repo) and inner_git.exists() else "Shared"
@@ -48,6 +50,8 @@ def overseer_pack(
     *,
     sources: PackSources | None = None,
 ) -> ContextPack:
+    from legion.core._pack import build_pack  # noqa: PLC0415 - Session start imports guardian_text without validation dependencies.
+
     if sources is None:
         sources = overseer_sources(home, launch)
     hub = knowledge_hub(str(home))

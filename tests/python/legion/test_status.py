@@ -800,6 +800,21 @@ def test_status_names_a_fix_for_missing_or_invalid_guardian_details(tmp_path: Pa
     assert problem["fix"].startswith(fix)
 
 
+def test_status_keeps_a_guardian_with_a_broken_record_and_its_channel(tmp_path: Path) -> None:
+    profile = seed_guardian(tmp_path, "keeper", "# Keeper\n")
+    write(profile.with_name("guardian.json"), '{"name":"Keeper","duties":["developer"],}')
+    channel = {"id": "first", "kind": "telegram", "target": "1", "guardian": "keeper"}
+    write(tmp_path / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "agents": [], "channels": [channel]}))
+
+    report = status(tmp_path, tmp_path)
+
+    assert [row.id for row in report.guardians] == ["keeper"]
+    assert [row.guardian for row in report.channels] == ["keeper"]
+    assert report.problems == [
+        {"problem": "keeper/guardian.json is unreadable", "fix": "Restore a regular guardian.json with a name and one or more duties"},
+    ]
+
+
 @pytest.mark.integration
 def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home

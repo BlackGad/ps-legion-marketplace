@@ -1,8 +1,8 @@
 import json
 import stat
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._guardian import Guardian
@@ -13,6 +13,19 @@ from legion.core._home import (
     is_reparse,
     owner_path_safe,
 )
+from legion.core._validate import Problem, finding
+
+GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
+GUARDIAN_FOLDER_FIX = "Use a readable .legion/guardians folder without links"
+_PROFILE_FIX = (
+    "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
+)
+
+
+@dataclass
+class GuardianListing:
+    guardians: dict[str, Guardian | None]
+    problems: dict[str, Problem]
 
 
 def guardian_notes(home: Path, guardian: str) -> Path:
@@ -23,7 +36,7 @@ def guardian_notes(home: Path, guardian: str) -> Path:
 def _record(home: Path, guardian: str) -> Path:
     path = guardian_notes(home, guardian).with_name("guardian.json")
     if not owner_path_safe(path, home):
-        raise ValueError(f"{guardian}/guardian.json is linked. Use a regular file.")
+        raise ValueError(f"{guardian}/guardian.json is linked")
     return path
 
 
@@ -42,30 +55,39 @@ def read_guardian(home: Path, guardian: str) -> Guardian | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
-        raise ValueError(f"{guardian}/guardian.json is unreadable. Restore a valid Guardian file.") from None
+        raise ValueError(f"{guardian}/guardian.json is unreadable") from None
     except ValueError as error:
         raise ValueError(f"{guardian}/guardian.json is invalid. {error}") from None
 
 
-def list_guardians(home: Path, *, issues: list[str] | None = None) -> dict[str, Guardian | None]:
+def list_guardians(home: Path) -> GuardianListing:
+    listing = GuardianListing({}, {})
     try:
         entries = sorted(guardians_folder(home).iterdir())
     except FileNotFoundError:
-        return {}
-    guardians: dict[str, Guardian | None] = {}
+        return listing
     for entry in entries:
+        identifier = entry.name
         try:
             if not is_reparse(entry) and not entry.is_dir():
                 continue
-            profile = guardian_profile(home, entry.name)
+            profile = guardian_profile(home, identifier)
             if not profile.is_file():
                 problem = "is a directory" if profile.is_dir() else "is missing"
-                raise ValueError(f"{entry.name}/profile.md {problem}")
-            guardians[entry.name] = read_guardian(home, entry.name)
+                raise ValueError(f"{identifier}/profile.md {problem}")
         except (OSError, ValueError) as error:
-            if issues is not None:
-                issues.append(str(error))
-    return guardians
+            listing.problems[identifier] = finding(" ".join(str(error).split()), _PROFILE_FIX)
+            continue
+        listing.guardians[identifier] = None
+        try:
+            guardian = read_guardian(home, identifier)
+        except ValueError as error:
+            listing.problems[identifier] = finding(str(error), GUARDIAN_RECORD_FIX)
+            continue
+        listing.guardians[identifier] = guardian
+        if guardian is None:
+            listing.problems[identifier] = finding(f"{identifier}/guardian.json is missing", f"Run legion --guardian {identifier} in a terminal to set its name and duty")
+    return listing
 
 
 def _record_bytes(guardian: Guardian) -> bytes:
@@ -75,17 +97,9 @@ def _record_bytes(guardian: Guardian) -> bytes:
 
 def create_guardian(home: Path, guardian: Guardian, text: str) -> Path:
     profile = guardian_profile(home, guardian.id)
-    root = profile.parent.parent
-    root.mkdir(parents=True, exist_ok=True)
-    if profile.parent.exists():
-        raise ValueError(f"{guardian.id} already exists")
-    with TemporaryDirectory(prefix=".guardian-", dir=root.parent) as temp:
-        folder = Path(temp) / guardian.id
-        folder.mkdir()
-        (folder / "profile.md").write_text(text, encoding="utf-8", newline="\n")
-        (folder / "notes.md").touch()
-        (folder / "guardian.json").write_bytes(_record_bytes(guardian))
-        folder.rename(profile.parent)
+    profile.parent.mkdir(parents=True)
+    profile.write_text(text, encoding="utf-8", newline="\n")
+    save_guardian(home, guardian)
     return profile
 
 
@@ -98,6 +112,4 @@ def save_guardian(home: Path, guardian: Guardian) -> None:
         raise ValueError(f"{guardian.id}/notes.md must be a regular file.")
     with suppress(FileExistsError):
         notes.touch(exist_ok=False)
-    if record.is_file() and read_guardian(home, guardian.id) == guardian:
-        return
     atomic_write_bytes(record, _record_bytes(guardian))

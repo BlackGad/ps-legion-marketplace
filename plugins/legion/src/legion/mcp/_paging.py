@@ -69,14 +69,14 @@ async def paged[T](
         pages = _split(rendered, budget) if budget else [rendered]
         if len(pages) == 1:
             if complete is not None:
-                await complete(text_tag(rendered))
+                await complete(rendered)
             return data
         tag = text_tag(rendered)
         _save(_path(home, tool, scope, budget, tag), rendered.encode())
     if page > len(pages):
         raise ValueError("page is out of range")
     if page == len(pages) and complete is not None:
-        await complete(tag)
+        await complete(rendered)
     next_page = f"Call {tool} with page {page + 1}, tag {tag} and max_tokens {tokens}. Repeat the other arguments." if page < len(pages) else ""
     return Page(text=pages[page - 1], page=page, pages=len(pages), tag=tag, next=next_page)
 

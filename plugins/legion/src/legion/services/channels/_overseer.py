@@ -28,6 +28,7 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import clean_context_folders, overseer_pack
 from legion.core._guardian import Guardian, validate_duty, validate_name
 from legion.core._guardian_store import (
+    GUARDIAN_RECORD_FIX,
     create_guardian,
     list_guardians,
     read_guardian,
@@ -290,10 +291,16 @@ def _missing_guardian(repo: Path) -> OverseerError:
 
 
 def _choose_guardian(home: Path) -> str | None:
-    guardians = list_guardians(home)
+    listing = list_guardians(home)
+    guardians = listing.guardians
+    for identifier, problem in listing.problems.items():
+        if identifier not in guardians:
+            click.echo(_validate.problem_line(problem))
     if guardians:
         for number, (identifier, guardian) in enumerate(guardians.items(), 1):
             label = f"{guardian.name} ({identifier})" if guardian and guardian.name != identifier else identifier
+            if issue := listing.problems.get(identifier):
+                label = f"{label} — {issue['problem']}"
             click.echo(f"{number}) {label}")
         create = len(guardians) + 1
         click.echo(f"{create}) Create a new Guardian")
@@ -365,6 +372,13 @@ def _needs_identity(guardian: str) -> OverseerError:
     return OverseerError(f"Guardian {guardian} needs a name and duty. Run legion --guardian {guardian} in a terminal.")
 
 
+def _read_identity(home: Path, guardian: str) -> Guardian | None:
+    try:
+        return read_guardian(home, guardian)
+    except ValueError as error:
+        raise OverseerError(_validate.problem_line(_validate.finding(str(error), GUARDIAN_RECORD_FIX))) from None
+
+
 def _select_guardian(repo: Path, home: Path, explicit: str | None) -> GuardianChoice:
     guardian = explicit
     selection: GuardianSelection = "explicit"
@@ -382,7 +396,7 @@ def _select_guardian(repo: Path, home: Path, explicit: str | None) -> GuardianCh
                 _check_admission(home, identity.id, profile)
                 return GuardianChoice(identity.id, selection, identity, profile)
     _check_admission(home, guardian, None)
-    if read_guardian(home, guardian) is not None:
+    if _read_identity(home, guardian) is not None:
         return GuardianChoice(guardian, selection)
     if not interactive():
         raise _needs_identity(guardian)
@@ -403,9 +417,7 @@ def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
         raise OverseerError("the assigned Guardian changed during launch; run legion again")
     _check_admission(home, guardian, launch.profile)
     identity = launch.identity
-    if identity is not None and identity.id != guardian:
-        raise OverseerError("The Guardian details do not match this launch. Run legion again.")
-    existing = read_guardian(home, guardian)
+    existing = _read_identity(home, guardian)
     if existing is None and identity is None:
         raise _needs_identity(guardian)
     # The caller checks the channel and prepares the project when needed before committing the claim.

@@ -26,7 +26,7 @@ from legion.core._launch_record import (
     is_member,
     read_guardian_launch,
 )
-from legion.core._pack import text_tag
+from legion.core._pack import context_read_tag
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -94,7 +94,7 @@ def _context_reason(home: Path, launch: GuardianLaunch) -> str:
     prior = ContextFiles(home, launch).read_state()
     if prior is None:
         return READ_CONTEXT
-    if prior.tag != text_tag(overseer_pack(home, launch).text):
+    if prior.tag != context_read_tag(overseer_pack(home, launch).text):
         return f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):

@@ -14,6 +14,7 @@ import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
 from filelock import FileLock
+from launch_fakes import seed_guardian
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
@@ -33,7 +34,7 @@ from legion.core._launch_record import (
     publish_launch,
     read_guardian_launch,
 )
-from legion.core._pack import text_tag
+from legion.core._pack import context_read_tag, text_tag
 from legion.core._stop_event import raise_stop
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
@@ -115,7 +116,7 @@ def read_current(home: Path) -> None:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
     pack = overseer_pack(home, launch)
-    ContextFiles(home, launch).write_state(ContextState(text_tag(pack.text), time.time()))
+    ContextFiles(home, launch).write_state(ContextState(context_read_tag(pack.text), time.time()))
 
 
 def open_runs(home: Path, repo: Path) -> None:
@@ -442,7 +443,7 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
         assert continue_read(first, number)["ok"]
         assert not state.exists()
     assert continue_read(first, first["pages"])["ok"]
-    assert json.loads(state.read_bytes())["tag"] == first["tag"]
+    assert state.is_file()
     assert stop(home, repo) == {}
     assert stop(home, repo, peer)["decision"] == "block"
 
@@ -461,6 +462,20 @@ def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path])
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert "Changed owner notes." in bridge()["data"]
     assert stop(home, repo) == {}
+
+
+def test_only_this_guardians_duty_changes_require_a_reread(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    own = seed_guardian(home, "guardian-a", "# Own profile\n").with_name("guardian.json")
+    peer = seed_guardian(home, "guardian-b", "# Peer profile\n").with_name("guardian.json")
+    first = bridge("context", "-p", "max_tokens", "1000")["data"]
+    peer.write_text('{"name":"Peer","duties":["peer duty"]}', encoding="utf-8")
+    for number in range(2, first["pages"] + 1):
+        assert continue_read(first, number)["ok"]
+    assert stop(home, repo) == {}
+    assert "Peer (guardian-b) — peer duty" in bridge()["data"]
+    own.write_text('{"name":"Own","duties":["own duty"]}', encoding="utf-8")
+    assert stop(home, repo)["reason"].startswith("Your context changed since your last read.")
 
 
 def test_edit_during_paging_leaves_new_context_due(reader: tuple[Path, Path]) -> None:
