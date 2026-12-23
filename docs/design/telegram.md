@@ -7,7 +7,7 @@
 | Point | For Telegram |
 | --- | --- |
 | Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
-| [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, the address such as `@my_test_bot` and the mode. Then it shows a code, and the owner sends it to the bot |
+| [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, and the address such as `@my_test_bot`. Then it shows a code, and the owner sends it to the bot |
 | [Capabilities](post.md#capabilities) | Everything except threads. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
@@ -26,13 +26,12 @@
 
 | Command | What happens in Telegram |
 | --- | --- |
-| `channel_update` | The display name of the bot changes. Its address cannot change |
-| `mode_update` | `setMySettings` with `has_topics_enabled`, then `getMe` to be sure. The owner does not open Telegram's own settings |
-| `topic_add`, `topic_update` | The topic is created or renamed |
+| `mode_update` | `setMySettings` with `has_topics_enabled`. The owner does not open Telegram's own settings |
+| `topic_add`, `topic_update` | The topic is created or renamed. Telegram's own ID of the topic goes back to Post |
 | `topic_delete` | The topic and its messages stay in Telegram. Someone who writes there is told that nobody reads it |
 | `menu_update` | The list of commands of the bot changes |
 
-The owner can also change the mode in Telegram, and Telegram does not report that. The part reads it with `getMe` at the start and at each check of the channel.
+The name and picture of the bot belong to @BotFather. Legion does not change them.
 
 ## To try first
 

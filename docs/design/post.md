@@ -457,7 +457,6 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
     "outgoing": true,
     "modes": ["simple", "topics"],
     "menu": true,
-    "rename": true,
     "replies": true,
     "threads": false,
     "text": { "format": "markdown", "maxCharacters": 4096 },
@@ -475,7 +474,6 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 | `outgoing` | Carries messages from Legion |
 | `modes` | `simple`: the whole channel is one place. `topics`: it has separate places inside |
 | `menu` | Can show [a menu](#the-menu) |
-| `rename` | Can take a new name from Legion |
 | `replies`, `threads` | Shows what a message answers, and to which thread it belongs |
 | `text` | Its text format and the longest text of one message |
 | `files` | The kinds of files for each direction, and the largest size if the channel has a limit |
@@ -495,11 +493,18 @@ With both modes the owner switches between them on the page of the channel. A sc
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
 - If the mode that is on disappears from the capabilities, the channel stops and its page says so. The owner chooses the other mode, with the same question.
 
-The channel gets `mode_update` and changes first. After `done` Post removes the topics. If the channel refuses or does not answer, Post removes nothing and `legion` shows why. If somebody changed the mode on the other side, the page shows both modes in yellow and the owner chooses one. Post removes no topics on its own.
+The switch counts in Legion at once, and the channel gets `mode_update`.
 
-### The name of a channel
+### ID and name of a channel
 
-Every channel has a name that Legion shows everywhere. At first it is the name that the provider gives, or the one that the owner enters for an own program. The owner can change it at any time. A channel that can take the new name gets it as [a command](#commands-for-a-channel). In the others it changes only in Legion. A name proves nothing: the channel is known by its ID and key.
+- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The console and the commands use it.
+- **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
+
+### Legion decides, the channel follows
+
+**Topics, menu and mode belong to Legion.** The owner changes them in `legion`, where they count at once. The channel gets [a command](#commands-for-a-channel) and applies it.
+
+Legion does not read them back and does not adopt a change that somebody makes on the other side. A topic that Legion does not know has no purpose, so a message from there goes nowhere. The writer is told that nobody reads it.
 
 Removing a topic ends its purpose and its right, and its waiting outgoing messages fail. Removing a channel does this for all its topics and stops its key and open calls. Letters that already arrived stay, without a way back. The ID of a removed topic or channel is not used again.
 
@@ -537,7 +542,7 @@ Providers pair in different ways: one gives a token, another shows a picture to 
 | Code | A one-time code from Post. It works once and for ten minutes |
 | Wait | "Waiting for the code…", until the part is done or the owner goes back |
 
-At the end the part names the account, its address, its mode, and the person and place on the other side. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
+At the end the part names the account and its address, and the person and place on the other side. Legion then sends it the mode. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
 
 This is the way for a provider that gives a token, such as [Telegram](telegram.md):
 
@@ -548,14 +553,14 @@ sequenceDiagram
     participant K as Part from the skill
     participant V as Provider
     participant P as Post
-    O->>L: connect a channel, kind
+    O->>L: connect a channel: kind, ID
     L->>K: pair
     K->>L: ask for the token
     L->>O: field, hidden
     O->>L: token
     L->>K: token
     K->>V: whose token is this?
-    V-->>K: name and mode
+    V-->>K: name and address
     K->>L: show the account, then a code
     L->>P: make a one-time code
     L->>O: account, capabilities, code
@@ -581,7 +586,7 @@ sequenceDiagram
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: connect a channel, own program, name
+    O->>L: connect a channel: own program, ID
     L->>P: make a key
     P->>P: keep only its fingerprint
     P-->>L: key
@@ -642,7 +647,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the program's name, what may it do, which mode is on, and which topics are there, each with its ID and name? |
+| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
 | `PUT /channel/capabilities` | Say [what the program can do](#capabilities) |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
 | `GET /channel/entries` | List what waits for this program: messages and [commands](#commands-for-a-channel) |
@@ -680,20 +685,20 @@ A program gets the owner's changes as entries too:
 { "id": "e42", "kind": "command", "command": "topic_update", "topic": "t7", "name": "releases" }
 ```
 
-| Command | Carries | Counts in Legion |
-| --- | --- | --- |
-| `channel_update` | The new name of the channel | At once |
-| `mode_update` | `simple` or `topics` | After `done`. A switch to simple mode removes the topics then |
-| `topic_add` | Topic ID and name | After `done`. No message goes there before |
-| `topic_update` | Topic ID and new name. The ID stays | After `done` |
-| `topic_delete` | Topic ID | At once. Nothing more goes there |
-| `menu_update` | The whole [menu](#the-menu) | After `done` |
+| Command | Carries |
+| --- | --- |
+| `mode_update` | `simple` or `topics` |
+| `topic_add` | Topic ID and name |
+| `topic_update` | Topic ID and new name. The ID stays |
+| `topic_delete` | Topic ID |
+| `menu_update` | The whole [menu](#the-menu) |
 
-- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, `menu_update` when it can show a menu, and `channel_update` when it can take a new name.
-- A command names the wanted state, so a repeat does no harm.
-- The program answers `done`, `retry` or `failed`. Until then the page of the channel shows "waiting for the program". After `failed`, or without an answer for seven days, the old state stays and the page shows why.
-- A newer change of the same thing replaces a command that still waits.
-- After a restart the program can compare its topics with `GET /channel`.
+- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` when it can show a menu.
+- A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
+- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for seven days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
+- Messages for a new topic wait until its `topic_add` is done.
+- The answer to `topic_add` can carry the channel's own ID of the topic. Post keeps it and adds it to each message and command for this topic.
+- A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
 - The part of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.
 
 #### The menu
@@ -724,7 +729,6 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
 - The menu is only for a channel with incoming and outgoing that can show one. An empty list removes it.
-- `GET /channel` gives the current menu too.
 
 #### Results and message IDs
 

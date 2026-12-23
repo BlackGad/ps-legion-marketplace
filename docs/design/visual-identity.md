@@ -345,6 +345,7 @@ My test bot · Telegram · @my_test_bot ─────────────�
 
 Channel ──────────────────────────────────────────────────────────────
 ❯ Name            My test bot
+  ID              my-test-bot
 
 Topics ───────────────────────────────────────────────────────────────
   outside topics  ⇄  River
@@ -372,7 +373,6 @@ Capabilities ──────────────────────�
   ✓ Simple mode   the whole channel is one place
   ✓ Topics mode   separate places inside
   ✓ Menu          shows your list of commands
-  ✓ New name      takes the name from Legion
   ✓ Replies       shows what a message answers
   – Threads       no
   ✓ Files in      files, images, voice · up to 20 MB
@@ -449,7 +449,7 @@ Actions ────────────────────────
 ```
 
 - Only the action Message has the row Text. Enter opens it on the text page.
-- Every channel shows the name that its owner gave it. The provider and its own address, such as `@my_test_bot`, stand beside it in muted text.
+- Every channel shows the name that its owner gave it. The ID stands below the name on its page, muted, because it never changes. The provider and its own address, such as `@my_test_bot`, stand beside it in muted text.
 - A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
 - The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
@@ -457,7 +457,7 @@ Actions ────────────────────────
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Capabilities show the full list. What the channel cannot do is muted and says "no". Nothing can be changed there.
 - Changing the key and deleting are red and open [the danger box](#the-danger-box).
-- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When the provider is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
+- A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
 ╭─ Switch to simple mode? ─────────────────────────────────────╮
