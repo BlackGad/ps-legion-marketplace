@@ -374,9 +374,8 @@ Capabilities ──────────────────────�
   ✓ Topics mode   separate places inside
   ✓ Menu          shows your list of commands
   ✓ Emojis        puts one on your message
-  ✓ Files in      files, images, voice · up to 20 MB
-  ✓ Files out     files, images, voice · up to 50 MB
-  ✓ Text          Markdown · up to 4,096 characters
+  ✓ Files         carries files, pictures and voice
+  ✓ Text          Markdown
 
 Actions ──────────────────────────────────────────────────────────────
   Send a test message

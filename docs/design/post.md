@@ -352,7 +352,7 @@ Legion sets no limit for the size of a file, their number or the size of a lette
 - A transfer has no time limit as long as data still moves.
 - An upload that breaks starts again, and Post keeps nothing of it.
 - If the disk is full, Post refuses the letter, says so and removes what already arrived. It does not delete waiting mail to make room.
-- A provider or a program can have a limit of its own. Post then does not accept the letter for that topic and tells the Guardian the limit.
+- A channel can have a limit of its own, and nobody has to enter it in Legion. For a file that is too large the channel answers `failed` with the reason, and the Guardian sees it. For a file that comes in, the channel tells the writer itself.
 
 ## Saving a letter
 
@@ -455,11 +455,8 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
     "modes": ["simple", "topics"],
     "menu": true,
     "emojis": ["👍", "👀", "🎉"],
-    "text": { "format": "markdown", "maxCharacters": 4096 },
-    "files": {
-      "incoming": { "kinds": ["file", "image", "voice"], "maxMegabytes": 20 },
-      "outgoing": { "kinds": ["file", "image", "voice"], "maxMegabytes": 50 }
-    }
+    "files": true,
+    "text": "markdown"
   }
 }
 ```
@@ -471,14 +468,14 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 | `modes` | `simple`: the whole channel is one place. `topics`: it has separate places inside |
 | `menu` | Can show [a menu](#the-menu) |
 | `emojis` | The emojis that a Guardian can put on a message as a reaction |
-| `text` | Its text format and the longest text of one message |
-| `files` | The kinds of files for each direction, and the largest size if the channel has a limit |
+| `files` | Can carry files, in each direction that the channel has. A picture and a recorded message are files too |
+| `text` | `markdown` or `plain` |
 
 - A channel needs incoming, outgoing or both, and at least one mode. Anything else that is missing counts as no. Then Post sends plain text and no files.
 - The pages in `legion` show the full list, also what the channel cannot do.
 - For an own program the owner sees the list before saying yes. Post refuses anything that is not in the accepted list.
 - The program sends its list again each time it starts, because a new version can do more. What is gone counts at once. What is new waits for the owner's yes on the page of the channel, and the rest keeps working meanwhile.
-- If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the capability goes away later, the waiting entry fails.
+- To a channel without `files` Post does not accept a letter that has some, and tells the Guardian.
 - The channel splits a long text itself, because it knows its own format.
 
 ### The mode of a channel

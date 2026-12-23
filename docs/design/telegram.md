@@ -8,7 +8,7 @@
 | --- | --- |
 | Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
 | [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, and the address such as `@my_test_bot`. Then it shows a code, and the owner sends it to the bot |
-| [Capabilities](post.md#capabilities) | All of them. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
+| [Capabilities](post.md#capabilities) | All of them, with Markdown |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
 | Emojis | Only those that Telegram allows as a reaction. A bot can put one on each message |
@@ -20,7 +20,8 @@
 - A corrected message changes nothing in Legion. The bot answers "send it as a new message".
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault it is read again.
 - A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md).
-- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. For a larger file the sender is told this limit.
+- Telegram gives a bot files up to 20 MB and takes files up to 50 MB. The part knows these limits. It tells the owner in Telegram, or answers `failed` with the limit to a Guardian.
+- A text over 4,096 characters is split into several messages.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
 ## Commands
