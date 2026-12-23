@@ -143,14 +143,14 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
+| Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of open letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one, and the command stays in the terminal after the page closes |
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its topics, its settings, the state of its key, messages that failed, and the abilities of an own program | Add, rename and remove topics, check, test, change the key |
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
-| Inbox | Every unfinished letter: address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
+| Inbox | Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
 - The start page shows five sessions, pinned ones first. If there are more, a row shows all.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
