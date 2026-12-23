@@ -33,28 +33,36 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 
 ## Colours
 
-A colour says what something is or how much attention it needs. Names, states and numbers have a colour. Titles of work and explanations are ordinary text, so they are easy to read.
+A colour says what something is or how much attention it needs. Each kind of name has a colour of its own, the same on every page. Only titles of work are ordinary bright text, so they stand out.
 
 | Role | On dark | On light | Used for |
 | --- | --- | --- | --- |
 | Name | `#00FAFE` | `#007E87` | The name in the header and its double line |
-| Text | `#E4EAF2` | `#1B2733` | Titles of work, explanations, the words beside keys |
-| Muted | `#8C9BAE` | `#5A6877` | Keys, side actions, less important facts |
-| Legion | `#00CADD` | `#006B73` | Titles of sections, Guardians, work that runs, a command to run |
-| Line | `#1C6E80` | `#9CC5CB` | Lines, and the empty part of a bar |
-| Column | `#5FA8B8` | `#3F7480` | Column names |
-| ID | `#6FA8DC` | `#2B5F94` | Short IDs |
-| Account | `#8FD6A4` | `#2F6B45` | Account names |
-| Owner | `#F5A524` | `#875000` | The current choice, and a question to the owner |
+| Legion | `#00CADD` | `#006B73` | Titles of sections, arrows, work that runs, a command to run |
+| Text | `#E4EAF2` | `#1B2733` | Titles of work, and the time left |
+| Muted | `#8C9BAE` | `#5A6877` | Keys, side actions, explanations, less important facts |
+| Line | `#3B4D63` | `#B9C6D2` | Lines, borders, and the empty part of a bar |
+| Column | `#5FA8B8` | `#36656F` | Column names |
+| Guardian | `#E29CD2` | `#8A2F78` | Guardians |
+| Channel | `#B8D86B` | `#4F6B0E` | Channels |
+| Topic | `#E8CF9A` | `#74571A` | Topics |
+| ID | `#6FA8DC` | `#2B5F94` | Short IDs and repositories |
+| Action | `#8EC5FF` | `#1F5FA8` | What a person can choose, and the word beside a key |
+| Claude | `#E8835A` | `#A5421A` | Accounts of Claude |
+| Codex | `#5B8CFF` | `#2450C8` | Accounts of Codex |
+| Copilot | `#C9D1D9` | `#4A5560` | Accounts of Copilot |
+| Owner | `#F5A524` | `#875000` | The current choice, a question to the owner, a right only the owner gives |
 | Review | `#A79BFF` | `#5145A6` | An independent review |
-| Success | `#58C98B` | `#1F7A4A` | Something finished well, enough left, recent activity |
-| Warning | `#E6C15A` | `#7A5C00` | Something needs attention |
-| Error | `#F06474` | `#B3263A` | A failure, and an action that destroys something |
+| Success | `#58C98B` | `#1B6E42` | Something works or finished well, enough left, recent activity |
+| Warning | `#E6C15A` | `#7A5C00` | Something needs attention, little left |
+| Error | `#F06474` | `#B3263A` | A failure, nothing left, an action that destroys something |
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
 | Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
 
+Each tool brings its own colour with its other settings.
+
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
-- Success, warning and error show real results and conditions. They are not decoration. The softer green of an account is a name, not a result.
+- Success, warning and error show real results and conditions. They are not decoration.
 - Text stays easy to read on its background, less important facts too.
 
 **Colour is not the only sign.** A word or a mark carries the same meaning, so a page without colour keeps its meaning. See [text with and without colour](console.md#text-with-and-without-colour).
@@ -69,14 +77,16 @@ A terminal with 16 colours shows the nearest ones:
 
 | Role | 16 colours |
 | --- | --- |
-| Muted, Column | Bright black, which is a grey |
+| Muted, Line, Column | Bright black, which is a grey |
 | Name, Legion | Bright cyan |
-| Line | Cyan |
-| ID | Bright blue |
-| Account | Green |
+| Guardian | Magenta |
+| Channel | Green |
+| Topic, Copilot | White |
+| ID, Action, Codex | Bright blue |
+| Claude | Red |
 | Owner | Bright yellow |
 | Review | Bright magenta |
-| Success, Warning, Error | Bright green, yellow, red |
+| Success, Warning, Error | Bright green, yellow, bright red |
 | Surface | None. The `❯` marks the row |
 
 ## Lines and shapes
@@ -85,11 +95,13 @@ Straight lines, right angles and free space. Lines are thin.
 
 | Shape | Meaning | In a terminal |
 | --- | --- | --- |
-| Diamond | The owner | `◆` |
+| Diamond | The owner, and a right only the owner gives | `◆` |
 | Square | A member, or a piece of work | `■` |
 | Hexagon outline | An independent review | `⬡` |
 | Stacked outlines | A handoff or another saved record | `≡` |
 | Line with squares | A path of work and its steps | Only in diagrams |
+| Arrow | Which way messages go | `◄─►` `──►` `◄──` |
+| Dot | An account, in the colour of its tool | `●` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
 | Single line | Separates groups | `───` |
@@ -111,8 +123,8 @@ A page is a tool, not a picture of a command centre. The look belongs to its hea
 
 Sessions ──────────────────────────────────────────────────────────────
   ID     Guardian   Title                     Account    Last activity
-  7c1e   River      Fix the login page        codex-a    active just now
-  a2f0   Stone      Write the release notes   claude-a   active 2 min ago
+  7c1e   River      Fix the login page        ● codex-a  active just now
+  a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
   Show all
 
 Legion views ──────────────────────────────────────────────────────────
@@ -128,37 +140,69 @@ Legion views ──────────────────────�
 | Part | How it looks |
 | --- | --- |
 | Header | On the first page: amber diamond, cyan name, cyan double line to the edge. Other pages start with their title |
-| Title of a section | Bold cyan, then a dark cyan line to the edge |
+| Title of a section | Bold cyan, then a quiet line to the edge |
 | List | Aligned columns without boxes, column names in italic |
-| Session | Blue ID, cyan Guardian, title as ordinary text, soft green account. The last activity is green within the last hour, then muted |
-| Limits | A bar and the number in green, yellow below 25%, red when nothing is left. The reset time is muted. Lines between the groups, no vertical lines |
+| Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
+| Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the name of the tool stands in place of the dot |
+| Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and text on a dark blue row |
 | Work that runs | Cyan `■`, with a word such as `Running` |
 | Review | Violet `⬡`, with a word such as `In progress` |
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
-| `+ New session` | Ordinary text when it is not the current choice. The `+` says that it creates something |
+| Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
 | Side action, such as Back or Show all | Muted. Show all stands below its list, Back and Exit in a group of their own |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
-| Keys | One line above them. Keys are muted, their words are ordinary text, and the word of an action that destroys something is red |
+| Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |
 
-The limits in this look:
+### Limits
 
 ```text
-Limits ────────────────────────────────────────────────────────────────
-  Account     5 hours                       Week
-  codex-a     ▰▰▰▰▰▰▰▰▰▱  88%  [in 4 hrs]   ▰▰▰▰▰▰▰▱▱▱  73%  [in 5 days]
-  ↳ codex-b
-  ─────────────────────────────────────────────────────────────────────
-  claude-a    ▰▰▰▰▱▱▱▱▱▱  42%  [in 2 hrs]   ▰▰▱▱▱▱▱▱▱▱  18% ❗ [in 3 days]
+┌───────────────────┬──────────────────┬──────────────────────┬──────────────────────┬────────────┐
+│ Account           │ 5 hours          │ Week                 │ Month                │ Paid       │
+├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
+│ ● claude-a        │ ▰▰▰▰▰▰▰▱▱▱  74%  │ ▰▰▱▱▱▱▱▱▱▱  18% !    │ –                    │ off        │
+│   ↳ claude-remote │ in 47 min  23:26 │ in  3 hrs  Thu 01:00 │                      │            │
+│   ↳ claude-mac    │                  │                      │                      │            │
+├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
+│ ● codex-a         │ ▰▰▰▰▰▰▰▰▰▱  88%  │ ▰▰▰▱▱▱▱▱▱▱  32%      │ –                    │ no credits │
+│   ↳ codex-box     │ in  2 hrs  00:10 │ in  4 days Sun 11:23 │                      │            │
+├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
+│ ● copilot-a       │ –                │ –                    │ ▱▱▱▱▱▱▱▱▱▱   0% !    │ 89%        │
+│                   │                  │                      │ in  8 days Fri 1 Jan │            │
+└───────────────────┴──────────────────┴──────────────────────┴──────────────────────┴────────────┘
+left, and when it resets · ! below 25%
 ```
 
-The bar repeats the number beside it. The other columns of the limits look the same.
+- A bar and its number are green, yellow below 25% and red at 0%.
+- The reset stands below its bar. The time left is bright, the time itself muted.
+- The time left is rounded up: minutes in the last hour, then hours, then days. 107 minutes are `2 hrs`. So nobody comes back too early.
+- Number, unit, day and time stand in fixed columns, so all rows line up.
+- Times have 24 hours. `5 hours` shows only the time. The other columns add the day of the week, and a reset more than a week away shows its date in place of the time.
+- The page shows limits only. How many members run on an account belongs to status.
+
+### Channels
+
+```text
+Channels ──────────────────────────────────────────────────────────────
+
+  ■ @my_test_bot   Telegram                                    Connected
+  ├─ main          ◄─► talk with River
+  ├─ shop          ──► follow shop: releases and anything broken
+  └─ reviews       ◄─► talk with Stone · ◆ you can give orders
+
+  ■ build.example  Build alerts                         1 message failed
+  └─ all messages  ◄── leave messages for blog
+
+❯ + Connect a channel
+```
+
+A channel is lime, a topic sand, a Guardian rose and a repository blue. The arrow shows which way messages go. The state stands on the right in green, yellow or red.
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
 
-When space is tight, the double line and the bars go first, then the wide letters of the name. After that [lists and tables shrink](console.md#width) as they do today.
+When space is tight, the double line goes first, then the wide letters of the name. In the limits the time of the reset goes first, then the bars. After that [lists and tables shrink](console.md#width) as they do today.
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
 
@@ -173,6 +217,8 @@ The drawing engine stays the one that exists. For this look it needs:
 - the roles above
 - a header
 - a bar with a filled and an empty part
+- a cell with a second row and several colours
+- a state at the right edge of a row
 - a line of keys, where each key has its word and may destroy something
 - a fix whose command has its own colour
 
