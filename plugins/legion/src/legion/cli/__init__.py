@@ -420,7 +420,7 @@ _MCP_USAGE = "legion mcp [TOOL] [-p PATH VALUE]... [--input FILE|-]"
 @main.command(
     "mcp",
     add_help_option=False,
-    help="Serve Legion's MCP tools over stdio, or call one tool from the shell and print its JSON answer",
+    help="Serve Legion's MCP tools over stdio, or call one tool from the shell. Successful overseer answers are text. Other answers are JSON.",
     short_help="Call a Legion tool from the shell or run the MCP server",
 )
 @click.argument("tool", required=False)
@@ -470,7 +470,11 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
             assign(schema, parse_path(path), text, result)
         return result
 
-    emit_answer(context, anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True)))
+    answer = anyio.run(call, context.obj, tool, arguments, lambda message: click.echo(message, err=True))
+    if tool == "overseer" and answer.ok:
+        click.echo(answer.data)
+        context.exit(0)
+    emit_answer(context, answer)
 
 
 def _read_input(source: str) -> JsonObject:
@@ -499,7 +503,7 @@ def _mcp_help(context: click.Context, home: Path | None, tool: str | None) -> li
     tools = {item.name: item for item in anyio.run(build(home).list_tools)}
     if tool is None:
         rows = [f"  {name}  {item.description.split('. ')[0].rstrip('.')}" for name, item in tools.items() if item.description]
-        return [f"Usage: {_MCP_USAGE}", "", "Without a tool, serve MCP on standard input and output. With one, print its JSON answer.", "", "Tools:", *rows]
+        return [f"Usage: {_MCP_USAGE}", "", "Without a tool, serve MCP over stdio. Tool calls print JSON, with text for successful overseer answers.", "", "Tools:", *rows]
     if tool not in tools:
         exit_with_error(context, f"unknown tool {tool!r}; run legion mcp --help", code="usage")
     return [tool, "", tools[tool].description or "", "", "Input schema:", json.dumps(tools[tool].inputSchema, indent=2)]

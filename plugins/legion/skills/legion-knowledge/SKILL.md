@@ -15,7 +15,7 @@ Only the overseer imports the baseline or offers a lesson upstream. File, push o
 
 ## Baseline
 
-When the hook says the baseline is not imported or the owner asks to import it, the overseer follows [baseline.md](references/baseline.md) and records the result.
+When the base context says the baseline is not imported or the owner asks to import it, the overseer follows [baseline.md](references/baseline.md) and records the result.
 
 ## Consult or file
 

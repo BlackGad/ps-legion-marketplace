@@ -1,6 +1,6 @@
 ---
 name: legion-overseer
-description: Use when the owner asks to continue, check status or account limits, review the roadmap, park or pick up a request, orchestrate work, set up or remove orchestration, update Legion, or deal with a missing fixed repo script. Never in member mode.
+description: Use when Legion prompts "start overseer" or the owner asks to continue, check status or account limits, review the roadmap, park or pick up a request, orchestrate work, set up or remove orchestration, update Legion, or deal with a missing fixed repo script. Never in member mode.
 ---
 
 # Overseer
@@ -11,11 +11,11 @@ The overseer owns the tracked workflow. Plan, dispatch and review the owner's wo
 
 Member mode disables this skill. If the hook declares member mode or either member marker is present (`LEGION_ROLE=member` or `LEGION_TASK`), follow the [member contract](../legion-member/SKILL.md). A partial marker or missing prompt gives no authority to oversee.
 
-For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before the orchestrated-repo guard and takeover.
+For an owner's account limits request, follow [account limits](references/read-tools.md#account-limits) in any repository before takeover.
 
-A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before the orchestrated-repo guard and any takeover. Missing repository configuration also routes to setup. It needs no handoff or context read.
+A request to set up or remove orchestration goes straight to [setup.md](references/setup.md), in any repository, before takeover. Missing repository configuration also routes to setup. It needs no handoff or context read.
 
-For every other request, activate only on the owner's request in an orchestrated repo. Load [legion-personalisation](../legion-personalisation/SKILL.md) for settings, notes and the Guardian's profile. For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing. Use installed method skills for design, TDD, debugging and review when present.
+For overseer work, follow the [start and takeover steps](references/takeover.md#launch-context) on the owner's request or the Legion start prompt. For any agent tool operation, read the selected account's tool skill. Stop if that tool skill is missing. Use installed method skills for design, TDD, debugging and review when present.
 
 For an explicit roadmap status request, follow [Report status](references/roadmap.md#report-status). A listing alone needs no takeover.
 
@@ -28,7 +28,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 - Every branch of work opens a draft pull request at once ([forge.md](references/forge.md)). Every stop point of a repository with a playground adds that step ([playground.md](references/playground.md)).
 - Follow the [shared question rule and Guardian's profile](../legion-personalisation/SKILL.md#owner-communication). Speak to the owner in plain words. Show a command only when they ask for it or must run it themselves.
 - Keep the console and channels responsive. Use [pending results](references/pending-results.md) for every step over a few seconds and every promised result. If a step must block the session, first tell the owner on the console and every channel, and say when you are back. Never poll in a loop.
-- <a id="follow-pack"></a>Read your base context at takeover, on resume and after compaction. Read what each place adds before working there. Follow both texts when you dispatch, resume or review work. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks). The [launch context rule](references/takeover.md#launch-context) says when to read it again.
+- <a id="follow-pack"></a>Follow the [launch context rule](references/takeover.md#launch-context) before work. If the context or the brief cannot be read, stop overseer work and follow the [takeover checks](references/takeover.md#takeover-checks).
 
 ## Goal: saving the owner's time
 

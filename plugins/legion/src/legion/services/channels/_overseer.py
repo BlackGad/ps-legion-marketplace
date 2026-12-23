@@ -222,7 +222,8 @@ def _launch_arguments(launch: Launch, tool: str) -> list[str]:
     integrations = [_channel._descriptor(kind).tools[tool] for kind in kinds]
     attach = [arg for ref in integrations for arg in ref.attach]
     separator = next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None)
-    return [*launch.arguments, *attach, *get_tool(tool).overseer_args, *([separator] if separator else []), "continue as the overseer"]
+    prompt = "finish channel pairing" if launch.pairing is not None else "start overseer"
+    return [*launch.arguments, *attach, *get_tool(tool).overseer_args, *([separator] if separator else []), prompt]
 
 
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:

@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -36,6 +37,14 @@ class GuardianLaunch:
     pairing: tuple[str, str] | None = None
     session_id: str = ""
 
+    @property
+    def call_id(self) -> str:
+        # Use a separate value so the model never receives the internal launch ID used by Post.
+        if not self.session_id or self.pairing is not None:
+            return ""
+        suffix = sha256(f"overseer\0{self.launch_id}".encode()).hexdigest()[:32]
+        return f"{self.session_id}-{suffix}"
+
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.
 def is_member(environment: Mapping[str, str]) -> bool:
@@ -55,18 +64,20 @@ def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
 
 
-def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> None:
+# Return false for a different chat inheriting the launch.
+def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> bool:
     with suppress(OSError, ValueError, RecursionError):
         if not launch.session_id or not (rule := hook_rule(launch.tool, "threadEvidence")):
-            return
+            return True
         field, expected, session_field = rule
         thread = event.get(session_field)
         if event.get(field) not in expected.split("|") or not isinstance(thread, str) or not thread.strip():
-            return
+            return True
         # A client started from the Guardian's shell can inherit its launch ID.
-        if event.get("source") in ("startup", None) and read_thread(home, launch.session_id):
-            return
+        if event.get("source") in ("startup", None) and (recorded := read_thread(home, launch.session_id)):
+            return recorded == thread
         save_thread(home, launch.session_id, thread)
+    return True
 
 
 def publish_launch(

@@ -1,6 +1,6 @@
 # Import the Legion baseline
 
-Use the hub announced by the session-start hook or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, [record why the import is pending](#report-the-result) and stop the import. Confirm the [installed wiki skill](consult.md#use-the-wiki-skill) targets this same hub before changing it. Baseline import preserves the owner's topics. Ask only before clearing a stale claim.
+Use the hub from the base context or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, [record why the import is pending](#report-the-result) and stop the import. Confirm the [installed wiki skill](consult.md#use-the-wiki-skill) targets this same hub before changing it. Baseline import preserves the owner's topics. Ask only before clearing a stale claim.
 
 ## Completion record
 

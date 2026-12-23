@@ -79,7 +79,8 @@ def codex_member_legion_problem(servers: list[dict[str, Any]]) -> str | None:
 def stop_process_tree(process: "subprocess.Popen[str]") -> None:
     """Close stdin, give the process a moment to leave, then end its whole process group so an npm shim cannot leave the native app-server running."""
     if process.stdin:
-        process.stdin.close()
+        with suppress(OSError):
+            process.stdin.close()
     with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
     if sys.platform == "win32":
@@ -125,8 +126,10 @@ def probe_codex_mcp(command: list[str], env: dict[str, str], cwd: Path, seconds:
 
     def send(message: dict[str, Any]) -> None:
         assert process.stdin is not None
-        process.stdin.write(json.dumps(message) + "\n")
-        process.stdin.flush()
+        # If the process has already left, the reader reports it.
+        with suppress(OSError):
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
 
     def call(number: int, method: str, params: dict[str, Any]) -> Any:
         send({"id": number, "method": method, "params": params})

@@ -41,13 +41,14 @@ from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import is_member
+from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._paging import (
+    DEFAULT_PAGE_TOKENS,
     Page,
     PageBudget,
     PageNumber,
@@ -73,6 +74,13 @@ from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
 from legion.services.repository._repository import calling_guardian, requesting_launch_id
+from legion.services.sessions._overseer_requests import (
+    MEMBER,
+    OPEN,
+    overseer_launch,
+    overseer_list,
+    overseer_title,
+)
 from legion.services.status import StatusReport
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
@@ -201,7 +209,57 @@ def _progress_sender(ctx: Context, *, limit_check: bool = False) -> Callable[[st
     return send
 
 
+async def _read_context(home: Path, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:
+    reads = Reads(home, launch)
+    generation = await anyio.to_thread.run_sync(lambda: reads.generation)
+    place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), home)) if path is not None else None
+    key = place.key if place else ""
+    pack = await anyio.to_thread.run_sync(lambda: overseer_pack(home, launch, place))
+
+    async def produce() -> str:
+        return pack.text
+
+    async def complete() -> None:
+        if not pack.unreadable:
+            await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
+
+    try:
+        return await paged("context", produce, home=home, scope=[launch.session_id, generation, key, pack.read_tag], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+    except ValueError as error:
+        if attaching:
+            raise
+        raise ValueError(f"{error} Call {context_call(place.worktree if place else None)}.") from None
+
+
 def _add_context_tools(server: FastMCP, home: Path | None) -> None:
+    @server.tool(
+        description=(
+            "Start overseer on the owner's request or at the start hook. Pass its call ID as session, or call with no arguments if Legion opened this chat. "
+            "Pass session and title to rename your session. Follow any recovery call in the answer. "
+            "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
+        ),
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
+        structured_output=False,
+    )
+    async def overseer(session: str | None = None, title: str | None = None, max_tokens: PageBudget = None) -> str:
+        if is_member(os.environ):
+            raise ValueError(MEMBER)
+        owner_home = resolve_directory(legion_home(_resolve_home(home)))
+        if title is not None and not session:
+            raise ValueError("To rename, pass the call ID as session and the new title.")
+        launch = await anyio.to_thread.run_sync(lambda: overseer_launch(owner_home, os.environ, session))
+        if launch is None:
+            return await anyio.to_thread.run_sync(overseer_list, owner_home)
+        if title is not None:
+            return await _finish_in_thread(lambda: overseer_title(owner_home, launch, title))
+        base = await _read_context(owner_home, launch, None, 1, None, max_tokens, attaching=True)
+        header = f"Session `{launch.call_id}`. You are Guardian {launch.guardian}."
+        steps = 'Before working in a folder, call `context({"path":"<folder>"})`. To rename, call `overseer({"session":"<call ID>","title":"<short title>"})`.'
+        if isinstance(base, Page):
+            next_call = json.dumps({"page": 2, "tag": base.tag, "max_tokens": max_tokens or DEFAULT_PAGE_TOKENS})
+            return f"{header}\nFinish the base context before acting. Call `context({next_call})`, then follow next until empty.\n{steps}\n\n{base.text}"
+        return f"{header}\n{steps}\n\n{base}"
+
     @server.tool(
         description="Read this Guardian's base context, or pass path to read what that place adds. Follow next until empty and join the page text.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
@@ -209,23 +267,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
     async def context(path: str | None = None, page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None) -> str | Page:
         context_home = resolve_directory(legion_home(_resolve_home(home)))
         launch = await anyio.to_thread.run_sync(lambda: calling_guardian(context_home))
-        reads = Reads(context_home, launch)
-        generation = await anyio.to_thread.run_sync(lambda: reads.generation)
-        place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), context_home)) if path is not None else None
-        key = place.key if place else ""
-        pack = await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch, place))
-
-        async def produce() -> str:
-            return pack.text
-
-        async def complete() -> None:
-            if not pack.unreadable:
-                await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
-
-        try:
-            return await paged("context", produce, home=context_home, scope=[launch.session_id, generation, key, pack.read_tag], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
-        except ValueError as error:
-            raise ValueError(f"{error} Call {context_call(place.worktree if place else None)}.") from None
+        return await _read_context(context_home, launch, path, page, tag, max_tokens)
 
     @server.tool(
         description="Save one durable owner choice or lesson. Requires current base context and, for repo or team notes, the current place context.",
@@ -243,7 +285,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             _meta={"warnings": warnings} if warnings else None,
         )
 
-    _close_tool_schemas(server, "context", "context_write")
+    _close_tool_schemas(server, "overseer", "context", "context_write")
 
 
 def _close_tool_schemas(server: FastMCP, *names: str) -> None:
@@ -437,11 +479,21 @@ _ROADMAP_WRITES: dict[str, Group] = {"goals_write": "goals", "backlog_write": "b
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
     if is_member(os.environ):
-        return "Legion members do not use MCP tools"
+        return MEMBER
     tool = request.params.name
+    arguments = request.params.arguments or {}
+    if tool == "overseer":
+        # SDK validation can echo the rejected value. Keep call IDs out of errors.
+        if arguments.keys() - {"session", "title", "max_tokens"}:
+            return f"Input validation error: overseer accepts session, title and max_tokens. {OPEN}"
+        if any(value is not None and not isinstance(value, str) for value in (arguments.get("session"), arguments.get("title"))):
+            return "Input validation error: session and title must be text."
+        budget = arguments.get("max_tokens")
+        if budget is not None and (type(budget) is not int or budget < 0):
+            return "Input validation error: max_tokens must be a nonnegative integer."
+        return None
     if tool not in _ACTION_ARGUMENTS:
         return None
-    arguments = request.params.arguments or {}
     action = arguments.get("action")
     if isinstance(action, str) and action in _ACTION_ARGUMENTS[tool]:
         # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.

@@ -830,7 +830,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "text",
     ]
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
-    assert "or `legion mcp context`" in mode_text(repo, environment, event)
+    assert "start overseer" in mode_text(environment, event)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
     assert reserve(tmp_path, "fixture-run", repo=repo)
@@ -1171,7 +1171,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
         raise ReachedChildError
 
     with pytest.raises(ReachedChildError):
-        _launch.run_account_result(page_tool, ["continue as the overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+        _launch.run_account_result(page_tool, ["start overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
     # The first start created the owner's notes, so the base context changed.
     read_contexts(tmp_path, "a" * 32)
     with pytest.raises(DispatchError, match="cannot run as a member"):

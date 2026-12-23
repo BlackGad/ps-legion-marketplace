@@ -73,7 +73,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. |
 | `guardian list`, `session list` | Add `--json` for the rows behind the console lists. |
-| `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
+| `mcp <tool>` | Successful `overseer` calls and help print plain text. Other tool answers are JSON. |
 
 For a whole response, `data` matches the MCP tool result for the same operation and inputs.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
@@ -115,7 +115,7 @@ legion mcp <tool> --input <file|->
 Bare `legion mcp` starts the server on standard input and output.
 `legion mcp --help` lists tool names. `legion mcp <tool> --help` shows the
 tool's description and input schema. Both print plain text.
-Name a tool without `--help` to call it once.
+Name a tool without `--help` to call it once. Successful `overseer` calls print text.
 
 ### Set one value at a time
 
@@ -223,6 +223,8 @@ The `collect` action returns `data.state` (`settled`, `abandoned`,
 operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context
+
+The `overseer` tool attaches the calling Legion launch and starts the base read. Outside a launch it lists recent sessions and Guardians and tells the caller to run `legion`. The call ID and a title rename the calling session when the owner has yet to set its title.
 
 Both context tools require a Guardian session. `context({})` reads the base and `context({"path": "<folder>"})` reads what the place adds. Both answers follow the [context precedence rules](../../DESIGN.md#context-pack).
 

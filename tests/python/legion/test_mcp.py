@@ -88,7 +88,8 @@ def test_mcp_lists_status_limits_strategy_and_dispatch_tools(connection: Connect
     tools = connection.receive(3)["result"]["tools"]
     assert {tool["name"] for tool in tools} == TOOLS
     assert all(tool["description"] and "\n" not in tool["description"] for tool in tools)
-    assert all(tool["outputSchema"] for tool in tools)
+    assert all(tool["outputSchema"] for tool in tools if tool["name"] != "overseer")
+    assert "outputSchema" not in next(tool for tool in tools if tool["name"] == "overseer")
     limits = next(tool for tool in tools if tool["name"] == "limits")
     status = next(tool for tool in tools if tool["name"] == "status")
     assert "accounts" in limits["inputSchema"]["required"]
@@ -171,8 +172,24 @@ def test_all_hosts_register_same_installed_command() -> None:
             "type": "stdio",
             "command": "legion",
             "args": ["mcp"],
-            "env": {name: f"${{{name}:-}}" for name in ("LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
-            "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"],
+            "env": {name: f"${{{name}:-}}" for name in ("LEGION_HOME", "LEGION_LAUNCH_ID", "LEGION_ROLE", "LEGION_TASK")},
+            "tools": [
+                "status",
+                "overseer",
+                "context",
+                "context_write",
+                "limits",
+                "goals",
+                "backlog",
+                "goals_write",
+                "backlog_write",
+                "activity",
+                "dispatch",
+                "channel",
+                "channel_write",
+                "inbox",
+                "inbox_write",
+            ],
         }
     }
     assert json.loads((root / "plugin.json").read_text(encoding="utf-8"))["mcpServers"] == "./.mcp.json"

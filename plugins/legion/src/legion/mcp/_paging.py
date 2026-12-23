@@ -17,6 +17,7 @@ from legion.core._pack import text_tag
 
 PageNumber = Annotated[int, Field(ge=1)]
 PageBudget = Annotated[int | None, Field(ge=0)]
+DEFAULT_PAGE_TOKENS = 20_000
 _DIGEST = r"[0-9a-f]{64}"
 _RESTART = "Page snapshot unavailable. Please read again from page 1."
 _LIFETIME = 600
@@ -54,7 +55,7 @@ async def paged[T](
                         info = entry.lstat()
                         if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
                             entry.unlink()
-    tokens = 20_000 if max_tokens is None else max_tokens
+    tokens = DEFAULT_PAGE_TOKENS if max_tokens is None else max_tokens
     budget = 2 * max(1_000, tokens) if tokens else 0
     if tag is not None:
         path = _path(home, tool, scope, budget, tag)

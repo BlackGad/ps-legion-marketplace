@@ -5,11 +5,12 @@
       "command": "legion",
       "args": ["mcp"],
       "env": {
+        "LEGION_HOME": "${LEGION_HOME:-}",
         "LEGION_LAUNCH_ID": "${LEGION_LAUNCH_ID:-}",
         "LEGION_ROLE": "${LEGION_ROLE:-}",
         "LEGION_TASK": "${LEGION_TASK:-}"
       },
-      "tools": ["status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"]
+      "tools": ["status", "overseer", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"]
     }
   }
 }

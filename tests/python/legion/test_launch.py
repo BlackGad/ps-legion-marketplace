@@ -493,7 +493,7 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     real_popen = subprocess.Popen
 
     def start(words: list[str], **kwargs: Any) -> object:
-        if words[1:] != ["--print", "continue as the overseer"]:
+        if words[1:] != ["--print", "start overseer"]:
             return real_popen(words, **kwargs)
         assert "LEGION_LAUNCH_ID" not in kwargs["env"]
         assert not receipt.exists()

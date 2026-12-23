@@ -12,7 +12,7 @@ Use `data.dispatches` in CLI JSON status for this repository's active runs and f
 
 ## Shell answers
 
-Use native tool discovery for names and input schemas. The [CLI contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) explains the JSON answer on stdout (`ok`, `data`, `warnings`, `error`), diagnostics on stderr and when to use `--input`. Check the answer before you act, including warnings and any problems inside the result. For a nested write, use the [strategy example](strategy-writes.md#add).
+Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, use the [strategy example](strategy-writes.md#add).
 
 ## Paged reads
 

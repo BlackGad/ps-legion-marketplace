@@ -163,10 +163,10 @@ def test_member_knowledge_requires_supplied_note_text() -> None:
     assert "a title or index entry alone" in knowledge
 
 
-def test_setup_request_routes_before_the_orchestrated_repo_guard() -> None:
+def test_setup_request_routes_before_guardian_attachment() -> None:
     overseer = read("legion-overseer/SKILL.md")
     setup_route = overseer.index("goes straight to [setup.md](references/setup.md), in any repository")
-    assert setup_route < overseer.index("activate only on the owner's request in an orchestrated repo")
+    assert setup_route < overseer.index("[start and takeover steps](references/takeover.md#launch-context)")
     assert "Member mode disables this skill" in overseer
 
 
@@ -839,7 +839,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
         "Every owner-facing message follows it on the console and every channel.",
         "Never show the profile path to the owner.",
-        'In a "No Guardian" session',
+        "In an ordinary chat, use the notes.",
         "exactly one question per message",
         "one admitted channel per call",
         "the console and each connected channel",
