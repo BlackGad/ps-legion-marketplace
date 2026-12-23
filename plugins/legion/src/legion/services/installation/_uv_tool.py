@@ -179,8 +179,6 @@ def stop_running(home: Path, *, updating: bool = False, removing: bool = False) 
     stopping = False
     try:
         with dispatch_lock(home, remove_new_file=removing) if updating or removing else nullcontext():
-            if (updating or removing) and _stop_event.stop_raised(home):
-                raise UvToolError("an update or uninstall is running; try again after it")
             if removing:
                 require_no_active_dispatches(home)
             if updating:
