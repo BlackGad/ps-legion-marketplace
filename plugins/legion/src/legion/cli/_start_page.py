@@ -4,10 +4,12 @@ from concurrent.futures import Future
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from threading import Thread
 
 from click import ClickException
 
 from legion.cli._output_options import color_enabled
+from legion.cli._name_cells import account_tools
 from legion.cli._report_output import ReportOutput
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
@@ -36,17 +38,23 @@ class LaunchRefused(ClickException):
 
 def _session_group(sessions: list[SessionRow], launch: Callable[[str], None], *, show_empty: bool) -> ActionGroup[None]:
     now = datetime.now(UTC)
+    tools = account_tools(session.tool for session in sessions)
     actions = []
     for session in sessions:
-        short_id, *details = session_cells(session, now)
+        short_id, *details = session_cells(session, now, tools.get(session.tool))
         actions.append(Action(session.id, short_id, partial(launch, session.id), details, enter="Continue"))
     return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
 
 def _report_view(name: str, report: Report) -> View:
     view = ReportOutput.page_view(report)
-    title = Section(name)
-    return view if view.pieces and view.pieces[0] == title else View([title, *view.pieces], note=view.note)
+    pieces = list(view.pieces)
+    for index, piece in enumerate(pieces):
+        if isinstance(piece, Section):
+            if piece == Section(name):
+                del pieces[index]
+            break
+    return View(pieces, note=view.note)
 
 
 def _status_problems(report: StatusReport) -> Cell:
@@ -57,9 +65,29 @@ def _status_problems(report: StatusReport) -> Cell:
     return Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
 
 
+def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str, Cell], pending: dict[str, Future[None]], invalidate: Callable[[], None]) -> None:
+    def read(name: str, load: Callable[[], Cell], done: Future[None]) -> None:
+        try:
+            previews[name] = load()
+        except Exception:
+            # A preview is optional. Keep the last value if refreshing it fails.
+            pass
+        finally:
+            done.set_result(None)
+
+    for name, load in readers.items():
+        existing = pending.get(name)
+        if existing is None or existing.done():
+            existing = pending[name] = Future()
+            Thread(target=read, args=(name, load, existing), daemon=True).start()
+        existing.add_done_callback(lambda _done: invalidate())
+
+
 def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
+    previews: dict[str, Cell] = {}
+    pending_previews: dict[str, Future[None]] = {}
     selected = ""
     show_all = False
     message = ""
@@ -84,7 +112,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         selected = name
         existing = pending.get(name)
 
-        page = Page(View([]), color=color)
+        page = Page(View([Section(name)]), color=color)
         pending[name] = page.show(partial(_report_view, name, report), pending=existing if existing is not None and not existing.done() else None)
 
     def report_action(name: str, report: Report) -> Action[None]:
@@ -95,6 +123,8 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
+
+    refresh_previews = partial(_refresh_previews, {"Guardians": guardian_names, "Status": partial(_status_problems, status)}, previews, pending_previews)
 
     reports = ActionGroup(
         [
@@ -118,8 +148,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
             if len(reading.data) > RECENT:
                 groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), open_all, enter="Open")]))
             groups.append(reports)
-        previews = None if show_all else {"Guardians": guardian_names, "Status": partial(_status_problems, status)}
-        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected, details=previews)
+        action = Page(view, groups, color=color).choose(first=not show_all, selected=selected, previews=None if show_all else previews, refresh=None if show_all else refresh_previews)
         message = ""
         if action is not None:
             action()

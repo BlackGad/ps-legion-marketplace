@@ -8,7 +8,7 @@ In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern`
 
 ```mermaid
 flowchart LR
-    T["Telegram topic"] <--> P
+    T["Channel from a skill"] <--> P
     X["Own program"] <--> P
     G1["Guardian river"] <--> P
     G2["Guardian stone"] <--> P
@@ -22,7 +22,7 @@ flowchart LR
 | Word | Meaning |
 | --- | --- |
 | Letter | One closed pack: text and all its files |
-| Channel | A paired way in or out: a bot or a program |
+| Channel | A paired way in or out: a service that [a skill](#a-channel-from-a-skill) brings, or an own program |
 | Topic | One place in a channel. A channel without topics is a single topic |
 | Purpose | What the owner uses a topic for. Each topic has one |
 | Mailbox | Where letters wait for a Guardian or for whoever works in a repository |
@@ -54,11 +54,11 @@ A new topic has no purpose and carries nothing. Only purposes that the channel c
 
 | Channel | Purposes |
 | --- | --- |
-| Incoming and outgoing | All three |
-| Only outgoing | Follow the work |
-| Only incoming | Leave messages for a repository |
+| To Legion and from Legion | All three |
+| Only from Legion | Follow the work |
+| Only to Legion | Leave messages for a repository |
 
-If the owner later takes an ability away, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
+If a capability goes away later, a purpose that needs it stops and `legion` shows this. Messages that still wait for it fail.
 
 ## Who gets a message
 
@@ -242,7 +242,7 @@ A topic changes when its Guardian, repository, purpose or pairing changes. This 
 - The right to orders ends.
 - A letter that has already arrived stays where it is, but it has no way back through this topic.
 
-For Telegram, the time of the message says when it was written. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
+A channel from a skill gives the time when the provider says the message was written. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
 
 ### Which session gets the notice
 
@@ -253,16 +253,13 @@ A Guardian can have several sessions. Post records the sending session with each
 | Letter | Session to notify |
 | --- | --- |
 | A reply from the owner or a Guardian, including a delegated result | The one that sent the message it answers |
-| A message in a talk topic of an own program that names only its thread | The one of this Guardian that sent the last message in that thread, in this topic and since its last change. If there is none, the next row counts |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Any open session that [works there](#answering-a-letter) |
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Notices leave access to the mailbox unchanged.
 
-If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again.
-
-If a message names only its thread, Post says so in the letter. A bare answer such as “yes” in it answers nothing, because it could mean an old question. The session asks again and offers [one phrase for each action](#messages-from-outside). Such a phrase is not a bare answer.
+If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again and offers [one phrase for each action](#messages-from-outside).
 
 ## Answering a letter
 
@@ -313,7 +310,7 @@ Otherwise, ask the owner once whether to delegate, do it once, do it and add the
 
 Owner administration and the rights of channels are **not built**. The rest of this section, including the proof below, describes the built address.
 
-Any number of sessions can work as one Guardian, including in the same repository. No session reserves a mailbox. Only a channel is exclusive: one program at a time reads a bot. A mailbox can have several channels.
+Any number of sessions can work as one Guardian, including in the same repository. No session reserves a mailbox. Only a channel is exclusive: one reader at a time takes the messages of a channel. A mailbox can have several channels.
 
 | Caller | Allowed work |
 | --- | --- |
@@ -344,6 +341,18 @@ One letter has one destination. It carries the sender's stable message ID, an op
 - Refuse missing, extra, duplicate, truncated or mismatched parts, `cid:` targets without a matching part, and `file:` addresses that start with a slash or backslash immediately after the colon. The door gives a general error for invalid metadata or part IDs. Pack validation can name the affected part. Senders include every required file in the pack. Renderers apply their own link rules. Post never follows text, fetches links or opens a sender's path.
 - Count bytes and parts as they arrive. Enforce limits even without a declared length. Stream into private storage under generated names. Display names are inert text. Refuse path components, links and unsafe storage locations. Never execute or unpack a file.
 - A receiver checks the whole pack before presenting it or acknowledging delivery. If a part is unreadable or damaged, give a clear failure naming the part and leave the letter unsettled. Deleting or changing an original after acceptance has no effect.
+
+### Size and number of files
+
+**Not built.** The limits [described below](#saving-a-letter) are built today.
+
+Legion sets no limit for the size of a file, their number or the size of a letter with its files.
+
+- A video of several gigabytes is an ordinary case. Files go directly to disk and from there to the reader, piece by piece. Legion does not hold a whole file in memory.
+- A transfer has no time limit as long as data still moves.
+- An upload that breaks starts again, and Post keeps nothing of it.
+- If the disk is full, Post refuses the letter, says so and removes what already arrived. It does not delete waiting mail to make room.
+- A channel can have a limit of its own, and nobody has to enter it in Legion. For a file that is too large the channel answers `failed` with the reason, and the Guardian sees it. For a file that comes in, the channel tells the writer itself.
 
 ## Saving a letter
 
@@ -434,44 +443,132 @@ Connecting has two separate steps. **Pairing** proves who is on the other side, 
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
-A channel has up to four abilities:
+### Capabilities
 
-| Ability | Meaning |
-| --- | --- |
-| Incoming | Brings messages to Legion |
-| Outgoing | Carries messages from Legion |
-| Simple mode | The whole channel is one place |
-| Topics mode | The channel has separate places inside |
+What a channel can do is one piece of JSON:
 
-It needs incoming, outgoing or both, and simple mode, topics mode or both. With both modes the owner switches between them on the page of the channel. A script cannot switch.
+| Channel | Who sets it | Can the owner change it? |
+| --- | --- | --- |
+| From [a skill](#a-channel-from-a-skill) | The manifest `channel.json` of the skill | No. The pages only show it |
+| [Own program](#an-own-program) | The owner, when connecting it | Yes, at any time on the page of the channel |
+
+```json
+{
+  "capabilities": {
+    "toLegion": ["text", "files", "menu"],
+    "fromLegion": ["text", "files", "emojis"],
+    "modes": ["simple", "topics"]
+  }
+}
+```
+
+| Group | Can hold | Meaning |
+| --- | --- | --- |
+| `toLegion`: what the channel brings | `text` | Messages |
+| | `files` | Files, pictures and recorded messages |
+| | `menu` | The channel shows [a menu](#the-menu) and brings the choice |
+| `fromLegion`: what the channel carries out | `text` | Messages |
+| | `files` | Files, pictures and recorded messages |
+| | `emojis` | A Guardian can put [an emoji](#emojis) on a message |
+| `modes` | `simple` | The whole channel is one place |
+| | `topics` | It has separate places inside |
+
+- **A direction is supported when its group holds anything.** There is no separate switch for it. A channel needs at least one direction and at least one mode.
+- The pages in `legion` show the full list, also what the channel cannot do.
+- An own program does not report what it can do. It reads what it may do with `GET /channel`, and Post refuses anything else.
+- A change counts at once. If a purpose needs what the owner takes away, that topic stops and the page says so. Taking away the mode that is on is [a switch to the other mode](#the-mode-of-a-channel).
+- Post does not accept a letter with something that the group `fromLegion` does not hold, such as a file, and tells the Guardian.
+- The channel splits a long text itself.
+
+**Text is just text for Post.** Which formatting and which types of files a channel understands is told to the Guardian in words. For a channel from a skill, the skill says it. For an own program, the owner writes it in the general notes. A message that can go to several channels is written without formatting.
+
+### The mode of a channel
+
+With both modes the owner switches between them on the page of the channel. A script cannot switch.
 
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
-- Taking away the ability for the mode that is on is a switch to the other mode, with the same question.
+- A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
 
-A built-in channel states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
+The switch counts in Legion at once, and the channel gets `mode_update`.
+
+### ID and name of a channel
+
+- **The ID** is chosen when the channel is connected, such as `my-test-bot`. It has small letters, digits and `-`, exists once in Legion and never changes. The console and the commands use it.
+- **The name** is what the pages show. The owner can change it on the page of the channel at any time. It exists only in Legion, and the channel does not learn it. At first it is the same as the ID.
+
+### Legion decides, the channel follows
+
+**Topics, menu and mode belong to Legion.** The owner changes them in `legion`, where they count at once. The channel gets [a command](#commands-for-a-channel) and applies it.
+
+Legion does not read them back and does not adopt a change that somebody makes on the other side. A topic that Legion does not know has no purpose, so a message from there goes nowhere. The writer is told that nobody reads it.
 
 Removing a topic ends its purpose and its right, and its waiting outgoing messages fail. Removing a channel does this for all its topics and stops its key and open calls. Letters that already arrived stay, without a way back. The ID of a removed topic or channel is not used again.
 
-### A bot
+### A channel from a skill
 
-The provider makes the key, and the owner proves to be its user.
+**The general code knows no provider.** Everything that belongs to one, such as Telegram, is in its skill `legion-<kind>`: the texts of its pages, its calls, its limits and the program part. Legion finds the installed skills and offers each kind under "Connect a channel". Another provider needs a new skill and no change in Post, in `legion` or in its pages. [Telegram](telegram.md) is the first one.
+
+| The skill brings | Where | Post and `legion` do |
+| --- | --- | --- |
+| Name, description and [capabilities](#capabilities) | Manifest `channel.json` | Show them and hold to them |
+| [Pairing](#pairing) | Part | Draw each step, keep the secret, ask for the last yes |
+| Reading messages, with writer, place, time and files | Part | Check rights, save and deliver |
+| How to write for this channel: formatting, types of files, limits | Text for the Guardian | Nothing. The Guardian reads it |
+| Sending a letter | Part | Queue it, repeat it and record the result |
+| Carrying out [the commands for a channel](#commands-for-a-channel) | Part | Give the commands and wait for `done` |
+
+```json
+{
+  "id": "telegram",
+  "name": "Telegram",
+  "description": "A bot of yours. You talk to Legion from your phone",
+  "capabilities": {
+    "toLegion": ["text", "files", "menu"],
+    "fromLegion": ["text", "files", "emojis"],
+    "modes": ["simple", "topics"]
+  }
+}
+```
+
+The part is Python code in the skill. It runs inside the service, and Post calls it only through these points. It does not decide who may write or give orders. It sees only its own channel and its own key.
+
+### Pairing
+
+Providers pair in different ways: one gives a token, another shows a picture to scan. So the skill decides the steps, and Legion draws them. The pairing of a part gets four calls from Legion and can use them in any order:
+
+| Call | What the owner sees |
+| --- | --- |
+| Ask | A field with a label and a help text. A secret stays hidden and goes into [the system's safe](#keys) |
+| Show | A text, a link or a picture |
+| Code | A one-time code from Post. It works once and for ten minutes |
+| Wait | "Waiting for the code…", until the part is done or the owner goes back |
+
+At the end the part names the account and its address, and the person and place on the other side. Legion then sends it the mode. **Legion asks "Is this you?" itself, and nothing is connected before the yes.** A part cannot skip this. If a step fails, the owner sees the reason and can try again.
+
+This is the way for a provider that gives a token, such as [Telegram](telegram.md):
 
 ```mermaid
 sequenceDiagram
     actor O as Owner
     participant L as legion
+    participant K as Part from the skill
+    participant V as Provider
     participant P as Post
-    participant T as Telegram
-    O->>L: new channel, Telegram, bot token
-    L->>P: check this token
-    P->>T: who is this bot?
-    T-->>P: its name and its mode
-    P-->>L: bot found, its mode, one-time code
-    L-->>O: send this code to the bot
-    O->>T: code, from the phone
-    T->>P: code, with the writer and the place
-    P-->>L: code received from this person
+    O->>L: connect a channel: kind, ID
+    L->>K: pair
+    K->>L: ask for the token
+    L->>O: field, hidden
+    O->>L: token
+    L->>K: token
+    K->>V: whose token is this?
+    V-->>K: name and address
+    K->>L: show the account, then a code
+    L->>P: make a one-time code
+    L->>O: account, capabilities, code
+    O->>V: code, from the phone
+    V-->>K: code, with the writer and the place
+    K-->>L: account, person, place
     L->>O: Is this you?
     O->>L: yes
     L->>P: pair this person and place
@@ -479,7 +576,7 @@ sequenceDiagram
     L->>O: What is it for?
 ```
 
-The code works once and for a few minutes. Messages from anyone else are counted and dropped without an answer.
+Messages from anyone else are counted and dropped without an answer. [A new key](#changing-a-key) uses the same steps.
 
 ### An own program
 
@@ -491,22 +588,20 @@ sequenceDiagram
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: new channel, own program, name, abilities
+    O->>L: connect a channel: own program, ID, capabilities
     L->>P: make a key
     P->>P: keep only its fingerprint
     P-->>L: key
     L-->>O: address and key, shown once
     O->>X: put both into its settings and start it
     X->>P: first call with the key
-    P-->>L: a program connected with this key
-    L->>O: Is this your program?
-    O->>L: yes
-    L->>P: pair it
+    P->>P: pair it
+    P-->>L: connected
     L->>O: What is it for?
     X->>P: messages, each call with the key
 ```
 
-Until the yes, the program can only ask whether its key is accepted. It can neither send nor read a message. A key that nobody uses within ten minutes expires.
+The first call with the key connects the program. Only the owner has seen the key, so there is no other question. A new channel has no purpose yet, so until the owner chooses one it carries nothing. A key that nobody uses within ten minutes expires.
 
 ### Orders
 
@@ -515,7 +610,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the channel and the Guardian and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off.
-4. The right ends when [the topic changes](#when-a-topic-changes), when the owner takes away an ability that it needs, and for all topics of a channel when its [key is lost or stolen](#changing-a-key).
+4. The right ends when [the topic changes](#when-a-topic-changes), and when a capability that it needs goes away. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. When a right ends, its open orders become information. A new right does not revive them.
 
@@ -552,42 +647,115 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the program's name, what may it do and which mode is on? |
-| `PUT /channel/capabilities` | Say [what the program can carry](#what-a-program-can-carry) |
-| `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
-| `GET /channel/letters` | List the entries that wait for this program |
-| `GET /channel/letters/{entry}` | Fetch one complete message |
-| `POST /channel/letters/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
-| `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
+| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
+| `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
+| `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
+| `GET /channel/entries/{entry}` | Fetch one entry as JSON |
+| `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
+| `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
+| `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
+| `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
 
-#### What a program can carry
+#### Files for a program
 
-A program says this after the owner's yes and each time it starts, because a new version can do more. Each call replaces the last one. It describes the program and gives it no right. What the program may do stays the [owner's choice](#connecting-a-channel).
+The text of a message is JSON and names its files:
 
-- files and images, separately for each direction, and their largest size
-- its text format and the longest text of one message
-- whether it knows replies and threads
+```json
+{
+  "id": "e43", "kind": "message", "topic": "t7", "text": "The new page",
+  "files": [
+    { "id": "f1", "name": "page.png", "type": "image/png", "size": 48211 },
+    { "id": "f2", "name": "note.ogg", "type": "audio/ogg", "size": 90412, "voice": true }
+  ]
+}
+```
 
-In the same call, the program can state narrower limits for a topic. Without this call, Post sends only plain text. If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the program says later that it cannot carry the file, the waiting entry fails.
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
 
-The program splits a long text itself, because it knows its own format.
+The files stay until the program reports a result that ends the entry.
+
+#### Emojis
+
+A Guardian can put an emoji on a message instead of writing one, for example 👀 for "I am on it". It comes as its own kind of entry and names the program's own message ID:
+
+```json
+{ "id": "e45", "kind": "reaction", "topic": "t7", "message": "m812", "emoji": "👀" }
+```
+
+- Which emojis exist is a matter of the channel. If it does not know one, it answers `failed` with the reason, and the Guardian can write a message.
+- A new emoji of the same Guardian on the same message replaces the last one.
+- An emoji from the owner reaches nobody and never counts as a yes.
+
+#### Commands for a channel
+
+A program gets the owner's changes as entries too:
+
+```json
+{ "id": "e42", "kind": "command", "command": "topic_update", "topic": "t7", "name": "releases" }
+```
+
+| Command | Carries |
+| --- | --- |
+| `mode_update` | `simple` or `topics` |
+| `topic_add` | Topic ID and name |
+| `topic_update` | Topic ID and new name. The ID stays |
+| `topic_delete` | Topic ID |
+| `menu_update` | The whole [menu](#the-menu) |
+
+- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` with `menu`.
+- A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
+- The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for seven days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
+- Messages for a new topic wait until its `topic_add` is done.
+- The answer to `topic_add` can carry the channel's own ID of the topic. Post keeps it and adds it to each message and command for this topic.
+- A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
+- The part of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.
+
+#### The menu
+
+A channel that can show a menu offers the owner a list to choose from, such as the commands in a messenger. `menu_update` always carries the whole list:
+
+```json
+{
+  "id": "e44", "kind": "command", "command": "menu_update",
+  "items": [
+    { "name": "status", "text": "What is running and what needs you" },
+    { "name": "limits", "text": "How much is left on each account" }
+  ]
+}
+```
+
+The owner changes the menu on the page of the channel. It belongs to the channel, not to one topic. Each item has a command, a description and one of these actions:
+
+| Action | What happens |
+| --- | --- |
+| Status, Limits, Inbox | Legion answers in the same topic at once. This needs no Guardian and uses no quota |
+| Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
+
+- `status`, `limits` and `inbox` are reserved words. They always mean their own action.
+- For a Guardian, a message counts the same as text that the owner types in that topic, not more.
+- In a topic without a Guardian the prepared text goes to a mailbox, as information. This is the mailbox of the topic's repository. If the topic has no repository or several, the letter waits in the [Inbox](console.md#interactive-pages) without an address, and the owner gives it to a Guardian.
+- A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
+- Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
+- A command has up to 32 small letters, digits or underscores.
+- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it.
 
 #### Results and message IDs
 
 | Result | Meaning | What Post does |
 | --- | --- | --- |
-| `arrived` | The message is there. The result lists the IDs of all messages that the letter became, and names their thread if there is one | Ends the entry |
+| `done` | The command or reaction is carried out. Not for a message | Ends the entry |
+| `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became | Ends the entry |
 | `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of seven days stays |
-| `unconfirmed` | It may have arrived | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
-| `failed` | It will not arrive | Ends the entry |
+| `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
+| `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
 
-After `arrived` or `failed`, a later result changes nothing. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
+After `done`, `arrived` or `failed`, a later result changes nothing. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
 
 One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post stores the IDs of a program as plain text and reads no meaning into them.
 
-`answers` holds a message ID from a result, and `thread` names a thread. Post looks for both only in the topic that the message names. They are two different facts. Only `answers` ties a message to a question. A program that knows only the thread leaves `answers` out.
+`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. It ties a message to a question, so a bare "yes" reaches the right session and counts for the right question. A channel that does not know it leaves it out, and then the session asks again.
 
 ## Keys
 
@@ -604,17 +772,19 @@ The key alone says which channel is calling. A name inside a message proves noth
 | The call has | Answer |
 | --- | --- |
 | A known key and an allowed action | Accepted |
-| No key, or an unknown, expired or old one | `401`, and nothing is stored |
+| No key, or an unknown or old one | `401`, and nothing is stored |
 | A known key, but an action or topic that is not allowed | `403`, and nothing is stored |
 
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
 | `ps-` key of a program | No, it only checks it | A fingerprint. The key cannot be read back |
-| Bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
+| Key of a provider, such as a bot token | Yes, to call the provider | In the system's safe: Credential Manager, Keychain or Secret Service |
 
 No channel key or token is written to settings, state, logs, errors, letters or a Guardian's context. A computer without such a safe cannot pair a channel that needs a token. Legion says so instead of falling back to a plain file. While the safe is locked, for example before the owner has signed in, the channel shows "waiting for the safe" and Post tries again.
 
 ### Changing a key
+
+A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
 ```mermaid
 sequenceDiagram
@@ -622,24 +792,23 @@ sequenceDiagram
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: make a new key
-    L->>O: just changing it, or did somebody get it?
-    alt Somebody has it, or it is lost
-        L->>P: stop the old key now
-        P->>P: end the right to orders in all topics of this channel
-        P-->>O: new key, shown once
-    else Just changing it
-        P-->>O: new key, shown once
-        Note over P: Both keys work
-        O->>X: put in the new key
-        X->>P: first call with the new key
-        P->>P: stop the old key
-    end
+    O->>L: change the key
+    L->>O: danger box
+    O->>L: yes
+    L->>P: make a new key
+    P->>P: stop the old key
+    P->>P: open orders of this channel become information
+    P-->>O: new key, shown once
+    O->>X: put in the new key
+    X->>P: first call with the new key
 ```
 
-Stopping a key also ends every open line and unfinished call that uses it. While both keys work, the page of the channel shows this and can stop the old one at once. An unused new key expires after a day. The old one then stays, unless it was stopped, and in that case the channel is off until the owner makes another key.
-
-Topics, purposes and waiting messages stay. For a bot, the owner answers the same question, gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot. A program cannot change its own key, because then a stolen key could lock the owner out.
+- The owner types `yes` in [the danger box](visual-identity.md#the-danger-box) first.
+- The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
+- Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
+- Topics, purposes, the menu and waiting messages stay.
+- For a channel from a skill, the owner gets a new key from the provider and enters it in `legion`. Post accepts it only for the same account at the provider and then stops using the old one.
+- A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
 
@@ -653,55 +822,13 @@ Topics, purposes and waiting messages stay. For a bot, the owner answers the sam
 | Everything else | The service's own key, new at each start | The state file of the service, readable by this user |
 
 - The key is checked before a message is read. One key is not tried in place of the other.
-- Each call of a program is also checked against its abilities, its topics and, for a waiting message, whether it is meant for this program.
+- Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Limits for rate, number and size apply per channel.
+- Limits for the rate and the number of messages apply per channel. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The address of the service is written to a separate file without a key while it runs. A program reads it again after a restart, because the port can change.
 
 A channel that carries orders must be trusted: it can lie about who wrote a message. A program that runs as the same user can read that user's files. These checks do not protect against it.
-
-## Telegram
-
-**Not built.**
-
-- Only a private chat between the owner and the bot can be paired. In a group, others could read what Legion sends. The part of the chat outside all topics counts as one topic.
-- A corrected message changes nothing in Legion. Post answers "send it as a new message".
-- A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
-- Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
-- The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- A bot has all four abilities. [Post switches the mode](#switching-the-mode-of-a-bot) in Telegram itself.
-- Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
-- Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
-
-Try topic creation, renaming, switching the mode, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.
-
-### Switching the mode of a bot
-
-A bot can change this setting itself, so the owner does not open Telegram's own settings.
-
-```mermaid
-sequenceDiagram
-    actor O as Owner
-    participant L as legion
-    participant P as Post
-    participant T as Telegram
-    O->>L: Mode, simple
-    opt there are topics
-        L->>O: danger box with the topics
-        O->>L: yes
-    end
-    L->>P: switch to simple mode
-    P->>T: setMySettings, has_topics_enabled = false
-    P->>T: getMe
-    T-->>P: has_topics_enabled = false
-    P->>P: remove the topics
-    P-->>L: simple mode is on
-```
-
-- Telegram changes first. If it refuses or does not answer, Post removes nothing and `legion` shows why.
-- To topics mode works the same way with `true`, without the question and without removing anything.
-- The owner can also change the setting in Telegram, and Telegram does not report that. Post reads it with `getMe` when it starts and at each check of the channel. If it differs, the page of the channel shows "Telegram is in simple mode" or "Telegram is in topics mode", and the owner chooses the mode. Post removes no topics on its own.
 
 ## Service boundary and extension
 
@@ -711,4 +838,4 @@ Keep HTTP and process lifetime in `host/`. Put the new Post rules in `services/p
 
 The host container uses the owner's `ps-dependency-injection` (`ps.di`) and wires constructor dependencies in one place. Keep Claude, Codex and Copilot out of Post's routing and storage.
 
-To add a channel, implement the same pack and result operations, enforce its provider limits and prove pairing, denial and replay with a test source. Keep rights checks in Post. To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.
+To add a provider, write [a skill with its part](#a-channel-from-a-skill) and prove pairing, denial and replay with a test source. Keep rights checks in Post and every name of a provider out of it. A repository check fails when the general code names one. To connect a session, let it pull its mailbox. Wake can signal that mail waits after commit. A missed notice has no effect on delivery or handling.

@@ -134,13 +134,13 @@ class TextPage:
 
     def _options(self, selected: int) -> StyleAndTextTuples:
         renderer = page_renderer(get_app().output.get_size().columns, self.color)
-        pointer = _style.pointer_style(renderer.screen_colors) if renderer.color else ""
+        pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
         result: StyleAndTextTuples = []
         for index, choice in enumerate(_CHOICES):
             if index:
                 result.append(("", "\n"))
             if index == selected:
-                result.extend([("[SetCursorPosition]", ""), (pointer, _style.POINTER)])
+                result.extend([("[SetCursorPosition]", ""), *pointer])
             else:
                 result.append(("", "  "))
             result.append(("", choice))

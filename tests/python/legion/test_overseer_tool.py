@@ -48,7 +48,7 @@ def answer(result: CallToolResult) -> str:
     [
         (timedelta(hours=1), "active 1 hour ago"),
         (timedelta(hours=23, minutes=59), "active 23 hours ago"),
-        (timedelta(days=1), "active 1 day ago"),
+        (timedelta(days=1), "active yesterday"),
         (timedelta(days=3), "active 3 days ago"),
     ],
 )

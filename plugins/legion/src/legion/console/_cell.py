@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-CellRole = Literal["tool", "guardian", "channel", "id", "recent", "muted", "low", "empty", "side", "add", "danger", "hint_key", "hint", "title", "text", "running", "done", "line", "column"]
+CellRole = Literal["tool", "guardian", "channel", "id", "recent", "muted", "low", "empty", "side", "add", "danger", "hint_key", "hint", "title", "owner", "running", "done", "line", "column"]
 Mark = Literal["account", "pool_member", "current", "running", "done", "waiting", "low", "missing", "add", "bullet", "more", "filled", "unfilled"]
 
 

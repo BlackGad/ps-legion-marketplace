@@ -26,7 +26,7 @@ def activity_text(at: datetime, now: datetime | None = None) -> str:
     if hours < 24:
         return f"active {hours} {'hour' if hours == 1 else 'hours'} ago"
     days = hours // 24
-    return f"active {days} {'day' if days == 1 else 'days'} ago"
+    return "active yesterday" if days == 1 else f"active {days} days ago"
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,8 @@ from legion.console import (
 )
 from legion.core._home import resolve_directory
 from legion.core._output import NO_ACCOUNTS
-from legion.cli._name_cells import account_cell, activity_cell
+from legion.cli._name_cells import account_cell, account_tools, activity_cell
+from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import DESCRIPTOR_PROBLEM
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_setup_guidance
@@ -37,13 +38,12 @@ def _display_path(value: str, home: Path) -> str:
     return value
 
 
-def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = None) -> ListPiece:
+def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = None, tools: dict[str, ToolDescriptor | None] | None = None) -> ListPiece:
+    if tools is None:
+        tools = account_tools(agent.tool for agent in accounts)
     headers = ["Account", "Tool", "Placement", "Details"]
-    show_running = home is not None and any(agent.running for agent in accounts)
     if home is not None:
         headers.append("Folder")
-    if show_running:
-        headers.append("State")
     rows = []
     for agent in accounts:
         if agent.placement == "ssh":
@@ -54,14 +54,18 @@ def account_list_piece(accounts: list[AccountStatus], *, home: Path | None = Non
             detail = f"legion {agent.legion_version or 'missing'}"
             if home is not None and agent.local_login_file_present is False:
                 detail += ", sign-in needed"
-        row = [account_cell(agent.id, agent.tool, tool_in_columns=True), Cell(agent.tool, role="muted"), Cell(agent.placement), Cell(detail)]
+        running = [Cell(f" {agent.running} running", mark="running", role="running")] if home is not None and agent.running else []
+        row = [
+            account_cell(agent.id, agent.tool, tools.get(agent.tool), tool_in_columns=True),
+            Cell(agent.tool, role="muted"),
+            Cell(agent.placement),
+            Cell(detail, below=running),
+        ]
         if home is not None:
             folder = _display_path(agent.config_dir, home) if agent.config_dir else "unknown"
             row.append(Cell(folder if agent.placement == "local" else "", role="id"))
-        if show_running:
-            row.append(Cell(f" {agent.running} running", mark="running", role="running") if agent.running else Cell())
         rows.append(row)
-    return ListPiece(headers, rows, NO_ACCOUNTS, right_state=show_running)
+    return ListPiece(headers, rows, NO_ACCOUNTS)
 
 
 def channel_list_piece(channels: list[ChannelStatus]) -> ListPiece:
@@ -149,9 +153,10 @@ def _next_step(report: StatusReport, legion: str) -> list[Piece]:
 def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> View:
     home = resolve_directory(home)
     next_step = _next_step(report, legion)
+    descriptors = account_tools(account.tool for account in report.accounts)
     pieces: list[Piece] = []
     if report.accounts:
-        pieces.extend([Section("Accounts"), account_list_piece(report.accounts, home=home)])
+        pieces.extend([Section("Accounts"), account_list_piece(report.accounts, home=home, tools=descriptors)])
     elif report.settings.state in ("ok", "missing"):
         pieces.append(Lines([], empty="No accounts yet." if next_step else NO_ACCOUNTS))
     else:
@@ -192,7 +197,7 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
             [
                 Cell(row.id, role="id"),
                 Cell(row.task or "untitled"),
-                account_cell(row.account, tools.get(row.account, "")),
+                account_cell(row.account, (tool := tools.get(row.account, "")), descriptors.get(tool)),
                 Cell(row.mode),
                 Cell(row.started or "pending"),
                 Cell(_display_path(row.report, home), role="id"),

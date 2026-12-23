@@ -1,9 +1,10 @@
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
 
-from legion.cli._name_cells import account_cell
+from legion.cli._name_cells import account_cell, account_tools
 from legion.console import (
     Cell,
     CellRole,
@@ -13,7 +14,9 @@ from legion.console import (
     Table,
     View,
 )
+from legion.console._style import SEPARATOR
 from legion.core._skill_limits import load_limits
+from legion.core._settings_models import ToolDescriptor
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow, LimitSnapshot
 
@@ -35,10 +38,10 @@ def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bo
     when = f"{local:%H:%M}"
     if not clock_only:
         when = f"{local:%a} {local.day} {local:%b}" if seconds > 7 * 86400 else f"{local:%a} {when}"
-    countdown = Cell(f"in {count:>2} {unit:<4}", role="text")
+    countdown = Cell(f"in {count:>2} {unit:<4}")
     if blocked:
         return Cell(
-            parts=[Cell("out", role="empty"), Cell(f" until {when} ·", role="muted", hide_when_tight=True), Cell(" "), countdown],
+            parts=[Cell("out", role="empty"), Cell(f" until {when}{SEPARATOR.rstrip()}", role="muted", hide_when_tight=True), Cell(" "), countdown],
             group_message=True,
         )
     return Cell(parts=[countdown, Cell(f" {when}", role="muted", hide_when_tight=True)])
@@ -51,17 +54,14 @@ def _percentage(left: str, *, bar: bool = False, below: list[Cell] | None = None
     parts = []
     if bar:
         filled = (value + 5) // 10
-        parts.append(
-            Cell(
-                parts=[
-                    Cell(mark="filled", repeat=filled, role=role),
-                    Cell(mark="unfilled", repeat=10 - filled, role="line"),
-                    Cell(" "),
-                ],
-                hide_without_bar=True,
-            )
+        parts.extend(
+            [
+                Cell(mark="filled", repeat=filled, role=role, hide_without_bar=True),
+                Cell(mark="unfilled", repeat=10 - filled, role="line", hide_without_bar=True),
+                Cell(" ", hide_without_bar=True),
+            ]
         )
-    parts.append(Cell(f"{left:>4}", role=role))
+    parts.append(Cell(f"{left:>4}" if bar else left, role=role))
     if low:
         parts.append(Cell(" ", role="danger"))
         parts.append(Cell(mark="low", role="danger"))
@@ -85,7 +85,8 @@ def _paid(row: LimitRow | None) -> Cell:
         return _percentage(row.left)
     if row.left_amount is not None:
         return Cell(f"{row.left_amount} {row.unit or ''}".rstrip())
-    return Cell({"paid usage off": "off", "-": row.left}.get(row.status, row.status))
+    label = {"paid usage off": "off", "-": row.left}.get(row.status, row.status)
+    return Cell(label, role="muted" if label in ("off", "no credits") else None)
 
 
 def _windows(report: AccountLimits, display: ModuleType, now: datetime) -> list[Cell]:
@@ -97,7 +98,7 @@ def _windows(report: AccountLimits, display: ModuleType, now: datetime) -> list[
     return [_window(next((windows[name] for name in names if name in windows), None), now, clock_only=index == 0) for index, names in enumerate(display.TABLE_WINDOWS)]
 
 
-def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> list[list[Cell]]:
+def _block(accounts: dict[str, AccountLimits], now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
     first = next(iter(accounts.values()))
     report = next((item for item in accounts.values() if item.state == "current"), first)
     empty = Cell()
@@ -109,10 +110,10 @@ def _block(accounts: dict[str, AccountLimits], now: datetime, session: str) -> l
         display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
         paid = _paid(next((row for row in report.rows if row.window == "paid"), None))
         cells = [*_windows(report, display, now), paid]
-    rows = [[account_cell(report.account, report.tool, current=report.account == session), *cells]]
-    for mate in report.pool or []:
-        if mate != report.account:
-            rows.append([account_cell(mate, report.tool, current=mate == session, mate=True), empty, empty, empty, empty])
+    descriptor = tools.get(report.tool)
+    account = account_cell(report.account, report.tool, descriptor, current=report.account == session)
+    mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in report.pool or [] if mate != report.account]
+    rows = [[replace(account, below=mates), *cells]]
     if report.reset_at is not None:
         rows.append([empty, _reset(report.reset_at, now, blocked=True), empty, empty, empty])
     return rows
@@ -125,11 +126,12 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
     for report in reports:
         pool = report.pool[0] if report.pool else report.account
         pools.setdefault(pool, {}).setdefault(report.account, report)
-    blocks = [_block(accounts, now, session) for accounts in pools.values()]
-    legend = [Cell(f"Read at {now.astimezone():%H:%M} · left, and when it resets", role="muted")]
+    tools = account_tools(report.tool for report in reports)
+    blocks = [_block(accounts, now, session, tools) for accounts in pools.values()]
+    legend = [Cell(f"Read at {now.astimezone():%H:%M}{SEPARATOR}left, and when it resets", role="muted")]
     if session and any(session in (report.pool or [report.account]) for report in reports):
-        legend.extend([Cell(" · "), Cell(" this session", mark="current", role="muted")])
-    legend.extend([Cell(" · "), Cell(mark="low", role="danger"), Cell(f" below {_LOW}%", role="muted")])
+        legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
+    legend.extend([Cell(SEPARATOR), Cell(mark="low", role="danger"), Cell(f" below {_LOW}%", role="muted")])
     pieces: list[Table | Lines] = [Table(_HEADERS, blocks)]
     if any(cell.text == "unknown" for block in blocks for row in block for cell in row[1:]):
         pieces.append(Lines(["See legion limits --details for why."]))
@@ -157,7 +159,7 @@ def _row_display(reading: LimitSnapshot, row: LimitRow) -> list[str]:
     if reading.reset_at is not None and row.window != "paid":
         status = f"out until {_table_reset(reading.reset_at)}"
     if reading.reason:
-        status = reading.reason if status == "-" else f"{status} · {reading.reason}"
+        status = reading.reason if status == "-" else f"{status}{SEPARATOR}{reading.reason}"
     return [row.left, resets, status]
 
 
@@ -201,6 +203,7 @@ def limits_details_view(reports: list[AccountLimits]) -> View:
         if outside and len(rows) > first_row:
             note = f"pool: {', '.join(outside)}"
             status = rows[-1][-1]
-            rows[-1][-1] = note if status == "-" else f"{status} · {note}"
-    cells = [[account_cell(row[0], row[1], tool_in_columns=True), *(Cell(value) for value in row[1:])] for row in rows]
+            rows[-1][-1] = note if status == "-" else f"{status}{SEPARATOR}{note}"
+    tools = account_tools(item.tool for item in reports)
+    cells = [[account_cell(row[0], row[1], tools.get(row[1]), tool_in_columns=True), *(Cell(value) for value in row[1:])] for row in rows]
     return View([Section("Limits"), ListPiece(_DETAIL_HEADERS, cells)])
