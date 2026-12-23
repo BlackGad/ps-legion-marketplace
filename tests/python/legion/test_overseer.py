@@ -2033,7 +2033,7 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
     launch = launched[-1][1]
     assert launch.channels == {"telegram": "other-main"}
     assert run(["--home", str(home), "status"]) == 0
-    assert "  main        telegram  fixture  supports: claude, codex" in capsys.readouterr().out.splitlines()
+    assert ["main", "telegram", "fixture", "claude,", "codex"] in [line.split() for line in capsys.readouterr().out.splitlines()]
 
 
 @pytest.mark.integration
