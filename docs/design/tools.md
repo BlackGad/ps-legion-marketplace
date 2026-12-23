@@ -210,9 +210,10 @@ A launch gets a receipt when it is an overseer launch, or a direct
 `--` drops the receipt and `LAUNCH_OVERRIDES`. Members never get one.
 
 Only `overseer_session` reopens a conversation, by returning the
-arguments. It can choose the ID up front, or `hooks.threadEvidence` lets
-the startup hook record the first ID the tool reports, which comes back
-as `saved` on the next launch.
+arguments. On a fresh start, Legion records an ID the plan chooses before
+starting the tool. `hooks.threadEvidence` lets matching hook events record
+the current ID, which comes back as `saved` on the next launch. A
+`startup` event or an event without a source only fills an empty record.
 
 ### Member
 
@@ -672,7 +673,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks`, `hooks.hint` | Required | O, M | The first-run hook approval step, or `""`. |
 | `hooks.rulesFile`, `hooks.importPrefix` | Tool reads a rules file | O, M | Filename and literal import prefix including its trailing space. |
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
-| `hooks.threadEvidence` | Startup reports a conversation ID | O | `[field, value, idField]`; the first ID per launch wins. |
+| `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
 | `minimumMemberVersion` | Older releases lack a feature | O, M | Install and update check the command on `PATH` against it, whatever the roles; dispatch checks the member's executable. Needs `versionBanner`. |

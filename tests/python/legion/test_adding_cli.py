@@ -856,7 +856,7 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         return 0
 
     monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert _overseer.run(repo, home) == 0
     (launch,) = captured
     assert launch.session_id == (stored.id if recorded else "")
     assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]

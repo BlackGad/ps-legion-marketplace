@@ -77,15 +77,20 @@ def list_sessions(home: Path, warn: Callable[[str], None]) -> list[Session]:
         if not owner_path_safe(root, home):
             raise OSError
         for path in root.iterdir():
-            if SHORT_ID.fullmatch(path.name):
-                try:
-                    sessions.append(read_session(home, path.name))
-                except ValueError as error:
-                    warn(str(error))
+            if not SHORT_ID.fullmatch(path.name) or not owner_path_safe(path, home):
+                continue
+            record = path / "session.json"
+            try:
+                record.lstat()
+                sessions.append(read_session(home, path.name))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except (OSError, ValueError):
+                warn(f"session {path.name} record is unreadable; check or restore {record}")
     except FileNotFoundError:
         pass
     except OSError:
-        warn("sessions folder is unreadable")
+        warn(f"sessions folder is unreadable; check access to {root}")
     return sorted(sessions, key=lambda session: (session.last_used, session.id), reverse=True)
 
 

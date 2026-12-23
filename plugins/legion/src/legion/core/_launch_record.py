@@ -16,7 +16,7 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session_store import SHORT_ID, save_thread
+from legion.core._session_store import SHORT_ID, read_thread, save_thread
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
@@ -64,6 +64,9 @@ def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object
         field, expected, session_field = rule
         thread = event.get(session_field)
         if event.get(field) not in expected.split("|") or not isinstance(thread, str) or not thread.strip():
+            return
+        # A client started from the Guardian's shell can inherit its launch ID.
+        if event.get("source") in ("startup", None) and read_thread(home, launch.session_id):
             return
         save_thread(home, launch.session_id, thread)
 

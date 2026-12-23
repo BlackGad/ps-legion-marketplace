@@ -40,8 +40,6 @@ def overseer_session(saved: str, folder: Path, _tool: "ToolDescriptor") -> tuple
         # A reverted thread may have a separate rollout ID. Cold transcripts may be compressed.
         suffix = re.compile(rf"-{saved}(?:_{UUID})?\.jsonl(?:\.zst)?$", re.IGNORECASE)
         for directory in (folder / "sessions", folder / "archived_sessions"):
-            if directory.is_symlink() or directory.is_junction():
-                continue
             if any(suffix.search(path.name) and path.is_file() and not path.is_symlink() for path in directory.rglob(f"rollout-*-{saved.lower()}*", case_sensitive=False)):
                 return saved, ["resume", saved]
     return "", []

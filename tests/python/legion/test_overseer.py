@@ -62,6 +62,9 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.hook._hook import mode_text
 from waiting import eventually
 
+if sys.platform == "win32":
+    import _winapi
+
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
 
@@ -420,7 +423,7 @@ def test_bare_launch_resumes_on_the_guardians_new_channel(repo: Path, home: Path
     project.mkdir(parents=True)
     (project / f"{session}.jsonl").touch()
     short_id = first["receipt"]["sessionId"]
-    save_thread(home, short_id, session)
+    assert read_thread(home, short_id) == session
     assert first["receipt"]["channel"] == ""
     assert run(["--home", str(home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123", "--guardian", "fixture"]) == 0
     folder = home / ".legion/channels/telegram/main"
@@ -1647,19 +1650,19 @@ def test_unavailable_account_returns_to_choice(home: Path, repo: Path, launched:
     assert not launched
 
 
-@pytest.mark.parametrize("no_channel", [False, True])
-def test_bare_continues_latest_session_and_selects_channels(home: Path, repo: Path, launched: list, no_channel: bool) -> None:
+@pytest.mark.parametrize("arguments", [(), ("--model", "example")])
+def test_bare_continues_latest_session_and_selects_channels(home: Path, repo: Path, launched: list, arguments: tuple[str, ...]) -> None:
     seed_session(home, repo, "claude-a", THREAD)
     session = seed_session(home, repo, "codex-a", THREAD)
     other = repo.parent / "other"
     seed_session(home, other, "copilot-a", THREAD)
     seed_session(home, repo, "copilot-a", THREAD, guardian="second")
     codex_transcript(home, THREAD)
-    assert _overseer.run(repo, home, no_channel=no_channel) == 0
+    assert _overseer.run(repo, home, arguments=arguments) == 0
     launch = launched[0][1]
     assert launch.session_id == session.id
-    assert launch.arguments == ["resume", THREAD, "continue as the overseer"]
-    assert launch.channels == ({} if no_channel else {"telegram": "main"})
+    assert launch.arguments == ["resume", THREAD, *arguments, "continue as the overseer"]
+    assert launch.channels == {"telegram": "main"}
 
 
 @pytest.mark.integration
@@ -1677,6 +1680,7 @@ def test_explicit_filters_start_fresh_and_subfolder_uses_root(home: Path, repo: 
 def test_lost_session_is_named_and_a_new_session_starts(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], problem: str) -> None:
     settings = _settings_io.load(home)
     settings.agents = [agent for agent in settings.agents if agent.id == "codex-a"]
+    settings.channels = []
     save_settings(home, settings)
     session = seed_session(home, repo, "codex-a", THREAD)
     folder = sessions_folder(home) / session.id
@@ -1687,8 +1691,11 @@ def test_lost_session_is_named_and_a_new_session_starts(home: Path, repo: Path, 
     if problem == "unreadable thread":
         (folder / "thread.json").write_text("{", encoding="utf-8")
     calls = fake_account(monkeypatch, 0)
-    assert _overseer.run(repo, home, no_channel=True) == 0
-    assert f"session {session.id}" in capsys.readouterr().err
+    assert _overseer.run(repo, home) == 0
+    output = capsys.readouterr().err
+    if problem == "unreadable record":
+        assert str(folder / "session.json") in output
+    assert (f"session {session.id}" in output) == (problem != "missing record")
     assert calls[0][1] == ["continue as the overseer"]
     assert list_sessions(home, lambda _warning: None)[0].id != session.id
 
@@ -1700,7 +1707,7 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, launched: li
         folder.mkdir(parents=True)
         (folder / "workspace.yaml").write_text(f"name: {THREAD}\n", encoding="utf-8")
     session = seed_session(home, repo, "copilot-a", THREAD)
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert _overseer.run(repo, home) == 0
     launch = launched[0][1]
     if evidence == "same":
         assert launch.session_id == session.id
@@ -1712,6 +1719,60 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, launched: li
         assert str(UUID(new_id)) == new_id
         assert new_id != THREAD
         assert launch.arguments[1:] == ["--name=fixture · my project", "-i", "continue as the overseer"]
+
+
+@pytest.mark.parametrize("unavailable_thread", ["", "missing"])
+def test_copilot_reopens_older_conversation_without_a_hook(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], unavailable_thread: str) -> None:
+    calls = fake_account(monkeypatch, 0)
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+    assert _overseer.run(repo, home, account="copilot-a") == 0
+    first = saved_launch(repo, home)
+    thread = calls[0][1][0].split("=")[1]
+    (home / "copilot/session-state" / thread).mkdir(parents=True)
+    assert read_thread(home, first.id) == thread
+
+    latest = seed_session(home, repo, "claude-a", unavailable_thread)
+    assert _overseer.run(repo, home) == 0
+    assert calls[1][0] == "copilot-a"
+    assert calls[1][1][0] == f"--resume={thread}"
+    assert saved_launch(repo, home).id == first.id
+    assert f"session {latest.id} has no available conversation; looking for an older session" in capsys.readouterr().err
+
+
+def test_unrecorded_codex_session_starts_fresh_even_with_an_older_conversation(home: Path, repo: Path, launched: list, capsys: pytest.CaptureFixture[str]) -> None:
+    seed_session(home, repo, "codex-a", THREAD)
+    codex_transcript(home, THREAD)
+    latest = seed_session(home, repo, "codex-a")
+    assert _overseer.run(repo, home) == 0
+    assert not launched[0][1].session_id
+    assert launched[0][1].account == "codex-a"
+    assert f"session {latest.id} has no recorded conversation" in capsys.readouterr().err
+
+
+def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list) -> None:
+    seed_session(home, repo, "codex-a", THREAD)
+    codex_transcript(home, THREAD)
+    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert not launched[0][1].session_id
+    assert not launched[0][1].channels
+
+
+@pytest.mark.parametrize("name", ["sessions", "archived_sessions"])
+def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, launched: list, name: str) -> None:
+    folder = home / "transcripts"
+    transcript = folder / "2026/01/01" / f"rollout-fixture-{THREAD}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.touch()
+    link = home / "codex" / name
+    link.parent.mkdir(exist_ok=True)
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(folder), str(link))
+    else:
+        link.symlink_to(folder, target_is_directory=True)
+    session = seed_session(home, repo, "codex-a", THREAD)
+    assert _overseer.run(repo, home) == 0
+    assert launched[0][1].session_id == session.id
+    assert launched[0][1].arguments[:2] == ["resume", THREAD]
 
 
 @pytest.mark.integration
@@ -1744,7 +1805,10 @@ def test_overseer_name_arguments_follow_the_tool_descriptor(
         codex_transcript(home, THREAD)
     seed_session(home, repo, f"{tool}-a", THREAD)
 
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    settings = _settings_io.load(home)
+    settings.channels = []
+    save_settings(home, settings)
+    assert _overseer.run(repo, home) == 0
     assert launched[0][1].arguments == [*prefix, "--fixture-title=fixture · my project", *suffix, "continue as the overseer"]
 
 
@@ -1765,6 +1829,7 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
     different = "22222222-2222-2222-2222-222222222222"
     settings = _settings_io.load(home)
     settings.agents = [agent for agent in settings.agents if agent.tool == tool]
+    settings.channels = []
     save_settings(home, settings)
     calls: list[list[str]] = []
     receipts: list[_launch_record.GuardianLaunch] = []
@@ -1792,7 +1857,7 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", account)
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert _overseer.run(repo, home) == 0
     first = saved_launch(repo, home)
     if tool == "codex":
         codex_transcript(home, different)
@@ -1802,7 +1867,7 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
         transcript.touch()
     else:
         (home / "copilot/session-state" / different).mkdir(parents=True)
-    assert _overseer.run(repo, home, no_channel=True) == 0
+    assert _overseer.run(repo, home) == 0
     assert receipts[0].session_id == receipts[1].session_id == first.id
     assert receipts[0].launch_id != receipts[1].launch_id
     assert saved_launch(repo, home).created == first.created
@@ -1831,6 +1896,8 @@ def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeyp
     assert ("launched " in captured.out) == (code == 0)
     if code:
         assert f"the launch failed with exit code {code}" in captured.err
+        assert "to start a new session, run legion --account codex-a" in captured.err
+        assert read_thread(home, saved_launch(repo, home).id) == THREAD
 
 
 @pytest.mark.integration
@@ -1877,7 +1944,7 @@ def test_bot_readiness_never_reads_token(home: Path, repo: Path, recording_accou
 
 def test_claude_name_without_guardian_uses_repository_folder(home: Path) -> None:
     settings = _settings_io.load(home)
-    launch = _overseer._launch(settings, settings.agents[0], (), (), "", home, repo=home.parent / "my project", guardian="")
+    launch = _overseer._launch(settings, settings.agents[0], (), (), home, repo=home.parent / "my project", guardian="")
     assert launch.arguments[0] == "--session-id"
     assert str(UUID(launch.arguments[1])) == launch.arguments[1]
     assert launch.arguments[2:] == ["--name", "my project", "continue as the overseer"]
@@ -2062,7 +2129,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
     before = dict(os.environ)
     settings = _settings_io.load(home)
     agent = next(agent for agent in settings.agents if agent.tool == tool)
-    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), "", home, repo=repo, guardian="fixture")
+    launch = _overseer._launch(settings, agent, (), ("--model", "two words"), home, repo=repo, guardian="fixture")
     bin_folder = home.parent / "limit-bin"
     bin_folder.mkdir()
     log_folder = home.parent / "limit-logs"
@@ -2369,7 +2436,7 @@ def test_listener_start_uses_direct_python_logs_and_repo(home: Path, repo: Path,
 @pytest.mark.integration
 def test_overseer_launch_has_no_wrapper_path(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings_io.load(home)
-    launch = _overseer._launch(settings, settings.agents[1], (), (), "", home, repo=repo, guardian="fixture")
+    launch = _overseer._launch(settings, settings.agents[1], (), (), home, repo=repo, guardian="fixture")
     calls = fake_account(monkeypatch, code=0)
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert calls[0][:4] == ("codex-a", ["continue as the overseer"], home, repo)
@@ -2424,7 +2491,6 @@ def test_automatic_selection_skips_an_ineligible_saved_account(home: Path, repo:
     seed_session(home, repo, "codex-a", "thread")
     assert _overseer.run(repo, home) == 0
     assert launched[0][1].account == "claude-a"
-    assert "--old" not in launched[0][1].arguments
 
 
 @pytest.mark.integration

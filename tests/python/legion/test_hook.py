@@ -123,7 +123,7 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     assert _hook.main(["--format", "context-json"]) == 0
     assert json.loads(capsys.readouterr().out)["additionalContext"] == instructions
     assert read_thread(home, receipt.session_id) == "fixture-thread"
-    assert mode_text(repo, env, {**event, "session_id": "another-thread"}) == instructions
+    assert mode_text(repo, env, {**event, "session_id": "another-thread", "source": "clear"}) == instructions
     assert read_thread(home, receipt.session_id) == "another-thread"
     assert mode_text(repo, env | {"LEGION_ROLE": "member", "LEGION_TASK": "brief.md"}) == MEMBER
     assert "context tool" not in mode_text(repo, env | {"LEGION_TASK": "brief.md"})
@@ -146,15 +146,16 @@ def test_session_start_records_the_tool_conversation(repo: Path, tmp_path: Path,
     receipt = read_guardian_launch(home, launch_id)
     assert receipt is not None
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
-    thread = "first-thread"
     for source in sources:
-        if source in ("clear", "new"):
-            thread = "second-thread"
+        thread = f"{source}-thread"
         assert "context tool" in mode_text(repo, env, event | {id_field: thread, "source": source})
         assert read_thread(home, receipt.session_id) == thread
+        if source == "startup":
+            mode_text(repo, env, event | {id_field: "nested-thread", "source": "startup"})
+            assert read_thread(home, receipt.session_id) == thread
     bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
     assert "context tool" in mode_text(repo, env, bad_event)
-    assert read_thread(home, receipt.session_id) == thread
+    assert read_thread(home, receipt.session_id) == f"{sources[-1]}-thread"
 
 
 def test_unwritable_thread_record_keeps_hook_guidance(repo: Path, tmp_path: Path) -> None:

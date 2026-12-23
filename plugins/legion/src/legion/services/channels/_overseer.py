@@ -51,6 +51,7 @@ from legion.core._session_store import (
     read_session,
     read_thread,
     save_session,
+    save_thread,
 )
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -98,6 +99,7 @@ class Launch(BaseModel):
     profile: str | None = None
     identity: Guardian | None = None
     session_id: str = ""
+    new_thread: str = ""
     environment: dict[str, str] = Field(default_factory=dict)
     channels: dict[str, str] = Field(default_factory=dict)
     pairing: tuple[str, str] | None = None
@@ -172,34 +174,43 @@ def _default_channel(settings: PersonalisationSettings, agent: Agent, guardian: 
     return tuple(channel.id for channel in settings.channels if channel.guardian == guardian and agent.tool in _channel._descriptor(channel.kind).tools)
 
 
+def _session_plan(agent: Agent, saved: str, home: Path) -> tuple[str, list[str]]:
+    plan = getattr(load_skill(agent.tool, "plan.py"), "overseer_session", None)
+    folder = _home.home_path(agent.config_dir, home)
+    try:
+        return plan(saved, folder, get_tool(agent.tool)) if plan else ("", [])
+    except OSError:
+        if not saved:
+            raise
+        return "", []
+
+
 def _launch(
     settings: PersonalisationSettings,
     agent: Agent,
     channels: tuple[str, ...],
     arguments: tuple[str, ...],
-    saved_session: str,
     home: Path,
     *,
     repo: Path,
     guardian: str,
     pairing: tuple[str, str] | None = None,
     session_id: str = "",
+    resume_args: list[str] | None = None,
 ) -> Launch:
     tool = get_tool(agent.tool)
-    session_plan = getattr(load_skill(agent.tool, "plan.py"), "overseer_session", None)
-    folder = _home.home_path(agent.config_dir, home)
-    try:
-        session, session_args = session_plan(saved_session, folder, tool) if session_plan else ("", [])
-    except OSError:
-        if not saved_session or session_plan is None:
-            raise
-        session, session_args = session_plan("", folder, tool)
-    resume = bool(session_args and saved_session and session == saved_session)
-    if session_id and not resume:
-        click.echo(f"session {session_id} has no available conversation; starting a new session", err=True)
+    new_thread, session_args = ("", resume_args) if resume_args is not None else _session_plan(agent, "", home)
     full_home = str(_home.full_path(home))
     launch = Launch(
-        account=agent.id, tool=agent.tool, home=full_home, arguments=session_args, guardian=guardian, environment={"LEGION_HOME": full_home}, pairing=pairing, session_id=session_id if resume else ""
+        account=agent.id,
+        tool=agent.tool,
+        home=full_home,
+        arguments=session_args,
+        guardian=guardian,
+        environment={"LEGION_HOME": full_home},
+        pairing=pairing,
+        session_id=session_id,
+        new_thread=new_thread,
     )
     integrations = []
     if channels and agent.provider is not None:
@@ -215,7 +226,7 @@ def _launch(
         integrations.append(_channel._descriptor(pairing[0]).tools[agent.tool])
     channel_args = [arg for ref in integrations for arg in ref.attach]
     name_args = tool.overseer_name_args
-    if name_args is not None and (not resume or name_args.on_resume):
+    if name_args is not None and (not session_id or name_args.on_resume):
         name = f"{guardian} · {repo.name}" if guardian else repo.name
         launch.arguments.extend(argument.replace("{name}", name) for argument in name_args.arguments)
     launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
@@ -509,6 +520,8 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
         return
     if not launch.session_id:
         launch.session_id = create_session(home, guardian, agent.tool, agent.id, repo).id
+        if launch.new_thread:
+            save_thread(home, launch.session_id, launch.new_thread)
         return
     session = read_session(home, launch.session_id)
     same_folder = _home.same_path(_home.resolve_directory(session.folder), _home.resolve_directory(repo))
@@ -718,11 +731,13 @@ def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool,
     return code
 
 
-def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, connection: str) -> None:
+def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, connection: str, *, resumed: bool) -> None:
     if _stop_event.stop_raised(home):
         return
     if code:
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
+        if resumed:
+            click.echo(f"to start a new session, run legion --account {launch.account}", err=True)
     else:
         click.echo(f"launched {launch.account} ({launch.tool}) in {repo}, {connection}")
 
@@ -788,7 +803,7 @@ def run(
         required = _channel._descriptor(pairing_kind).pairing_tool
         eligible = settings.model_copy(update={"agents": _pairing_agents(settings, required)})
         selected = _select(eligible, account, required, (), None, guardian)
-        launch = _launch(settings, selected, (), arguments, "", home, repo=repo, guardian=guardian, pairing=(pairing_kind, pair))
+        launch = _launch(settings, selected, (), arguments, home, repo=repo, guardian=guardian, pairing=(pairing_kind, pair))
         launch.selection, launch.profile, launch.identity = selection, choice.profile, choice.identity
         launch.had_scaffold = had_scaffold
         return _start_pairing(repo, home, launch, needs_setup=needs_setup, pairing_command=pairing_command)
@@ -801,9 +816,10 @@ def run(
         return 0
     launch.setup_project = needs_setup
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
-    click.echo(f"{'resuming' if launch.session_id else 'starting'} overseer: {launch.account}, {connection}", err=True)
+    resumed = bool(launch.session_id)
+    click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
-    _report_launch_result(code, home, repo, launch, connection)
+    _report_launch_result(code, home, repo, launch, connection, resumed=resumed)
     return code
 
 
@@ -820,29 +836,51 @@ def _select_launch(
     no_channel: bool,
     pick: bool,
 ) -> Launch:
-    bare = not (account or tool or channels or arguments)
-    known = {agent.id: agent.tool for agent in settings.agents if _leads(settings, agent)}
-    last = next(
-        (session for session in list_sessions(home, lambda message: click.echo(message, err=True)) if session.guardian == guardian and _home.same_path(_home.resolve_directory(session.folder), repo)),
-        None,
-    )
-    saved_account = last.account if last is not None and known.get(last.account) == last.tool else None
-    if bare and last is not None and saved_account is None:
-        click.echo(f"session {last.id} has no available account", err=True)
-    if bare and not pick:
-        account = saved_account
-    selected = _select(settings, account, tool, channels, saved_account, guardian)
-    saved_session = ""
+    use_saved_account = not (account or tool or channels)
+    continues = use_saved_account and not no_channel
+    known = {agent.id: agent for agent in settings.agents if _leads(settings, agent)}
+    sessions = []
+    if use_saved_account or pick:
+        sessions = [
+            session for session in list_sessions(home, lambda message: click.echo(message, err=True)) if session.guardian == guardian and _home.same_path(_home.resolve_directory(session.folder), repo)
+        ]
+    last = sessions[0] if sessions else None
+    previous = known.get(last.account) if last else None
+    if last and previous and previous.tool != last.tool:
+        previous = None
+    saved_account = previous.id if previous else None
+    selected = _select(settings, account, tool, channels, saved_account, guardian) if pick or not use_saved_account else previous
+    resume_args = None
     session_id = ""
-    if bare and last is not None and selected.id == saved_account:
-        try:
-            saved_session = read_thread(home, last.id)
-            session_id = last.id
-        except ValueError as error:
-            click.echo(f"{error}; starting a new session", err=True)
+    if continues and (not pick or (selected and selected.id == saved_account)):
+        for session in sessions:
+            if pick and session.account != saved_account:
+                continue
+            agent = known.get(session.account)
+            if agent is None or agent.tool != session.tool:
+                click.echo(f"session {session.id} has no available account; restore {session.account} or choose another account", err=True)
+                continue
+            try:
+                thread = read_thread(home, session.id)
+            except ValueError as error:
+                click.echo(f"{error}; looking for an older session", err=True)
+                continue
+            if not thread and session.tool == "codex":
+                # Without a working hook the latest Codex start can have an unrecorded conversation.
+                click.echo(f"session {session.id} has no recorded conversation; starting a new session. Check hook approval in Codex with /hooks", err=True)
+                selected = agent
+                break
+            if thread:
+                planned, words = _session_plan(agent, thread, home)
+                if planned == thread and words:
+                    selected, session_id, resume_args = agent, session.id, words
+                    break
+            click.echo(f"session {session.id} has no available conversation; looking for an older session", err=True)
+    if selected is None:
+        selected = _select(settings, account, tool, channels, saved_account, guardian)
     if not no_channel:
         channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
-    return _launch(settings, selected, channels, arguments, saved_session, home, repo=repo, guardian=guardian, session_id=session_id)
+    return _launch(settings, selected, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
 
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.
