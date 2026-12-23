@@ -1,21 +1,32 @@
 """How everything looks. No rules here."""
+import json
+import os
+import ntpath
+import re
 import sys
+import unicodedata
 import time
-from pathlib import Path, PureWindowsPath
+from functools import cached_property
+from pathlib import PureWindowsPath
 
+import click
 import questionary
 from prompt_toolkit.filters import Condition
+from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.application import Application, get_app, get_app_session
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.data_structures import Point
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.layout import FormattedTextControl, HSplit, Layout, Window
+from rich.cells import cell_len
 from rich.console import Console
+from rich.markup import escape
+from rich.text import Text
 from rich.panel import Panel
 from rich.rule import Rule as Line
 from rich.table import Table
-from rich.tree import Tree
 
 from state import Place, State
 
@@ -26,7 +37,8 @@ except ImportError:
 
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding="utf-8")
-console = Console(highlight=False)
+console = Console(highlight=False, legacy_windows=False)
+no_color = False
 STYLE = questionary.Style([("qmark", "fg:#af87ff bold"), ("question", "bold"), ("pointer", "fg:#af87ff bold"), ("highlighted", "fg:#af87ff bold"), ("selected", "noreverse"), ("ticked", "fg:#5fd787"), ("guardian", "fg:#5fd7ff bold"), ("channel", "fg:#ffaf5f"), ("section", "fg:#af87ff bold"), ("line", "fg:#585858"), ("heading", "fg:#dadada italic underline"), ("add", "fg:#5fd787 bold"), ("command", "fg:#a8a8a8 italic"), ("account", "fg:#87d7af"), ("repo", "fg:#ff87ff"), ("current", "bg:#1c3a5e"), ("warning", "fg:#d7af00"), ("danger", "fg:#ff5f5f bold"), ("answer", "fg:#5fd787"), ("instruction", "fg:#808080")])
 
 
@@ -44,15 +56,16 @@ def rewind(length: int) -> None:
     if not _screen_open:
         return
     del page[length:]
-    console.clear()
+    console.file.write("\x1b[2J\x1b[H")
     for item, options in page:
         console.print(item, **options)
 
 
 def open_screen() -> None:
     global _screen_open
-    _screen_open = console.set_alt_screen(True)
-    console.clear()
+    console.file.write("\x1b[?1049h\x1b[2J\x1b[H")
+    console.file.flush()
+    _screen_open = True
 
 
 def close_screen() -> bool:
@@ -60,7 +73,8 @@ def close_screen() -> bool:
     global _screen_open
     was_open, _screen_open = _screen_open, False
     if was_open:
-        console.set_alt_screen(False)
+        console.file.write("\x1b[?1049l")
+        console.file.flush()
     return was_open
 
 
@@ -80,6 +94,8 @@ def _answer(question):
         event.app.exit(exception=Back())
 
     app = question.application
+    if no_color or 'NO_COLOR' in os.environ:
+        app._color_depth = ColorDepth.DEPTH_1_BIT
 
     @keys.add("enter", eager=True, filter=Condition(lambda: bool(app.current_buffer.complete_state)))
     def _(event) -> None:
@@ -105,6 +121,9 @@ class TableMenu:
         self.values: dict[int, str] = {}  # line number -> what picking it returns
         self.hints: dict[str, dict[str, str]] = {}  # row value -> key -> what it does
         self.at = 0
+
+    @cached_property
+    def application(self) -> Application:
         keys = KeyBindings()
         keys.add("up")(lambda event: self.move(-1))
         keys.add("down")(lambda event: self.move(1))
@@ -113,12 +132,12 @@ class TableMenu:
         for key in "rpx":
             keys.add(key)(self.letter)
         keys.add("c-c")(lambda event: event.app.exit(exception=KeyboardInterrupt()))
-        self.application = Application(Layout(self.body()), key_bindings=keys, style=STYLE)
+        return Application(Layout(self.body()), key_bindings=keys, style=STYLE)
 
     def body(self) -> HSplit:
         """The menu scrolls to the selected row when it is taller than the screen; the keys line below stays."""
         here = lambda: Point(0, list(self.values)[self.at])
-        self.window = Window(FormattedTextControl(self.draw, show_cursor=False, get_cursor_position=here), dont_extend_height=True)
+        self.window = Window(FormattedTextControl(self.draw, show_cursor=False, get_cursor_position=here), dont_extend_height=True, wrap_lines=True)
         return HSplit([self.window, Window(FormattedTextControl(lambda: [("", "\n"), *self.keys_line()]), height=3, dont_extend_height=True)])
 
     def keys_line(self) -> list:
@@ -140,7 +159,7 @@ class TableMenu:
         event.app.exit(result=self.picked())
 
     def title(self, text: str, hint: str = "") -> None:
-        self.lines.append([("class:section", f"{text} "), ("class:instruction", hint), ("class:line", "─" * 200)])
+        self.lines.append([("class:section", f"{clean(text)} "), ("class:instruction", hint), ("class:line", "─" * 200)])
 
     def row_keys(self, value: str, keys: dict[str, str]) -> None:
         """What keys do while this row is selected. A letter returns "letter value"."""
@@ -155,17 +174,34 @@ class TableMenu:
         self.values[len(self.lines)] = value
         self.lines.append(parts)
 
-    def table(self, title: str, headings: list[str], rows: dict[str, list[list]]) -> None:
-        """Each cell is a list of (style, text), so one cell can hold several colours."""
+    def table(self, title: str, headings: list[str], rows: dict[str, list[list]], columns: int | None = None) -> None:
         self.title(title)
-        if rows:
-            cells = [[[("class:heading", text)] for text in headings], *rows.values()]
-            widths = [max(sum(len(text) for _, text in row[column]) for row in cells) for column in range(len(headings))]
-            for value, row in zip([None, *rows], cells, strict=True):
-                parts = []
-                for cell, width in zip(row, widths, strict=True):
-                    parts += [*cell, ("", " " * (width - sum(len(text) for _, text in cell) + 3))]
-                self.row(value, parts) if value else self.lines.append([("", "     "), *parts])
+        if not rows:
+            self.lines.append([("class:instruction", "     None yet")])
+            return
+        columns = columns or get_app_session().output.get_size().columns
+        cells = [[[("class:heading", text)] for text in headings], *rows.values()]
+        def size(field):
+            return sum(cell_len(clean(text)) for _, text in field)
+        widths = [max(size(row[n]) for row in cells) for n in range(len(headings))]
+        if sum(widths) + 3 * (len(widths) - 1) + 5 >= columns:
+            for key, row in rows.items():
+                fields = [[("class:heading", f"{heading}  " if heading else ""), *field]
+                          for heading, field in zip(headings, row, strict=True) if size(field)]
+                if fields:
+                    self.row(key, fields[0])
+                    self.lines.extend([[("", "       "), *parts] for parts in fields[1:]])
+                    self.lines.append([])
+            return
+        for value, row in zip([None, *rows], cells, strict=True):
+            parts = []
+            for field, width in zip(row, widths, strict=True):
+                parts += [*field, ("", " " * (width - size(field) + 3))]
+            parts.pop()
+            if value is None:
+                self.lines.append([("", "     "), *parts])
+            else:
+                self.row(value, parts)
 
     def draw(self) -> list:
         width = get_app().output.get_size().columns - 1
@@ -175,10 +211,10 @@ class TableMenu:
             here = number == current
             if number in self.values:
                 parts = [("class:pointer", "   ❯ " if here else "     "), *parts]
-            left = width
+            parts = fit(parts, width)
+            left = max(0, width - sum(cell_len(text) for _, text in parts))
             for style, text in parts:
-                drawn.append((f"{style} class:current" if here else style, text[:left]))
-                left -= len(text[:left])
+                drawn.append((f"{style} class:current" if here else style, text))
             drawn.append(("class:current" if here else "", " " * left + "\n"))
         return drawn
 
@@ -194,13 +230,18 @@ def choose(text: str, options: dict[str, str], default: str | None = None, back:
     items = {value: label.split("   ", 1) for value, label in options.items()}
     width = max((len(label[0]) for label in items.values() if len(label) > 1), default=0)
     for value, (name, *note) in items.items():
-        style = {"+ ": "class:add", "! ": "class:danger"}.get(name[:2], names)
+        style = {"+ ": "class:add", "! ": "class:danger", "~ ": "class:command"}.get(name[:2], names)
         if style != names and menu.values and options[menu.picked_last()][:2] != name[:2]:
             menu.lines.append([])
         if keys and style == names:
             menu.row_keys(value, keys)
-        name = name.removeprefix("! ")
-        menu.row(value, [(style, name.ljust(width) if note else name), *[("class:instruction", f"   {part.strip()}") for part in note]])
+        name = name.removeprefix("! ").removeprefix("~ ")
+        if note and width + 9 + cell_len(note[0]) >= get_app_session().output.get_size().columns:
+            menu.row(value, [(style, name)])
+            menu.lines.append([("class:instruction", f"       {note[0].strip()}")])
+        else:
+            menu.row(value, [(style, name.ljust(width) if note else name),
+                             *[("class:instruction", f"   {part.strip()}") for part in note]])
     menu.lines.append([])
     menu.row("back", [("class:command", back)])
     menu.at = [*options].index(default) if default else 0
@@ -277,42 +318,56 @@ def tick(text: str, options: dict[str, str], ticked: list[str], more: str = "") 
 
 
 def yes(text: str, default: bool = True) -> bool:
-    return _answer(questionary.confirm(text, default=default, qmark="◆", style=STYLE))
+    return _answer(questionary.confirm(clean(text), default=default, qmark="◆", style=STYLE))
 
 
 def write(text: str, default: str = "", check=None) -> str:
-    return _answer(questionary.text(text, default=default, validate=check, qmark="◆", style=STYLE)).strip()
+    return _answer(questionary.text(clean(text), default=clean(default), validate=check, qmark="◆", style=STYLE)).strip()
 
 
-def secret(text: str) -> str:
-    return _answer(questionary.password(text, qmark="◆", style=STYLE, validate=lambda value: bool(value.strip()) or "Paste it here. In the demo any text works."))
+def secret(text: str) -> None:
+    _answer(questionary.password(text, qmark="◆", style=STYLE, validate=lambda value: bool(value.strip()) or "Enter any invented text."))
+
+
+DEMO_REPOS = [r"X:\demo\shop", r"X:\demo\blog"]
+DEMO_FOLDERS = [*DEMO_REPOS, r"X:\demo\shop\src"]
 
 
 def folder(text: str, default: str = "", empty: bool = False) -> str:
     """An absolute folder on this computer, or nothing where that is allowed."""
 
     def check(value: str):
-        path = Path(value.strip())
+        value = value.strip()
         if not value.strip():
             return empty or "Enter the path of the repository."
-        if not path.is_absolute():
-            return r"Enter the whole path, like C:\Projects\shop."
-        return path.is_dir() or "This folder doesn't exist."
+        if ntpath.normcase(value) in map(ntpath.normcase, DEMO_FOLDERS):
+            return True
+        if not ntpath.isabs(value):
+            return r"Enter the whole path, like X:\demo\shop."
+        return "That folder is not in the demo."
 
-    value = _answer(questionary.path(text, default=default, only_directories=True, complete_while_typing=False, validate=check, qmark="◆", style=STYLE)).strip()
-    return str(Path(value)) if value else ""
+    value = _answer(questionary.text(text, default=default, completer=WordCompleter(DEMO_FOLDERS, ignore_case=True, sentence=True),
+                                    complete_while_typing=False, validate=check, qmark="◆", style=STYLE)).strip()
+    for folder in DEMO_FOLDERS:
+        if ntpath.normcase(folder) == ntpath.normcase(value):
+            repo = ntpath.join(r"X:\demo", PureWindowsPath(folder).parts[2])
+            quiet(f"Repository: {repo}")
+            if value != repo and not yes(f"Use {repo}?", default=True):
+                raise Back
+            return repo
+    return ""
 
 
 def good(text: str) -> None:
-    show(f"[green]✓[/] {text}")
+    show(Text.assemble(('✓ ', 'green'), clean(text)))
 
 
 def bad(text: str) -> None:
-    show(f"[red]✗[/] {text}")
+    show(Text.assemble(('✗ ', 'red'), clean(text)))
 
 
 def quiet(text: str) -> None:
-    show(f"[bright_black]{text}[/]")
+    show(Text('\n'.join(clean(line) for line in text.split('\n')), style='bright_black'))
 
 
 def box(body, title: str, color: str = "grey50") -> None:
@@ -357,7 +412,7 @@ def used_for(place: Place) -> Parts:
 
 
 def rich(parts: Parts) -> str:
-    return "".join(f"[{COLORS[kind]}]{text}[/]" for kind, text in parts)
+    return "".join(f"[{COLORS[kind]}]{escape(clean(text))}[/]" for kind, text in parts)
 
 
 def cell(parts: Parts) -> list:
@@ -369,7 +424,7 @@ def place_name(state: State, place: Place) -> str:
     return f"“{place.topic}”" if place.topic else "main" if len(state.of(place.address)) > 1 else "all messages"
 
 
-def home(state: State, leave: str = "Exit") -> str:
+def channel_view(state: State, interactive: bool = False, leave: str = "Exit") -> TableMenu:
     """Channels with their topics below them: pick any line."""
     menu, quiet = TableMenu(), "class:instruction"
     menu.title("Channels")
@@ -381,21 +436,32 @@ def home(state: State, leave: str = "Exit") -> str:
         for number, place in enumerate(own, 1):
             last = number == len(own) and not channel.topics
             menu.row(f"place {place.id}", [("class:line", "└─ " if last else "├─ "), ("", place_name(state, place).ljust(width)), *cell(used_for(place))])
-        if channel.topics:
+        if channel.topics and interactive:
             menu.row(f"topic {address}", [("class:line", "└─ "), ("class:add", "+ Add a topic")])
         menu.lines.append([])
+    if not state.pairs:
+        menu.lines.append([(quiet, "No channels yet. Open Channels to connect one.")])
+    if not interactive:
+        return menu
     menu.row("new-channel", [("class:add", "+ New channel")])
     menu.lines.append([])
     menu.row("try", [("class:command", "Check who gets a message…")])
     menu.lines.append([])
     menu.row("back", [("class:command", leave)])
-    answer = _answer(menu)
+    return menu
+
+
+def home(state: State, leave: str) -> str:
+    answer = _answer(channel_view(state, True, leave))
     if answer == "back":
         raise Back
     return answer
 
 
 SESSION_KEYS = {"Enter": "continue", "r": "rename", "p": "pin or unpin", "x": "delete"}
+
+
+SESSION_HEADINGS = ["ID", "Guardian", "Working on", "Account", "Last used", ""]
 
 
 def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, str]], selected: str | None = None, hidden: int = 0) -> str:
@@ -406,7 +472,7 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
     menu.row("new", [("class:add", "+ New session")])
     menu.lines.append([])
     if rows:
-        menu.table("Continue", ["ID", "Guardian", "Working on", "Account", "Last used", ""], rows)
+        menu.table("Continue", SESSION_HEADINGS, rows)
         menu.lines.append([])
         if hidden:
             menu.row("all", [("class:command", f"Show all {len(rows) + hidden} sessions…")])
@@ -415,6 +481,9 @@ def start_home(rows: dict[str, list[list]], places: dict[str, tuple[str, str, st
     menu.title("Legion")
     width = max(len(name) for name, _, _ in places.values())
     for value, (name, note, style) in places.items():
+        if value == "chat":
+            menu.lines.append([])
+            menu.title("Only in this demo")
         menu.row(value, [("bold", name.ljust(width)), (style, f"   {note}")])
     menu.lines.append([])
     menu.row("back", [("class:command", "Exit")])
@@ -466,7 +535,8 @@ def settings(title: Parts, rows: dict[str, list[Parts]], actions: dict[str, str]
         danger = text.startswith("! ")
         if danger and menu.picked_last() in actions:
             menu.lines.append([])
-        menu.row(key, [("class:danger" if danger else "class:command", text.removeprefix("! "))])
+        style = "class:danger" if danger else "class:add" if text.startswith("+ ") else "class:command"
+        menu.row(key, [(style, text.removeprefix("! "))])
     if actions:
         menu.lines.append([])
     menu.row("back", [("class:command", "← Back")])
@@ -479,15 +549,54 @@ def settings(title: Parts, rows: dict[str, list[Parts]], actions: dict[str, str]
 
 
 def picture(state: State) -> None:
-    if not state.pairs:
-        show("You have no channels yet.\n")
-        return
-    for address in state.pairs:
-        tree = Tree(f"[sandy_brown]{address}[/]  [bright_black]{state.channel(address).name}[/]", guide_style="grey50")
-        for place in state.of(address):
-            tree.add(f"{place_name(state, place)}   {rich(used_for(place))}   [bright_black]{place.id}[/]")
-        show(tree)
-        show()
+    show(view_text(channel_view(state), console.width))
+
+
+def clean(value: str) -> str:
+    return "".join(" " if unicodedata.category(char) in ("Cc", "Cf") else char for char in value)
+
+
+def fit(parts: list, width: int) -> list:
+    return [(style, clean(text)) if style != "class:line" or not text.startswith("────")
+            else (style, "─" * min(len(text), max(0, width - sum(cell_len(clean(value)) for kind, value in parts if kind != "class:line"))))
+            for style, text in parts]
+
+
+def view_text(menu: TableMenu, columns: int, color: bool = False) -> Text:
+    result = Text()
+    styles = {**COLORS, "section": "bold medium_purple1", "heading": "italic underline",
+              "instruction": "bright_black", "account": "dark_sea_green2", "line": "grey50"}
+    for number, parts in enumerate(menu.lines):
+        if number in menu.values:
+            result.append("     ")
+        for style, value in fit(parts, columns):
+            style = style.removeprefix("class:")
+            result.append(value, styles.get(style, "") if color else "")
+        result.append("\n")
+    return result
+
+
+def view_options(command):
+    command = click.option("--json", "as_json", is_flag=True)(command)
+    command = click.option("--no-color", is_flag=True)(command)
+    return click.option("--width", type=click.IntRange(min=16))(command)
+
+
+def answer(data, error=None) -> None:
+    click.echo(json.dumps({"ok": error is None, "data": data, "warnings": [], "error": error}, ensure_ascii=False))
+
+
+def print_view(data, draw, as_json: bool, without_color: bool, width: int | None) -> None:
+    if as_json:
+        return answer(data)
+    terminal = sys.stdout.isatty()
+    color = terminal and not (without_color or no_color) and "NO_COLOR" not in os.environ
+    columns = width or (console.width if terminal else 4096)
+    output = Console(file=sys.stdout, width=columns, color_system="auto" if color else None, highlight=False)
+    view = draw(columns)
+    if isinstance(view, TableMenu):
+        view = view_text(view, columns, color)
+    output.print(view, end="" if isinstance(view, Text) and view.plain.endswith("\n") else "\n", markup=False)
 
 
 def pause(text: str) -> None:

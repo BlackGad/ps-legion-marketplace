@@ -143,7 +143,7 @@ An interactive page needs a person at a terminal. Without one, `legion` does not
 | One topic | What it is used for first, then its name and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | Every unfinished letter: address, sender, age and the session that has it. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [one worker per letter](post.md#one-worker-per-letter) |
 
-- The start page shows eight sessions, pinned ones first, and a row that shows all.
+- The start page shows five sessions, pinned ones first. If there are more, a row shows all.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
 
