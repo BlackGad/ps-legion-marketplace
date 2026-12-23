@@ -126,8 +126,8 @@ messages. Legion's part is the launch and, when it can, the watch:
   the channel folder, so the part finds its credential there, and launch
   admission refuses a missing credential file.
 - When the kind has `state` and the reference file names a
-  `receiverPidFile`, admission refuses a folder whose file names a live
-  process, and Legion waits up to 60 seconds for the file to name a live
+  `receiverPidFile`, admission checks the receiver files for that channel.
+  After admission, Legion waits up to 60 seconds for the file to name a live
   process, then follows that process. If the receiver never starts, or
   stops while the session stays open for three more seconds, Legion warns
   once on the console and, for the shipped kind, tries once to warn the
@@ -138,8 +138,8 @@ messages. Legion's part is the launch and, when it can, the watch:
 tool's part is not watched: there is no warning when it stops, and
 `channel` reports the receiver as `stopped` because it cannot see one.
 Admission still checks the receiver files other tools declare for the
-kind in that channel folder. Without `state` there is no channel folder,
-so nothing is checked or watched.
+kind in that channel folder. Without `state` there is no channel folder
+to check or watch. The launch registration still reserves the channel.
 
 What can go wrong: the part's own access list decides who counts as the
 owner. The owner must approve only the binding's target there, including
@@ -191,7 +191,7 @@ The listener:
 
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
-and a 15 second budget. It goes to the Guardian's awake launch, and only
+and a 15 second budget. It goes to the launch that received the message, and only
 when the tool's startup hook recorded that launch's conversation ID
 through `hooks.threadEvidence`. On Windows no wake is sent when any final
 argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
@@ -292,8 +292,8 @@ its `from` field.
 | Reads and writes are separate MCP tools: `channel`, `channel_write`, `inbox`, `inbox_write`. | A client's permissions can let a session read freely while sending stays on ask; sending reaches the owner's phone or another Guardian's work. |
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
-| Admission refuses a channel folder whose receiver files name a live process; a process whose details cannot be read counts as live. The listener claims its file under a lock. Use a separate service account for each binding: nothing compares credentials across bindings. | Two receivers would split the owner's messages between them. |
-| `legion channel remove` refuses while the row's Guardian is awake. | A running session does not lose its channel halfway. |
+| Admission reserves each channel in its launch registration before the receiver starts. A live receiver PID also counts as busy, even if the process details cannot be read. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
+| `legion channel remove` refuses while a launch holds the channel and identifies that launch. | A running session keeps its channel until it closes. |
 
 ## When something goes wrong
 

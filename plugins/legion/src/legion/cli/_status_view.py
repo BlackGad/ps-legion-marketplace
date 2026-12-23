@@ -71,9 +71,11 @@ def problem_count(report: StatusReport) -> str:
 def _guardian_rows(guardians: list[GuardianStatus], home: Path) -> list[list[Cell]]:
     rows = []
     for guardian in guardians:
-        state = f"awake in {_display_path(guardian.awake_in, home)}" if guardian.awake_in else "asleep"
-        channel = "console only" if guardian.channel == "" else guardian.channel or ""
-        rows.append([Cell(guardian.id), Cell(state), Cell(channel)])
+        if not guardian.sessions:
+            rows.append([Cell(guardian.id), Cell(""), Cell("asleep"), Cell("")])
+        for session in guardian.sessions:
+            state = f"awake in {_display_path(session.repository, home)}"
+            rows.append([Cell(guardian.id), Cell(session.id or ""), Cell(state), Cell(session.channel or "console only")])
     return rows
 
 
@@ -153,7 +155,7 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
         guardian_empty = "None available. See Problems."
     elif not next_step:
         guardian_empty += f" Run {legion} to set one up."
-    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "State", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "State", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
     facts = _knowledge_facts(report.knowledge)
     repository = report.repository
     if repository.mode != "none":

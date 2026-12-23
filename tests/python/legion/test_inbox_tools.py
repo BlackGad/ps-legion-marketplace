@@ -179,7 +179,7 @@ def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, mo
     assert launch is not None
     record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with registered(tmp_path, account=("codex", "codex-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(tmp_path)):
+    with registered(tmp_path, account=("codex", "codex-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(tmp_path), session_id=launch.session_id):
         sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
     assert sent.ok
     assert sent.warnings == ["message saved; Codex nudge failed."]

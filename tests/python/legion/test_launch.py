@@ -530,7 +530,7 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     real_popen = subprocess.Popen
 
     def start(words: list[str], **kwargs: Any) -> object:
-        if words[1:] != ["--print"]:
+        if words[1:] != ["--print", "continue as the overseer"]:
             return real_popen(words, **kwargs)
         assert "LEGION_LAUNCH_ID" not in kwargs["env"]
         assert not receipt.exists()
@@ -608,8 +608,10 @@ raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeo
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
     assert start_launch(tmp_path, launch, in_place=True) == 0
-    context = json.loads(capfd.readouterr().out)["data"]
+    context_line, result_line = capfd.readouterr().out.splitlines()
+    context = json.loads(context_line)["data"]
     assert "Guardian launch: claude/codex-a." in context
+    assert result_line == f"launched codex-a (claude) in {tmp_path}, console only"
 
 
 def test_context_read_without_launcher_requires_new_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

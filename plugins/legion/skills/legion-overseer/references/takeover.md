@@ -38,7 +38,7 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 At takeover, continue only after a complete context read and a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check the session's Guardian launch receipt for the repository.
 
-For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read. To reopen the same Guardian, finish the handoff and close the current launch first. A different Guardian reads the peer handoff listed in the brief and writes its own.
+For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read. To reopen the current conversation, finish the handoff and close its launch first. A different Guardian reads the peer handoff listed in the brief and writes its own.
 
 ## Reconcile running work
 
