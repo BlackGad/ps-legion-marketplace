@@ -1,4 +1,6 @@
 import json
+from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -16,7 +18,12 @@ from legion.core._launch_record import launch_path, publish_launch, read_guardia
 from legion.core._place import find_place
 from legion.core._session_rename import rename_session
 from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_store import create_session, read_session, sessions_folder
+from legion.core._session_store import (
+    create_session,
+    read_session,
+    save_session,
+    sessions_folder,
+)
 from legion.core._stop_event import registered
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
@@ -212,7 +219,10 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     seed_guardian(home, "river", "Review the work.")
     own = create_session(home, "river", "codex", "account-a", tmp_path)
     peers = [create_session(home, "river", "codex", f"account-{i}", tmp_path) for i in range(6)]
+    # Sessions created together can share one clock tick.
+    peers = [replace(peer, last_used=peer.last_used + timedelta(minutes=i)) for i, peer in enumerate(peers)]
     for i, peer in enumerate(peers):
+        save_session(home, peer)
         rename_session(home, peer.id, f"Review {i}")
         save_handoff(home, peer.id, "## Now\n<note> Work\n\nAnother line " + "x" * 200 + "\n## Evidence\nFull evidence")
     identifier, peer_launch = "d" * 32, "e" * 32
