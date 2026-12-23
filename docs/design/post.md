@@ -434,7 +434,19 @@ Connecting has two separate steps. **Pairing** proves who is on the other side, 
 
 Both steps need a person in `legion`. A script can prepare a purpose, which then waits for the owner's yes. It can also remove a whole topic, channel or right. It cannot remove a filter or a text, because that would make a topic wider.
 
-A channel has up to three abilities: **incoming** brings messages to Legion, **outgoing** carries messages from Legion, and **topics** gives it separate places inside.
+A channel has up to four abilities:
+
+| Ability | Meaning |
+| --- | --- |
+| Incoming | Brings messages to Legion |
+| Outgoing | Carries messages from Legion |
+| Simple mode | The whole channel is one place |
+| Topics mode | The channel has separate places inside |
+
+It needs incoming, outgoing or both, and simple mode, topics mode or both. With both modes the owner switches between them on the page of the channel.
+
+- **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
+- **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
 
 A built-in channel states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
 
@@ -539,7 +551,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the program's name and what may it do? |
+| `GET /channel` | Is this key accepted, what is the program's name, what may it do and which mode is on? |
 | `PUT /channel/capabilities` | Say [what the program can carry](#what-a-program-can-carry) |
 | `POST /channel/letters` | Bring a message. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
 | `GET /channel/letters` | List the entries that wait for this program |
@@ -547,7 +559,7 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | `POST /channel/letters/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new messages at once |
 
-Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. A program with topics names one in each message.
+Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message.
 
 #### What a program can carry
 
@@ -657,8 +669,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- A bot works with topics or without them. The owner switches this on the page of the channel, and Post changes the setting in Telegram.
-- Turning topics off removes all topics of the bot from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages. Turning topics on keeps it for the part outside the topics.
+- A bot has all four abilities. When the owner switches [the mode](#connecting-a-channel), Post changes the setting in Telegram too.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
