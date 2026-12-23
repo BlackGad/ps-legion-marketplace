@@ -12,12 +12,12 @@ from typing import Any
 import pytest
 from cli_runner import run
 from fake_cli import write_shim
+from launch_fakes import seed_guardian
 from launcher_fakes import only_on_path
 
 from legion.services.channels import _channel
 from legion.core import _validate
 from legion.core._home import REQUIRED_FILES
-from legion.core._home import create_guardian
 from legion.core._home import resolve_directory
 from legion.core._home import settings_path
 from waiting import eventually
@@ -41,8 +41,8 @@ def isolated_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     (tmp_path / "claude1-config").mkdir()
-    create_guardian(tmp_path, "keeper", "# Keeper")
-    create_guardian(tmp_path, "other", "# Other")
+    seed_guardian(tmp_path, "keeper", "# Keeper")
+    seed_guardian(tmp_path, "other", "# Other")
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
     agents = [

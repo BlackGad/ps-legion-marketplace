@@ -42,6 +42,7 @@ from legion.core import _process, _stop_event
 from legion.core._context import ContextFiles, ContextState, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import is_member
+from legion.core._pack import context_read_tag
 from legion.core._run import hidden_creation_flags
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
@@ -208,13 +209,13 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         async def produce() -> str:
             return await anyio.to_thread.run_sync(lambda: overseer_pack(context_home, launch).text)
 
-        async def complete(read_tag: str) -> None:
-            await _finish_in_thread(lambda: files.write_state(ContextState(read_tag, time.time())))
+        async def complete(rendered: str) -> None:
+            await _finish_in_thread(lambda: files.write_state(ContextState(context_read_tag(rendered), time.time())))
 
         return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
     @server.tool(
-        description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
+        description="Save one durable owner choice or lesson for later sessions. Use scope guardian for the calling Guardian's own notes. Requires a Guardian launch for the repository.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def context_write(action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False) -> Annotated[CallToolResult, MemoryReceipt]:

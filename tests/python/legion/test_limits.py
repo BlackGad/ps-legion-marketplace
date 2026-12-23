@@ -22,13 +22,12 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from conftest import REPO
-from launch_fakes import ACCOUNT_RUNNER, register_launch
+from launch_fakes import ACCOUNT_RUNNER, register_launch, seed_guardian
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.cli._limits_view import limits_view
 from legion.console import Renderer
 from legion.core._home import (
-    create_guardian,
     home_path,
     resolve_directory,
     same_path,
@@ -1240,7 +1239,7 @@ def test_limits_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 project.parent.mkdir(parents=True)
                 project.write_text('{"schemaVersion":1}', encoding="utf-8")
                 subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
-                create_guardian(home, guardian, f"# {guardian}\n")
+                seed_guardian(home, guardian, f"# {guardian}\n")
                 marker = repo / "member-ready"
                 ready.append(marker)
                 member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"

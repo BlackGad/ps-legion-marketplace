@@ -8,8 +8,8 @@ from typing import Literal, Optional
 import pytest
 from click.testing import CliRunner
 
+from launch_fakes import seed_guardian
 from legion.cli import main
-from legion.core import _home
 from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
 
@@ -63,9 +63,9 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
 
 def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
     profile = tmp_path / ".legion/guardians/my-guardian/profile.md"
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
     with pytest.raises(ValueError, match=r"^my-guardian already exists$"):
-        _home.create_guardian(tmp_path, "my-guardian", "# Replacement\n")
+        seed_guardian(tmp_path, "my-guardian", "# Replacement\n")
     assert profile.read_bytes() == b"# My Guardian\n"
     assert not (tmp_path / ".legion/configuration").exists()
 
@@ -83,7 +83,7 @@ def test_setup_workflow_reserves_overrides_for_private_mode(repo: Path, mode: Li
 @pytest.mark.parametrize("mode", MODES)
 def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: Literal["private", "shared"]) -> None:
     setup(repo, mode)
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
     owner = repo / ".legion" if mode == "private" else repo
     pattern = "guardian" if mode == "private" else ".legion/guardian"
 
@@ -105,7 +105,7 @@ def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: 
 @pytest.mark.integration
 def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path, tmp_path: Path) -> None:
     setup(repo, "shared")
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
     _repository.write_guardian(repo, "my-guardian")
     copied = tmp_path / "copy"
     shutil.copytree(repo, copied)
@@ -143,7 +143,7 @@ def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, 
     else:
         git(tracking_repo, "add", relative)
     git(tracking_repo, "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Track the assignment")
-    _home.create_guardian(tmp_path, "committed-guardian", "# Committed Guardian\n")
+    seed_guardian(tmp_path, "committed-guardian", "# Committed Guardian\n")
     assert _repository.read_guardian(repo, tmp_path) == "committed-guardian"
     message = r"^\.legion/guardian is tracked; remove it from Git first$"
     with pytest.raises(_repository.RepositoryError, match=message):

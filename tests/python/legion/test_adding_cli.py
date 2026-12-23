@@ -23,7 +23,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from launch_fakes import authorize, register_launch
+from launch_fakes import authorize, register_launch, seed_guardian
 from legion.cli import main
 from legion.cli._limits_view import limits_view
 from legion.console import Renderer
@@ -34,10 +34,9 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._context import READ_CONTEXT
+from legion.core._launch_context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
-    create_guardian,
     run_folder,
     settings_path,
 )
@@ -840,7 +839,7 @@ def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     (repo / _repository.GUARDIAN_FILE).write_text("sample\n", encoding="utf-8")
-    create_guardian(home, "sample", "# Sample\n")
+    seed_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
     _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session if recorded else ""))
@@ -1107,7 +1106,7 @@ def guardian_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
     run("worktree", "add", "-qb", "fixture", str(worktree))
     authorize(repo, monkeypatch, home=home)
-    create_guardian(home, "guardian-a", "# Guardian\n")
+    seed_guardian(home, "guardian-a", "# Guardian\n")
     (worktree / ".legion/temp").mkdir(parents=True)
     (worktree / ".legion/temp/brief.md").write_text("# Task\n\nRead the code.\n", encoding="utf-8")
     return repo, worktree

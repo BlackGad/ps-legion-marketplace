@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from launch_fakes import register_launch
+from launch_fakes import register_launch, seed_guardian
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
@@ -328,7 +328,7 @@ def test_recent_dispatches_keep_the_newest_twenty_for_this_repo(tmp_path: Path, 
 @pytest.mark.integration
 def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     _, home = parity_home
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     assert run(["--home", str(home), "status"]) == 0
     assert "  main  telegram  keeper  supports: claude, codex" in capsys.readouterr().out.splitlines()
     assert run(["--home", str(home), "status", "--json"]) == 0
@@ -339,7 +339,7 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
 @pytest.mark.parametrize("channel", ["other-chat", ""])
 def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
     repo, home = parity_home
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
     path = home / ".legion/run" / f"{launch_id}.launch"
     receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -383,7 +383,7 @@ def test_old_rows_show_the_line_on_stdout_and_outdated_in_valid_json(parity_home
 def test_status_report_matches_status_lines(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     repo, home = parity_home
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     before = snapshot(home), snapshot(repo)
     report = status(repo, home)
     assert (snapshot(home), snapshot(repo)) == before
@@ -417,7 +417,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
     write(guardians / "Bad-ID/profile.md", "# Invalid\n")
     (guardians / "incomplete").mkdir()
     if case != "none":
-        write(guardians / "keeper/profile.md", "# Keeper\n")
+        seed_guardian(home, "keeper", "# Keeper\n")
         _repository.write_guardian(repo, "vanished" if case == "missing" else "keeper")
     location = repo if case == "here" else tmp_path / "other repo"
     if case in ("here", "elsewhere"):
@@ -449,8 +449,8 @@ def test_status_handoff_reports_assigned_guardian_file(parity_home: tuple[Path, 
     repo, home = parity_home
     (repo / ".legion/state/handoff/keeper.md").unlink()
     assert status(repo, home).repository.handoff is False
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
-    write(home / ".legion/guardians/other/profile.md", "# Other\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
+    seed_guardian(home, "other", "# Other\n")
     _repository.write_guardian(repo, "keeper")
     assert status(repo, home).repository.handoff is False
     write(repo / ".legion/state/handoff/other.md", "peer")
@@ -544,7 +544,7 @@ def test_status_names_rows_without_echoing_misplaced_tokens(tmp_path: Path, monk
         if field == "worker":
             del agent["configDir"]
         agent[field] = [token] if field == "configDir" else token
-    write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(tmp_path, "keeper", "# Keeper\n")
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     stamp = write(tmp_path / ".legion/version", "0.0.0\n") if field == "tool" else None
     args = ["--home", str(tmp_path), "status"]
@@ -634,7 +634,7 @@ def test_status_checks_settings_and_project_fixtures(tmp_path: Path, monkeypatch
     path.parent.mkdir(parents=True)
     shutil.copyfile(FIXTURES / fixture, path)
     for guardian in ("keeper", "other"):
-        write(tmp_path / ".legion/guardians" / guardian / "profile.md", "# Guardian\n")
+        seed_guardian(tmp_path, guardian, "# Guardian\n")
     report = status(tmp_path, tmp_path)
     found = [item["problem"] for item in report.problems]
     assert len(found) == len(expected)
@@ -755,7 +755,7 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
     row = {"kind": "telegram", "target": "1", "guardian": "keeper"}
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": name} for name in ("first", "second", "third")]}
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
-    profile = write(tmp_path / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    profile = seed_guardian(tmp_path, "keeper", "# Keeper\n")
     assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
         f"personalisation.json: Channel {name} (channels[{index}]) conflicts with channel first (channels[0]). Guardian keeper already owns a channel of this kind"
         for index, name in enumerate(("second", "third"), start=1)
@@ -784,6 +784,35 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
     report = status(tmp_path, tmp_path)
     assert report.channels == []
     assert token not in report.model_dump_json()
+
+
+@pytest.mark.parametrize("invalid", [None, '{"name":"Keeper","duties":[]}'])
+def test_status_names_a_fix_for_missing_or_invalid_guardian_details(tmp_path: Path, invalid: str | None) -> None:
+    profile = seed_guardian(tmp_path, "keeper", "# Keeper\n")
+    metadata = profile.with_name("guardian.json")
+    if invalid is None:
+        metadata.unlink()
+    else:
+        metadata.write_text(invalid, encoding="utf-8")
+    [problem] = status(tmp_path, tmp_path).problems
+    assert problem["problem"].startswith("keeper/guardian.json")
+    fix = "Run legion --guardian keeper in a terminal" if invalid is None else "Restore a regular guardian.json"
+    assert problem["fix"].startswith(fix)
+
+
+def test_status_keeps_a_guardian_with_a_broken_record_and_its_channel(tmp_path: Path) -> None:
+    profile = seed_guardian(tmp_path, "keeper", "# Keeper\n")
+    write(profile.with_name("guardian.json"), '{"name":"Keeper","duties":["developer"],}')
+    channel = {"id": "first", "kind": "telegram", "target": "1", "guardian": "keeper"}
+    write(tmp_path / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "agents": [], "channels": [channel]}))
+
+    report = status(tmp_path, tmp_path)
+
+    assert [row.id for row in report.guardians] == ["keeper"]
+    assert [row.guardian for row in report.channels] == ["keeper"]
+    assert report.problems == [
+        {"problem": "keeper/guardian.json is unreadable", "fix": "Restore a regular guardian.json with a name and one or more duties"},
+    ]
 
 
 @pytest.mark.integration
@@ -934,7 +963,7 @@ def snapshot(home: Path) -> dict[Path, tuple[bytes, int]]:
 def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
     home = tmp_path / "home"
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     configured = settings(home)
     configured.knowledge_enabled = True
     write(home / ".legion/configuration/personalisation.json", configured.model_dump_json(by_alias=True, exclude_none=True))
@@ -1139,7 +1168,7 @@ def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration
 def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
     home = tmp_path / "home"
     settings(home)
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     root = tmp_path / "malformed plugin"
     source = REPO / "plugins/legion/skills"
     file = "legion-claude/tool.json" if broken == "tool" else "legion-telegram/channel.json"
@@ -1178,7 +1207,7 @@ def test_status_schema_omits_legacy_launcher_fields() -> None:
 @pytest.mark.integration
 def test_status_prints_one_strategy_line(parity_home: tuple[Path, Path]) -> None:
     repo, home = parity_home
-    write(home / ".legion/guardians/keeper/profile.md", "# Keeper\n")
+    seed_guardian(home, "keeper", "# Keeper\n")
     state = seed(repo)
     lines = _status.status_lines(status(repo, home))
     assert lines[-1] == "strategy: Build docs / Publish guide / tasks 2, 2.1, 3 | waiting: CI | backlog: 2"

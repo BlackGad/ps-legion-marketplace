@@ -11,6 +11,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._guardian_store import guardian_notes
 from legion.core._home import (
     is_under,
     legion_home,
@@ -34,7 +35,7 @@ from legion.services.repository._repository import RepositoryError, repository_m
 from legion.services.status._takeover import WORKFLOW, overseer_repository
 from legion.services.strategy import _activity
 
-MemoryScope = Literal["repo", "global", "team", "knowledge"]
+MemoryScope = Literal["repo", "guardian", "global", "team", "knowledge"]
 LOCK_SECONDS = 5
 
 
@@ -53,7 +54,7 @@ class _Destination:
     may_create: bool = False
 
 
-def _destination(repo: Path, home: Path, scope: MemoryScope) -> _Destination:
+def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope) -> _Destination:
     if scope in ("repo", "team"):
         mode = repository_mode(repo)
         if scope == "team" and mode != "Shared":
@@ -66,6 +67,12 @@ def _destination(repo: Path, home: Path, scope: MemoryScope) -> _Destination:
     if scope == "global":
         notes = settings_path(home).with_name("notes.md")
         return _Destination(notes, home, "Working preferences and lessons", run_folder(home) / "remember-notes.lock")
+    if scope == "guardian":
+        try:
+            notes = guardian_notes(home, guardian)
+        except ValueError as error:
+            raise RepositoryError(str(error)) from None
+        return _Destination(notes, home, None, run_folder(home) / f"remember-{guardian}.guardian.lock", may_create=True)
 
     path = home / KNOWLEDGE_CANDIDATES
     hub = knowledge_hub(str(home))
@@ -127,10 +134,10 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     receipt = require_guardian(repo, home)
     if text.splitlines() != [text] or not text.strip() or "\0" in text:
         raise RepositoryError("Remember requires one non-empty line of text.")
-    if override and scope in ("team", "knowledge"):
+    if override and scope not in ("repo", "global"):
         raise RepositoryError("Overrides can only be saved to personal notes (repo or global).")
 
-    destination = _destination(repo, home, scope)
+    destination = _destination(repo, home, receipt.guardian, scope)
     path, root, lock = destination.path, destination.root, destination.lock
     heading = OVERRIDES_HEADING if override else destination.heading
 
