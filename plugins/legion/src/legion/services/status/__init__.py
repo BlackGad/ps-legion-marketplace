@@ -345,7 +345,7 @@ def _repository_handoff(home: Path, folder: Path, guardian: str | None, warnings
     if not session_id:
         return None
     part = read_handoff(home, session_id)
-    if part.state == "damaged":
+    if part.state in {"damaged", "unreadable"}:
         warnings.append(part.message)
     return part.state
 

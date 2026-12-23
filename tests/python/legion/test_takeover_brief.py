@@ -473,6 +473,17 @@ def test_brief_reads_callers_session_handoff(launched: tuple[Path, Path]) -> Non
             assert any(f"damaged handoff at {path}" in warning and "restore a UTF-8 file" in warning for warning in brief.warnings)
 
 
+def test_brief_marks_linked_scripts_unreadable(launched: tuple[Path, Path]) -> None:
+    repo, home = launched
+    scripts = repo / ".legion/scripts"
+    outside = scripts.rename(repo.parent / "outside-scripts")
+    make_link(scripts, outside)
+
+    entry = takeover_brief(repo, home).files["scripts"]
+    assert entry.state == "unreadable"
+    assert entry.text is None
+
+
 @pytest.mark.integration
 def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched

@@ -4,7 +4,6 @@ import stat
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel
 
@@ -63,7 +62,7 @@ class BriefLaunch(BaseModel):
 
 class BriefFile(BaseModel):
     path: str | None
-    state: HandoffState | Literal["unreadable"] = "ok"
+    state: HandoffState = "ok"
     text: str | None = None
     truncated: bool = False
 
@@ -171,7 +170,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         data = handoff.text.encode("utf-8") if handoff.text is not None else None
         preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None
         files["handoff"] = BriefFile(path=str(handoff.path), state=handoff.state, text=preview, truncated=data is not None and len(data) > FILE_BYTES)
-        if handoff.state == "damaged":
+        if handoff.state in {"damaged", "unreadable"}:
             handoff_warning.append(handoff.message)
     dispatch_warnings: list[str] = []
     dispatches = dispatch_status(repo, home, dispatch_warnings)

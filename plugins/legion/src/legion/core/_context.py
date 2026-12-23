@@ -32,7 +32,12 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     running = running_session_ids(home).get(launch.guardian, set())
     for session in others:
         part = read_handoff(home, session.id)
-        preview = "Damaged handoff. Open it for repair." if part.state == "damaged" else part.message
+        if part.state == "damaged":
+            preview = "Damaged handoff. That session can save a new one."
+        elif part.state == "unreadable":
+            preview = "Could not read this handoff. Retry the read."
+        else:
+            preview = part.message
         title = _one_line(session.title or "untitled")
         active = " · running" if session.id in running else ""
         lines.append(f"    {session.id} · {title} · {session.last_used.isoformat(timespec='seconds')}{active} · {_one_line(preview)}")

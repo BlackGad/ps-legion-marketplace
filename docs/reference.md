@@ -864,7 +864,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Session handoff | `<home>/.legion/sessions/<short id>/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-A session saves its handoff through `overseer`. The first line is `## Now`, and that section uses up to 1 KiB including the heading. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders. In an owner shell it uses the assigned Guardian's most recent session in the repository.
+A session saves its complete handoff through `overseer`. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion reads and saves parts up to 1 MiB of UTF-8. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders. In an owner shell it uses the assigned Guardian's most recent session in the repository.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

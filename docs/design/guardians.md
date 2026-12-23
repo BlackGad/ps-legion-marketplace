@@ -263,7 +263,7 @@ A long context costs quota on every read and hides what matters. Each line must 
 
 ### When it is read again
 
-Legion remembers for each session which texts it has read: the base context, and each place on its own. A text counts as read only when every page of its current version was fetched. Each worktree is a place of its own. If a text or list changes between two of its pages, reading it starts again.
+Legion remembers which texts each session has read, including the base context and each place on its own. A text counts as read when the session fetches every page of its current version in order. Each worktree is a place of its own. A change to required text between pages restarts the read. If only optional base text changes, such as handoffs, other Guardians or the knowledge line, the remaining pages come from the page-one snapshot.
 
 Before a Guardian writes goals, backlog or notes of a repository, or starts members there, it must have read the base context and that place. Otherwise Legion refuses and names what to read. This check belongs to the session and the place, so one session can work in several repositories. It takes the place of the [launch receipt for one repository](coordination.md#guardian-access).
 
@@ -372,7 +372,7 @@ After a no, the Guardian works without the project's memory and does not ask aga
 | Something about one project | That repository's notes or rules |
 | What is in progress | The session's handoff part |
 
-The Guardian follows the [handoff save rule](../../plugins/legion/skills/legion-overseer/references/takeover.md#save-the-handoff). The first line is `## Now`. The first section may use up to 1 KiB including the heading. A missing heading or an oversized section is refused with a fix. A save replaces the file atomically, so an interrupted save leaves a complete prior or new part. The base and the takeover brief distinguish a missing part from an empty file. They name damaged parts and give a repair while the session can still start. Saving a handoff leaves completed reads current.
+The Guardian saves its handoff at the end of each piece of work, before ending or handing over the session, before asking the owner something, and before its tool shortens the conversation when it knows. Each save replaces the whole part. After a crash, only saved work is available. The first line is `## Now`. The first section may use up to 1 KiB including the heading, with any code fences closed. The whole part may use up to 1 MiB when read or saved. A refusal tells the Guardian how to fix its text. A save replaces the file atomically, so an interrupted save leaves a complete prior or new part. The base and the takeover brief distinguish missing, empty, damaged and unreadable parts. They explain how to recover while the session can still start. Saving a handoff leaves completed reads current.
 
 For the other places, the Guardian picks one and tells the owner where it wrote it. The owner can change the character, notes and duties in `legion`. Adding a duty from a conversation needs the owner's yes.
 

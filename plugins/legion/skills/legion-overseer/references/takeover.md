@@ -40,11 +40,13 @@ For a failed context read or brief, including any refusal, stop overseer work an
 
 ## Save the handoff
 
-Save at the end of each piece of work, before asking the owner a question after the context read, and before the tool shortens the conversation when it gives you notice.
+Save at the end of each piece of work and before you end or hand over, before asking the owner a question after the context read, and before the tool shortens the conversation when it gives you notice.
 
-Use the [template](handoff-template.md). Start with `## Now` on the first line. Keep that section within 1 KiB (1,024 UTF-8 bytes including the heading). Keep branch and base together. Record pending work, decisions and the exact next action. Archive finished milestone detail in `state/history/` in the Git repository that owns the state.
+Use the [template](handoff-template.md). Start with `## Now` on the first line, close any code fences in that section, and keep it within 1 KiB (1,024 UTF-8 bytes including the heading). The whole handoff can use up to 1 MiB. Keep branch and base together. Record pending work, decisions and the exact next action. Archive finished milestone detail in `state/history/` in the Git repository that owns the state.
 
-Call `overseer({"session":"<call ID>","handoff":"<complete handoff text>"})`. The call replaces your session's part. Continue after `Handoff saved.` For a refusal, fix the named problem and retry. The base shows summaries of other sessions of this Guardian for information about their work. Read a full part with `context({"session":"<short ID>"})` and follow its pages. Keep your session's work in its own part.
+Each save replaces the whole part, so send everything still needed. If you no longer have the full text in view, read it first with `context({"session":"<short ID>"})` and follow its pages. Keep it short because every save and full read uses context for the entire text.
+
+Call `overseer({"session":"<call ID>","handoff":"<complete handoff text>"})`. Continue after `Handoff saved.` For a refusal, fix the named problem and retry. If Legion cannot read the file, retry the read and check file access before saving. The base shows summaries of other sessions of this Guardian for information about their work. Keep your session's work in its own part.
 
 ## Reconcile running work
 

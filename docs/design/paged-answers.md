@@ -76,7 +76,7 @@ The reader follows `next` with the same tag, arguments and budget until the last
 If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
-A whole context answer or every page of the same version in order completes the read for that session and answer. A context change or session restart during paging requires starting the answer again from page one.
+A whole context answer or every page of the same version in order completes the read for that session and answer. A change to required context or a session restart during paging requires starting the answer again from page one. A change limited to optional base text keeps the page-one snapshot available.
 Completion records the version used to check writes. The page tag identifies the full rendering shared by the pages of the saved snapshot.
 
 On attachment, `overseer` gives page one of the base as text. Follow its `context` call for page two, then follow each `next` with the same budget. The call ID appears only in the attachment text.

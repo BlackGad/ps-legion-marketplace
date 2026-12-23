@@ -216,7 +216,7 @@ async def _read_context(home: Path, launch: GuardianLaunch, path: str | None, pa
     generation = await anyio.to_thread.run_sync(lambda: reads.generation)
     place = await anyio.to_thread.run_sync(lambda: find_place(Path(path), home)) if path is not None else None
     key = place.key if place else ""
-    pack = await anyio.to_thread.run_sync(lambda: overseer_pack(home, launch, place))
+    pack = await anyio.to_thread.run_sync(lambda: overseer_pack(home, launch, place, show_extras=tag is None))
 
     async def produce() -> str:
         return pack.text
@@ -226,7 +226,18 @@ async def _read_context(home: Path, launch: GuardianLaunch, path: str | None, pa
             await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
 
     try:
-        return await paged("context", produce, home=home, scope=[launch.session_id, generation, key, pack.read_tag], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
+        # The base read tag covers required text. Its optional text stays as it was on page one.
+        return await paged(
+            "context",
+            produce,
+            home=home,
+            scope=[launch.session_id, generation, key, pack.read_tag],
+            page=page,
+            tag=tag,
+            max_tokens=max_tokens,
+            complete=complete,
+            check_current_text=place is not None,
+        )
     except ValueError as error:
         if attaching:
             raise
@@ -242,7 +253,10 @@ async def _read_session_handoff(home: Path, launch: GuardianLaunch, session: str
 
     async def produce() -> str:
         part = await anyio.to_thread.run_sync(read_handoff, home, session)
-        return part.text if part.state == "ok" and part.text is not None else part.message
+        text = part.text if part.state == "ok" and part.text is not None else part.message
+        if session != launch.session_id:
+            return f"Handoff of session {session}, for information. It is not work for this session.\n\n{text}"
+        return text
 
     return await paged("context", produce, home=home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)
 
@@ -275,7 +289,10 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             return "Handoff saved."
         base = await _read_context(owner_home, launch, None, 1, None, max_tokens, attaching=True)
         header = f"Session `{launch.call_id}`. You are Guardian {launch.guardian}."
-        steps = 'Before working in a folder, call `context({"path":"<folder>"})`. To rename, call `overseer({"session":"<call ID>","title":"<short title>"})`.'
+        steps = (
+            'Before working in a folder, call `context({"path":"<folder>"})`. To rename, call `overseer({"session":"<call ID>","title":"<short title>"})`. '
+            'To save your handoff, call `overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>"})`.'
+        )
         if isinstance(base, Page):
             next_call = json.dumps({"page": 2, "tag": base.tag, "max_tokens": max_tokens or DEFAULT_PAGE_TOKENS})
             return f"{header}\nFinish the base context before acting. Call `context({next_call})`, then follow next until empty.\n{steps}\n\n{base.text}"
