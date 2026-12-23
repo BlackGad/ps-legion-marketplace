@@ -14,6 +14,6 @@ legion mcp inbox_write -p action send -p guardian <id> -p text "<text>"
 legion mcp inbox_write -p action send -p repo "<repo path>" -p text "<text>"
 ```
 
-Sending saves the message and returns its ID and recipient. A supported tool can receive a pointer when the recipient is awake and Legion knows the thread for that launch. If the nudge fails, the answer includes a warning and the message remains saved. Read the inbox for the message text.
+Sending saves the message and returns its ID and recipient. Legion can send a pointer to the recipient's latest-started live session when its tool supports it and Legion knows its conversation ID. If the nudge fails, the answer includes a warning and the message remains saved. Read the inbox for the message text.
 
 Each message has `id`, `from`, `at` and `text`. Messages addressed to a repository include its resolved folder as `repo`. When you report or act on a message with `repo`, name that repository by its folder, even if you are working in a different repository. Use the recorded folder to scope the work. Line breaks in `text` stay inside that field. Legion warns and sets malformed records aside. Reading moves returned messages to `done/` and prunes read messages after seven days.

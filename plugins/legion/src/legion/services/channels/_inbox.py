@@ -217,12 +217,11 @@ def send(
 
 
 def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None]) -> None:
-    target = next(((key, launch_id) for recipient, key, launch_id in awake_launches(home) if recipient == guardian), None)
+    target = max((row for row in awake_launches(home) if row.guardian == guardian and row.session_id), key=lambda row: row.started, default=None)
     if target is None:
         return
-    key, launch_id = target
-    launch = read_registered_guardian_launch(home, launch_id, guardian, key)
-    if launch is None or not launch.session_id:
+    launch = read_registered_guardian_launch(home, target.launch_id, guardian, target.repository)
+    if launch is None or launch.session_id != target.session_id:
         return
     try:
         session = read_thread(home, launch.session_id)

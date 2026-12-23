@@ -42,8 +42,8 @@ from legion.core._launch_record import (
     GuardianLaunch,
     launch_path,
     publish_launch,
-    read_registered_guardian_launch,
 )
+from legion.core._live_guardian import LiveGuardian
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._session_store import (
     create_session,
@@ -102,6 +102,8 @@ class Launch(BaseModel):
     new_thread: str = ""
     environment: dict[str, str] = Field(default_factory=dict)
     channels: dict[str, str] = Field(default_factory=dict)
+    required_channels: list[str] = Field(default_factory=list)
+    channel_arguments_at: int | None = None
     pairing: tuple[str, str] | None = None
     launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
@@ -212,7 +214,6 @@ def _launch(
         session_id=session_id,
         new_thread=new_thread,
     )
-    integrations = []
     if channels and agent.provider is not None:
         raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
     for channel_id in dict.fromkeys(channels):
@@ -221,19 +222,25 @@ def _launch(
         if agent.tool not in descriptor.tools:
             raise OverseerError(f"channel '{binding.id}' does not support tool '{agent.tool}'")
         launch.channels[binding.kind] = binding.id
-        integrations.append(descriptor.tools[agent.tool])
-    if pairing is not None:
-        integrations.append(_channel._descriptor(pairing[0]).tools[agent.tool])
-    channel_args = [arg for ref in integrations for arg in ref.attach]
     name_args = tool.overseer_name_args
     if name_args is not None and (not session_id or name_args.on_resume):
         name = f"{guardian} · {repo.name}" if guardian else repo.name
         launch.arguments.extend(argument.replace("{name}", name) for argument in name_args.arguments)
-    launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
-    if separator := next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None):
-        launch.arguments.append(separator)
-    launch.arguments.append("continue as the overseer")
+    launch.arguments.extend(arguments)
+    launch.channel_arguments_at = len(launch.arguments)
+    launch.arguments.extend([*tool.overseer_args, "continue as the overseer"])
     return launch
+
+
+def _launch_arguments(launch: Launch, tool: str) -> list[str]:
+    at = launch.channel_arguments_at
+    if at is None:
+        return launch.arguments
+    kinds = [launch.pairing[0]] if launch.pairing is not None else launch.channels
+    integrations = [_channel._descriptor(kind).tools[tool] for kind in kinds]
+    attach = [arg for ref in integrations for arg in ref.attach]
+    separator = next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None)
+    return [*launch.arguments[:at], *attach, *launch.arguments[at:-1], *([separator] if separator else []), launch.arguments[-1]]
 
 
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
@@ -249,22 +256,39 @@ def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
         raise OverseerError(f"{token} is missing; {state.setup}")
 
 
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path) -> dict[str, Path]:
+def _busy_channel(channel: str) -> OverseerError:
+    return OverseerError(f"channel {channel} is busy; close its receiver first")
+
+
+def _check_requested_channels(home: Path, settings: PersonalisationSettings, guardian: str, channels: tuple[str, ...]) -> None:
+    if channels:
+        busy = {channel for row in _stop_event.awake_launches(home) for channel in row.channels}
+        for channel in channels:
+            if channel in busy:
+                _owned_channel(settings, channel, guardian)
+                raise _busy_channel(channel)
+
+
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: set[str]) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
-    for kind, channel_id in launch.channels.items():
+    for kind, channel_id in list(launch.channels.items()):
         if not any(row.id == channel_id and row.kind == kind and row.guardian == launch.guardian for row in settings.channels):
             raise OverseerError(CHANNEL_CHANGED)
         descriptor = _channel._descriptor(kind)
         if agent.tool not in descriptor.tools:
             raise OverseerError(CHANNEL_CHANGED)
         state = descriptor.states.get(agent.tool)
-        if state is not None:
-            folder = _home.channel_folder(state.folder, channel_id, home)
+        folder = _home.channel_folder(state.folder, channel_id, home) if state is not None else None
+        if channel_id in busy or (folder is not None and _receivers.receiver_running(folder, descriptor, home)):
+            if channel_id in launch.required_channels:
+                raise _busy_channel(channel_id)
+            del launch.channels[kind]
+            click.echo(f"channel {channel_id} is busy; starting without it", err=True)
+            continue
+        if state is not None and folder is not None:
             _require_token(folder, state, home)
-            for filename in descriptor.receiver_pid_files.values():
-                _receivers.check_receiver(folder / filename, home)
             folders[kind] = folder
     return folders
 
@@ -342,14 +366,8 @@ def _ask_profile(name: str) -> str:
     return profile
 
 
-def _check_admission(home: Path, guardian: str, profile: str | None) -> None:
+def _check_guardian(home: Path, guardian: str, profile: str | None) -> None:
     path = _home.guardian_profile(home, guardian)
-    awake = {name: (repository, launch_id) for name, repository, launch_id in _stop_event.awake_launches(home)}
-    if guardian in awake:
-        repository, launch_id = awake[guardian]
-        receipt = read_registered_guardian_launch(home, launch_id, guardian, repository)
-        where = f"awake in {receipt.repo}" if receipt else "already awake"
-        raise OverseerError(f"{guardian} is {where}; close that session first")
     if profile is not None and path.parent.exists():
         raise OverseerError(f"{guardian} already exists; run legion again")
     if profile is None and not path.is_file():
@@ -381,9 +399,9 @@ def _select_guardian(repo: Path, home: Path, explicit: str | None) -> GuardianCh
             if guardian is None:
                 identity = _new_guardian(home)
                 profile = _ask_profile(identity.name)
-                _check_admission(home, identity.id, profile)
+                _check_guardian(home, identity.id, profile)
                 return GuardianChoice(identity.id, selection, identity, profile)
-    _check_admission(home, guardian, None)
+    _check_guardian(home, guardian, None)
     if _read_identity(home, guardian) is not None:
         return GuardianChoice(guardian, selection)
     if not interactive():
@@ -403,7 +421,7 @@ def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
         raise _missing_guardian(repo)
     if assigned is not None and assigned != guardian and launch.selection != "explicit":
         raise OverseerError("the assigned Guardian changed during launch; run legion again")
-    _check_admission(home, guardian, launch.profile)
+    _check_guardian(home, guardian, launch.profile)
     identity = launch.identity
     existing = _read_identity(home, guardian)
     if existing is None and identity is None:
@@ -530,6 +548,15 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
     save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
 
 
+def _announce_session(launch: Launch, live: list[LiveGuardian], repository: str, connection: str, *, resumed: bool) -> None:
+    if launch.channel_arguments_at is not None and launch.pairing is None:
+        click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
+    if launch.session_id:
+        if any(row.session_id and row.guardian == launch.guardian and row.repository == repository for row in live):
+            click.echo("this Guardian's sessions in this repository share the handoff file", err=True)
+        click.echo(f"session {launch.session_id}", err=True)
+
+
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
     if WINDOWS and not in_place:
@@ -539,8 +566,14 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
             return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
+    resumed = bool(launch.session_id)
+    repository = _home.repo_key(repo)
     with ExitStack() as registration:
         with FileLock(lock):
+            live = list(_stop_event.awake_launches(home))
+            if resumed and any(row.session_id == launch.session_id for row in live):
+                raise OverseerError(f"session {launch.session_id} is already running; close it first")
+            busy = {channel for row in live for channel in row.channels}
             clean_context_folders(home)
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
@@ -552,7 +585,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
                 _require_overseer(agent.tool)
-                folders = _admit_channels(settings, agent, launch, home)
+                folders = _admit_channels(settings, agent, launch, home, busy)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
                     token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
@@ -567,10 +600,13 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 _create_pairing_folder(kind, token, pairing_command)
                 return 0
             _admit_session(repo, home, launch, guardian, agent)
-            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
+            claimed = frozenset([launch.pairing[1]] if launch.pairing is not None else launch.channels.values())
+            registration.enter_context(
+                _stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repository, session_id=launch.session_id, channels=claimed)
+            )
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
-        if launch.session_id:
-            click.echo(f"session {launch.session_id}", err=True)
+        connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"
+        _announce_session(launch, live, repository, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
         _announce_context_size(home, context)
         with ExitStack() as receivers:
@@ -590,9 +626,9 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                     _refresh_telegram_menu(launch.channels.get("telegram"), home)
                 _receivers.start_receivers(launch, repo, home, settings, folders, environment, receivers)
 
-            return run_account(
+            code = run_account(
                 agent,
-                launch.arguments,
+                _launch_arguments(launch, agent.tool),
                 home,
                 cwd=repo,
                 environment=_environment(launch),
@@ -601,6 +637,9 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 channels=folders,
                 before_start=prepare_session,
             )
+    if launch.channel_arguments_at is not None and launch.pairing is None:
+        _report_launch_result(code, home, repo, launch, connection, resumed=resumed)
+    return code
 
 
 def _validate_project(project: Path) -> None:
@@ -815,12 +854,7 @@ def run(
     if needs_setup and not _confirm_repository_setup(retry=choice.profile is not None):
         return 0
     launch.setup_project = needs_setup
-    connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
-    resumed = bool(launch.session_id)
-    click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
-    code = start_launch(repo, launch, in_place=not account)
-    _report_launch_result(code, home, repo, launch, connection, resumed=resumed)
-    return code
+    return start_launch(repo, launch, in_place=not account)
 
 
 def _select_launch(
@@ -838,6 +872,7 @@ def _select_launch(
 ) -> Launch:
     use_saved_account = not (account or tool or channels)
     continues = use_saved_account and not no_channel
+    _check_requested_channels(home, settings, guardian, channels)
     known = {agent.id: agent for agent in settings.agents if _leads(settings, agent)}
     sessions = []
     if use_saved_account or pick:
@@ -853,10 +888,14 @@ def _select_launch(
     resume_args = None
     session_id = ""
     if continues and (not pick or (selected and selected.id == saved_account)):
+        running = {row.session_id for row in _stop_event.awake_launches(home)}
         for session in sessions:
             if pick and session.account != saved_account:
                 continue
             agent = known.get(session.account)
+            if session.id in running:
+                click.echo(f"session {session.id} is already running; starting a new session", err=True)
+                break
             if agent is None or agent.tool != session.tool:
                 click.echo(f"session {session.id} has no available account; restore {session.account} or choose another account", err=True)
                 continue
@@ -880,9 +919,12 @@ def _select_launch(
             click.echo(f"session {session.id} has no available conversation; looking for an older session", err=True)
     if selected is None:
         selected = _select(settings, account, tool, channels, saved_account, guardian)
+    required_channels = list(channels)
     if not no_channel:
         channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
-    return _launch(settings, selected, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
+    launch = _launch(settings, selected, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
+    launch.required_channels = required_channels
+    return launch
 
 
 # A regular Windows Terminal tab runs the launch prepared by its parent.

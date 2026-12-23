@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from launch_fakes import register_launch, seed_guardian
+from launch_fakes import register_launch, seed_guardian, write_guardian_registration
 from strategy_fixtures import GOAL, seed
 from legion.core._stop_event import registered
 from legion.core._run import RunResult
@@ -347,7 +347,7 @@ def test_awake_guardian_shows_its_admitted_channel_in_text_and_json(parity_home:
     location = str(repo.resolve())
     with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
         assert run(["--home", str(home), "status", "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "awake_in": location, "channel": channel}]
+        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "sessions": [{"id": None, "repository": location, "channel": channel or None}]}]
         assert run(["--home", str(home), "status"]) == 0
         choice = f"channel {channel}" if channel else "console only"
         assert f"  keeper  awake in {location}  {choice}" in capsys.readouterr().out.splitlines()
@@ -425,7 +425,7 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         registration = registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(location))
     else:
         registration = registered(home, account=("codex", "codex-a", "member"))
-    write(home / ".legion/run/0.pid", f"0\ncodex\ncodex-a\nstale\nkeeper\n{repo_key(location)}")
+    write_guardian_registration(home, location, pid=0, tool="codex", account="codex-a", launch_id="a" * 32, guardian="keeper")
     version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
     write(home / ".legion/version", f"{version}\n")
     assigned = "keeper" if case in ("asleep", "here", "elsewhere") else None
@@ -434,7 +434,8 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)["data"]
-        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "awake_in": awake_in, "channel": "" if awake_in else None}])
+        sessions = [{"id": None, "repository": awake_in, "channel": None}] if awake_in else []
+        assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "sessions": sessions}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
         assert run(["--home", str(home), "status"]) == 0

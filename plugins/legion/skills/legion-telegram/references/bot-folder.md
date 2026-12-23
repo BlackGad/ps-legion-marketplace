@@ -4,7 +4,7 @@ Legion clears inherited channel state variables and token overrides before start
 
 Follow the [connection steps](connect.md) to prepare the folder, pair and relaunch. Use real folders and files for channel state.
 
-Before starting a connected session, Legion checks for the folder's `.env` and any live receiver. If the token file is missing, have the owner restore the same bot's token privately. If a receiver is live, close its session. Remove a leftover PID file only when no receiver runs.
+Before starting a connected session, Legion checks for the folder's `.env` and any live receiver. If the token file is missing, have the owner restore the same bot's token privately. If a receiver is live, the launcher skips the default channel. An explicit request for a busy channel is refused. Close the receiver's session to connect that channel. Remove a leftover PID file only when no receiver runs.
 
 `legion status` flags token files in tool-default channel folders. A session outside Legion can use that token and take messages meant for the Guardian. Only the owner may move the token into the Guardian's channel folder or delete the extra file.
 

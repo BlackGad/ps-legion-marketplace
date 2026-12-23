@@ -102,11 +102,14 @@ def remove(home: Path, channel_id: str) -> str:
         if len(kept) == len(settings.channels):
             return f"skip: channel remove {channel_id} (already done)"
         guardians = {channel.guardian for channel in settings.channels if channel.id == channel_id}
-        for guardian, key, launch_id in _stop_event.awake_launches(home):
-            if guardian in guardians:
-                receipt = read_registered_guardian_launch(home, launch_id, guardian, key)
-                where = f" in {receipt.repo}" if receipt else ""
-                raise ChannelError(f"Guardian {guardian} is awake{where}; close that session first")
+        live = [row for row in _stop_event.awake_launches(home) if row.guardian in guardians]
+        if len(live) > 1:
+            raise ChannelError(f"channel {channel_id} has {len(live)} running Guardian launches; close them first")
+        if live:
+            row = live[0]
+            receipt = read_registered_guardian_launch(home, row.launch_id, row.guardian, row.repository)
+            where = f" in {receipt.repo}" if receipt else ""
+            raise ChannelError(f"Guardian {row.guardian} is awake{where}; close that session first")
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
         return f"removed: channel {channel_id}"
 

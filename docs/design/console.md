@@ -120,7 +120,7 @@ Each interactive page that shows something has a command with the same view:
 | Page | Command | |
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
-| Status | `legion status` | **Built**, with `--json` |
+| Status | `legion status` | **Built**, with `--json` and every awake session with a matching receipt |
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
 | Sessions | `legion session list` | Not built |
 | Guardians | `legion guardian list` | Not built |

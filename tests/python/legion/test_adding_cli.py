@@ -869,7 +869,7 @@ def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypat
     assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
     if not recorded:
         warning = f"session {stored.id} has no recorded conversation; starting a new session."
-        assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning, "starting overseer: sample, console only"]
+        assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])

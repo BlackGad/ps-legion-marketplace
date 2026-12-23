@@ -18,6 +18,7 @@ import psutil
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, run_folder
+from legion.core._live_guardian import LiveGuardian
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -50,6 +51,8 @@ def registered(
     launch_id: str = "",
     guardian: str = "",
     repo: str = "",
+    session_id: str = "",
+    channels: frozenset[str] = frozenset(),
 ) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
@@ -58,7 +61,7 @@ def registered(
     if launch_id:
         contents += f"\n{launch_id}"
     if guardian:
-        contents += f"\n{guardian}\n{repo}"
+        contents += f"\n{guardian}\n{repo}\n{session_id}\n{','.join(sorted(channels))}\n{time.monotonic_ns()}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
         with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
@@ -145,22 +148,18 @@ def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]
             yield entry
 
 
-def awake_launches(home: Path) -> Iterator[tuple[str, str, str]]:
+def awake_launches(home: Path) -> Iterator[LiveGuardian]:
     for _, lines in _live_registrations(home):
-        if len(lines) == 6 and lines[3] != "member":
-            yield lines[4], lines[5], lines[3]
-
-
-def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
-    for guardian, repo, _ in awake_launches(home):
-        yield guardian, repo
+        if len(lines) == 9 and lines[3] != "member":
+            with contextlib.suppress(ValueError):
+                yield LiveGuardian(lines[4], lines[5], lines[3], lines[6], frozenset(filter(None, lines[7].split(","))), int(lines[8]))
 
 
 def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
     if not launch_id or launch_id == "member":
         return None
     for process, lines in _live_registrations(home):
-        if len(lines) == 6 and lines[3] == launch_id:
+        if len(lines) == 9 and lines[3] == launch_id:
             return process, lines[1], lines[4], lines[5]
     return None
 

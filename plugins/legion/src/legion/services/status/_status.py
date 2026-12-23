@@ -118,10 +118,12 @@ def status_lines(report: StatusReport, *, legion: str = "legion") -> list[str]:
     if report.guardians:
         rows = []
         for guardian in report.guardians:
-            state = f"awake in {guardian.awake_in}" if guardian.awake_in else "asleep"
-            if guardian.channel is not None:
-                state += f"  channel {guardian.channel}" if guardian.channel else "  console only"
-            rows.append((guardian.id, state))
+            if not guardian.sessions:
+                rows.append((guardian.id, "asleep"))
+            for session in guardian.sessions:
+                identifier = f"session {session.id}  " if session.id else ""
+                connection = f"channel {session.channel}" if session.channel else "console only"
+                rows.append((guardian.id, f"{identifier}awake in {session.repository}  {connection}"))
         lines.extend(list_lines("guardians", rows))
     else:
         lines.append("guardians: none")

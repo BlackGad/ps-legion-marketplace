@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import UTC, datetime
 import base64
 import io
 import json
@@ -22,7 +24,7 @@ import dispatch_fakes
 import psutil
 import pytest
 from cli_runner import run
-from launch_fakes import seed_guardian
+from launch_fakes import seed_guardian, write_guardian_registration
 from launcher_fakes import recording_cli, write_executable
 from pydantic import JsonValue
 from settings_fakes import save_settings
@@ -53,6 +55,7 @@ from legion.core._session import Session
 from legion.core._session_store import (
     create_session,
     list_sessions,
+    save_session,
     read_thread,
     save_thread,
     sessions_folder,
@@ -358,15 +361,18 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
         code, error = result.returncode, result.stderr
     else:
         code, error = run(arguments), capsys.readouterr().err
-    if contents in ("live", "unreadable"):
+    if contents == "unreadable":
         assert code == 1
-        message = f"{path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." if contents == "live" else f"cannot read {path}"
+        message = f"cannot read {path}"
         assert error.splitlines()[-1] == (message if kind == "telegram" else f"Error: {message}")
         assert not recording_account.exists()
         assert not sessions_folder(home).exists()
     else:
         assert code == 0
         assert recording_account.exists()
+        if contents == "live":
+            assert "channel main is busy; starting without it" in error.splitlines()
+            assert json.loads(recording_account.read_bytes())["receipt"]["channel"] == ""
 
 
 @pytest.mark.integration
@@ -741,6 +747,17 @@ def start_tab(repo: Path, launch: _overseer.Launch) -> subprocess.Popen[str]:
     )
 
 
+def test_prepared_resume_refuses_a_registered_session_before_its_receipt(repo: Path, home: Path, recording_account: Path) -> None:
+    session = create_session(home, "fixture", "copilot", "copilot-a", repo)
+    first = _overseer.Launch(account="copilot-a", tool="copilot", home=str(home), arguments=[], guardian="fixture", session_id=session.id)
+    second = _overseer.Launch(account="copilot-a", tool="copilot", home=str(home), arguments=[], guardian="fixture", session_id=session.id)
+    with _stop_event.registered(home, account=("copilot", "copilot-a"), launch_id=first.launch_id, guardian="fixture", repo=_home.repo_key(repo), session_id=first.session_id):
+        assert not _launch_record.launch_path(home, first.launch_id).exists()
+        with pytest.raises(_overseer.OverseerError, match=f"session {session.id} is already running"):
+            _overseer.start_launch(repo, second, in_place=True)
+    assert not recording_account.exists()
+
+
 def await_guardian_launch(home: Path, launch: _overseer.Launch, process: subprocess.Popen[str]) -> None:
     receipt = _launch_record.launch_path(home, launch.launch_id)
     eventually(lambda: receipt.is_file() or process.poll() is not None, f"{launch.guardian} to register or exit")
@@ -793,7 +810,7 @@ def test_two_live_guardians_share_repository_operations(
     root = str(_home.resolve_directory(repo))
     with running_guardian(repo, home, peer, waiting_account):
         with running_guardian(repo, home, first, waiting_account):
-            assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": root, "second": root}
+            assert {row.id: [session.repository for session in row.sessions] for row in status(repo, home).guardians} == {"fixture": [root], "second": [root]}
             for launch, thread in zip((first, peer), threads, strict=True):
                 environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
                 instructions = mode_text(repo, environment, {"hook_event_name": "SessionStart", "session_id": thread})
@@ -828,7 +845,7 @@ def test_two_live_guardians_share_repository_operations(
             with pytest.raises(StrategyError, match="changed since you read it"):
                 write_strategy(repo, "backlog", "set", {**entry, "reason": "Stale edit"}, tags=seen, home=home)
             assert _admit.close_dispatch(home, "prior-run").splitlines()[0] == "closed: dispatch prior-run"
-        assert {row.id: row.awake_in for row in status(repo, home).guardians} == {"fixture": None, "second": root}
+        assert {row.id: [session.repository for session in row.sessions] for row in status(repo, home).guardians} == {"fixture": [], "second": [root]}
         assert _repository.require_guardian(repo, home).guardian == "second"
 
 
@@ -904,12 +921,78 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     [_, guardian_pointer] = queued.read_text(encoding="utf-8").splitlines()
     nudge = json.loads(guardian_pointer)
 
-    assert (guardian.awake_in, guardian.channel, listener, nudge) == (
+    [session] = guardian.sessions
+    assert (session.repository, session.channel, listener, nudge) == (
         str(_home.resolve_directory(repo)),
         "main",
         _receivers.STOPPED,
         ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."],
     )
+
+
+@pytest.mark.integration
+def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newest(
+    repo: Path,
+    home: Path,
+    live_codex: tuple[_overseer.Launch, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first, queued = live_codex
+    original = _launch_record.read_guardian_launch(home, first.launch_id)
+    assert original is not None
+    monkeypatch.chdir(repo)
+    older = create_session(home, "fixture", "codex", "codex-a", repo)
+    past = datetime(2025, 1, 1, tzinfo=UTC)
+    save_session(home, replace(older, created=past, last_used=past))
+    older_thread = "22222222-2222-2222-2222-222222222222"
+    save_thread(home, older.id, older_thread)
+    codex_transcript(home, older_thread)
+
+    def console_only(_agent: Agent, arguments: list[str], _home_dir: Path, **options: Any) -> int:
+        assert "resume" not in arguments
+        assert options["channels"] == {}
+        options["before_start"]({_launch_record.LAUNCH_ID: options["launch_id"]})
+        receipt = _launch_record.read_guardian_launch(home, options["launch_id"])
+        assert receipt is not None
+        assert receipt.session_id not in (original.session_id, older.id)
+        save_thread(home, receipt.session_id, "newest-thread")
+
+        assert run(["--home", str(home), "status", "--json"]) == 0
+        output = capsys.readouterr()
+        assert f"session {original.session_id} is already running; starting a new session" in output.err.splitlines()
+        assert "channel main is busy; starting without it" in output.err.splitlines()
+        assert "starting overseer: codex-a, console only" in output.err.splitlines()
+        assert "this Guardian's sessions in this repository share the handoff file" in output.err.splitlines()
+        assert json.loads(output.out)["data"]["guardians"] == [
+            {
+                "id": "fixture",
+                "sessions": [
+                    {"id": receipt.session_id, "repository": str(receipt.repo), "channel": None},
+                    {"id": original.session_id, "repository": str(original.repo), "channel": "main"},
+                ],
+            }
+        ]
+        assert run(["--home", str(home), "status"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert f"  fixture  session {receipt.session_id}  awake in {receipt.repo}  console only" in lines
+        assert f"  fixture  session {original.session_id}  awake in {original.repo}  channel main" in lines
+        with pytest.raises(_channel.ChannelError, match="channel main has 2 running Guardian launches; close them first"):
+            _channel.remove(home, "main")
+        _inbox.send("fixture", "repo-a", "message for the newest", home)
+        [pointer] = queued.read_text(encoding="utf-8").splitlines()
+        assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", console_only)
+    with pytest.raises(_overseer.OverseerError, match="channel main is busy; close its receiver first"):
+        _overseer.run(repo, home, channels=("main",))
+    assert _overseer.run(repo, home) == 0
+    [guardian] = status(repo, home).guardians
+    [session] = guardian.sessions
+    assert (session.id, session.channel) == (original.session_id, "main")
+    _inbox.send("fixture", "repo-a", "message after closing", home)
+    assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
 
 
 @pytest.mark.integration
@@ -927,53 +1010,31 @@ def test_registration_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Pat
     assert _listener.run("main", other, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     receipt.write_text(json.dumps(published | {"launchId": "a" * 32}), encoding="utf-8")
     [guardian] = status(repo, home).guardians
-    assert (guardian.awake_in, guardian.channel) == (None, None)
+    assert guardian.sessions == []
     assert _listener.run("main", repo, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     _inbox.send("fixture", "repo-a", "hello", home)
     assert not queued.exists()
-    with pytest.raises(_overseer.OverseerError, match=r"^fixture is already awake; close that session first$"):
-        _overseer.run(repo, home, account="codex-a", no_channel=True, guardian="fixture")
 
 
 @pytest.mark.integration
-def test_live_guardian_refuses_across_repositories_early_and_in_a_delayed_tab(unassigned_repo: Path, tmp_path: Path) -> None:
-    repo = unassigned_repo
-    home = tmp_path / "home"
-    release = tmp_path / "release"
-    started = tmp_path / "started"
-    script = tmp_path / "tool.py"
-    script.write_text(
-        f"from pathlib import Path\nimport time\nPath({str(started)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)\n",
-        encoding="utf-8",
-    )
-    seed_guardian(home, "first", "# First\n")
-    use_python_account(home)
+def test_one_guardian_runs_in_two_repositories_and_closes_independently(repo: Path, home: Path, waiting_account: Path, tmp_path: Path) -> None:
     other = tmp_path / "other"
     shutil.copytree(repo, other)
-    message = f"first is awake in {_home.resolve_directory(repo)}; close that session first"
-    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[str(script)], guardian="first", selection="explicit")
-    delayed = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "print('loser ran')"], guardian="first", selection="explicit")
-    with start_tab(repo, first) as winner:
-        try:
-            eventually(lambda: started.exists() or winner.poll() is not None, "winning tool to start or exit")
-            assert started.exists(), winner.stderr.read() if winner.poll() is not None and winner.stderr else "tool did not start"
-            [registration] = _home.run_folder(home).glob("*.pid")
-            assert registration.read_text(encoding="utf-8").splitlines() == [registration.stem, "copilot", "copilot-a", first.launch_id, "first", _home.repo_key(repo)]
-            assert _stop_event.guardian_registration(home, first.launch_id) is not None
-            with pytest.raises(_overseer.OverseerError) as refusal:
-                _overseer.run(other, home, account="copilot-a", no_channel=True, guardian="first")
-            assert str(refusal.value) == message
-            with start_tab(other, delayed) as loser:
-                output, errors = loser.communicate(timeout=20)
-            assert (loser.returncode, output, errors.splitlines()) == (1, "", [message])
-            assert list(_home.run_folder(home).glob("*.pid")) == [registration]
-            assert len(list_sessions(home, pytest.fail)) == 1
-            assert not (other / ".legion/guardian").exists()
-        finally:
-            release.touch()
-            winner.communicate(timeout=20)
-    assert winner.returncode == 0
-    assert not registration.exists()
+    first = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
+    second = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
+    with running_guardian(repo, home, first, waiting_account):
+        [guardian] = status(repo, home).guardians
+        [original] = guardian.sessions
+        with running_guardian(other, home, second, waiting_account):
+            [guardian] = status(repo, home).guardians
+            newer, older = guardian.sessions
+            assert older == original
+            assert newer.repository == str(_home.resolve_directory(other))
+            assert newer.id != original.id
+        [guardian] = status(repo, home).guardians
+        assert guardian.sessions == [original]
+    [guardian] = status(repo, home).guardians
+    assert guardian.sessions == []
 
 
 @pytest.mark.integration
@@ -1040,10 +1101,7 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(unassigned_repo
             winning_repo, losing_repo = (unassigned_repo, other_repo) if winner is first else (other_repo, unassigned_repo)
             output, errors = loser.communicate(timeout=1)
             assert (loser.returncode, output) == (1, "")
-            assert errors.splitlines() in (
-                [f"shared is awake in {_home.resolve_directory(winning_repo)}; close that session first"],
-                ["shared is already awake; close that session first"],
-            )
+            assert errors.splitlines() == ["shared already exists; run legion again"]
         finally:
             release.touch()
             first.communicate(timeout=20)
@@ -1075,9 +1133,7 @@ def test_dead_guardian_registration_does_not_block_admission(unassigned_repo: Pa
     use_python_account(home)
     with subprocess.Popen([sys.executable, "-c", "pass"]) as ended:
         assert ended.wait(timeout=20) == 0
-    folder = _home.run_folder(home)
-    folder.mkdir(parents=True)
-    (folder / f"{ended.pid}.pid").write_text(f"{ended.pid}\ncopilot\ncopilot-a\n{'a' * 32}\nfixture\n{_home.repo_key(repo)}", encoding="utf-8")
+    write_guardian_registration(home, repo, pid=ended.pid, tool="copilot", account="copilot-a", launch_id="a" * 32, guardian="fixture")
     launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=["-c", "pass"], guardian="fixture", selection="explicit")
     assert _overseer.start_launch(repo, launch, in_place=True) == 0
     assert _repository.read_guardian(repo, home) == "fixture"
@@ -1878,20 +1934,16 @@ def test_restart_reuses_the_latest_observed_conversation(home: Path, repo: Path,
 
 @pytest.mark.integration
 @pytest.mark.parametrize("code", [0, 3, 5])
-def test_child_exit_is_preserved(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:
+def test_child_exit_is_preserved(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int) -> None:
     monkeypatch.chdir(repo)
     seed_session(home, repo, "codex-a", THREAD)
     codex_transcript(home, THREAD)
-    calls = []
-
-    def start(*_args: object, **_kwargs: object) -> int:
-        calls.append(1)
-        return code
-
-    monkeypatch.setattr(_overseer, "start_launch", start)
+    token = home / ".legion/channels/telegram/main/.env"
+    token.parent.mkdir(parents=True)
+    token.touch()
+    calls = fake_account(monkeypatch, code)
     assert run(["--home", str(home)]) == code
-    assert calls == [1]
-    assert not launched
+    assert len(calls) == 1
     captured = capsys.readouterr()
     assert ("launched " in captured.out) == (code == 0)
     if code:
@@ -1951,13 +2003,23 @@ def test_claude_name_without_guardian_uses_repository_folder(home: Path) -> None
 
 
 @pytest.mark.integration
-def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: Path, launched: list) -> None:
+def test_repeated_explicit_channel_does_not_repeat_arguments(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = home / ".legion/channels/telegram/main/.env"
+    token.parent.mkdir(parents=True)
+    token.touch()
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+    calls = fake_account(monkeypatch, 0)
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "main")) == 0
-    assert launched[0][1].arguments.count("--channels") == 1
+    assert calls[0][1].count("--channels") == 1
 
 
 @pytest.mark.integration
-def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    token = home / ".legion/channels/telegram/main/.env"
+    token.parent.mkdir(parents=True)
+    token.touch()
+    monkeypatch.setattr(_overseer, "WINDOWS", False)
+    calls = fake_account(monkeypatch, 0)
     plugin = tmp_path / "plugin"
     skills = plugin / "skills"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", skills)
@@ -1982,22 +2044,22 @@ def test_bare_launch_connects_the_guardians_channel_of_each_supported_kind(home:
     save_settings(home, settings)
     with pytest.raises(_overseer.OverseerError, match="does not support tool 'fourth'"):
         _overseer.run(repo, home, account="fourth-a", channels=("main",))
-    assert not launched
+    assert not calls
     reference = skills / "legion-telegram/references/tools/fourth.md"
     reference.parent.mkdir(exist_ok=True)
     reference.write_text('~~~json\n{"attach":["--listen"]}\n~~~\n\nReceive messages directly.', encoding="utf-8")
     assert _overseer.run(repo, home, account="fourth-a", channels=("main",)) == 0
-    assert "--listen" in launched[-1][1].arguments
+    assert "--listen" in calls[-1][1]
     reference.unlink()
     assert _overseer.run(repo, home, account="fourth-a", arguments=("--account", "account value", "", "2026-11-19")) == 0
-    assert launched[-1][1].arguments == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
+    assert calls[-1][1] == ["--account", "account value", "", "2026-11-19", "--interactive", "space value", "continue as the overseer"]
     assert _overseer.run(repo, home, account="claude-a", channels=("main", "extra", "extra")) == 0
-    args = launched[-1][1].arguments
+    args = calls[-1][1]
     assert args[2:] == ["--name", "fixture · my project", "--channels", "plugin:telegram@claude-plugins-official", *literals, "--", "continue as the overseer"]
-    seed_session(home, repo, "claude-a")
+    write_saved_launch(repo, home)
     monkeypatch.chdir(repo)
     assert run(["--home", str(home)]) == 0
-    assert launched[-1][1].arguments[2:] == args[2:]
+    assert calls[-1][1][2:] == args[2:]
 
 
 @pytest.mark.integration
@@ -2240,7 +2302,7 @@ def test_listener_surrounds_child_even_on_failure(repo: Path, home: Path, monkey
     real_popen = subprocess.Popen
 
     def wait(**_kwargs: object) -> None:
-        assert list(_stop_event.awake_guardians(home)) == [("fixture", _home.repo_key(repo))]
+        assert [row.repository for row in _stop_event.awake_launches(home) if row.guardian == "fixture"] == [_home.repo_key(repo)]
         events.append("stop")
 
     def start(words: list[str], **kwargs: Any) -> Any:
@@ -2265,7 +2327,7 @@ def test_listener_surrounds_child_even_on_failure(repo: Path, home: Path, monkey
     else:
         assert _overseer.start_launch(repo, launch, in_place=True) == 5
     assert events == ["start", "session", "stop"]
-    assert list(_stop_event.awake_guardians(home)) == []
+    assert list(_stop_event.awake_launches(home)) == []
 
 
 @pytest.mark.integration
@@ -2333,7 +2395,7 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
 
             def wait(**wait_kwargs: Any) -> int:
                 code = actual_wait(**wait_kwargs)
-                stopped.append((threading.get_ident(), list(_stop_event.awake_guardians(home))))
+                stopped.append((threading.get_ident(), list(_stop_event.awake_launches(home))))
                 return code
 
             monkeypatch.setattr(child, "wait", wait)
@@ -2363,11 +2425,11 @@ def test_supervision_stops_before_the_registration_is_released(home: Path, repo:
         assert run(["--home", str(home), "--account", "codex-a"]) == 0
         assert len(listener_children) == (1 if stop_at else 2)
         assert stopped
-        assert all(registered == [("fixture", _home.repo_key(repo))] for _, registered in stopped)
+        assert all([row.repository for row in registered if row.guardian == "fixture"] == [_home.repo_key(repo)] for _, registered in stopped)
         assert all(worker != threading.get_ident() for worker, _ in stopped)
         assert all(child.poll() is not None for child in listener_children)  # wait-ok: listener shutdown waits for its child before the launch returns
         assert not listener_pid.exists()
-        assert list(_stop_event.awake_guardians(home)) == []
+        assert list(_stop_event.awake_launches(home)) == []
         if stop_at:
             assert read_thread(home, saved_launch(repo, home).id) == THREAD
             output = capsys.readouterr()

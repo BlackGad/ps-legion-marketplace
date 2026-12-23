@@ -7,8 +7,9 @@ from typing import Any, BinaryIO, Optional
 
 import pytest
 from cli_runner import run as cli
+from launch_fakes import write_guardian_registration
 
-from legion.core._home import repo_key, run_folder, settings_path
+from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
 from legion.services.channels import _listener, _telegram
 from legion.services.channels._telegram import TelegramError, parse_updates
@@ -18,10 +19,7 @@ LAUNCH_ID = "a" * 32
 
 
 def write_registration(home: Path, repo: Path, pid: int, tool: str = "codex", guardian: str = "fixture") -> Path:
-    path = run_folder(home) / f"{pid}.pid"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join((str(pid), tool, "account-a", LAUNCH_ID, guardian, repo_key(repo))), encoding="utf-8")
-    return path
+    return write_guardian_registration(home, repo, pid=pid, tool=tool, account="account-a", launch_id=LAUNCH_ID, guardian=guardian)
 
 
 def own_launch(home: Path, repo: Path, *, pid: int | None = None, tool: str = "codex", guardian: str = "fixture", channel: str = "main") -> Path:

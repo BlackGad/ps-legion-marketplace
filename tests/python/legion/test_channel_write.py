@@ -11,10 +11,11 @@ import anyio
 import httpx
 import pytest
 from cli_runner import run
+from launch_fakes import write_guardian_registration
 from pydantic import JsonValue
 from test_mcp_bridge import mcp_call
 
-from legion.core._home import repo_key, run_folder
+from legion.core._home import run_folder
 from legion.core._http import https_client
 from legion.core._launch_record import launch_path, publish_launch
 from legion.mcp import server
@@ -39,9 +40,7 @@ def write_settings(home: Path, channels: list[dict[str, str]]) -> None:
 
 
 def own_launch(home: Path, *, guardian: str = "fixture", channel: str = "main", kind: str = "telegram", repo: Path | None = None) -> None:
-    path = run_folder(home) / f"{os.getpid()}.pid"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join((str(os.getpid()), "claude", "account-a", LAUNCH_ID, "fixture", repo_key(home))), encoding="utf-8")
+    write_guardian_registration(home, home, pid=os.getpid(), tool="claude", account="account-a", launch_id=LAUNCH_ID, guardian="fixture")
     publish_launch(launch_path(home, LAUNCH_ID), "claude", "account-a", guardian=guardian, repo=repo or home, channel=channel, channel_kind=kind if channel else "")
 
 

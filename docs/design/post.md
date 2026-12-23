@@ -244,6 +244,8 @@ For Telegram, the time of the message says when it was written. An own program s
 
 ### Which session gets it
 
+**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A message pointer goes to the Guardian's latest-started live session when that session can be woken. The session with the channel can read its queue. The Post routing rules below are **not built**.
+
 A Guardian can have several sessions. Post records the sending session with each outgoing message, and a message in a topic shows the title of that session, or its short ID.
 
 | Letter | Session |
