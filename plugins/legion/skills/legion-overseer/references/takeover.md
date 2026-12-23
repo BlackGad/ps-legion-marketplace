@@ -30,6 +30,8 @@ Read only the follow-ups the takeover needs:
 - Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#takeover-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
 - Read the limits lines in this brief. Watch `low` windows and prefer `expiring unused` quota when the owner's routing allows it. Use [Account limits](read-tools.md#account-limits) for live checks and [Overseer account warnings](read-tools.md#overseer-account-warnings) for thresholds and repeat warnings.
 
+Commit history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/history/<file>`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
+
 If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch needs a prepared repository and both options in `legion --guardian <id> --account <id>`.
 
 ## Takeover checks
