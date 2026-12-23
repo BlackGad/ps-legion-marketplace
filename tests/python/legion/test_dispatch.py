@@ -21,6 +21,7 @@ import pytest
 from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
+from filelock import FileLock
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
 from launch_fakes import authorize, register_launch
 from launcher_fakes import only_on_path, write_executable
@@ -863,9 +864,16 @@ def test_admission_validates_the_plan_session(dispatch: DispatchBench, tmp_path:
 
 def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
+    messages: list[str] = []
+    request = Request(**dispatch.arguments("same"))
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(dispatch.start, ["same", "same"]))
-    assert sorted(result["skip"] for result in results) == [False, True]
+        with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+            starts = [executor.submit(start, dispatch.home, request, copy_progress=messages.append) for _ in range(2)]
+            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
+            assert all(not pending.done() for pending in starts)
+        results = [pending.result() for pending in starts]
+    assert messages == ["Waiting for another start or worker update on this computer..."] * 2
+    assert sorted(result.skip for result in results) == [False, True]
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     unlink_when_released(dispatch.temp / "brief-é.md")
@@ -876,6 +884,17 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
         _home.settings_path(dispatch.home).unlink()
         dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_admission_ignores_long_quoted_prose(dispatch: DispatchBench) -> None:
+    brief = Path(dispatch.arguments("first")["brief"])
+    sentence = ("Keep the review focused on the behavior described in this brief. " * 7).strip()
+    (dispatch.worktree / "prior notes.md").touch()
+    for quote in (sentence, sentence + " Compare input/output behavior."):
+        brief.write_text(f'The owner wrote "{quote}". Read "prior notes.md".', encoding="utf-8")
+        with pytest.raises(DispatchError) as refusal:
+            dispatch.admit("first")
+        assert str(refusal.value) == "The member cannot see prior notes.md. Add it to attachments and refer to it by inbox basename."
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])

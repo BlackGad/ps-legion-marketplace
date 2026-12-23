@@ -43,6 +43,9 @@ def unseen_path(brief: str, worktree: Path, repo: Path, commit_paths: Callable[[
         literal = Path(token.replace("\\", "/"))
         if (PureWindowsPath(token).drive and not literal.is_absolute()) or any(":" in part for part in literal.parts if part != literal.anchor):
             continue
+        # An overlong component can be quoted prose. The link check treats stat errors as unsafe.
+        if any(len(part) > 255 for part in literal.parts if part != literal.anchor):
+            continue
         lexical = worktree / literal
         path = _home.full_path(lexical)
         root = next((root for root in roots if _home.is_under(path, root)), None)

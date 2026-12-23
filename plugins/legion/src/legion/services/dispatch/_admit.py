@@ -168,21 +168,28 @@ class _RefusalError(DispatchError):
 
 
 @contextmanager
-def dispatch_lock(home: Path, *, remove_new_file: bool = False) -> Iterator[None]:
+def dispatch_lock(home: Path, *, progress: Callable[[str], None] | None = None, remove_new_file: bool = False) -> Iterator[None]:
     path = _home.run_folder(home) / "dispatch.lock"
     if not _home.owner_path_safe(path, home):
         raise _RefusalError(_home.link_refusal(path))
     remove_on_exit = remove_new_file and sys.platform != "win32" and not path.exists()
+    lock = FileLock(path)
     try:
-        with FileLock(path, timeout=10):
-            try:
-                yield
-            finally:
-                if remove_on_exit:
-                    # Unlink while held so another operation cannot acquire this inode first.
-                    path.unlink(missing_ok=True)
+        acquired = lock.acquire(timeout=0)
     except Timeout:
-        raise _RefusalError("another dispatch is being admitted; try again") from None
+        message = "Waiting for another start or worker update on this computer..."
+        if progress is None:
+            print(message, file=sys.stderr, flush=True)
+        else:
+            progress(message)
+        acquired = lock.acquire()
+    with acquired:
+        try:
+            yield
+        finally:
+            if remove_on_exit:
+                # Unlink while held so another operation cannot acquire this inode first.
+                path.unlink(missing_ok=True)
 
 
 def selected_account(home: Path, id: str) -> Agent | None:
@@ -901,7 +908,7 @@ def _admit(home: Path, request: Request, *, copy_progress: Callable[[str], None]
             ) as error:
                 preflight_error = error
                 snapshot = None
-            with dispatch_lock(home):
+            with dispatch_lock(home, progress=copy_progress):
                 _security.project_settings(request.repo)
                 if row := _journal.get(home, request.id):
                     return request, _repeat(home, request, row)

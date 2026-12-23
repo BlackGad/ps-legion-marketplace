@@ -795,7 +795,7 @@ def remote_deploy(home: Path, alias: str, tools: list[str], ref: str, *, yes: bo
         changes.notices.extend(_setup.PREPARATION_NOTICES)
 
         def prepare(say: Say) -> StepResult:
-            with target.locked(home, tools):
+            with target.locked(home, tools, say):
                 after = target.prepare(home, say)
             return StepResult("verified", target.summary(after))
 

@@ -262,15 +262,16 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
     assert bench.collect().message == f"collected: dispatch {ID}"
 
 
-@pytest.mark.parametrize("repo_removed", [False, True])
-def test_abandon_keeps_a_sealed_result_when_the_output_folder_is_gone(bench: Bench, repo_removed: bool) -> None:
+@pytest.mark.parametrize("repo_removed", [False, True], ids=["output-missing", "repo-missing"])
+def test_abandon_keeps_a_sealed_result_when_a_checkout_or_output_is_gone(bench: Bench, repo_removed: bool) -> None:
     bench.claim("lost")
     bench.seal()
-    bench.output.rmdir()
     repo = bench.home / "repo"
     if repo_removed:
         (repo / ".legion").rmdir()
         repo.rmdir()
+    else:
+        bench.output.rmdir()
 
     result = bench.collect(abandon=True)
     assert result.state == "abandoned"
@@ -278,7 +279,10 @@ def test_abandon_keeps_a_sealed_result_when_the_output_folder_is_gone(bench: Ben
     assert bench.verbs() == ["stop"]
     assert (bench.run / "result").is_dir()
     assert _journal.worktree_conflict(bench.home, "wt") is None
-    assert not bench.output.exists()
+    if repo_removed:
+        assert not list(bench.output.iterdir())
+    else:
+        assert not bench.output.exists()
     assert repo.exists() is not repo_removed
 
 
@@ -367,7 +371,7 @@ def test_collection_rechecks_the_receipt_after_worker_state(bench: Bench) -> Non
     with pytest.raises(RepositoryError, match="no Guardian launch for"):
         bench.collect()
 
-    assert bench.verbs() == ["state"]
+    assert bench.verbs() == ["state", "result"]
     assert not list(bench.output.iterdir())
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 

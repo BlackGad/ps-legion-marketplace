@@ -401,17 +401,18 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, wa
         stopped = placement.stop()
     except CollectError:
         stopped = None
+    repo = _repo(row)
+    repo_exists = repo.is_dir()
     if stopped == "sealed":
         request = json.loads(row["request"])
-        target_exists = Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
+        target_exists = repo_exists and Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
         if target_exists:
             raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
         stopped = None  # Keep the sealed result available for manual recovery.
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
-    repo = _repo(row)
     # Without the checkout there is no activity log to write.
-    with _collection_guard(home, repo, background=False, warn=warn) if repo.is_dir() else nullcontext(lambda _what: None) as note:
+    with _collection_guard(home, repo, background=False, warn=warn) if repo_exists else nullcontext(lambda _what: None) as note:
         if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
             raise DispatchError(f"dispatch {id} changed during abandonment")
         note(f"dispatch: abandoned {id}")
