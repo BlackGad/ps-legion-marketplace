@@ -66,20 +66,27 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-    # Only the session Legion launched for this repository can act.
-    if not same_path(launch.repo, resolve_directory(repo)):
-        return {}
+    same_repository = same_path(launch.repo, resolve_directory(repo))
     pairing = environment.get(PAIRING, "")
-    if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
+    if (
+        same_repository
+        and pairing
+        and launch.pairing == ("telegram", pairing)
+        and environment.get(PAIRING_KIND) == "telegram"
+        and not launch.channel
+        and launch.tool == _channel._descriptor("telegram").pairing_tool
+    ):
         result = finish_pairing(pairing, home, launch.guardian)
         return {"systemMessage": result} if result else {}
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return {}
-    found = attention(home, repo, budget_seconds=remaining)
-    if found.error:
-        return {}
-    reason = attention_reason(found)
+    reason = ""
+    if same_repository:
+        found = attention(home, repo, budget_seconds=remaining)
+        if found.error:
+            return {}
+        reason = attention_reason(found)
     try:
         if time.monotonic() < deadline and (context_reason := _context_reason(home, launch)):
             reason = f"{reason}\n{context_reason}" if reason else context_reason
@@ -98,11 +105,14 @@ def _context_reason(home: Path, launch: GuardianLaunch) -> str:
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
-    launch_place = find_place(launch.repo, home)
-    places = {launch_place.key: launch_place}
+    launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
+    places = {launch_place.key: launch_place} if launch_place else {}
     for path in Reads(home, launch).places():
-        if path.is_dir():
+        if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
             place = find_place(path, home)
             places[place.key] = place
-    calls = required_reads(home, launch, list(places.values()), hours=hours)
+    try:
+        calls = required_reads(home, launch, list(places.values()), hours=hours, launch_place=launch_place)
+    except ValueError as error:
+        return str(error)
     return read_prompt(calls) if calls else ""

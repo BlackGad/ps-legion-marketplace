@@ -1,7 +1,9 @@
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from cli_runner import run
@@ -13,8 +15,72 @@ from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
 from legion.core._pack import build_place_pack
 from legion.core._place import Place, find_place
+from legion.core._reads import Reads
+from legion.services.repository._repository import RepositoryError
+from legion.services.status._remember import MemoryScope, remember
 
 pytest_plugins = ["status_parity"]
+
+
+def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    launch = read_guardian_launch(home, register_launch(home, repo=home, session=True))
+    assert launch is not None
+    keys = ["", "shop", "blog"]
+    start = Barrier(len(keys))
+
+    def record(key: str) -> None:
+        reads = Reads(home, launch)
+        for _ in range(12):
+            generation = reads.generation
+            start.wait(timeout=10)
+            reads.record(key, key, generation)
+
+    with ThreadPoolExecutor(max_workers=len(keys)) as pool:
+        list(pool.map(record, keys))
+    reads = Reads(home, launch)
+    assert all(reads.current(key, key) for key in keys)
+    generation = reads.generation
+    reads.reset()
+    with pytest.raises(ValueError, match="The session restarted during this read"):
+        reads.record("", "", generation)
+    assert not any(reads.current(key, key) for key in keys)
+
+
+@pytest.mark.parametrize("scope", ["global", "guardian", "knowledge"])
+def test_notes_from_a_plain_folder_do_not_seal_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: MemoryScope) -> None:
+    home = tmp_path / "home"
+    plain = home / "plain"
+    plain.mkdir(parents=True)
+    profile = create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    profile.with_name("notes.md").unlink()
+    monkeypatch.setenv("PATH", str(plain))
+    launch_id = register_launch(home, repo=plain, session=True)
+    monkeypatch.setenv(LAUNCH_ID, launch_id)
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir(exist_ok=True)
+    notes.touch()
+    with pytest.raises(RepositoryError, match="Read current context"):
+        remember(plain, home, "Use short replies", scope)
+    assert not (plain / ".legion").exists()
+    read_contexts(home, launch_id)
+    assert remember(plain, home, "Use short replies", scope).status == "saved"
+    assert remember(plain, home, "Use plain words", scope).status == "saved"
+    assert remember(plain, home, "Use short replies", scope).status == "skipped"
+    assert not (plain / ".legion").exists()
+
+
+@pytest.mark.integration
+def test_home_git_does_not_seal_a_plain_folder(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    plain = home / "plain"
+    plain.mkdir(parents=True)
+    (home / ".legion").mkdir()
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "--quiet", str(home)], check=True)
+    assert find_place(plain, home) == Place(plain, plain)
 
 
 def test_context_places_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,13 +119,49 @@ def test_context_names_required_reads(parity_home: tuple[Path, Path], monkeypatc
     capsys.readouterr()
     assert run(write) == 1
     message = json.loads(capsys.readouterr().out)["error"]["message"]
-    assert "legion mcp context" not in message
+    assert message == f"Read current context with {context_call(repo)}. Follow next through every page."
+    assert 'legion mcp context -p path "' in message
     assert run(["mcp", "context", "-p", "path", str(repo)]) == 0
     capsys.readouterr()
     assert run(write) == 0
     capsys.readouterr()
+    assert run(write) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["status"] == "skipped"
+
+
+@pytest.mark.integration
+def test_context_points_to_imported_rules_and_refuses_unreadable_rules(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = parity_home
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.setenv(LAUNCH_ID, register_launch(home, "claude", "claude-a", repo=repo, session=True))
+    workflow = repo / ".legion/configuration/workflow.md"
+    workflow.write_text("- Rules file: `AGENTS.md`\n", encoding="utf-8")
+    rules = repo / "AGENTS.md"
+    rules.write_text("Use the repository checks.", encoding="utf-8")
+    (repo / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    plan = ["mcp", "context", "-p", "path", str(repo)]
+    write = ["mcp", "context_write", "-p", "action", "add", "-p", "text", "Keep the checks"]
+
+    assert run(["mcp", "context"]) == 0
+    capsys.readouterr()
+    assert run(plan) == 0
+    answer = json.loads(capsys.readouterr().out)["data"]
+    assert "Rules file: `AGENTS.md`" in answer
+    assert "Use the repository checks." not in answer
+
+    rules.write_bytes(b"\xff")
+    assert run(plan) == 0
+    assert "AGENTS.md (unreadable)" in json.loads(capsys.readouterr().out)["data"]
     assert run(write) == 1
-    assert "legion mcp context" not in json.loads(capsys.readouterr().out)["error"]["message"]
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert str(rules) in message
+    assert "legion mcp context" not in message
+    rules.write_text("Run every repository check.", encoding="utf-8")
+    assert run(write) == 1
+    assert context_call(repo) in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert run(plan) == 0
+    capsys.readouterr()
+    assert run(write) == 0
 
 
 @pytest.mark.integration
@@ -127,8 +229,10 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     assert whole == first["text"] + "".join(answer(continuation(i))["data"]["text"] for i in range(2, first["pages"] + 1))
     write = ["mcp", "context_write", "-p", "action", "add", "-p", "text", "Use short replies", "-p", "scope", "global"]
     assert answer(write)["data"] == {"status": "saved", "scope": "global", "path": str(notes)}
-    answer(["mcp", "context"])
     assert answer(["--home", str(home), *write, "-p", "repo", str(repo)])["data"]["status"] == "skipped"
+    with monkeypatch.context() as other:
+        other.setenv(LAUNCH_ID, peer)
+        assert context_call() in answer(write, 1)["error"]["message"]
     assert notes.read_text(encoding="utf-8").count("Use short replies") == 1
     assert "Use short replies" in answer(["mcp", "context"])["data"]
     with monkeypatch.context() as outside:
@@ -137,7 +241,6 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     own = ["mcp", "context_write", "-p", "action", "add", "-p", "text", "Keep this Guardian's notes local", "-p", "scope", "guardian"]
     guardian_notes = profile.with_name("notes.md")
     assert answer(own)["data"] == {"status": "saved", "scope": "guardian", "path": str(guardian_notes)}
-    answer(["mcp", "context"])
     assert answer(own)["data"]["status"] == "skipped"
     assert "Keep this Guardian's notes local" in answer(["mcp", "context"])["data"]
     monkeypatch.setenv(LAUNCH_ID, peer)

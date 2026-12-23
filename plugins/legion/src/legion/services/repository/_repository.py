@@ -1,5 +1,4 @@
 import os
-import re
 import shutil
 from pathlib import Path
 from typing import Literal, Optional
@@ -33,7 +32,7 @@ from legion.core._text import (
     RULES_FILE_CHOICE,
     decode_text,
     encode_text,
-    outside_fences,
+    imports_rules,
 )
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
@@ -154,9 +153,9 @@ def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
         if name not in present:
             continue
         _no_links(repo, repo / name)
-        visible = "\n".join(outside_fences(read_optional(repo / name).splitlines()).values())
+        text = read_optional(repo / name)
         for target in present:
-            if prefix and target != name and re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible):
+            if prefix and target != name and imports_rules(text, prefix, target):
                 imports.add((name, target))
     if len(targets := {target for _, target in imports}) == 1 and len(imports) == len(present) - 1:
         return targets.pop()

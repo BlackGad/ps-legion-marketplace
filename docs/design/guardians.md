@@ -219,7 +219,7 @@ Asking for a second repository adds its answer. The rules of one repository appl
 One rule holds everywhere: when the owner enters a folder, when a Guardian asks for context and when it sends a message.
 
 1. It is the main checkout of the Git repository that holds the path. A subfolder or a linked worktree leads there too.
-2. Without Git, it is the nearest folder with `.legion`, from the path upwards. The Legion home itself does not count.
+2. Without a Git repository to use, it is the nearest folder with `.legion`, from the path upwards. The search stops at the Legion home. The Legion home does not seal a place, even if it is a Git repository.
 
 Any other folder has no topics, letters or project notes. Legion says so in plain words. A Guardian can still work there.
 
@@ -243,7 +243,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | What a place adds | How much |
 | --- | --- |
 | Personal overrides and notes for this repository | In full |
-| Repository rules | In full. A rules file such as `AGENTS.md` is only named when the tool was opened in this repository and loads that file itself |
+| Repository rules | In full. A rules file such as `AGENTS.md` is only named when the tool was opened in this worktree and loads that file itself or imports it from its own rules file |
 | What to send | The list for this Guardian in this repository. It takes the place of the base list for work here |
 | Repository mailbox | The number of waiting letters and one line for each of the first five |
 | Goals and backlog | A pointer to the tools that read them |
@@ -277,13 +277,14 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 
 | What changed | What happens |
 | --- | --- |
-| Notes, character, duties or rules | The old reading no longer counts, so Legion refuses such writes and starts. The Guardian reads that answer again before the next one, and at the latest before it ends its turn |
+| Notes, character, duties or rules | The old reading no longer counts, so Legion refuses such writes and starts. The Guardian reads that answer again before the next one, and at the latest before it ends its turn. A note saved by the session keeps its affected read current if nothing else in that answer changed |
 | Topics, letters, other Guardians or the handoff | No reread. Post [refuses a message](post.md#the-rule) that was judged by an old topic list. The other lists are read when they are needed |
-| Session start, resume or clear, and reported compaction | The start hook clears the session's reads. The Guardian reads the base and the place it works in |
+| New launch | It starts with no reads. A nested tool's `startup` event leaves its parent's reads alone |
+| Resume, clear, fork, new conversation or reported compaction | The start hook clears the session's reads in any folder. The Guardian reads the base and the place it works in |
 | Compaction without a start event | The Guardian rereads the base and its current place on its own |
 | Reread interval elapsed | The turn-end hook names each answer whose read is due |
 
-Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart`. Legion has no compaction event to act on there, so the start instructions and base context tell the Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
+Claude Code and Codex report compaction through their start hooks when enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. The start instructions and base context tell every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
 ## Finding the right Guardian
 
@@ -414,4 +415,4 @@ Code cannot check these rules, so nothing may rely on them as a barrier:
 - The console, an open chat and the shell lead to the same sessions through the same code. Only the trigger differs.
 - Members get [their own fixed context](members.md) and none of this one.
 - The context names places and tools. It never contains keys, tokens or credential paths.
-- If a part cannot be read, the context says so by name and does not count as read. A missing part never looks like an empty one.
+- If a part cannot be read, the context says so by name and does not count as read. A write refusal names the file to repair. A missing optional part is shown as missing.

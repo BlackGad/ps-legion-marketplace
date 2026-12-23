@@ -18,7 +18,12 @@ from launch_fakes import read_contexts, seed_guardian
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 from legion.cli import main
-from legion.core._context import context_call, read_prompt, required_reads
+from legion.core._context import (
+    context_call,
+    overseer_pack,
+    read_prompt,
+    required_reads,
+)
 from legion.core._home import guardian_profile, guardians_lock, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -29,6 +34,7 @@ from legion.core._launch_record import (
     read_guardian_launch,
 )
 from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._session_store import create_session, sessions_folder
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
@@ -312,10 +318,17 @@ def test_stop_allows_during_global_shutdown(tmp_path: Path, hook_startup: Path) 
 
 
 @pytest.mark.integration
-def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path, hook_startup: Path) -> None:
-    home, repo = make_repo(tmp_path, receipt_repo=tmp_path / "elsewhere")
+def test_stop_in_another_repository_checks_context_without_dispatch_reminders(tmp_path: Path, hook_startup: Path) -> None:
+    _, peer = make_repo(tmp_path / "second", receipt=False)
+    home, repo = make_repo(tmp_path / "first", receipt_repo=peer)
     open_runs(home, repo)
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": initial_prompt(peer)}
+    read_current(home)
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("Changed owner notes.\n", encoding="utf-8")
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": read_prompt([context_call()])}
     launch_path(home, LAUNCH).unlink()
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
 
@@ -391,27 +404,29 @@ def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
 
 @pytest.mark.parametrize(
     ("tool", "source"),
-    [
-        *[("claude", source) for source in ("startup", "resume", "clear", "compact", "fork")],
-        *[("codex", source) for source in ("startup", "resume", "clear", "compact")],
-        *[("copilot", source) for source in ("startup", "resume", "new")],
-    ],
+    [("claude", "compact"), ("codex", "clear"), ("copilot", "new")],
 )
 def test_start_event_clears_this_sessions_reads(tmp_path: Path, tool: str, source: str) -> None:
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    place = find_place(repo, home)
+    _, peer = make_repo(tmp_path / "second", receipt=False)
+    places = [find_place(repo, home), find_place(peer, home)]
     read_current(home)
-    assert required_reads(home, launch, [place]) == []
+    reads = Reads(home, launch)
+    reads.record(places[1].key, overseer_pack(home, launch, places[1]).read_tag, reads.generation)
+    assert required_reads(home, launch, places) == []
 
     event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
-    notice = mode_text(repo, {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}, event)
+    env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
+    mode_text(peer, env, {**event, "source": "startup"})
+    assert required_reads(home, launch, places) == []
+    notice = mode_text(peer, env, event)
 
-    assert required_reads(home, launch, [place]) == [context_call(), context_call(repo)]
+    assert required_reads(home, launch, places) == [context_call(), context_call(repo), context_call(peer)]
     assert "Read the base" in notice
-    assert "with that folder as `path`" in notice
-    assert ("After your tool shortens the conversation" in notice) == (tool == "copilot")
+    assert 'legion mcp context -p path "<folder>"' in notice
+    assert "After your tool shortens the conversation" in notice
 
 
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])

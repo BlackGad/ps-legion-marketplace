@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Optional, TextIO
 
@@ -15,7 +16,7 @@ from legion.core._home import (
     same_path,
 )
 from legion.core._knowledge_index import hub_block, knowledge_hub
-from legion.core._launch_context import READ_CONTEXT, guardian_text, manual_reread
+from legion.core._launch_context import READ_CONTEXT, REREAD_CONTEXT, guardian_text
 from legion.core._launch_record import (
     LAUNCH_ID,
     is_member,
@@ -66,13 +67,14 @@ def mode_text(folder: Path, environment: Mapping[str, str], event: Mapping[str, 
         try:
             home = Path(configured_home) if configured_home else Path.home()
             launch = read_guardian_launch(home, launch_id)
-            if launch is not None and same_path(launch.repo, resolve_directory(repo)):
+            if launch is not None and (launch.session_id or same_path(launch.repo, resolve_directory(repo))):
                 if event:
                     record_thread(home, launch, event)
-                if launch.session_id:
-                    Reads(home, launch).reset()
+                    if launch.session_id and event.get("source") in ("resume", "clear", "compact", "fork", "new"):
+                        with suppress(OSError, ValueError):
+                            Reads(home, launch).reset()
                 guardian = guardian_text(home, launch)
-                instructions = (READ_CONTEXT, manual_reread(launch.tool)) if launch.pairing is None else ()
+                instructions = (READ_CONTEXT, REREAD_CONTEXT) if launch.pairing is None else ()
                 return "\n".join(filter(None, (ORCHESTRATED, ASK_PLAINLY, guardian, *instructions)))
         except PackagedToolsError as error:
             update = f"\n{error}"

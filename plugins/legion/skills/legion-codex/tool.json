@@ -35,7 +35,6 @@
     "rulesFile": "AGENTS.md",
     "importPrefix": "@",
     "threadEvidence": ["hook_event_name", "SessionStart", "session_id"],
-    "reportsCompaction": true,
     "turnEnd": ["hook_event_name", "Stop"]
   },
   "install": {

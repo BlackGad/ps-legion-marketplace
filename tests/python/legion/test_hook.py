@@ -126,7 +126,7 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     assert read_thread(home, receipt.session_id) == "another-thread"
     assert mode_text(repo, env | {"LEGION_ROLE": "member", "LEGION_TASK": "brief.md"}) == MEMBER
     assert "Read the base" not in mode_text(repo, env | {"LEGION_TASK": "brief.md"})
-    assert mode_text(foreign, env).endswith(NO_GUARDIAN)
+    assert mode_text(foreign, env) == instructions
     launch_path(home, first).unlink()
     assert mode_text(repo, env).endswith(NO_GUARDIAN)
 
@@ -165,6 +165,16 @@ def test_unwritable_thread_record_keeps_hook_guidance(repo: Path, tmp_path: Path
     (sessions_folder(home) / receipt.session_id / "thread.json").mkdir()
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     assert "Read the base" in mode_text(repo, env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
+
+
+def test_unwritable_reads_keep_hook_guidance(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", "codex-a", repo=repo, session=True)
+    receipt = read_guardian_launch(home, launch_id)
+    assert receipt is not None
+    (sessions_folder(home) / receipt.session_id / "reads.json").mkdir()
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+    assert "Read the base" in mode_text(repo, env, {"hook_event_name": "SessionStart", "source": "compact"})
 
 
 @pytest.mark.integration

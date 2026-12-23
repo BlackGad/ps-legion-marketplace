@@ -804,7 +804,7 @@ Standard input is an optional JSON event; its `cwd` is used if present.
 receipt it prints the overseer context instructions and records
 `threadEvidence` and clears the session's context reads. For a member it prints the member text.
 
-The descriptor's `hooks.reportsCompaction` declares whether the client sends a start event after shortening a conversation. Claude Code and Codex do when their hooks are enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart`. Its Guardian is instructed to reread the base and current place after compaction. Descriptors that omit the field receive the same instruction.
+Claude Code and Codex send a start event after shortening a conversation when their hooks are enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. Every Guardian is instructed to reread the base and current place after compaction.
 
 **Turn end.** The stop hook runs `legion _turn-end || echo '{}'` with a
 timeout of about 5 seconds; the command itself answers within 3. Standard

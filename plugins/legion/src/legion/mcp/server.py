@@ -219,7 +219,8 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
             return pack.text
 
         async def complete() -> None:
-            await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
+            if not pack.unreadable:
+                await _finish_in_thread(lambda: reads.record(key, pack.read_tag, generation))
 
         try:
             return await paged("context", produce, home=context_home, scope=[launch.session_id, generation, key, pack.read_tag], page=page, tag=tag, max_tokens=max_tokens, complete=complete)

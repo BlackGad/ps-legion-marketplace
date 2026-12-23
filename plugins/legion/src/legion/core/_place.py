@@ -11,6 +11,7 @@ from legion.core._run import run_command
 class Place:
     main: Path
     worktree: Path
+    at_home: bool = False
 
     @property
     def private(self) -> bool:
@@ -20,7 +21,7 @@ class Place:
     @property
     def sealed(self) -> bool:
         folder = self.main / ".legion"
-        return owner_path_safe(folder, self.main) and folder.is_dir()
+        return not self.at_home and owner_path_safe(folder, self.main) and folder.is_dir()
 
     @property
     def key(self) -> str:
@@ -29,8 +30,11 @@ class Place:
 
 def find_place(path: Path, home: Path) -> Place:
     folder = resolve_directory(path)
+    home = resolve_directory(home)
     if not folder.is_dir():
         raise ValueError(f"Context path must be an existing folder: {folder}")
+    if same_path(folder, home):
+        return Place(folder, folder, at_home=True)
     if git := shutil.which("git"):
         result = run_command(git, ["-C", str(folder), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], timeout=5)
         if not result.exit_code:
@@ -38,9 +42,12 @@ def find_place(path: Path, home: Path) -> Place:
             if root.name == ".legion":
                 return find_place(root.parent, home)
             main = common.parent if common.name == ".git" else root
-            return Place(main, root)
+            if not same_path(main, home) and not same_path(root, home):
+                return Place(main, root)
     for candidate in (folder, *folder.parents):
+        if same_path(candidate, home):
+            break
         seal = candidate / ".legion"
-        if not same_path(candidate, resolve_directory(home)) and owner_path_safe(seal, candidate) and seal.is_dir():
+        if owner_path_safe(seal, candidate) and seal.is_dir():
             return Place(candidate, candidate)
     return Place(folder, folder)

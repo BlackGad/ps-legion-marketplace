@@ -1,5 +1,6 @@
 # Assemble Legion context from local sources without writing or delivering it.
 
+import json
 import re
 import stat
 from dataclasses import dataclass
@@ -9,7 +10,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from legion.core._guardian import Guardian
-from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, GuardianListing, list_guardians
+from legion.core._guardian_store import (
+    GUARDIAN_FOLDER_FIX,
+    GUARDIAN_RECORD_FIX,
+    GuardianListing,
+    list_guardians,
+)
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -22,6 +28,7 @@ from legion.core._plugin import NAME_PATTERN, packaged_skills
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
+    imports_rules,
     markdown_headings,
     outside_fences,
 )
@@ -52,7 +59,19 @@ _OTHER_GUARDIANS = "Other Guardians"
 class ContextPack:
     text: str
     size_warning: str | None
-    read_tag: str
+    content_tag: str
+    sources: dict[Path, str | None]
+    unreadable: list[Path]
+
+    @property
+    def read_tag(self) -> str:
+        return text_tag(json.dumps([self.content_tag, {str(path): tag for path, tag in self.sources.items()}], sort_keys=True))
+
+    def matches_note_save(self, previous: "ContextPack", path: Path, original: str | None, updated: str) -> bool:
+        # Advance only if the saved note is the entire change to the required context.
+        original_tag = text_tag(_newlines(original)) if original is not None else None
+        expected = previous.sources | {path: text_tag(_newlines(updated))}
+        return not self.unreadable and path in previous.sources and previous.sources[path] == original_tag and self.content_tag == previous.content_tag and self.sources == expected
 
 
 @dataclass(frozen=True)
@@ -60,6 +79,7 @@ class _Source:
     label: str
     text: str = ""
     issue: Literal["missing", "unreadable"] | None = None
+    path: Path | None = None
 
     def display(self, text: str) -> str:
         if self.issue:
@@ -84,12 +104,12 @@ class _Notes:
 def _read(path: Path, root: Path, label: str) -> _Source:
     try:
         if owner_path_safe(path, root) and stat.S_ISREG(path.stat().st_mode):
-            return _Source(label, path.read_text(encoding="utf-8-sig"))
+            return _Source(label, path.read_text(encoding="utf-8-sig"), path=path)
     except FileNotFoundError:
-        return _Source(label, issue="missing")
+        return _Source(label, issue="missing", path=path)
     except (OSError, UnicodeError):
         pass
-    return _Source(label, issue="unreadable")
+    return _Source(label, issue="unreadable", path=path)
 
 
 # Return the Overrides body (None when absent) and all non-override text.
@@ -109,6 +129,10 @@ def _note_parts(text: str) -> tuple[str | None, str]:
 
 def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
+
+
+def _newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _relative_reference(value: str) -> bool:
@@ -190,7 +214,7 @@ def _other_guardians(listing: GuardianListing, own: str) -> str:
     return "\n".join(lines) or "No other Guardians."
 
 
-def _pack(text: str, parts: list[_Source], *, read_tag: str) -> ContextPack:
+def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack:
     size = len(text.encode("utf-8"))
     warning = None
     if size > _LIMIT_BYTES:
@@ -199,7 +223,9 @@ def _pack(text: str, parts: list[_Source], *, read_tag: str) -> ContextPack:
         if sizes:
             warning += f" Your parts: {', '.join(sizes)}."
         text += f"\n{warning}\n"
-    return ContextPack(text, warning, read_tag)
+    sources = {part.path: None if part.issue else text_tag(part.text) for part in parts if part.path is not None}
+    unreadable = [part.path for part in parts if part.path is not None and part.issue == "unreadable"]
+    return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
 def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None = None, session: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
@@ -217,26 +243,36 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
     except (OSError, ValueError) as error:
         listing = GuardianListing({}, {guardian: finding(str(error), GUARDIAN_FOLDER_FIX)})
     issue = listing.problems.get(guardian)
+    identity = _guardian_identity(listing.guardians.get(guardian))
+    problem = problem_line(issue) if issue else ""
+    state = _section("State", session, knowledge, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread)
+    skills = _section("Skills", _skills(tool, channel))
     sections = [
         _HEADER,
         _section("Overrides", global_notes.display_overrides()),
         _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
         _section("Owner notes", guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
-        _section("Guardian profile", _guardian_identity(listing.guardians.get(guardian)), problem_line(issue) if issue else "", profile.display(profile.text)),
-        _section("State", session, knowledge, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread),
-        _section("Skills", _skills(tool, channel)),
+        _section("Guardian profile", identity, problem, profile.display(profile.text)),
+        state,
+        skills,
     ]
     base = "\n\n".join(sections) + "\n"
     text = base + "\n" + _section(_OTHER_GUARDIANS, _other_guardians(listing, guardian)) + "\n"
-    return _pack(text, [global_notes.source, profile, guardian_notes], read_tag=text_tag(base))
+    parts = [global_notes.source, profile, guardian_notes]
+    if issue:
+        if issue["fix"] == GUARDIAN_RECORD_FIX:
+            parts.append(_Source("guardian.json", issue="unreadable", path=folder / "guardian.json"))
+        elif issue["fix"] == GUARDIAN_FOLDER_FIX:
+            parts.append(_Source("Guardians folder", issue="unreadable", path=folder.parent))
+    return _pack(text, parts, content=[_HEADER, sections[2], identity, problem, state, skills])
 
 
-def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = None, auto_rules: str = "") -> ContextPack:
+def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = None, auto_rules: str = "", import_prefix: str = "") -> ContextPack:
     path = place.worktree
     heading = _section("Place", str(path))
     if not place.sealed:
         text = f"{heading}\n\nThere is no .legion here.\n"
-        return ContextPack(text, None, text_tag(text))
+        return _pack(text, [], content=[text])
 
     workflow_root = place.main if place.private else path
     workflow = _Notes.parse(_read(workflow_root / ".legion/configuration/workflow.md", workflow_root, "workflow.md"))
@@ -244,8 +280,16 @@ def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = N
     rules_name = _rules_reference(workflow.body)
     rules = _read(path / rules_name, path, rules_name) if rules_name else _Source("")
     rules_text = rules.display(rules.text)
-    if rules_name and rules_name == auto_rules and launch_place is not None and same_path(path, launch_place.worktree) and not rules.issue:
+    if (
+        rules_name
+        and auto_rules
+        and launch_place is not None
+        and same_path(path, launch_place.worktree)
+        and not rules.issue
+        and (rules_name == auto_rules or (import_prefix and imports_rules(_read(path / auto_rules, path, auto_rules).text, import_prefix, rules_name)))
+    ):
         rules_text = f"Rules file: `{rules_name}`. Open it directly when Legion asks you to reread this place."
+    goals = _section("Goals and backlog", "Use the goals and backlog tools with " + str(place.main) + " as repo.")
     sections = [
         heading,
         _section("Overrides", personal.display_overrides()),
@@ -256,8 +300,8 @@ def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = N
             workflow.source.display(workflow.body) if not place.private else "",
             rules_text,
         ),
-        _section("Goals and backlog", "Use the goals and backlog tools with " + str(place.main) + " as repo."),
+        goals,
     ]
     text = "\n\n".join(sections) + "\n"
     parts = [workflow.source, rules] if place.private else [personal.source, workflow.source, rules]
-    return _pack(text, parts, read_tag=text_tag(text + "\0" + rules.text))
+    return _pack(text, parts, content=[heading, rules_text, goals])

@@ -4,18 +4,20 @@ import json
 from pathlib import Path
 
 from legion.core._knowledge_index import knowledge_hub
-from legion.core._launch_context import guardian_text, manual_reread
+from legion.core._launch_context import REREAD_CONTEXT, guardian_text
 from legion.core._launch_record import GuardianLaunch, tool_hooks
 from legion.core._pack import ContextPack, build_base_pack, build_place_pack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
 
 
-def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None) -> ContextPack:
+def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None, *, launch_place: Place | None = None) -> ContextPack:
     if place is not None:
-        rules = tool_hooks(launch.tool).get("rulesFile", "")
-        launch_place = find_place(launch.repo, home) if rules and launch.repo.is_dir() else None
-        return build_place_pack(home, place, launch_place=launch_place, auto_rules=rules)
+        hooks = tool_hooks(launch.tool)
+        rules = hooks.get("rulesFile", "")
+        if launch_place is None and rules and launch.repo.is_dir():
+            launch_place = find_place(launch.repo, home)
+        return build_place_pack(home, place, launch_place=launch_place, auto_rules=rules, import_prefix=hooks.get("importPrefix", ""))
     hub = knowledge_hub(str(home))
     session = f"Guardian launch: {launch.tool}/{launch.account}.\n{guardian_text(home, launch)}"
     return build_base_pack(
@@ -25,26 +27,31 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         channel=launch.channel_kind or None,
         session=session,
         knowledge=f"Knowledge hub index: {hub / '_index.md'}" if hub is not None else "",
-        reread=manual_reread(launch.tool),
+        reread=REREAD_CONTEXT,
     )
 
 
 def context_call(path: Path | None = None) -> str:
     if path is None:
         return "`context({})` or `legion mcp context`"
-    return f"`context({json.dumps({'path': str(path)}, ensure_ascii=False)})`"
+    return f"""`context({json.dumps({"path": str(path)}, ensure_ascii=False)})` or `legion mcp context -p path "{path}"`"""
 
 
 def read_prompt(calls: list[str]) -> str:
     return f"Read current context with {' and '.join(calls)}. Follow next through every page."
 
 
-def required_reads(home: Path, launch: GuardianLaunch, places: list[Place], *, hours: int = 0) -> list[str]:
+def required_reads(home: Path, launch: GuardianLaunch, places: list[Place], *, hours: int = 0, launch_place: Place | None = None) -> list[str]:
     reads = Reads(home, launch)
-    calls = []
-    if not reads.current("", overseer_pack(home, launch).read_tag, hours):
-        calls.append(context_call())
-    for place in places:
-        if not reads.current(place.key, overseer_pack(home, launch, place).read_tag, hours):
-            calls.append(context_call(place.worktree))
-    return calls
+    if places and launch_place is None and launch.repo.is_dir():
+        launch_place = find_place(launch.repo, home)
+    places_by_key = {place.key: place for place in places}
+    packs = {"": overseer_pack(home, launch)}
+    packs.update({key: overseer_pack(home, launch, place, launch_place=launch_place) for key, place in places_by_key.items()})
+    unreadable = dict.fromkeys(path for pack in packs.values() for path in pack.unreadable)
+    if unreadable:
+        paths = ", ".join(f"`{path}`" for path in unreadable)
+        raise ValueError(f"Legion cannot read these context files. Repair {paths} before continuing.")
+
+    missing = reads.missing({key: pack.read_tag for key, pack in packs.items()}, hours)
+    return [context_call(places_by_key[key].worktree if key else None) for key in packs if key in missing]
