@@ -154,7 +154,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
-| One Guardian | **Not built.** Name, character, notes, delete. Then its duties | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
+| One Guardian | **Not built.** Name, character and notes. Then its duties, then its actions | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
 | One channel | Its name, its topics, its settings, its menu, the state of its key, messages that failed, and the abilities of an own program | Rename the channel, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
 | One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
@@ -166,8 +166,8 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 Pages follow the same rules everywhere:
 
-- On the pages of a channel and a topic, what acts on the whole channel or topic stands in the section Actions, with a new key and Delete last.
-- Other actions stand in the section of the thing they act on. An action that deletes something stands apart from them.
+- What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
+- An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Every deletion, a new key and the right to give orders ask in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.

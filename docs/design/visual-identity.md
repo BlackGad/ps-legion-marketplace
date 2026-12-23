@@ -219,8 +219,6 @@ Guardian ───────────────────────�
                 +6 more lines
   Notes         3 notes
 
-  Delete this Guardian
-
 Duties ────────────────────────────────────────────────────────────────
   • developer of the shop: pages, payment and search
 ❯ • release news: write what changed in plain words,
@@ -228,6 +226,9 @@ Duties ────────────────────────�
   • developing random stuff
 
   + Add a duty
+
+Actions ───────────────────────────────────────────────────────────────
+  Delete this Guardian
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
@@ -253,6 +254,19 @@ River · Character ────────────────────�
 - The character shows its first three lines and how many more there are.
 - The row of the current choice covers all its lines.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
+
+### Actions
+
+What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
+
+| Page | Actions |
+| --- | --- |
+| Guardian | Delete |
+| Channel | Send a test message, change the key, delete |
+| Topic | Send a test message, delete |
+| Menu item | Delete |
+
+"+ Add" stays with its list, because it adds a row there.
 
 ### The danger box
 
@@ -415,6 +429,7 @@ Menu item ───────────────────────�
                   Tell me which ones I can merge now, which ones are red
                   and why, and what you do next.
 
+Actions ──────────────────────────────────────────────────────────────
   Delete this menu item
 ──────────────────────────────────────────────────────────────────────
   Back
@@ -427,7 +442,7 @@ Menu item ───────────────────────�
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- What can be done with the whole channel or topic stands in its own section Actions. Changing the key and deleting stand last, in red, and open [the danger box](#the-danger-box).
+- Changing the key and deleting are red and open [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
