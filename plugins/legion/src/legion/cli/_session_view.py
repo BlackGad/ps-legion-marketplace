@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from rich.cells import cell_len, set_cell_size
 
@@ -9,22 +9,10 @@ from legion.console import (
     Section,
     View,
 )
+from legion.core._session import activity_text
 from legion.core._session_row import SessionRow
 
-SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last used"]
-
-
-def _age(last_used: datetime, now: datetime) -> str:
-    minutes = (now - last_used) // timedelta(minutes=1)
-    if minutes < 1:
-        return "just now"
-    if minutes < 60:
-        return f"{minutes} min ago"
-    hours = minutes // 60
-    if hours < 24:
-        return f"{hours} hr ago"
-    days = hours // 24
-    return f"{days} {'day' if days == 1 else 'days'} ago"
+SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 
 
 def _title_cell(title: str) -> Cell:
@@ -40,7 +28,7 @@ def session_cells(session: SessionRow, now: datetime) -> list[Cell]:
         Cell(session.guardian_name),
         _title_cell(session.title or "no work yet"),
         Cell(session.account, role="account"),
-        Cell(_age(session.last_used, now)),
+        Cell(activity_text(session.last_activity, now)),
     ]
 
 
@@ -51,6 +39,6 @@ def session_view(sessions: list[SessionRow], *, legion: str = "legion") -> View:
     rows = []
     for session in sessions:
         *identity, used = session_cells(session, now)
-        rows.append([*identity, Cell(session.folder.name or session.folder.anchor), used, Cell("yes" if session.running else "no")])
+        rows.append([*identity, Cell(session.folder.name or session.folder.anchor), used])
     *identity_columns, used_column = SESSION_COLUMNS
-    return View([Section("Sessions"), ListPiece([*identity_columns, "Folder", used_column, "Running"], rows)])
+    return View([Section("Sessions"), ListPiece([*identity_columns, "Folder", used_column], rows)])

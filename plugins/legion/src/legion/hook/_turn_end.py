@@ -28,6 +28,7 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
+from legion.core._session_store import touch_session
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -64,6 +65,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     rule = hook_rule(launch.tool, "turnEnd")
     if not rule or event.get(rule[0]) != rule[1]:
         return {}
+    touch_session(home, launch.session_id)
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
     same_repository = same_path(launch.repo, resolve_directory(repo))

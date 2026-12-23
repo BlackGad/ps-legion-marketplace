@@ -22,17 +22,16 @@ from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
 from typing import Any, Literal
+from unittest.mock import Mock
 
-import psutil
-import pytest
-from click.testing import CliRunner, Result
-
-from app_fakes import make_link
-from dispatch_fakes import reserve
 import fake_cli
 import fake_uv
+import psutil
+import pytest
+from app_fakes import make_link
+from click.testing import CliRunner, Result
+from dispatch_fakes import reserve
 from fake_cli import (
     CONFIG,
     PLUGIN,
@@ -42,32 +41,33 @@ from fake_cli import (
 from launch_fakes import seed_guardian
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
-from legion.core import _process, _stop_event, _validate
-from legion.core import _lifetime
-from legion.core._exchange_archive import EXCHANGE_PROTOCOL
+from legion.core import (
+    _lifetime,
+    _process,
+    _stop_event,
+    _validate,
+)
 from legion.core._apply import (
     Plan,
     Step,
     StepResult,
     apply,
 )
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
-from legion.core._session_store import create_session, sessions_folder
-from settings_fakes import save_settings, settings_for
-from ssh_fake import seed_worker_identity
-
-from legion.core._settings_models import Agent, Worker
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
     CHECK_UNAVAILABLE,
     COMMAND_FAILED,
 )
+from legion.core._session_store import create_session, sessions_folder
+from legion.core._settings_models import Agent, Worker
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
-    _knowledge_hub,
     _installed_host,
+    _knowledge_hub,
     _tool_install,
     _user_path,
     _uv_tool,
@@ -80,6 +80,8 @@ from legion.services.lifecycle import (
 )
 from legion.services.repository._repository import write_guardian
 from legion.services.workers import _container
+from settings_fakes import save_settings, settings_for
+from ssh_fake import seed_worker_identity
 from waiting import WaitTimeoutError, eventually
 
 REPO = Path(__file__).resolve().parents[3]
@@ -392,7 +394,8 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     seed_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
     assert "Guardians ─" in out
-    assert out.endswith("\nGuardian  Session  State   Channel\nkeeper             asleep\n")
+    assert "Last activity" in out
+    assert ["keeper", "none"] in [line.split() for line in out.splitlines()]
     assert "Next:" not in out
     no_probe.assert_not_called()
 

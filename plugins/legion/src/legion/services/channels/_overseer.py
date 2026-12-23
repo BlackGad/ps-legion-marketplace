@@ -6,8 +6,8 @@ import re
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -46,8 +46,8 @@ from legion.core._session_store import (
     read_session,
     read_thread,
     remove_unstarted_session,
-    save_session,
     save_thread,
+    touch_session,
 )
 from legion.core._settings_models import (
     NAME_PATTERN,
@@ -440,8 +440,9 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
     if launch.pairing is not None:
         return
     if not launch.session_id:
-        launch.session_id = create_session(home, guardian, agent.tool, agent.id, repo).id
-        unstarted.callback(_discard_unstarted_session, home, launch)
+        session = create_session(home, guardian, agent.tool, agent.id, repo)
+        launch.session_id = session.id
+        unstarted.callback(_discard_unstarted_session, home, launch, session.last_activity)
         if launch.thread:
             save_thread(home, launch.session_id, launch.thread)
         return
@@ -449,7 +450,7 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
     same_folder = _home.same_path(session.folder, _home.resolve_directory(repo))
     if session.guardian != guardian or session.tool != agent.tool or session.account != agent.id or not same_folder:
         raise OverseerError(f"session {session.id} changed during launch; run legion again")
-    save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
+    touch_session(home, session.id)
     if launch.new_conversation and launch.thread:
         try:
             save_thread(home, session.id, launch.thread)
@@ -457,12 +458,11 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
             click.echo(f"Could not record the new conversation for session {session.id}. {error}", err=True)
 
 
-def _discard_unstarted_session(home: Path, launch: Launch) -> None:
+def _discard_unstarted_session(home: Path, launch: Launch, created_activity: datetime) -> None:
     with FileLock(_home.guardians_lock(home)):
         session = read_session(home, launch.session_id)
-        if session.last_used != session.created:
-            return
-        remove_unstarted_session(home, session.id)
+        if session.last_activity == created_activity:
+            remove_unstarted_session(home, session.id)
 
 
 def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None:
@@ -481,7 +481,6 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     resumed = bool(launch.session_id)
-    repository = _home.repo_key(repo)
     warnings: list[str] = []
     with ExitStack() as registration, ExitStack() as unstarted:
         with FileLock(lock):
@@ -510,10 +509,8 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                 _create_pairing_folder(kind, token, pairing_command)
                 return 0
             _admit_session(repo, home, launch, guardian, agent, unstarted)
-            claimed = frozenset([launch.pairing[1]] if launch.pairing is not None else launch.channels.values())
-            registration.enter_context(
-                _stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repository, session_id=launch.session_id, channels=claimed)
-            )
+            _stop_event.discard_crashed_launches(home)
+            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
         for warning in warnings:
             click.echo(warning, err=True)

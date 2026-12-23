@@ -12,6 +12,7 @@ import pytest
 
 from legion.core import _process, _stop_event
 from legion.core._home import run_folder
+from legion.core._launch_record import launch_path
 from waiting import eventually
 
 
@@ -29,6 +30,24 @@ def test_the_registration_goes_even_when_the_block_fails(tmp_path: Path) -> None
     with pytest.raises(RuntimeError), _stop_event.registered(tmp_path, lambda: None):
         raise RuntimeError("boom")
     assert list(run_folder(tmp_path).glob("*.pid")) == []
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_launch_cleanup_keeps_an_open_note_if_the_registration_is_old_or_unreadable(tmp_path: Path, unreadable: bool) -> None:
+    launch_id = "a" * 32
+    with _stop_event.registered(tmp_path, account=("codex", "owner-a"), launch_id=launch_id):
+        registration = run_folder(tmp_path) / f"{os.getpid()}.pid"
+        note = launch_path(tmp_path, launch_id)
+        stale = launch_path(tmp_path, "b" * 32)
+        note.touch()
+        stale.touch()
+        if unreadable:
+            registration.write_bytes(b"\xff")
+        else:
+            os.utime(registration, (100, 100))
+        _stop_event.discard_crashed_launches(tmp_path)
+        assert note.is_file()
+        assert stale.is_file() == unreadable
 
 
 @pytest.mark.integration
@@ -74,7 +93,11 @@ def test_running_removes_the_files_of_dead_processes_and_unreadable_files(tmp_pa
             raise psutil.NoSuchProcess(pid)
         return process(pid)
 
-    monkeypatch.setattr(_stop_event, "psutil", SimpleNamespace(Process=inspect, Error=psutil.Error, NoSuchProcess=psutil.NoSuchProcess, STATUS_ZOMBIE=psutil.STATUS_ZOMBIE))
+    monkeypatch.setattr(
+        _stop_event,
+        "psutil",
+        SimpleNamespace(Process=inspect, Error=psutil.Error, AccessDenied=psutil.AccessDenied, NoSuchProcess=psutil.NoSuchProcess, STATUS_ZOMBIE=psutil.STATUS_ZOMBIE),
+    )
     dead = folder / f"{dead_pid}.pid"
     dead.write_text(str(dead_pid), encoding="ascii")
     garbage = folder / "oops.pid"

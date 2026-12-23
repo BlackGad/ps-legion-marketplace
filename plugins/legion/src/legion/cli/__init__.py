@@ -921,7 +921,7 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
     _report_channel(context, lambda: [_channel.add(_home.legion_home(context.obj), channel_id, kind, target, guardian)])
 
 
-@channel.command("remove", help="Remove a channel binding while its Guardian is asleep")
+@channel.command("remove", help="Remove a channel binding")
 @click.option("--id", "channel_id", required=True)
 @click.pass_context
 def channel_remove(context: click.Context, channel_id: str) -> None:

@@ -8,14 +8,13 @@ from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
     is_member,
-    read_guardian_launch,
 )
-from legion.core._session import CALL_ID_PATTERN
+from legion.core._session import CALL_ID_PATTERN, activity_text
 from legion.core._session_rename import rename_session
 from legion.core._session_row import session_rows
 from legion.core._session_store import read_session
 from legion.core._validate import problem_line
-from legion.services.repository._repository import RepositoryError, require_registered_guardian
+from legion.services.repository._repository import RepositoryError, calling_guardian
 
 OPEN = "Run `legion` to start or continue a Guardian session."
 REFUSAL = f"This chat cannot use that Guardian session. {OPEN}"
@@ -26,12 +25,10 @@ MEMBER = "Legion members do not use MCP tools"
 def overseer_launch(home: Path, environment: Mapping[str, str], session: str | None) -> GuardianLaunch | None:
     if is_member(environment):
         raise ValueError(MEMBER)
-    identifier = environment.get(LAUNCH_ID, "")
     try:
-        launch = require_registered_guardian(home, "overseer", launch_id=identifier, match_session=True)
+        launch = calling_guardian(home, launch_id=environment.get(LAUNCH_ID, ""))
     except RepositoryError:
-        receipt = read_guardian_launch(home, identifier)
-        if session or (receipt is not None and receipt.call_id):
+        if session:
             raise ValueError(REFUSAL) from None
         return None
     if not launch.call_id:
@@ -51,7 +48,7 @@ def overseer_launch(home: Path, environment: Mapping[str, str], session: str | N
 
 def overseer_list(home: Path) -> str:
     problems: list[str] = []
-    sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'}{' · running' if row.running else ''}" for row in session_rows(home, problems.append)[:5]]
+    sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'} · {activity_text(row.last_activity)}" for row in session_rows(home, problems.append)[:5]]
     try:
         guardians = [f"- {problem_line(row.problem)}" if row.problem else f"- {row.name} ({row.id}) · {', '.join(row.duties)}" for row in guardian_rows(home)]
     except ValueError as error:
@@ -63,5 +60,5 @@ def overseer_list(home: Path) -> str:
 
 
 def overseer_title(home: Path, launch: GuardianLaunch, title: str) -> str:
-    renamed = rename_session(home, launch.session_id, title, launch_id=launch.launch_id)
+    renamed = rename_session(home, launch.session_id, title, by_owner=False)
     return f'Session title set to "{title}".' if renamed else f'Session title is already "{title}".'

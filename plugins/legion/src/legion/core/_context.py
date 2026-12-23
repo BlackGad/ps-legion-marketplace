@@ -10,8 +10,8 @@ from legion.core._launch_record import GuardianLaunch, tool_hooks
 from legion.core._pack import ContextPack, build_base_pack, build_place_pack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
+from legion.core._session import activity_text
 from legion.core._session_handoff import read_handoff
-from legion.core._session_row import running_session_ids
 from legion.core._session_store import list_sessions
 
 
@@ -32,7 +32,6 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     if not others:
         return "\n".join([*lines, "None."])
     lines.extend(['For information about their work. To read one in full, call `context({"session":"<short ID>"})`.', ""])
-    running = running_session_ids(home).get(launch.guardian, set())
     for session in others:
         part = read_handoff(home, session.id)
         if part.state == "damaged":
@@ -42,8 +41,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
         else:
             preview = part.message
         title = _one_line(session.title or "untitled")
-        active = " · running" if session.id in running else ""
-        lines.append(f"    {session.id} · {title} · {session.last_used.isoformat(timespec='seconds')}{active} · {_one_line(preview)}")
+        lines.append(f"    {session.id} · {title} · {activity_text(session.last_activity)} · {_one_line(preview)}")
     return "\n".join(lines)
 
 

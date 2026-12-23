@@ -2,8 +2,8 @@ import builtins
 import io
 import json
 import os
-import stat
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -14,11 +14,11 @@ from cli_runner import run
 from fake_cli import write_shim
 from launch_fakes import seed_guardian
 from launcher_fakes import only_on_path
-
-from legion.services.channels import _channel
 from legion.core import _validate
-from legion.core._home import REQUIRED_FILES, repo_key, settings_path
-from legion.core._stop_event import registered
+from legion.core._home import REQUIRED_FILES, settings_path
+from legion.core._launch_record import launch_path, publish_launch
+from legion.core._session_store import create_session
+from legion.services.channels import _channel
 from waiting import eventually
 
 if sys.platform == "win32":
@@ -152,9 +152,12 @@ def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path, active: boo
         {"id": "valid", "kind": "telegram", "target": "2", "guardian": "other"},
     ]
     path.write_text(json.dumps(data), encoding="utf-8")
-    channels = frozenset({"stale"}) if active else frozenset()
-    with registered(home, account=("claude", "claude1"), launch_id="a" * 32, guardian="keeper", repo=repo_key(home), session_id="7c1e", channels=channels):
-        assert _channel.remove(home, "stale") == ("removed: channel stale from session 7c1e." if active else "removed: channel stale")
+    expected = "removed: channel stale"
+    if active:
+        session = create_session(home, "keeper", "claude", "claude1", home)
+        publish_launch(launch_path(home, "a" * 32), session.tool, session.account, guardian=session.guardian, repo=home, channel="stale", session_id=session.id)
+        expected += f" from session {session.id} (active just now)."
+    assert _channel.remove(home, "stale") == expected
     assert saved_channels(home) == [data["channels"][1]]
 
 
@@ -175,28 +178,32 @@ def test_remove_names_the_session_and_leaves_it_running(home: Path, capsys: pyte
     repo = home / "active-repo"
     repo.mkdir()
     ready = home / "registered"
+    session = create_session(home, "keeper", "claude", "claude1", repo)
     script = """
 import sys
 from pathlib import Path
-from legion.core._home import repo_key
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._stop_event import registered
 
 home, repo = Path(sys.argv[1]), Path(sys.argv[2])
 launch_id = "a" * 32
-with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo), session_id="7c1e", channels=frozenset({"my-telegram"})):
+with registered(home, account=("claude", "claude1"), launch_id=launch_id):
     if sys.argv[4] == "published":
-        publish_launch(launch_path(home, launch_id), "claude", "claude1", guardian="keeper", repo=repo, channel="my-telegram")
+        publish_launch(launch_path(home, launch_id), "claude", "claude1", guardian="keeper", repo=repo, channel="my-telegram", session_id=sys.argv[5])
     Path(sys.argv[3]).touch()
     sys.stdin.read(1)
 """
-    with subprocess.Popen([sys.executable, "-c", script, str(home), str(repo), str(ready), receipt], stdin=subprocess.PIPE, text=True) as child:
+    with subprocess.Popen([sys.executable, "-c", script, str(home), str(repo), str(ready), receipt, session.id], stdin=subprocess.PIPE, text=True) as child:
         try:
             wait_for_file(ready, child)
             assert legion(home, *add_words()) == 0
             assert capsys.readouterr().out == "added: channel my-telegram\n"
             assert legion(home, *REMOVE) == 0
-            assert capsys.readouterr().out == "removed: channel my-telegram from session 7c1e. The tool's receiver can keep reading until the tool closes.\n"
+            output = capsys.readouterr().out
+            if receipt == "published":
+                assert output.splitlines() == [f"removed: channel my-telegram from session {session.id} (active just now). The tool's receiver can keep reading until the tool closes."]
+            else:
+                assert output.splitlines() == ["removed: channel my-telegram"]
             assert saved_channels(home) == []
             assert child.poll() is None
         finally:
@@ -207,8 +214,9 @@ with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardi
 def test_remove_allows_a_console_only_session_of_the_same_guardian(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert legion(home, *add_words()) == 0
     capsys.readouterr()
-    with registered(home, account=("claude", "claude1"), launch_id="a" * 32, guardian="keeper", repo=repo_key(home), session_id="7c1e"):
-        assert legion(home, *REMOVE) == 0
+    session = create_session(home, "keeper", "claude", "claude1", home)
+    publish_launch(launch_path(home, "a" * 32), session.tool, session.account, guardian=session.guardian, repo=home, channel="", session_id=session.id)
+    assert legion(home, *REMOVE) == 0
     assert capsys.readouterr().out == "removed: channel my-telegram\n"
 
 

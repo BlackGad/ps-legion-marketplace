@@ -4,8 +4,8 @@ import os
 import re
 import shutil
 import stat
-from functools import partial
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import click
@@ -19,11 +19,15 @@ from legion.core._apply import (
     approve_plan,
 )
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import guardians_lock, repo_key
-from legion.core._launch_record import LAUNCH_ID, is_member
+from legion.core._home import guardians_lock, same_path
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    is_member,
+    session_activity_labels,
+    session_launches,
+)
 from legion.core._output import error_line
 from legion.core._run import run_command
-from legion.core._stop_event import awake_launches
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.dispatch import DispatchError, read_dispatches
 from legion.services.repository._guard import guard
@@ -207,12 +211,10 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    caller = require_guardian(repo, home).launch_id if LAUNCH_ID in os.environ else ""
-
-    key = repo_key(repo)
-    peers = sorted({row.session_label for row in awake_launches(home) if row.repository == key and row.launch_id != caller})
+    own = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
+    peers = session_activity_labels(home, (row for row in session_launches(home) if same_path(row.repo, repo) and row.session_id != own))
     if peers:
-        click.echo(f"Open sessions affected: {', '.join(peers)}.")
+        click.echo(f"Sessions affected: {', '.join(peers)}.")
     unfinished = _unfinished_dispatches(home, repo)
     if unfinished:
         click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
