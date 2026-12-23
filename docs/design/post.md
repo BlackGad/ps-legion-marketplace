@@ -636,10 +636,10 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Action | What happens |
 | --- | --- |
 | Status, Limits, Inbox | Legion answers in the same topic at once. This needs no Guardian and uses no quota |
-| Guardian message | The text that the owner prepared goes to the Guardian of the topic where the item is chosen |
+| Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
 - `status`, `limits` and `inbox` are reserved words. They always mean their own action.
-- A Guardian message counts the same as text that the owner types in that topic, not more.
+- For a Guardian, a message counts the same as text that the owner types in that topic, not more.
 - In a topic without a Guardian the prepared text goes to a mailbox, as information. This is the mailbox of the topic's repository. If the topic has no repository or several, the letter waits in the [Inbox](console.md#interactive-pages) without an address, and the owner gives it to a Guardian.
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
