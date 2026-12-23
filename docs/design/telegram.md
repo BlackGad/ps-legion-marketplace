@@ -8,9 +8,10 @@
 | --- | --- |
 | Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
 | [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, and the address such as `@my_test_bot`. Then it shows a code, and the owner sends it to the bot |
-| [Capabilities](post.md#capabilities) | Everything except threads. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
+| [Capabilities](post.md#capabilities) | All of them. Files up to 20 MB in and 50 MB out, text up to 4,096 characters |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
+| Emojis | Only those that Telegram allows as a reaction. A bot can put one on each message |
 | Commands | All of them |
 
 ## Rules
@@ -35,4 +36,4 @@ The name and picture of the bot belong to @BotFather. Legion does not change the
 
 ## To try first
 
-Try topic creation, renaming, switching the mode, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.
+Try topic creation, renaming, switching the mode, emojis, file limits and recovery after a stop with a test bot before relying on them. Telegram does not say what a person sees of the old topics in simple mode.

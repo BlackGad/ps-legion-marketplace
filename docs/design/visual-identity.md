@@ -373,8 +373,7 @@ Capabilities ──────────────────────�
   ✓ Simple mode   the whole channel is one place
   ✓ Topics mode   separate places inside
   ✓ Menu          shows your list of commands
-  ✓ Replies       shows what a message answers
-  – Threads       no
+  ✓ Emojis        puts one on your message
   ✓ Files in      files, images, voice · up to 20 MB
   ✓ Files out     files, images, voice · up to 50 MB
   ✓ Text          Markdown · up to 4,096 characters

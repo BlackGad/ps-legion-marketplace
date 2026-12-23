@@ -253,16 +253,13 @@ A Guardian can have several sessions. Post records the sending session with each
 | Letter | Session to notify |
 | --- | --- |
 | A reply from the owner or a Guardian, including a delegated result | The one that sent the message it answers |
-| A message in a talk topic of an own program that names only its thread | The one of this Guardian that sent the last message in that thread, in this topic and since its last change. If there is none, the next row counts |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Any open session that [works there](#answering-a-letter) |
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Notices leave access to the mailbox unchanged.
 
-If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again.
-
-If a message names only its thread, Post says so in the letter. A bare answer such as “yes” in it answers nothing, because it could mean an old question. The session asks again and offers [one phrase for each action](#messages-from-outside). Such a phrase is not a bare answer.
+If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again and offers [one phrase for each action](#messages-from-outside).
 
 ## Answering a letter
 
@@ -457,8 +454,7 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
     "outgoing": true,
     "modes": ["simple", "topics"],
     "menu": true,
-    "replies": true,
-    "threads": false,
+    "emojis": ["👍", "👀", "🎉"],
     "text": { "format": "markdown", "maxCharacters": 4096 },
     "files": {
       "incoming": { "kinds": ["file", "image", "voice"], "maxMegabytes": 20 },
@@ -474,7 +470,7 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 | `outgoing` | Carries messages from Legion |
 | `modes` | `simple`: the whole channel is one place. `topics`: it has separate places inside |
 | `menu` | Can show [a menu](#the-menu) |
-| `replies`, `threads` | Shows what a message answers, and to which thread it belongs |
+| `emojis` | The emojis that a Guardian can put on a message as a reaction |
 | `text` | Its text format and the longest text of one message |
 | `files` | The kinds of files for each direction, and the largest size if the channel has a limit |
 
@@ -649,8 +645,8 @@ The answer to the Guardian lists the topics that Post **accepted** the message f
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
 | `PUT /channel/capabilities` | Say [what the program can do](#capabilities) |
-| `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` and the `thread` that it is in |
-| `GET /channel/entries` | List what waits for this program: messages and [commands](#commands-for-a-channel) |
+| `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
+| `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
 | `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
 | `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
@@ -676,6 +672,18 @@ The text of a message is JSON and names its files:
 Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
 
 The files stay until the program reports a result that ends the entry.
+
+#### Emojis
+
+A Guardian can put an emoji on a message instead of writing one, for example 👀 for "I am on it". It comes as its own kind of entry and names the program's own message ID:
+
+```json
+{ "id": "e45", "kind": "reaction", "topic": "t7", "message": "m812", "emoji": "👀" }
+```
+
+- Only an emoji from the list in the [capabilities](#capabilities) is accepted. Otherwise the Guardian gets that list back and can write a message.
+- A new emoji of the same Guardian on the same message replaces the last one.
+- An emoji from the owner reaches nobody and never counts as a yes.
 
 #### Commands for a channel
 
@@ -734,8 +742,8 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 | Result | Meaning | What Post does |
 | --- | --- | --- |
-| `done` | The command is carried out. Only for a command | Ends the entry |
-| `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became, and names their thread if there is one | Ends the entry |
+| `done` | The command or reaction is carried out. Not for a message | Ends the entry |
+| `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became | Ends the entry |
 | `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of seven days stays |
 | `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
 | `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
@@ -744,7 +752,7 @@ After `done`, `arrived` or `failed`, a later result changes nothing. If only som
 
 One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post stores the IDs of a program as plain text and reads no meaning into them.
 
-`answers` holds a message ID from a result, and `thread` names a thread. Post looks for both only in the topic that the message names. They are two different facts. Only `answers` ties a message to a question. A program that knows only the thread leaves `answers` out.
+`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. It ties a message to a question, so a bare "yes" reaches the right session and counts for the right question. A channel that does not know it leaves it out, and then the session asks again.
 
 ## Keys
 
