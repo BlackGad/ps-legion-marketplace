@@ -57,7 +57,7 @@ _MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
 _LAUNCH_HELP = "Start the overseer"
 _OWNER_COMMAND_GROUPS = (
     ("Start work", ("pick", "run")),
-    ("See how things are", ("status", "limits", "goals", "backlog")),
+    ("See how things are", ("status", "limits", "guardian", "session", "goals", "backlog")),
     ("Keep Legion installed", ("install", "update", "uninstall", "service")),
     ("Accounts and machines", ("account", "remote", "container")),
     ("Talking to the overseer", ("channel",)),
@@ -128,7 +128,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
     if _is_member() and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "status", "limits", "goals", "backlog", "update", "container", "channel", "account", "service"}:
+    if command in {"mcp", "status", "limits", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
         context.obj = home
         return
     _select_home(context, home)
@@ -557,6 +557,75 @@ def status(context: click.Context, as_json: bool, no_color: bool, width: int | N
 
         home = _home.legion_home(context.meta["session_home"])
         _write_view(status_view(report, home=home, legion=_owner_command(context)), no_color=no_color, width=width)
+
+
+@main.group(help="See your Guardians")
+def guardian() -> None:
+    pass
+
+
+@guardian.command("list", help="List Guardians and their running sessions")
+@click.option("--json", "as_json", is_flag=True, help="Print Guardian rows as JSON.")
+@no_color_option
+@width_option
+@click.pass_context
+def guardian_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._answer import exit_with_error, print_answer
+    from legion.cli._guardian_view import guardian_view
+    from legion.core._guardian_row import guardian_rows
+
+    _select_home(context, context.obj, as_json=as_json)
+    try:
+        rows = guardian_rows(_home.legion_home(context.meta["session_home"]))
+    except ValueError as error:
+        if as_json:
+            exit_with_error(context, str(error))
+        raise click.ClickException(str(error)) from None
+    if as_json:
+        print_answer([row.model_dump(mode="json") for row in rows])
+    else:
+        _write_view(guardian_view(rows, legion=_owner_command(context)), no_color=no_color, width=width)
+
+
+@main.group(help="See and rename your sessions")
+def session() -> None:
+    pass
+
+
+@session.command("list", help="List sessions, newest first")
+@click.option("--json", "as_json", is_flag=True, help="Print session rows as JSON.")
+@no_color_option
+@width_option
+@click.pass_context
+def session_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
+    from legion.cli._answer import print_answer
+    from legion.cli._session_view import session_view
+    from legion.core._session_row import session_rows
+
+    _select_home(context, context.obj, as_json=as_json)
+    warnings: list[str] = []
+    rows = session_rows(_home.legion_home(context.meta["session_home"]), warnings.append)
+    if as_json:
+        print_answer([row.model_dump(mode="json") for row in rows], warnings=warnings)
+    else:
+        _write_view(session_view(rows, legion=_owner_command(context)), no_color=no_color, width=width)
+        _write_diagnostics(warnings, as_json, no_color=no_color, width=width)
+
+
+@session.command("rename", help="Give a session a title")
+@click.argument("short_id")
+@click.argument("title")
+@click.pass_context
+def session_rename(context: click.Context, short_id: str, title: str) -> None:
+    from legion.core._session_rename import rename_session
+
+    _select_home(context, context.obj)
+    home = _home.legion_home(context.meta["session_home"])
+    try:
+        renamed = rename_session(home, short_id, title, list_command=f"{_owner_command(context)} session list")
+    except (OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from None
+    click.echo(f"Renamed session {renamed.id}." if renamed else "skip: session title (already done)")
 
 
 @main.command(

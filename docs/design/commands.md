@@ -72,6 +72,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
 | `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. |
+| `guardian list`, `session list` | Add `--json` for the rows behind the console lists. |
 | `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
 
 For a whole response, `data` matches the MCP tool result for the same operation and inputs.
@@ -289,7 +290,7 @@ way, so learning one teaches the rest.
 | Group | Commands | For |
 | --- | --- | --- |
 | Start work | `legion`, `pick`, `run` | Open the overseer, choose which account leads it, or run an account's own CLI. |
-| See how things are | `status`, `limits`, `goals`, `backlog` | Everything about this machine and repository, account quota, the roadmap and parked requests. |
+| See how things are | `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See machine and repository status, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
 | Talking to the overseer | `channel` | List, add, remove or check the owner's chat bindings. |

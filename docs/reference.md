@@ -228,7 +228,7 @@ An outlander is your default `~/.claude`, `~/.codex` or `~/.copilot` folder when
 
 For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Put `--home <folder>` before the verb to select a home. Otherwise Legion uses `LEGION_HOME` when set or your login home. Text status can finish pending setup.
 
-Status, limits, account and channel lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
+Status, limits, the account, channel, Guardian and session lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
 
 Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID a usable `profile.md` and a `guardian.json` with a name and duties. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
 
@@ -321,6 +321,9 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | --- | --- |
 | `legion [--guardian <id>] [--channel <id> \| --no-channel]` | Start the assigned Guardian or launch a named peer. |
 | `legion pick [--guardian <id>] [--channel <id> \| --no-channel]` | Choose the overseer's account and at most one channel selector. |
+| `legion guardian list [--json]` | See each Guardian's ID, name, duties and running session IDs. If a Guardian needs a repair, the list shows its ID and the fix. |
+| `legion session list [--json]` | See sessions from every folder, most recently used first, with their short ID, Guardian, title, account, folder, last use and running state. JSON gives the exact last-used time. |
+| `legion session rename <short id> <title>` | Give a session an owner-chosen title. Use the full short ID or a unique prefix and quote titles with spaces, such as `legion session rename 7c1e "Shop payments"`. |
 | `legion mcp context` | Read this Guardian launch's full context as Markdown in `data`. Run it from the launch's repository. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading all of the launch context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
