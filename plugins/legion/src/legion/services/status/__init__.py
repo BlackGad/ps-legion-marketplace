@@ -28,12 +28,12 @@ from legion.services.strategy import (
 from legion.services.lifecycle import _targets
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.services.lifecycle._catalog import load_catalog
+from legion.core._guardian_store import list_guardians
 from legion.core._home import (
     guardian_profile,
     handoff_path,
     legion_home,
     owner_path_safe,
-    scan_guardians,
     settings_path,
 )
 from legion.core._launch_record import read_registered_guardian_launch
@@ -261,8 +261,9 @@ def _container_login_file(home: Path, agent: Agent, settings: PersonalisationSet
 
 
 def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
+    issues: list[str] = []
     try:
-        guardians, issues = scan_guardians(home)
+        guardians = list_guardians(home, issues=issues)
     except (OSError, ValueError) as error:
         problems.append(finding(" ".join(str(error).split()), "Use a readable .legion/guardians folder without links"))
         return []
@@ -270,8 +271,12 @@ def _guardian_profiles(home: Path, problems: list[Problem]) -> list[str]:
         "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
     )
     for issue in issues:
-        problems.append(finding(" ".join(issue.split()), fix))
-    return guardians
+        remedy = "Restore a regular guardian.json with a name and one or more duties" if "/guardian.json" in issue else fix
+        problems.append(finding(" ".join(issue.split()), remedy))
+    for identifier, guardian in guardians.items():
+        if guardian is None:
+            problems.append(finding(f"{identifier}/guardian.json is missing", f"Run legion --guardian {identifier} in a terminal to set its name and duty"))
+    return list(guardians)
 
 
 def _channel_status(

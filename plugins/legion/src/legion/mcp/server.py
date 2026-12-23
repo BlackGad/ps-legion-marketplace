@@ -214,7 +214,7 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
         return await paged("context", produce, home=context_home, scope=[launch.launch_id], page=page, tag=tag, max_tokens=max_tokens, complete=complete)
 
     @server.tool(
-        description="Save one durable owner choice or lesson for later sessions. Requires a Guardian launch for the repository.",
+        description="Save one durable owner choice or lesson for later sessions. Use scope guardian for the calling Guardian's own notes. Requires a Guardian launch for the repository.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False),
     )
     async def context_write(action: Literal["add"], text: str, repo: str | None = None, scope: MemoryScope = "repo", override: bool = False) -> Annotated[CallToolResult, MemoryReceipt]:

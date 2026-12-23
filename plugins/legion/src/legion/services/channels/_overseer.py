@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Optional
 
 import click
 from filelock import FileLock, Timeout
@@ -24,9 +24,15 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import clean_context_folders, overseer_pack
+from legion.core._guardian import Guardian, validate_duty, validate_name
+from legion.core._guardian_store import (
+    create_guardian,
+    list_guardians,
+    read_guardian,
+    save_guardian,
+)
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -37,6 +43,7 @@ from legion.core._launch_record import (
     read_registered_guardian_launch,
     read_thread,
 )
+from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -55,6 +62,7 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
+from legion.services.channels._guardian_choice import GuardianChoice, GuardianSelection
 from legion.services.repository import _repository
 
 WINDOWS = sys.platform == "win32"
@@ -77,9 +85,6 @@ class LastLaunch(BaseModel):
     session: str = ""
 
 
-GuardianSelection = Literal["assigned", "explicit", "first"]
-
-
 # The account starts through legion's own account launch, in this terminal or in a new Terminal tab.
 class Launch(BaseModel):
     account: str
@@ -91,6 +96,7 @@ class Launch(BaseModel):
     setup_project: bool = False
     had_scaffold: bool = False
     profile: str | None = None
+    identity: Guardian | None = None
     saved: LastLaunch | None = None
     environment: dict[str, str] = Field(default_factory=dict)
     channels: dict[str, str] = Field(default_factory=dict)
@@ -283,18 +289,44 @@ def _missing_guardian(repo: Path) -> OverseerError:
     return OverseerError(f"no Guardian is assigned to {repo}; run legion in a terminal or pass --guardian <id>")
 
 
-def _ask_guardian(home: Path) -> tuple[str, str | None]:
-    guardians, _ = _home.scan_guardians(home)
+def _choose_guardian(home: Path) -> str | None:
+    guardians = list_guardians(home)
     if guardians:
-        for number, guardian in enumerate(guardians, 1):
-            click.echo(f"{number}) {guardian}")
+        for number, (identifier, guardian) in enumerate(guardians.items(), 1):
+            label = f"{guardian.name} ({identifier})" if guardian and guardian.name != identifier else identifier
+            click.echo(f"{number}) {label}")
         create = len(guardians) + 1
         click.echo(f"{create}) Create a new Guardian")
         choice = click.prompt(f"Type the number of a Guardian to assign, or {create} to create a new one", type=click.IntRange(1, create))
         if choice < create:
-            return guardians[choice - 1], None
-    while not (name := click.prompt("Guardian name", default="", show_default=False).strip()):
-        click.echo("Guardian name cannot be blank.")
+            return list(guardians)[choice - 1]
+    return None
+
+
+def _ask_name(default: str) -> str:
+    while True:
+        name = click.prompt("Guardian name", default=default).strip()
+        try:
+            validate_name(name)
+        except ValueError as error:
+            click.echo(str(error))
+        else:
+            return name
+
+
+def _ask_duty() -> str:
+    while True:
+        duty = click.prompt("Guardian duty", default="developer").strip()
+        try:
+            validate_duty(duty)
+        except ValueError as error:
+            click.echo(str(error))
+        else:
+            return duty
+
+
+def _new_guardian(home: Path) -> Guardian:
+    name = _ask_name("Guardian")
     words = [re.sub(r"[^a-z0-9-]", "", word) for word in name.lower().split()]
     base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
     folder = _home.guardians_folder(home)
@@ -304,11 +336,15 @@ def _ask_guardian(home: Path) -> tuple[str, str | None]:
         guardian = f"{base}-{suffix}"
         suffix += 1
     click.echo(f"Guardian id: {guardian}")
+    return Guardian(guardian, name, [_ask_duty()])
+
+
+def _ask_profile(name: str) -> str:
     tone = click.prompt("Persona and tone (optional, you can change it later in conversation)", default="", show_default=False).strip()
     profile = f"# {name}\n"
     if tone:
         profile += f"\n## Persona and tone\n{tone}\n"
-    return guardian, profile
+    return profile
 
 
 def _check_admission(home: Path, guardian: str, profile: str | None) -> None:
@@ -325,16 +361,33 @@ def _check_admission(home: Path, guardian: str, profile: str | None) -> None:
         raise OverseerError(f"Guardian {guardian} does not exist")
 
 
-def _select_guardian(repo: Path, home: Path, explicit: str | None) -> tuple[str, GuardianSelection, str | None]:
-    assigned = _repository.read_guardian(repo, home)
-    if explicit is not None:
-        return explicit, "explicit", None
-    if assigned is not None:
-        return assigned, "assigned", None
+def _needs_identity(guardian: str) -> OverseerError:
+    return OverseerError(f"Guardian {guardian} needs a name and duty. Run legion --guardian {guardian} in a terminal.")
+
+
+def _select_guardian(repo: Path, home: Path, explicit: str | None) -> GuardianChoice:
+    guardian = explicit
+    selection: GuardianSelection = "explicit"
+    if guardian is None:
+        guardian = _repository.read_guardian(repo, home)
+        selection = "assigned"
+        if guardian is None:
+            if not interactive():
+                raise _missing_guardian(repo)
+            selection = "first"
+            guardian = _choose_guardian(home)
+            if guardian is None:
+                identity = _new_guardian(home)
+                profile = _ask_profile(identity.name)
+                _check_admission(home, identity.id, profile)
+                return GuardianChoice(identity.id, selection, identity, profile)
+    _check_admission(home, guardian, None)
+    if read_guardian(home, guardian) is not None:
+        return GuardianChoice(guardian, selection)
     if not interactive():
-        raise _missing_guardian(repo)
-    guardian, profile = _ask_guardian(home)
-    return guardian, "first", profile
+        raise _needs_identity(guardian)
+    identity = Guardian(guardian, _ask_name(_guardian_name(home, guardian)), [_ask_duty()])
+    return GuardianChoice(guardian, selection, identity)
 
 
 @contextmanager
@@ -349,13 +402,22 @@ def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
     if assigned is not None and assigned != guardian and launch.selection != "explicit":
         raise OverseerError("the assigned Guardian changed during launch; run legion again")
     _check_admission(home, guardian, launch.profile)
+    identity = launch.identity
+    if identity is not None and identity.id != guardian:
+        raise OverseerError("The Guardian details do not match this launch. Run legion again.")
+    existing = read_guardian(home, guardian)
+    if existing is None and identity is None:
+        raise _needs_identity(guardian)
     # The caller checks the channel and prepares the project when needed before committing the claim.
     yield guardian
+    if identity is not None and existing is None:
+        if launch.profile is None:
+            save_guardian(home, identity)
+        else:
+            create_guardian(home, identity, launch.profile)
     if assigned is None:
         for line in _repository.write_guardian(repo, guardian):
             click.echo(line)
-    if launch.profile is not None:
-        _home.create_guardian(home, guardian, launch.profile)
 
 
 def _pairing_descriptor(kind: str) -> tuple[ChannelDescriptor, ChannelState]:
@@ -582,6 +644,8 @@ def _check_pairing_account(settings: PersonalisationSettings, kind: str, account
 
 def _guardian_name(home: Path, guardian: str) -> str:
     try:
+        if identity := read_guardian(home, guardian):
+            return identity.name
         profile = _home.guardian_profile(home, guardian)
         if profile.is_file():
             for line in profile.read_text(encoding="utf-8").splitlines():
@@ -702,8 +766,8 @@ def run(
     needs_setup = any(not (scaffold / name).is_file() for name in _home.REQUIRED_FILES)
     if project.exists():
         _validate_project(project)
-    guardian, selection, profile = _select_guardian(repo, home, guardian)
-    _check_admission(home, guardian, profile)
+    choice = _select_guardian(repo, home, guardian)
+    guardian, selection = choice.id, choice.selection
     pairing_command = "this again"
     if selection == "first" and pair is None and not (pick or channels or no_channel):
         owned = {row.kind for row in settings.channels if row.guardian == guardian}
@@ -727,15 +791,15 @@ def run(
         eligible = settings.model_copy(update={"agents": _pairing_agents(settings, required)})
         selected = _select(eligible, account, required, (), None, guardian)
         launch, _, _ = _launch(settings, selected, (), arguments, "", home, repo=repo, guardian=guardian, pairing=(pairing_kind, pair))
-        launch.selection, launch.profile = selection, profile
+        launch.selection, launch.profile, launch.identity = selection, choice.profile, choice.identity
         launch.had_scaffold = had_scaffold
         return _start_pairing(repo, home, launch, needs_setup=needs_setup, pairing_command=pairing_command)
     if needs_setup and not interactive():
         raise OverseerError(SETUP_QUESTION)
     launch, resume = _select_launch(repo, home, settings, guardian, account, tool, channels, arguments, no_channel=no_channel, pick=pick)
-    launch.selection, launch.profile = selection, profile
+    launch.selection, launch.profile, launch.identity = selection, choice.profile, choice.identity
     launch.had_scaffold = had_scaffold
-    if needs_setup and not _confirm_repository_setup(retry=profile is not None):
+    if needs_setup and not _confirm_repository_setup(retry=choice.profile is not None):
         return 0
     launch.setup_project = needs_setup
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"

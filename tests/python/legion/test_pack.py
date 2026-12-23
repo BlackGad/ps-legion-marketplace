@@ -3,7 +3,8 @@ import sys
 from pathlib import Path
 
 import pytest
-
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import create_guardian
 from legion.core._home import repository_notes_path
 from legion.core._pack import (
     ContextPack,
@@ -67,6 +68,27 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     assert "Current activity" not in pack.text
     boundary = pack.text.splitlines()[1]
     assert all(word in boundary for word in ("secrets", "credentials", "owner-only approvals", "member never starts agents or messages the owner"))
+
+
+def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    repo = tmp_path / "repo"
+    profile = create_guardian(home, Guardian("river", "River Keeper", ["developer", "release news"]), "Keep it short.")
+    profile.with_name("notes.md").write_text("My recurring preference.", encoding="utf-8")
+    peer = create_guardian(home, Guardian("stone", "Stone Keeper", ["reviewer", "release news"]), "Peer character.")
+    peer.with_name("notes.md").write_text("Peer preference.", encoding="utf-8")
+    unfinished = create_guardian(home, Guardian("fern", "Fern", ["developer"]), "Other character.")
+    unfinished.with_name("guardian.json").unlink()
+    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="river"), tool="codex")
+    assert "River Keeper (river)\n\nDuties\n\n- developer\n- release news" in pack.text
+    assert "Keep it short." in pack.text
+    assert "My recurring preference." in pack.text
+    assert pack.text.split("## Other Guardians\n\n", 1)[1].split("\n\n", 1)[0].splitlines() == [
+        "- fern — name and duty needed",
+        "- Stone Keeper (stone) — reviewer | release news",
+    ]
+    assert "Peer character." not in pack.text
+    assert "Peer preference." not in pack.text
 
 
 @pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])

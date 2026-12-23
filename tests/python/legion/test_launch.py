@@ -14,7 +14,7 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from foundry_fakes import Bench
-from launch_fakes import ACCOUNT_RUNNER
+from launch_fakes import ACCOUNT_RUNNER, seed_guardian
 from launcher_fakes import (
     WINDOWS,
     agent,
@@ -53,7 +53,7 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     (repo / ".legion/guardian").write_text("fixture-guardian\n", encoding="utf-8")
-    _home.create_guardian(repo, "fixture-guardian", "# Fixture\n")
+    seed_guardian(repo, "fixture-guardian", "# Fixture\n")
     return Launch(account=account, home=str(repo), arguments=arguments, guardian="fixture-guardian")
 
 

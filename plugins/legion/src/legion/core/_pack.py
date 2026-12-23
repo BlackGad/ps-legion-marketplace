@@ -2,12 +2,15 @@
 
 import re
 import stat
+from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import list_guardians
 from legion.core._home import (
     check_guardian_id,
     handoff_path,
@@ -84,6 +87,8 @@ class PackSources:
     global_notes: _Notes
     workflow: _Notes
     profile: _Source
+    guardian_notes: _Source
+    guardians: dict[str, Guardian | None]
     shared: bool
     guardian: str | None
 
@@ -187,8 +192,35 @@ def read_pack_sources(home: Path, repo: Path, *, mode: str, guardian: str | None
     workflow = _Notes.parse(_read(repo / ".legion/configuration/workflow.md", repo, "workflow.md"))
     global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
     personal = _Notes.parse(_read(repository_notes_path(home, repo), home, "repository notes.md")) if shared else workflow
-    profile = _read(home / ".legion/guardians" / guardian / "profile.md", home, "profile.md") if guardian else _Source("profile.md", issue="missing")
-    return PackSources(home, repo, personal, global_notes, workflow, profile, shared, guardian)
+    profile = _Source("profile.md", issue="missing")
+    guardian_notes = _Source("Guardian notes.md")
+    guardians = {}
+    if guardian:
+        folder = home / ".legion/guardians" / guardian
+        profile = _read(folder / "profile.md", home, "profile.md")
+        guardian_notes = _read(folder / "notes.md", home, "Guardian notes.md")
+        with suppress(OSError, ValueError):
+            guardians = list_guardians(home)
+    return PackSources(home, repo, personal, global_notes, workflow, profile, guardian_notes, guardians, shared, guardian)
+
+
+def _guardian_identity(guardian: Guardian | None) -> str:
+    if guardian is None:
+        return ""
+    duties = "\n".join(f"- {duty}" for duty in guardian.duties)
+    return f"{guardian.name} ({guardian.id})\n\nDuties\n\n{duties}"
+
+
+def _other_guardians(sources: PackSources) -> str:
+    lines = []
+    for identifier, guardian in sources.guardians.items():
+        if identifier == sources.guardian:
+            continue
+        if guardian is None:
+            lines.append(f"- {identifier} — name and duty needed")
+        else:
+            lines.append(f"- {guardian.name} ({identifier}) — {' | '.join(guardian.duties)}")
+    return "\n".join(lines)
 
 
 # Callers supply session facts.
@@ -205,14 +237,17 @@ def build_pack(
     _require_packaged_tool(tool)
 
     personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
+    guardian_notes = sources.guardian_notes
+    identity = sources.guardians.get(sources.guardian) if sources.guardian else None
+    other_guardians = _other_guardians(sources)
     handoff_line = f"Handoff: {handoff_path(sources.repo, sources.guardian)}\n" if sources.guardian else ""
     candidates = sources.home / KNOWLEDGE_CANDIDATES
     sections = [
         _HEADER,
         _section(OVERRIDES_HEADING, personal.display_overrides(), global_notes.display_overrides()),
         _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
-        _section("Owner notes", personal.source.display(personal.body), global_notes.source.display(global_notes.body)),
-        _section("Guardian profile", profile.display(profile.text)),
+        _section("Owner notes", personal.source.display(personal.body), guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
+        _section("Guardian profile", _guardian_identity(identity), profile.display(profile.text)),
         _section(
             "Repository rules",
             _SHARED_OVERRIDES if sources.shared and workflow.overrides is not None else "",
@@ -220,10 +255,11 @@ def build_pack(
             _rules_reference(workflow.body if sources.shared else workflow.source.text),
         ),
         _section("State", f"{handoff_line}Use the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
+        _section("Other Guardians", other_guardians) if other_guardians else "",
         _section("Skills", _skills(tool, channel)),
     ]
 
-    text = "\n\n".join(sections) + "\n"
+    text = "\n\n".join(filter(None, sections)) + "\n"
     size = len(text.encode("utf-8"))
     warning = None
     if size > _LIMIT_BYTES:
@@ -232,6 +268,7 @@ def build_pack(
         if sources.shared:
             owner_parts.append((workflow.source.label, workflow.body))
         owner_parts.append((profile.label, profile.text))
+        owner_parts.append((guardian_notes.label, guardian_notes.text))
         parts = [f"{label} {len(part.encode('utf-8')) / 1024:.0f} KiB" for label, part in owner_parts if part]
         if parts:
             warning += f" Your parts: {', '.join(parts)}."
