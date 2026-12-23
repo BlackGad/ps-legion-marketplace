@@ -396,6 +396,7 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
         target_exists = Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
         if target_exists:
             raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        stopped = None  # Keep the sealed result available for manual recovery.
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
     if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):

@@ -263,7 +263,7 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
 
 
 @pytest.mark.parametrize("repo_removed", [False, True])
-def test_abandon_discards_a_sealed_result_when_the_output_folder_is_gone(bench: Bench, repo_removed: bool) -> None:
+def test_abandon_keeps_a_sealed_result_when_the_output_folder_is_gone(bench: Bench, repo_removed: bool) -> None:
     bench.claim("lost")
     bench.seal()
     bench.output.rmdir()
@@ -272,8 +272,11 @@ def test_abandon_discards_a_sealed_result_when_the_output_folder_is_gone(bench: 
         (repo / ".legion").rmdir()
         repo.rmdir()
 
-    assert bench.collect(abandon=True).state == "abandoned"
-    assert bench.verbs() == ["stop", "discard"]
+    result = bench.collect(abandon=True)
+    assert result.state == "abandoned"
+    assert result.message == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
+    assert bench.verbs() == ["stop"]
+    assert (bench.run / "result").is_dir()
     assert _journal.worktree_conflict(bench.home, "wt") is None
     assert not bench.output.exists()
     assert repo.exists() is not repo_removed

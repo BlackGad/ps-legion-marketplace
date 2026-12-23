@@ -273,6 +273,9 @@ def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer
             place = legion("mcp", "context", "-p", "path", str(repo))
             assert place.exit_code == 0, place.output
             assert "There is no .legion here." in place.output
+            note = legion("mcp", "context_write", "-p", "action", "add", "-p", "scope", "repo", "-p", "text", "Keep working.")
+            assert note.exit_code == 1, note.output
+            assert "This repository has no Legion setup." in note.output
             assert json.loads(turn_end(stop, home, environment)) == {}
             status_json = legion("status", "--json")
             assert status_json.exit_code == 0, status_json.output
@@ -296,7 +299,7 @@ def test_dismiss_previews_unfinished_dispatches_before_the_question(repo: Path) 
     assert reserve(repo.parent, "elsewhere")
 
     result = legion("dismiss", text="n\n")
-    line = "Unfinished dispatches, their results will be lost: waiting. Collect them first to keep them."
+    line = "Unfinished dispatches, their results will be lost: waiting. Collect them, then copy any reports you want out of .legion/; dismiss deletes it."
     assert result.exit_code == 0, result.output
     assert result.output.index(line) < result.output.index("Apply? [y/N]")
     assert result.output.count("Apply? [y/N]") == 1
@@ -324,6 +327,28 @@ def test_dismiss_can_retry_after_an_open_member_log(repo: Path) -> None:
     result = legion("dismiss", "--yes")
     assert result.exit_code == 0, result.output
     assert exclude_text(repo) == exclude_before
+    assert not (repo / ".legion").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows denies replacement of an open rules file")
+def test_dismiss_can_retry_after_an_open_rules_file(repo: Path) -> None:
+    set_up("shared")
+    rules = repo / "AGENTS.md"
+    edits = repo / ".legion/configuration/repository-edits.json"
+    before = edits.read_bytes()
+    with rules.open(encoding="utf-8"):
+        result = legion("dismiss", "--yes")
+        assert result.exit_code == 1, result.output
+        assert "Dismiss failed." in result.output
+        assert edits.read_bytes() == before
+        assert not (repo / ".legion/temp").exists()
+        assert "legion orchestration" in rules.read_text(encoding="utf-8")
+
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0, result.output
+    assert DONE in result.output
+    assert rules.read_text(encoding="utf-8") == "owner rules\n"
     assert not (repo / ".legion").exists()
 
 
@@ -406,3 +431,16 @@ def test_lane_worktrees_are_removed(repo: Path) -> None:
     assert result.exit_code == 0
     assert not (repo / ".legion").exists()
     assert "[lane-t1]" not in git(repo, "worktree", "list")
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows denies removal of an open lane file")
+def test_dismiss_warns_when_a_running_dispatch_blocks_lane_removal(repo: Path) -> None:
+    set_up("private")
+    assert reserve(repo.parent, "writing", repo=repo)
+    lane = repo / ".legion/temp/t1"
+    git(repo, "worktree", "add", "--quiet", "-b", "lane-t1", str(lane))
+    with (lane / "member.log").open("w", encoding="utf-8"):
+        result = legion("dismiss", "--yes")
+        assert result.exit_code == 1, result.output
+    assert "Running dispatches: writing. Their lanes may already be partly removed. Repeat dismiss when they have ended." in result.output

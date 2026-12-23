@@ -339,9 +339,9 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 A bare `legion` offers to set up Private orchestration when the repository needs setup. Ask the tool for [Private or Shared](../plugins/legion/skills/legion-overseer/references/setup.md#choose-where-notes-live) storage and a repository check command when needed.
 
-1. Run `dismiss` from the owner's shell or a Guardian session for this repository. The preview names other open sessions and unfinished dispatches. Collect those dispatches first to keep their results. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch appeared during the preview, run dismiss again to review it.
-2. Dismiss removes lane worktrees under `.legion/temp/`, runs `git worktree prune` and deletes `.legion/`. If Windows keeps a member's log open, wait for the member to finish and repeat dismiss. After removing `.legion/`, dismiss reverses the recorded edits to the rules and ignore files. It also removes the packaged orchestration section from the rules files, including the file named in `.legion/configuration/workflow.md`. It reports rules files it puts back as `restored` and lists unrecorded ignore lines it leaves in place. Shared changes stay uncommitted for review.
-3. Open sessions keep their conversations, channels and handoffs. They can reread this place and work in other repositories. Calls that require the removed setup report `This repository has no Legion setup.` Repeating dismiss prints `skip: legion in this repository (already dismissed)`. If a dispatch's output folder is gone, its sealed result can be abandoned.
+1. Run `dismiss` from the owner's shell or a Guardian session for this repository. The preview names other open sessions and unfinished dispatches. Collect the dispatches, then copy any reports you want to keep out of `.legion/`. A Private repository warns that deletion includes its Legion history. Review the whole plan before answering `Apply? [y/N]`. Closed input declines. Use `--yes` to approve directly. Dismiss refreshes its file steps after approval. If a new dispatch appeared during the preview, run dismiss again to review it.
+2. Dismiss removes lane worktrees, runs `git worktree prune`, then removes `.legion/temp/`. It reverses recorded edits to the rules and ignore files and deletes `.legion/` last. It removes the packaged orchestration section from the rules files, including the file named in `.legion/configuration/workflow.md`. It reports rules files it puts back as `restored` and lists unrecorded ignore lines it leaves in place. Shared changes stay uncommitted for review. If an open file blocks dismissal, close it and repeat. If a running member blocks lane removal, its lane may already be partly removed.
+3. Open sessions keep their conversations, channels and handoffs. They can reread this place and work in other repositories. Saving a repository note and other calls that require the removed setup report `This repository has no Legion setup.` Repeating a completed dismiss prints `skip: legion in this repository (already dismissed)`.
 
 #### Assign and reopen a Guardian
 
@@ -821,7 +821,7 @@ A refusal or publication failure returns exit 1 with the reason in `error.messag
 
 #### Abandon an unrecoverable result
 
-Obtain the owner's approval for `legion mcp dispatch -p action collect -p id <id> -p abandon true`. If stop reports a sealed result, Legion directs you to collect it. Otherwise it records the decision, releases worktree and outputs and attempts discard if stop answered.
+Obtain the owner's approval for `legion mcp dispatch -p action collect -p id <id> -p abandon true`. If stop reports a sealed result and the target folders exist, Legion directs you to collect it. If a target folder is missing, Legion records the abandonment, releases the reservations and reports `remote cleanup not confirmed`. The sealed copy stays on the worker for manual recovery. For an unsealed run, Legion attempts discard if stop answered.
 
 Abandonment is final even if the worker later seals a result. If cleanup is unconfirmed, you may need to remove the named run's files on the worker. Close the dispatch with the `close` action.
 

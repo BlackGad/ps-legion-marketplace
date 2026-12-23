@@ -219,7 +219,9 @@ members. Approving `dispatch` automatically covers all its actions.
 The `collect` action returns `data.state` (`settled`, `abandoned`,
 `unreachable` or `active`) and `data.message`. The `unreachable` and
 `active` states leave the reservations in place. Only an explicit
-`abandon: true` gives up a result. Collection uses the placement's
+`abandon: true` gives up collection. If a result is sealed and a target
+folder is missing, abandonment leaves the sealed copy for manual recovery.
+Collection uses the placement's
 operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context

@@ -36,6 +36,7 @@ from legion.core._text import (
 )
 from legion.services.repository import _guard
 from legion.services.repository._repository import (
+    MISSING_REPOSITORY_SETUP,
     RepositoryError,
     calling_guardian,
     repository_mode,
@@ -69,7 +70,7 @@ def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope) -> _
         if scope == "team" and mode != "Shared":
             raise RepositoryError("The team scope requires a repository in Shared mode.")
         if mode == "none":
-            raise RepositoryError("Repository mode is unknown. Run legion repository setup or check Git, then retry.")
+            raise RepositoryError(MISSING_REPOSITORY_SETUP)
         if scope == "team" or mode == "Private":
             return _Destination(repo / WORKFLOW, repo, "Repository choices")
         return _Destination(repository_notes_path(home, repo), home, "Repository choices", may_create=True)

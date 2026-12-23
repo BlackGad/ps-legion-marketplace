@@ -169,12 +169,11 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
     removals = [_step(f"Remove the lane worktree {lane}", "lane", lane, partial(_remove_worktree, repo, lane)) for lane in _lane_worktrees(repo)]
     removals.append(_step("Run git worktree prune", "worktrees", repo, partial(_prune, repo), result="pruned"))
     legion = repo / ".legion"
+    temp = legion / "temp"
+    if temp.is_dir() and not (temp.is_symlink() or temp.is_junction()):
+        removals.append(_step("Remove .legion/temp/", "temp", temp, partial(shutil.rmtree, temp, onexc=_force_remove)))
 
     def remove_legion() -> None:
-        # An open member log can block deletion on Windows. Keep the setup records until temp is gone.
-        temp = legion / "temp"
-        if temp.is_dir() and not (temp.is_symlink() or temp.is_junction()):
-            shutil.rmtree(temp, onexc=_force_remove)
         shutil.rmtree(legion, onexc=_force_remove)
         if guard_path is not None:
             try:
@@ -182,8 +181,7 @@ def _steps(repo: Path, guard_path: Path | None = None) -> list[Step]:
             except StrategyError as error:
                 raise RepositoryError(str(error)) from None
 
-    removals.append(_step("Remove .legion/", "legion", legion, remove_legion))
-    return removals + steps
+    return removals + steps + [_step("Remove .legion/", "legion", legion, remove_legion)]
 
 
 def _still_orchestrated(legion: Path) -> bool:
@@ -217,7 +215,7 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
         click.echo(f"Open sessions affected: {', '.join(peers)}.")
     unfinished = _unfinished_dispatches(home, repo)
     if unfinished:
-        click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them first to keep them.")
+        click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:
@@ -236,7 +234,9 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
         results = apply_steps(changes, errors=(RepositoryError, OSError))
         if results.failures:
             running = [id for id, state in current.items() if state in ("starting", "running")]
-            if running and results.failures[-1].target in ("lane", "legion"):
-                click.echo(f"Running dispatches: {', '.join(running)}. Repeat dismiss when they have ended.", err=True)
+            target = results.failures[-1].target
+            if running and target in ("lane", "temp", "legion"):
+                warning = " Their lanes may already be partly removed." if target == "lane" else ""
+                click.echo(f"Running dispatches: {', '.join(running)}.{warning} Repeat dismiss when they have ended.", err=True)
             click.echo(error_line("Dismiss failed."), err=True)
         return results.exit_code
