@@ -263,7 +263,6 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
     lifecycle.enable("bash")
     if found:
         lifecycle.enable("codex")
-    start = lifecycle.invoke(code=1)
     legion = lifecycle.legion
     guidance = (
         "Next: add your first account\n"
@@ -282,8 +281,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         no_probe = Mock(side_effect=AssertionError("Account guidance started a subprocess"))
         scan.setattr(_tool_version, "run_command", no_probe)
         scan.setattr(_tool_install, "run_command", no_probe)
-        assert start.stderr == "No accounts yet.\n" + guidance
-        assert lifecycle.invoke(code=1).stderr == "No accounts yet.\n" + guidance
+        assert lifecycle.invoke(code=1).stderr == f"Error: Without a terminal, run {legion} --guardian <id> --account <id>\n"
         assert lifecycle.invoke("account", "add", code=2).stderr == guidance
         assert lifecycle.invoke("account", "add", "codex-personal", code=1).stderr == ("Error: 'codex-personal' is not a tool.\n" + guidance + f"Try: {legion} account add codex codex-personal\n")
         assert lifecycle.invoke("account", "add", "unknown", code=1).stderr == "Error: 'unknown' is not a tool.\n" + guidance
@@ -2688,8 +2686,9 @@ def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifec
     profile = lifecycle.home / ".legion/guardians/fixture/profile.md"
     files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, session, assignment, profile)}
     monkeypatch.chdir(launch_repo)
+    launch_options = ["--guardian", "fixture", "--account", "claude1"]
 
-    assert_only_old_rows_error(lifecycle.invoke(code=1))
+    assert_only_old_rows_error(lifecycle.invoke(*launch_options, code=1))
     assert_owner_data_unchanged(files)
 
     row = data["channels"][0]
@@ -2705,7 +2704,7 @@ def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifec
         encoding="utf-8",
     )
     write_shim(lifecycle.bin_dir, "claude", fake)
-    launched = lifecycle.invoke()
+    launched = lifecycle.invoke(*launch_options)
     assert "launched claude1 (claude)" in launched.stdout
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version, launched.output
 
@@ -2760,7 +2759,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
         old_channel_rows[profile] = profile.read_bytes()
     monkeypatch.chdir(configured_repo)
     for args in ((), ("pick",)):
-        assert_only_old_rows_error(lifecycle.invoke(*args, code=1))
+        assert_only_old_rows_error(lifecycle.invoke(*args, "--guardian", "fixture-0", "--account", "fixture-a", code=1))
     status = lifecycle.invoke("status")
     assert status.stderr == ""
     report = json.loads(lifecycle.invoke("status", "--json").stdout)["data"]

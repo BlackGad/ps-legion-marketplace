@@ -34,7 +34,7 @@ Each Guardian edits only its own handoff, `.legion/state/handoff/<guardian>.md`,
 
 Commit handoff, history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/handoff/<guardian>.md`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
 
-If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch uses the saved assignment or an explicit `--guardian <id>` for an existing Guardian.
+If the repository has no Guardian, ask the owner to run `legion` in a terminal and choose an existing Guardian or create one. An unattended launch needs a prepared repository and both options in `legion --guardian <id> --account <id>`.
 
 ## Takeover checks
 

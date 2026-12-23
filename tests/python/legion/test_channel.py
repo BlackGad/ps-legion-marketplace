@@ -285,7 +285,7 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
     manifest = _validate.PLUGIN_ROOT / "plugin.json"
     version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
     (home / ".legion/version").write_text(version + "\n", encoding="utf-8")
-    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "pick", "--tool", "claude", "--channel", "my-telegram"]
+    command = [sys.executable, "-m", "legion.cli", "--home", str(home), "--guardian", "keeper", "--account", "claude1", "--channel", "my-telegram"]
     if winner == "remove":
         assert legion(home, *REMOVE) == 0
         result = subprocess.run(command, cwd=repo, capture_output=True, text=True, check=False, timeout=15)
