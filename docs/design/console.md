@@ -129,13 +129,13 @@ Each interactive page that shows something has a command with the same view:
 | Page | Command | |
 | --- | --- | --- |
 | Limits | `legion limits` | **Built**, with `--json` |
-| Status | `legion status` | **Built**, with `--json` and every awake session with a matching receipt |
+| Status | `legion status` | **Built**, with `--json`, the five most recently active saved sessions and a count of the rest |
 | Channels | `legion channel list` | **Built**, with `--json`, for the current [channels](channels.md). Topics and their purposes are not built |
 | Sessions | `legion session list` | **Built**, with `--json` |
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list shows short ID, Guardian name, title, account, folder, last use and running state, with pinned sessions first and each group ordered by most recent use. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and running sessions. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
+The session list shows short ID, Guardian name, title, account, folder and last activity, with pinned sessions first and each group ordered by most recent activity. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “active 20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and newest session activity. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
@@ -145,10 +145,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last use and a running mark. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation, including when the row is marked running. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `r` renames, `p` pins or unpins, and `x` removes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
-| Guardians | **Built.** The Guardian list with duties and running sessions | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
+| Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `r` renames it, and `x` removes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | One Guardian | **Not built.** Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |

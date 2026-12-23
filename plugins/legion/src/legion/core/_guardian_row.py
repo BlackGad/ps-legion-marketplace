@@ -1,10 +1,11 @@
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
 from legion.core._home import guardians_folder, owner_path_safe
-from legion.core._session_row import running_session_ids
+from legion.core._session_store import list_sessions
 from legion.core._validate import Problem
 
 
@@ -12,7 +13,7 @@ class GuardianRow(BaseModel):
     id: str
     name: str | None
     duties: list[str]
-    running_sessions: list[str]
+    last_activity: datetime | None
     problem: Problem | None
 
 
@@ -23,7 +24,9 @@ def guardian_rows(home: Path) -> list[GuardianRow]:
         listing = list_guardians(home)
     except OSError:
         raise ValueError(f"Guardians folder is unreadable. {GUARDIAN_FOLDER_FIX}.") from None
-    running = running_session_ids(home)
+    activity: dict[str, datetime] = {}
+    for session in list_sessions(home, lambda _message: None):
+        activity.setdefault(session.guardian, session.last_activity)
     rows = []
     for identifier in sorted(listing.guardians.keys() | listing.problems.keys()):
         guardian = listing.guardians.get(identifier)
@@ -32,7 +35,7 @@ def guardian_rows(home: Path) -> list[GuardianRow]:
                 id=identifier,
                 name=guardian.name if guardian is not None else None,
                 duties=guardian.duties if guardian is not None else [],
-                running_sessions=sorted(running.get(identifier, set())),
+                last_activity=activity.get(identifier),
                 problem=listing.problems.get(identifier),
             )
         )

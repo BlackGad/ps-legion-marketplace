@@ -1,4 +1,5 @@
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
 from legion.console import (
@@ -13,6 +14,7 @@ from legion.console import (
 )
 from legion.core._home import resolve_directory
 from legion.core._output import NO_ACCOUNTS
+from legion.core._session import activity_text
 from legion.core._validate import DESCRIPTOR_PROBLEM
 from legion.services.installation._tool_install import load_tools
 from legion.services.lifecycle._lifecycle import account_setup_guidance
@@ -68,14 +70,15 @@ def problem_count(report: StatusReport) -> str:
     return f"{count} {'problem' if count == 1 else 'problems'} found."
 
 
-def _guardian_rows(guardians: list[GuardianStatus], home: Path) -> list[list[Cell]]:
-    rows = []
-    for guardian in guardians:
-        if not guardian.sessions:
-            rows.append([Cell(guardian.id), Cell(""), Cell("asleep"), Cell("")])
-        for session in guardian.sessions:
-            state = f"awake in {_display_path(session.repository, home)}"
-            rows.append([Cell(guardian.id), Cell(session.id or ""), Cell(state), Cell(session.channel or "console only")])
+def _guardian_rows(guardians: list[GuardianStatus], home: Path, *, more_sessions: int) -> list[list[Cell]]:
+    now = datetime.now(UTC)
+    sessions = sorted(
+        ((guardian.id, session) for guardian in guardians for session in guardian.sessions),
+        key=lambda row: (row[1].last_activity, row[1].id),
+        reverse=True,
+    )
+    rows = [[Cell(guardian), Cell(session.id), Cell(_display_path(session.repository, home)), Cell(activity_text(session.last_activity, now))] for guardian, session in sessions]
+    rows.extend([Cell(guardian.id), Cell(""), Cell(""), Cell("" if more_sessions else "none")] for guardian in guardians if not guardian.sessions)
     return rows
 
 
@@ -155,7 +158,10 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
         guardian_empty = "None available. See Problems."
     elif not next_step:
         guardian_empty += f" Run {legion} to set one up."
-    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "State", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
+    guardian_rows = _guardian_rows(report.guardians, home, more_sessions=report.more_sessions)
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "Folder", "Last activity"], guardian_rows, guardian_empty)])
+    if report.more_sessions:
+        pieces.append(Lines([f"{report.more_sessions} more: {legion} session list"]))
     facts = _knowledge_facts(report.knowledge)
     repository = report.repository
     if repository.mode != "none":

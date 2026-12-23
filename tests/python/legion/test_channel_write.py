@@ -1,26 +1,22 @@
 import contextlib
 import json
-import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import parse_qs
 from typing import Any, BinaryIO
+from urllib.parse import parse_qs
 
 import anyio
 import httpx
 import pytest
 from cli_runner import run
-from launch_fakes import write_guardian_registration
-from pydantic import JsonValue
-from test_mcp_bridge import mcp_call
-
-from legion.core._home import run_folder
 from legion.core._http import https_client
 from legion.core._launch_record import launch_path, publish_launch
 from legion.mcp import server
 from legion.services.channels import _telegram
 from legion.services.channels._telegram import OutgoingFile, TelegramError
+from pydantic import JsonValue
+from test_mcp_bridge import mcp_call
 
 BOT_KEY = "123456:secret-token"
 LAUNCH_ID = "a" * 32
@@ -40,7 +36,6 @@ def write_settings(home: Path, channels: list[dict[str, str]]) -> None:
 
 
 def own_launch(home: Path, *, guardian: str = "fixture", channel: str = "main", kind: str = "telegram", repo: Path | None = None) -> None:
-    write_guardian_registration(home, home, pid=os.getpid(), tool="claude", account="account-a", launch_id=LAUNCH_ID, guardian="fixture")
     publish_launch(launch_path(home, LAUNCH_ID), "claude", "account-a", guardian=guardian, repo=repo or home, channel=channel, channel_kind=kind if channel else "")
 
 
@@ -103,7 +98,7 @@ def test_channel_write_schema_names_no_chat_or_channel() -> None:
     assert set(schema["$defs"]["OutgoingFile"]["properties"]) == {"path", "as"}
 
 
-@pytest.mark.parametrize("case", ["no-launch", "console-only", "row-removed", "other-guardian", "other-kind", "dead-registration", "other-repository", "linked-receipt"])
+@pytest.mark.parametrize("case", ["no-launch", "console-only", "row-removed", "other-guardian", "other-kind", "linked-receipt"])
 @pytest.mark.parametrize("tool", ["channel", "channel_write"])
 def test_channel_refusals(bound: Path, bot: Bot, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str, tool: str) -> None:
     expected = "does not own channel main"
@@ -119,13 +114,6 @@ def test_channel_refusals(bound: Path, bot: Bot, monkeypatch: pytest.MonkeyPatch
         write_settings(bound, [{"id": "main", "kind": "telegram", "target": TARGET, "guardian": "other"}])
     elif case == "other-kind":
         own_launch(bound, kind="slack")
-    elif case == "dead-registration":
-        (run_folder(bound) / f"{os.getpid()}.pid").unlink()
-        expected = "channel_write needs a Guardian launch"
-    elif case == "other-repository":
-        # A receipt for another repository under the same launch ID does not match the registration.
-        own_launch(bound, repo=bound / "elsewhere")
-        expected = "channel_write needs a Guardian launch"
     else:
         receipt = launch_path(bound, LAUNCH_ID)
         copy = bound / "receipt-copy"

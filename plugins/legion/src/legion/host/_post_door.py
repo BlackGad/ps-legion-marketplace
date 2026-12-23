@@ -26,8 +26,7 @@ from legion.services.post import (
     Post,
     PostError,
 )
-from legion.services.repository._repository import RepositoryError, require_registered_guardian
-
+from legion.services.repository._repository import RepositoryError, calling_guardian
 
 _LETTERS = "/post/letters"
 _CHUNK_BYTES = 64 * 1024
@@ -79,7 +78,7 @@ class PostDoor:
 
     def _verify(self, identifier: str) -> GuardianLaunch:
         try:
-            launch = require_registered_guardian(self.home, "Post", launch_id=identifier)
+            launch = calling_guardian(self.home, launch_id=identifier)
         except (RepositoryError, OSError, ValueError, RecursionError):
             raise HTTPException(403, "Post needs a verified Guardian launch") from None
         if launch.pairing is not None:

@@ -20,13 +20,12 @@ from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
     read_guardian_launch,
-    read_registered_guardian_launch,
 )
-from legion.core._plugin import PLUGIN_ROOT
 from legion.core._place import find_place
+from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
+from legion.core._session_store import touch_session
 from legion.core._settings_models import ToolDescriptor
-from legion.core._stop_event import guardian_registration
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
@@ -212,26 +211,14 @@ def read_guardian(repo: Path, home: Path) -> str | None:
         raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
 
 
-def requesting_launch_id() -> str:
-    return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
-
-
-def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None = None, match_session: bool = False) -> GuardianLaunch:
-    identifier = requesting_launch_id() if launch_id is None else launch_id
-    registration = None if is_member(os.environ) else guardian_registration(home, identifier)
-    if registration is not None:
-        launch = read_registered_guardian_launch(home, identifier, registration.guardian, registration.repository)
-        if launch is not None and launch.tool == registration.tool and (not match_session or launch.session_id == registration.session_id):
-            return launch
-    raise RepositoryError(f"{tool} needs a Guardian launch; open this repository through Legion")
-
-
-def calling_guardian(home: Path, repo: Path | None = None) -> GuardianLaunch:
-    launch = read_guardian_launch(home, requesting_launch_id())
+def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
+    identifier = os.environ.get(LAUNCH_ID, "") if launch_id is None else launch_id
+    launch = None if is_member(os.environ) else read_guardian_launch(home, identifier)
     if launch is None:
         if repo is not None:
             raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
         raise RepositoryError("no Guardian launch; open a Guardian through Legion")
+    touch_session(home, launch.session_id)
     return launch
 
 

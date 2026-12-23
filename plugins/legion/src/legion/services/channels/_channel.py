@@ -10,7 +10,6 @@ import psutil
 from filelock import FileLock
 
 from legion.core import _settings_io, _stop_event
-from legion.core._output import list_lines
 from legion.core._home import (
     channel_folder,
     guardian_profile,
@@ -21,7 +20,8 @@ from legion.core._home import (
     owner_path_safe,
     settings_path,
 )
-from legion.core._launch_record import GuardianLaunch
+from legion.core._launch_record import GuardianLaunch, session_activity_labels, session_launches
+from legion.core._output import list_lines
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -33,7 +33,7 @@ from legion.core._settings_models import (
 from legion.core._validate import load_descriptors
 from legion.services.accounts._launchers import nonlocal_refusal
 from legion.services.channels._inbox import folder_has_pending
-from legion.services.repository._repository import RepositoryError, require_registered_guardian
+from legion.services.repository._repository import RepositoryError, calling_guardian
 
 
 class ChannelError(Exception):
@@ -105,10 +105,10 @@ def remove(home: Path, channel_id: str) -> str:
         if len(kept) == len(settings.channels):
             return f"skip: channel remove {channel_id} (already done)"
         binding = next(channel for channel in settings.channels if channel.id == channel_id)
-        sessions = [row for row in _stop_event.awake_launches(home) if channel_id in row.channels]
+        sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
+        labels = session_activity_labels(home, sessions)
         result = f"removed: channel {channel_id}"
-        if sessions:
-            labels = sorted({row.session_label for row in sessions})
+        if labels:
             result += f" from {', '.join(labels)}."
             # Removing a stale binding also works when its channel skill is missing or damaged.
             with suppress(ChannelError, OSError, ValueError):
@@ -121,13 +121,12 @@ def remove(home: Path, channel_id: str) -> str:
         return result
 
 
-# The channel row this live Guardian launch owns. The receipt counts only when it matches the live registration, and
-# settings are read on every call, so a removed or changed row stops the next operation.
-def owned_channel(home: Path, tool: str, *, launch_id: str | None = None) -> tuple[GuardianLaunch, Channel]:
+# Settings are read on every call, so a removed or changed binding stops the next operation.
+def owned_channel(home: Path, tool: str) -> tuple[GuardianLaunch, Channel]:
     try:
-        launch = require_registered_guardian(home, tool, launch_id=launch_id)
-    except RepositoryError as error:
-        raise ChannelError(str(error)) from None
+        launch = calling_guardian(home)
+    except RepositoryError:
+        raise ChannelError(f"{tool} needs a Guardian launch; open this repository through Legion") from None
     if not launch.channel:
         raise ChannelError("this launch has no channel; relaunch with --channel <id>")
     if binding := launch_binding(_settings_io.load(home), launch):

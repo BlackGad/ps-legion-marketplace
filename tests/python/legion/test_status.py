@@ -12,23 +12,22 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from launch_fakes import register_launch, seed_guardian, write_guardian_registration
-from legion.core._launch_record import read_guardian_launch
-from legion.core._session_handoff import save_handoff
-from legion.core._session_store import create_session, sessions_folder
-from strategy_fixtures import GOAL, seed
-from legion.core._stop_event import registered
-from legion.core._run import RunResult
-from legion.core._home import dispatch_journal, repo_key
-from legion.services.dispatch import _journal
-
-from legion.services.repository import _guard, _repository
-from legion.services.lifecycle import _targets
-from legion.services.installation import _tool_install
+from launch_fakes import register_launch, seed_guardian
 from legion.core import _validate
+from legion.core._home import dispatch_journal
+from legion.core._launch_record import read_guardian_launch
+from legion.core._run import RunResult
+from legion.core._session_handoff import save_handoff
+from legion.core._session_store import create_session, read_session, sessions_folder
 from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
-from legion.services.status import status
+from legion.core._stop_event import registered
 from legion.services import status as status_service
+from legion.services.dispatch import _journal
+from legion.services.installation import _tool_install
+from legion.services.lifecycle import _targets
+from legion.services.repository import _guard, _repository
+from legion.services.status import status
+from strategy_fixtures import GOAL, seed
 
 if sys.platform == "win32":
     import _winapi
@@ -348,22 +347,24 @@ def test_status_lists_channel_to_guardian_in_text_and_json(parity_home: tuple[Pa
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("channel", ["main", "removed-chat", ""])
-def test_awake_guardian_shows_its_configured_channel_in_text_and_json(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str], channel: str) -> None:
+def test_status_shows_session_activity_with_channel_binding_in_its_own_section(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = parity_home
     seed_guardian(home, "keeper", "# Keeper\n")
-    launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper")
+    launch_id = register_launch(home, tool="codex", account="codex-a", repo=repo, guardian="keeper", session=True)
     path = home / ".legion/run" / f"{launch_id}.launch"
     receipt = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(receipt | {"channel": channel, "channelKind": "telegram" if channel else ""}), encoding="utf-8")
+    path.write_text(json.dumps(receipt | {"channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     location = str(repo.resolve())
-    shown = "main" if channel == "main" else None
-    with registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
-        assert run(["--home", str(home), "status", "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [{"id": "keeper", "sessions": [{"id": None, "repository": location, "channel": shown}]}]
-        assert run(["--home", str(home), "status"]) == 0
-        choice = shown or "console only"
-        assert f"keeper awake in {location} {choice}".split() in [line.split() for line in capsys.readouterr().out.splitlines()]
+    identifier = receipt["sessionId"]
+    session = read_session(home, identifier)
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [
+        {"id": "keeper", "sessions": [{"id": identifier, "repository": location, "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}]}
+    ]
+    assert run(["--home", str(home), "status", "--width", "160"]) == 0
+    output = capsys.readouterr().out
+    assert identifier in output
+    assert "active just now" in output
 
 
 @pytest.mark.integration
@@ -410,7 +411,7 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
     assert any(line.split() == ["codex-a", "codex", "local", "legion", "missing", "~/.codex"] for line in output.splitlines())
     assert any(line.split() == ["copilot-box", "copilot", "container", "login", "checked", "at", "run"] for line in output.splitlines())
     assert "main     telegram  keeper    claude, codex" in output
-    assert any(line.split() == ["keeper", "asleep"] for line in output.splitlines())
+    assert any(line.split() == ["keeper", "none"] for line in output.splitlines())
     facts = {line.split()[0]: line.split()[-1] for line in output.splitlines() if line.startswith(("Repository ", "Newest tag ", "Handoff ", "Assigned Guardian ", "Backlog "))}
     assert facts == {"Repository": "Shared", "Newest": "none", "Assigned": "none", "Backlog": "0"}
     assert report.repository.mode == "Shared"
@@ -419,7 +420,7 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("case", ["none", "asleep", "here", "elsewhere", "missing"])
+@pytest.mark.parametrize("case", ["none", "no-session", "here", "elsewhere", "missing"])
 def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str) -> None:
     repo, home = parity_home
     guardians = home / ".legion/guardians"
@@ -429,21 +430,16 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         seed_guardian(home, "keeper", "# Keeper\n")
         _repository.write_guardian(repo, "vanished" if case == "missing" else "keeper")
     location = repo if case == "here" else tmp_path / "other repo"
-    if case in ("here", "elsewhere"):
-        launch_id = register_launch(home, tool="codex", account="codex-a", repo=location, guardian="keeper")
-        registration = registered(home, account=("codex", "codex-a"), launch_id=launch_id, guardian="keeper", repo=repo_key(location))
-    else:
-        registration = registered(home, account=("codex", "codex-a", "member"))
-    write_guardian_registration(home, location, pid=0, tool="codex", account="codex-a", launch_id="a" * 32, guardian="keeper")
+    session = create_session(home, "keeper", "codex", "codex-a", location) if case in ("here", "elsewhere") else None
+    registration = registered(home, account=("codex", "codex-a", "member"))
     version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
     write(home / ".legion/version", f"{version}\n")
-    assigned = "keeper" if case in ("asleep", "here", "elsewhere") else None
-    awake_in = str(location.resolve()) if case in ("here", "elsewhere") else None
+    assigned = "keeper" if case in ("no-session", "here", "elsewhere") else None
     with registration:
         before = snapshot(home), snapshot(repo)
         assert run(["--home", str(home), "status", "--json"]) == 0
         report = json.loads(capsys.readouterr().out)["data"]
-        sessions = [{"id": None, "repository": awake_in, "channel": None}] if awake_in else []
+        sessions = [{"id": session.id, "repository": str(session.folder), "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}] if session else []
         assert report["guardians"] == ([] if case == "none" else [{"id": "keeper", "sessions": sessions}])
         assert report["repository"]["guardian"] == assigned
         assert (snapshot(home), snapshot(repo)) == before
@@ -453,9 +449,41 @@ def test_status_lists_valid_guardians_and_current_assignment(parity_home: tuple[
         if case == "none":
             assert "None available. See Problems." in lines
         else:
-            expected = f"awake in {awake_in} console only" if awake_in else "asleep"
-            assert ["keeper", *expected.split()] in [line.split() for line in lines]
+            expected = session.id if session else "none"
+            assert any(line.split()[:2] == ["keeper", expected] for line in lines)
         assert (snapshot(home), snapshot(repo)) == before
+
+
+@pytest.mark.integration
+def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_record(parity_home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    repo, home = parity_home
+    monkeypatch.delenv("LEGION_LAUNCH_ID", raising=False)
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    for guardian in ("keeper", "river"):
+        seed_guardian(home, guardian, f"# {guardian}\n")
+    _repository.write_guardian(repo, "keeper")
+    newest = []
+    for index in range(7):
+        session = create_session(home, "keeper" if index % 2 else "river", "codex", "codex-a", repo)
+        stamp = time.time() - 86400 + 60 * index
+        os.utime(sessions_folder(home) / session.id / "session.json", (stamp, stamp))
+        newest.insert(0, session.id)
+    damaged = create_session(home, "keeper", "codex", "codex-a", repo)
+    (sessions_folder(home) / damaged.id / "session.json").write_bytes(b"broken")
+    args = ["status"]
+    assert run([*args, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    rows = [session for guardian in data["guardians"] for session in guardian["sessions"]]
+    assert {row["id"] for row in rows} == set(newest[:5])
+    assert len(rows) == 5
+    assert all(set(row) == {"id", "repository", "last_activity"} for row in rows)
+    assert data["more_sessions"] == 2
+    assert sum(f"session {damaged.id} record is unreadable" in warning for warning in data["warnings"]) == 1
+
+    assert run(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "2 more: legion session list" in lines
+    assert [line.split()[1] for line in lines if line.split()[:1] in (["keeper"], ["river"]) and "active" in line] == newest[:5]
 
 
 @pytest.mark.integration
@@ -1043,7 +1071,7 @@ def test_configured_status_preserves_home_and_never_launches_a_cli(tmp_path: Pat
     assert any(line.startswith("claude-a") and "legion 0.6.0, sign-in needed" in line and line.endswith("~/.claude") for line in lines)
     assert any(line.startswith("codex-a") and "legion missing" in line and line.endswith("~/.codex-work") for line in lines)
     assert any(line.split() == ["my-telegram", "telegram", "keeper", "claude,", "codex"] for line in lines)
-    assert any(line.split() == ["keeper", "asleep"] for line in lines)
+    assert any(line.split() == ["keeper", "none"] for line in lines)
     assert any(line.split() == ["Knowledge", "on"] for line in lines)
     assert any(line.split() == ["Knowledge", "hub", "missing:", "~/.legion/knowledge"] for line in lines)
     assert any(line.split() == ["Wiki", "plugin", "missing", "in", "codex-a"] for line in lines)

@@ -689,7 +689,7 @@ def mcp_error(message: str) -> None:
 
 def session_data(sessions) -> list[dict]:
     return [{"id": item.id, "guardian": item.guardian, "title": item.work, "account": item.account,
-             "last_used": item.used, "pinned": item.pinned, "came_from": item.came_from} for item in sessions]
+             "last_activity": item.used, "pinned": item.pinned, "came_from": item.came_from} for item in sessions]
 
 
 def guardian_data(memory) -> list[dict]:

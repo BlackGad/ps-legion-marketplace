@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
@@ -12,12 +12,12 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
-    repo_key,
     resolve_directory,
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session_store import SHORT_ID, save_thread
+from legion.core._session import activity_text
+from legion.core._session_store import SHORT_ID, read_session, save_thread
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
@@ -166,11 +166,18 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
     return None
 
 
-def read_registered_guardian_launch(home: Path, launch_id: str, guardian: str, registration_key: str) -> GuardianLaunch | None:
-    # The registration stores a repository key. Only the matching receipt holds the path.
-    if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
-        return None
-    receipt = read_guardian_launch(home, launch_id)
-    if receipt is not None and receipt.guardian == guardian and repo_key(receipt.repo) == registration_key:
-        return receipt
-    return None
+def session_launches(home: Path) -> Iterator[GuardianLaunch]:
+    if owner_path_safe(run_folder(home), home):
+        for path in run_folder(home).glob("*.launch"):
+            launch = read_guardian_launch(home, path.stem)
+            if launch is not None and launch.session_id:
+                yield launch
+
+
+def session_activity_labels(home: Path, launches: Iterable[GuardianLaunch]) -> list[str]:
+    labels = []
+    for identifier in sorted({launch.session_id for launch in launches}):
+        with suppress(ValueError):
+            at = read_session(home, identifier).last_activity
+            labels.append(f"session {identifier} ({activity_text(at)})")
+    return labels

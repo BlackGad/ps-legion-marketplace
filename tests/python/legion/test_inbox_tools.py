@@ -9,9 +9,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from launch_fakes import register_launch
-from legion.core._home import repo_key
 from legion.core._launch_record import read_guardian_launch, record_thread
-from legion.core._stop_event import registered
 from legion.mcp._bridge import JsonObject
 from legion.mcp.server import build, call
 from legion.services.channels import _inbox
@@ -21,8 +19,7 @@ from legion.services.channels import _inbox
 def guardian_launch(home: Path, guardian: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     launch = register_launch(home, guardian=guardian)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with registered(home, account=("claude", "owner"), launch_id=launch, guardian=guardian, repo=repo_key(home)):
-        yield
+    yield
 
 
 def profile(home: Path, guardian: str) -> None:
@@ -134,8 +131,8 @@ def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: p
         ("inbox_write", {"guardian": "../outside"}, True, "failed", "unknown Guardian ../outside"),
         ("inbox_write", {"repo": "missing"}, True, "failed", "missing is not an existing folder"),
         ("inbox_write", {"repo": "."}, True, "failed", ". has no assigned Guardian"),
-        ("inbox_write", {"guardian": "keeper"}, False, "failed", "inbox_write needs a Guardian launch; open this repository through Legion"),
-        ("inbox", {}, False, "failed", "inbox needs a Guardian launch; open this repository through Legion"),
+        ("inbox_write", {"guardian": "keeper"}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
+        ("inbox", {}, False, "failed", "no Guardian launch; open a Guardian through Legion"),
         ("inbox_write", {"guardian": "keeper", "text": ""}, True, "usage", "should be non-empty"),
         ("inbox_write", {"guardian": "keeper", "sender": "someone else"}, True, "usage", "Additional properties are not allowed"),
         ("inbox", {"repo": "."}, True, "usage", "Additional properties are not allowed"),
@@ -158,7 +155,7 @@ def test_inbox_write_refusals(
         with guardian_launch(tmp_path, "keeper", monkeypatch):
             result = asyncio.run(call(tmp_path, tool, lambda _: arguments))
     else:
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, guardian="keeper"))
+        monkeypatch.setenv("LEGION_LAUNCH_ID", "a" * 32)
         result = asyncio.run(call(tmp_path, tool, lambda _: arguments))
     assert not result.ok
     assert result.error is not None
@@ -179,8 +176,7 @@ def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, mo
     assert launch is not None
     record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with registered(tmp_path, account=("codex", "codex-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(tmp_path), session_id=launch.session_id):
-        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
+    sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
     assert sent.ok
     assert sent.warnings == ["message saved; Codex nudge failed."]
     assert _inbox.has_pending(guardian, tmp_path)
@@ -200,16 +196,7 @@ def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
         assert tools[name].inputSchema["additionalProperties"] is False
 
 
-@pytest.mark.parametrize(("guardian", "tool"), [("other", "claude"), ("keeper", "codex")])
-def test_inbox_refuses_a_registration_that_disagrees_with_the_receipt(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    guardian: str,
-    tool: str,
-) -> None:
-    launch = register_launch(tmp_path, guardian="keeper")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with registered(tmp_path, account=(tool, "owner"), launch_id=launch, guardian=guardian, repo=repo_key(tmp_path)):
-        result = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
-    assert not result.ok
-    assert result.error == {"code": "failed", "message": "inbox needs a Guardian launch; open this repository through Legion"}
+def test_inbox_reads_the_launch_note_without_a_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, guardian="keeper"))
+    result = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
+    assert result.ok

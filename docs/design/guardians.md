@@ -86,10 +86,10 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 
 | Request | Result |
 | --- | --- |
-| No call ID or an empty string | **Built.** A chat opened by Legion attaches to its own session. An ordinary chat sees recent sessions with short IDs, running sessions, Guardians with their duties, and any unreadable records. The answer directs it to run `legion` |
+| No call ID or an empty string | **Built.** A chat opened by Legion attaches to its own session. An ordinary chat sees recent sessions with short IDs and last activity, Guardians with their duties, and any unreadable records. The answer directs it to run `legion` |
 | A Guardian | **Not built.** A new session of this Guardian, and its context |
 | A session by its short ID | **Not built.** That session continues, or a copy of it starts, and its context. See [New, or continue](#new-or-continue) |
-| The call ID, as the start hook gives it | **Built.** The chat attaches to its own live launch and gets its base context. Finish a paged answer through `context` using the tag in the answer |
+| The call ID, as the start hook gives it | **Built.** The chat attaches to its own launch note and gets its base context. Finish a paged answer through `context` using the tag in the answer |
 | The call ID and a new title | **Built.** The Guardian can set its session's title when the owner has yet to title it |
 | The call ID, handoff text and `tags` | **Built.** `overseer` replaces the calling session's part when its tag still matches and returns the new tag |
 
@@ -146,11 +146,11 @@ A copy starts with the same title and remembers where it came from. The first se
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. The terminal can ask to set up the saved repository before opening the session. Work without repository setup is **Not built**.
+**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. The terminal can ask to set up the saved repository before opening the session. Work without repository setup is **Not built**.
 
 ### Naming, pinning and deleting
 
-A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. A rename waits briefly for a launch to finish its session update. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
+A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
 
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
@@ -225,7 +225,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Fixed boundaries and safety defaults | In full |
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
-| Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in last-used order, show the short ID, title, last used, running marker and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `session` |
+| Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `session` |
 | Own mail | The number of this Guardian's open letters and one line for each of the first five. The counts of messages that failed and those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |

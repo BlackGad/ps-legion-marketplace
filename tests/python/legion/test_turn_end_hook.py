@@ -16,8 +16,6 @@ from click.testing import CliRunner
 from dispatch_fakes import reserve
 from filelock import FileLock
 from launch_fakes import read_contexts, seed_guardian
-from test_hook_commands import PLUGIN, posix_shells, powershells
-
 from legion.cli import main
 from legion.core._context import (
     context_call,
@@ -36,11 +34,12 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import create_session
+from legion.core._session_store import create_session, sessions_folder
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
+from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32
 SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]
@@ -116,6 +115,20 @@ def make_repo(
         session = create_session(home, "guardian-a", tool, account, receipt_repo or repo)
         publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing, session_id=session.id)
     return home, repo
+
+
+def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    (repo / ".legion/state").mkdir(parents=True)
+    session = create_session(home, "guardian-a", "claude", "claude-a", repo)
+    publish_launch(launch_path(home, LAUNCH), session.tool, session.account, guardian=session.guardian, repo=repo, channel="", session_id=session.id)
+    record = sessions_folder(home) / session.id / "session.json"
+    old = time.time() - 600
+    os.utime(record, (old, old))
+    before = record.read_bytes()
+    turn_end(json.dumps(STOP | {"cwd": str(repo)}), home, {LAUNCH_ID: LAUNCH})
+    assert record.stat().st_mtime > old
+    assert record.read_bytes() == before
 
 
 def read_current(home: Path) -> None:

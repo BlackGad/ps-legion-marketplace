@@ -355,8 +355,8 @@ Channel      Kind      Guardian    Supports
 my-telegram  telegram  guardian-a  claude, codex
 
 Guardians ────────
-Guardian    State   Channel
-guardian-a  asleep
+Guardian    Session  Folder       Last activity
+guardian-a  a1b2     ~/my-project  active 2 min ago
 
 Knowledge          on
 Repository         Private
