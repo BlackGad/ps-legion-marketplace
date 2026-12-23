@@ -5,7 +5,7 @@ from io import StringIO
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
-from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent, merge_key_bindings
 from prompt_toolkit.layout import (
     BufferControl,
     FormattedTextControl,
@@ -13,6 +13,7 @@ from prompt_toolkit.layout import (
     Layout,
     Window,
 )
+from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 from prompt_toolkit.validation import ValidationError
@@ -35,13 +36,11 @@ class Page:
         groups = [*self.groups, [Action("", Cell("Exit" if first else "Back", role="side"))]]
         actions = [action for group in groups for action in group]
         at = next((index for index, action in enumerate(actions) if action.key == selected and selected), 0)
-        leaving = False
         keys = KeyBindings()
 
         def move(step: int) -> None:
             nonlocal at
-            if not leaving:
-                at = (at + step) % len(actions)
+            at = (at + step) % len(actions)
 
         @keys.add("up")
         def up(_event: KeyPressEvent) -> None:
@@ -53,38 +52,31 @@ class Page:
 
         @keys.add("enter")
         def enter(event: KeyPressEvent) -> None:
-            event.app.exit(result=None if leaving else actions[at].key or None)
+            event.app.exit(result=actions[at].key)
 
-        @keys.add("escape")
+        @keys.add("escape", eager=True)
         def escape(event: KeyPressEvent) -> None:
-            nonlocal leaving
-            if first:
-                leaving = not leaving
-            else:
-                event.app.exit(result=None)
+            event.app.exit(result=None)
 
         @lru_cache(maxsize=1024)
         def render_label(label: Cell, width: int) -> str:
             return self._render(View([Lines([label])]), width)
 
-        def rows() -> StyleAndTextTuples:
-            if leaving:
-                return ANSI(self._render(View([Section("Leave Legion?")]), get_app().output.get_size().columns)).__pt_formatted_text__()
-            return self._rows(groups, at, render_label)
-
-        def hint() -> View:
-            if leaving:
-                return View([], note="Enter Leave · Esc Stay · Ctrl+C Cancel")
-            return View([], note=f"↑/↓ Move · Enter Select · Esc {'Leave' if first else 'Back'} · Ctrl+C Cancel")
-
-        control = FormattedTextControl(rows, focusable=True)
-        body = Window(control, always_hide_cursor=True, cursorline=self.color)
-        return self._run(Layout(HSplit([body, Window(height=1), self._view_window(hint)]), focused_element=body), keys)
+        control = FormattedTextControl(lambda: self._rows(groups, at, render_label), focusable=True)
+        body = Window(control, height=Dimension(min=1, preferred=1), always_hide_cursor=True, cursorline=self.color)
+        hint = View([], note=f"↑/↓ Move · Enter Select · Esc {'Leave' if first else 'Back'} · Ctrl+C Cancel")
+        heading = self._view_window(lambda: self.view)
+        layout = Layout(HSplit([heading, body, self._view_window(lambda: hint)]), focused_element=body)
+        while True:
+            result = self._run(layout, keys)
+            if result is not None:
+                return result or None
+            if not first or self._confirm_leave():
+                return None
 
     def _rows(self, groups: Sequence[Sequence[Action]], at: int, render_label: Callable[[Cell, int], str]) -> StyleAndTextTuples:
         width = get_app().output.get_size().columns
-        heading = self._render(self.view, width)
-        fragments = ANSI(heading + "\n" if heading else "").__pt_formatted_text__()
+        fragments: StyleAndTextTuples = []
         index = 0
         for group in groups:
             if fragments:
@@ -119,7 +111,7 @@ class Page:
                 return
             event.app.exit(result=value)
 
-        @keys.add("escape")
+        @keys.add("escape", eager=True)
         def escape(event: KeyPressEvent) -> None:
             event.app.exit(result=None)
 
@@ -143,7 +135,7 @@ class Page:
         def enter(event: KeyPressEvent) -> None:
             event.app.exit(result="leave")
 
-        @keys.add("escape")
+        @keys.add("escape", eager=True)
         def escape(event: KeyPressEvent) -> None:
             event.app.exit(result=None)
 
@@ -161,13 +153,17 @@ class Page:
         return Window(control, dont_extend_height=True, always_hide_cursor=True)
 
     def _run(self, layout: Layout, keys: KeyBindings) -> str | None:
-        @keys.add("c-c")
+        common = KeyBindings()
+
+        @common.add("c-c")
         def cancel(event: KeyPressEvent) -> None:
             event.app.exit(exception=KeyboardInterrupt())
 
         style = Style.from_dict({"pointer": "ansimagenta bold", "cursor-line": "bg:#173255"}) if self.color else None
         depth = None if self.color else ColorDepth.DEPTH_1_BIT
-        app: Application[str | None] = Application(layout=layout, key_bindings=keys, full_screen=True, style=style, color_depth=depth, include_default_pygments_style=False)
+        app: Application[str | None] = Application(
+            layout=layout, key_bindings=merge_key_bindings([keys, common]), full_screen=True, style=style, color_depth=depth, include_default_pygments_style=False
+        )
         app.ttimeoutlen = 0.1
         try:
             return app.run()

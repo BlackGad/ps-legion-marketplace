@@ -714,56 +714,6 @@ def prepare_launch(
     return launch
 
 
-def run(
-    repo: Path,
-    home: Path,
-    *,
-    account: str | None = None,
-    guardian: str | None = None,
-    tool: str | None = None,
-    channels: tuple[str, ...] = (),
-    arguments: tuple[str, ...] = (),
-    no_channel: bool = False,
-    pick: bool = False,
-    pair: str | None = None,
-    kind: str | None = None,
-) -> int:
-    check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-    repo = launch_repository(repo)
-    if not _home.settings_path(home).is_file():
-        raise OverseerError(NO_ACCOUNTS)
-    settings = _settings_io.load(home)
-    choice = assigned_guardian(repo, home, guardian)
-    if choice is None:
-        raise OverseerError(f"Choose a Guardian with {LAUNCH_OPTIONS}")
-    require_identity(home, choice.id)
-    had_scaffold = (repo / ".legion").exists()
-    pairing = None
-    if pair is not None:
-        pairing_kind = "telegram" if kind is None else kind
-        check_pairing(settings, pair, pairing_kind, home)
-        check_pairing_account(settings, pairing_kind, account, tool)
-        pairing = pairing_kind, pair
-    if repository_needs_setup(repo):
-        raise OverseerError(SETUP_QUESTION)
-    launch = prepare_launch(
-        repo,
-        home,
-        settings,
-        choice,
-        account=account,
-        tool=tool,
-        channels=channels,
-        arguments=arguments,
-        no_channel=no_channel,
-        pick=pick,
-        pairing=pairing,
-        warn=lambda message: click.echo(message, err=True),
-    )
-    launch.had_scaffold = had_scaffold
-    return start_launch(repo, launch, in_place=pairing is not None or not account)
-
-
 def _select_launch(
     repo: Path,
     home: Path,

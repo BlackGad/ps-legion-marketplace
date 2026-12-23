@@ -54,7 +54,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Facts | A few names with one value each | `Repository   Shared` | **Built** |
 | Problem | What is wrong, and one fix | The problem followed by a `Fix:` line | **Built** |
 | Result | How it ended | One plain last line | **Not built** |
-| Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) | **Not built** |
+| Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) | **Built** |
 
 An empty list says so. When a view already gives a next step, the empty lists leave the instructions there. A read problem can hide items, so the command may show the problem without claiming the list is empty. The engine leaves a blank line before facts that follow another piece and between consecutive problems.
 
@@ -144,7 +144,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
 | Start | New session, selected at first. The latest sessions from any folder: short ID, Guardian, title, account, last used. Then Guardians, Channels, Inbox with the number of unfinished letters, Limits, Status | Enter continues the session on its own account with its conversation. `r` rename, `p` pin, `x` delete. A separate row [continues a session](guardians.md#new-or-continue) on another account |
-| New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without an account, the page shows the command that adds one |
+| New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one, and the command stays in the terminal after the page closes |
 | Guardians | Name and duties | Enter opens, `r` rename, `x` remove |
 | One Guardian | Name, character, notes, remove. Then its duties | Enter changes. On a duty also `r` and `x` |
 | Channels | Each channel with its topics and what they are used for | Connect a bot or an own program, in the same way |
@@ -159,15 +159,17 @@ An interactive page needs terminal input and output. Without them, use `legion -
 Pages follow the same rules everywhere:
 
 - Actions stand in the section of the thing they act on.
-- Side actions form their own group, with an empty row around it. Back or Exit stands alone at the end.
+- Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Actions that remove something form their own group.
 - A question before a removal or a right names the exact thing, with its full Guardian, repository and topic.
-- Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
-- The keys that work on the selected row are always visible at the bottom, also when the list scrolls.
+- **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
+- **Built.** The keys are at the bottom when the list scrolls.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
-- Pages use their own screen, so the terminal looks as before when `legion` ends.
+- **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
-**Built** for New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The screen scrolls to keep the pointer visible and puts the keys below the list. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. Leaving the pages before finishing a choice leaves the configuration and sessions as they were.
+**Built** for New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the pages before finishing a choice leaves the configuration and sessions as they were.
+
+**Not built.** Channel pairing still uses numbered prompts in the terminal.
 
 ## In a chat
 

@@ -11,10 +11,10 @@ from legion.console import (
     Action,
     Cell,
     Lines,
-    Page,
     Section,
     View,
 )
+from legion.console._page import Page
 from legion.core import _settings_io, _stop_event, _validate
 from legion.core._guardian import Guardian, validate_duty, validate_name
 from legion.core._guardian_store import list_guardians
@@ -57,13 +57,12 @@ class NewSessionPage:
                 return launch
         return None
 
-    def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool, empty: str) -> str | None:
+    def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool) -> str | None:
         rows = [Action(agent.id, Cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), role="account")) for agent in accounts]
-        prompt = f"Which account should {name} use?" if accounts else empty
-        return Page(_view(prompt), [rows], color=self.color).choose(first=first)
+        return Page(_view(f"Which account should {name} use?"), [rows], color=self.color).choose(first=first, selected=last or "")
 
-    def no_accounts(self, owner_command: str) -> None:
-        Page(_view("No accounts yet.", f"Run {owner_command} account add to see the tools."), color=self.color).choose(first=True)
+    def no_accounts(self, message: str) -> None:
+        Page(_view(message), color=self.color).choose(first=True)
 
     def _existing(self, choice: GuardianChoice, finish: Callable[[GuardianChoice, bool], _overseer.Launch | None], *, first: bool) -> _overseer.Launch | None:
         if _overseer.read_identity(self.home, choice.id) is not None:
@@ -136,10 +135,10 @@ def launch(
         raise _overseer.OverseerError(missing_options)
     settings = _settings_io.load_or_empty(home)
     if not settings.agents and pair is None:
-        if fully_specified:
-            raise _overseer.OverseerError(NO_ACCOUNTS)
-        pages.no_accounts(owner_command)
-        return 0
+        message = NO_ACCOUNTS.replace("legion account add", f"{owner_command} account add")
+        if not fully_specified:
+            pages.no_accounts(message)
+        raise _overseer.OverseerError(message)
     repo = _overseer.launch_repository(repo)
     pairing_kind = "telegram" if kind is None else kind
     if pair is not None:
@@ -198,10 +197,10 @@ def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable
     try:
         return build(None)
     except _overseer.OverseerError as error:
-        if not terminal or error.accounts is None:
+        if not terminal or not error.accounts:
             raise
         name = choice.identity.name if choice.identity is not None else _overseer.guardian_name(pages.home, choice.id)
-        selected = pages.account(name, error.accounts, error.last, first=first, empty=str(error))
+        selected = pages.account(name, error.accounts, error.last, first=first)
     return build(selected) if selected is not None else None
 
 
