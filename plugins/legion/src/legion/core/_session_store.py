@@ -152,5 +152,6 @@ def read_thread(home: Path, session_id: str) -> str:
 
 def save_thread(home: Path, session_id: str, thread: str) -> None:
     path = _record_path(home, session_id, "thread.json")
-    if path.parent.is_dir():
-        atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False)
+    record = _record_path(home, session_id, "session.json")
+    if record.is_file():
+        atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False, verify=record.is_file, create_parent=False)

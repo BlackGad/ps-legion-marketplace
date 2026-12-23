@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._pack import text_tag
+from legion.core._text import text_tag
 
 PageNumber = Annotated[int, Field(ge=1)]
 PageBudget = Annotated[int | None, Field(ge=0)]

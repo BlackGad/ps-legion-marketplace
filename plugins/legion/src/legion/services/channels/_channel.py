@@ -95,28 +95,29 @@ def add(
         return f"added: channel {channel_id}"
 
 
-def remove(home: Path, channel_id: str) -> str:
+def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
     path = settings_path(home)
     if not path.is_file():
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
     with FileLock(guardians_lock(home)), _settings_io.writer(home):
         settings = _settings_io.load_unchecked(home)
-        kept = [channel for channel in settings.channels if channel.id != channel_id]
-        if len(kept) == len(settings.channels):
+        binding = next((channel for channel in settings.channels if channel.id == channel_id), None)
+        if binding is None or (guardian is not None and binding.guardian != guardian):
             return f"skip: channel remove {channel_id} (already done)"
-        binding = next(channel for channel in settings.channels if channel.id == channel_id)
-        sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
-        labels = session_activity_labels(home, sessions)
+        kept = [channel for channel in settings.channels if channel.id != channel_id]
         result = f"removed: channel {channel_id}"
-        if labels:
-            result += f" from {', '.join(labels)}."
-            # Removing a stale binding also works when its channel skill is missing or damaged.
-            with suppress(ChannelError, OSError, ValueError):
-                tools = _descriptor(binding.kind).tools
-                if any((ref := tools.get(row.tool)) and ref.receiver_pid_file and not ref.listener for row in sessions):
-                    result += " The tool's receiver can keep reading until the tool closes."
+        if guardian is None:
+            sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
+            labels = session_activity_labels(home, sessions)
+            if labels:
+                result += f" from {', '.join(labels)}."
+                # Removing a stale binding also works when its channel skill is missing or damaged.
+                with suppress(ChannelError, OSError, ValueError):
+                    tools = _descriptor(binding.kind).tools
+                    if any((ref := tools.get(row.tool)) and ref.receiver_pid_file and not ref.listener for row in sessions):
+                        result += " The tool's receiver can keep reading until the tool closes."
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
-        if folder_has_pending(message_folder(home, binding.guardian, channel_id)):
+        if guardian is None and folder_has_pending(message_folder(home, binding.guardian, channel_id)):
             result = result.rstrip(".") + f". Unread messages stay saved; add the channel again for {binding.guardian} to read them."
         return result
 

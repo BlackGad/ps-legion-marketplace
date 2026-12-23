@@ -1,7 +1,6 @@
 # Account eligibility and overseer sessions.
 # Hand-built, reason: Legion's launch/resume policy is application behavior; no library supplies it.
 
-import os
 import re
 import uuid
 from collections.abc import Callable, Iterator, Sequence
@@ -26,6 +25,7 @@ from legion.core._guardian import Guardian
 from legion.core._guardian_store import (
     GUARDIAN_RECORD_FIX,
     create_guardian,
+    guardian_id_taken,
     read_guardian,
     save_guardian,
 )
@@ -271,10 +271,9 @@ def _environment(launch: Launch) -> dict[str, str]:
 def new_guardian_id(home: Path, name: str) -> str:
     words = [re.sub(r"[^a-z0-9-]", "", word) for word in name.lower().split()]
     base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
-    folder = _home.guardians_folder(home)
     guardian = base
     suffix = 2
-    while os.path.lexists(folder / guardian):
+    while guardian_id_taken(home, guardian):
         guardian = f"{base}-{suffix}"
         suffix += 1
     return guardian
@@ -282,7 +281,7 @@ def new_guardian_id(home: Path, name: str) -> str:
 
 def _check_guardian(home: Path, guardian: str, profile: str | None) -> None:
     path = _home.guardian_profile(home, guardian)
-    if profile is not None and path.parent.exists():
+    if profile is not None and guardian_id_taken(home, guardian):
         raise OverseerError(f"{guardian} already exists; run legion again")
     if profile is None and not path.is_file():
         raise OverseerError(f"Guardian {guardian} does not exist")

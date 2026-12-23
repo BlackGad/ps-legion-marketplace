@@ -86,6 +86,8 @@ SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
 SCREEN_POINTER = "fg:#F5A524"
 SCREEN_POINTER_16 = "ansibrightyellow"
+TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"
+TEXT_BOX_STYLE_16 = "fg:ansibrightblack"
 
 _KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc", "c-c": "Ctrl+C"}
 

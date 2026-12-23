@@ -387,11 +387,13 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 ## Changing and removing a Guardian
 
-**Not built.**
+The storage operations are built. The Guardian page and its confirmation still need to call them.
 
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
+- Character and notes saves check the tag of the text that was read. If the file changed meanwhile, Legion keeps the newer file.
 - Deleting a Guardian also deletes its character, notes, duties, handoff and sessions, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#the-danger-box) names the Guardian and its links to channels.
+- The Guardian ID stays reserved after deletion. If cleanup is interrupted, repeating the deletion finishes it.
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
 - Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 

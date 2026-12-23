@@ -184,12 +184,14 @@ Pages follow the same rules everywhere:
 
 ### The text page
 
-**Not built.** One page edits every field with several lines, such as the character, the notes and a duty of a Guardian. The page that opens it gives the title, one line of explanation, the text and its limit, if it has one. A duty is still [one line](guardians.md#who-owns-what) when it is saved: a new line becomes a space.
+The editor is built. The field pages still need to open it. The caller gives the title, one line of explanation, the text and its limit, if it has one. A duty is still [one line](guardians.md#who-owns-what) when it is saved: a new line becomes a space.
 
 | Key | What it does |
 | --- | --- |
 | Enter | Begins a new line |
 | Esc | Finishes. Without a change it goes back at once. After a change it offers Save, Discard and Continue editing, with Save chosen |
+
+When there is a limit, the editor shows the character count. Save above the limit explains how much text fits and returns to the edit.
 
 If the text was changed somewhere else in the meantime, the page keeps what the owner wrote, says so and offers the same choices.
 

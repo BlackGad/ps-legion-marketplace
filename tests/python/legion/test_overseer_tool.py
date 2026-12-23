@@ -21,7 +21,6 @@ from legion.core._launch_record import (
     publish_launch,
     read_guardian_launch,
 )
-from legion.core._pack import text_tag
 from legion.core._place import find_place
 from legion.core._reads import Reads
 from legion.core._session import activity_text
@@ -32,6 +31,7 @@ from legion.core._session_store import (
     read_session,
     sessions_folder,
 )
+from legion.core._text import text_tag
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
 from legion.services.sessions._overseer_requests import overseer_launch

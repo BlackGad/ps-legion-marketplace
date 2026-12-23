@@ -2,7 +2,12 @@ import codecs
 import json
 import re
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
+
+
+def text_tag(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()
 
 
 OVERRIDES_HEADING = "Overrides"

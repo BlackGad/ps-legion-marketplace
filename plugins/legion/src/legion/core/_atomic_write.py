@@ -33,16 +33,17 @@ def retry_busy[T](operation: Callable[[], T], error: Callable[[OSError], Excepti
 
 
 # verify runs after the temporary file is staged and just before the replace; False keeps the current file.
-def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
-    atomic_write(path, lambda stream: stream.write(data), keep_mode=keep_mode, add_mode=add_mode, verify=verify)
+def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None, create_parent: bool = True) -> None:
+    atomic_write(path, lambda stream: stream.write(data), keep_mode=keep_mode, add_mode=add_mode, verify=verify, create_parent=create_parent)
 
 
-def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
+def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None, create_parent: bool = True) -> None:
     temp: Optional[Path] = None
     copied_read_only = False
     replacing = False
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if create_parent:
+            path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
             temp = Path(stream.name)
             write(stream)

@@ -1,0 +1,91 @@
+from pathlib import Path
+
+import pytest
+from legion.core import _settings_io
+from legion.core._atomic_write import FileChangedError
+from legion.core._guardian import Guardian
+from legion.core._guardian_store import (
+    change_guardian,
+    create_guardian,
+    list_guardians,
+    read_guardian,
+    read_guardian_text,
+    save_guardian_text,
+)
+from legion.core._guardian_text import GuardianTextField
+from legion.core._home import settings_path
+from legion.core._session_handoff import save_handoff
+from legion.core._session_store import (
+    create_session,
+    read_session,
+    save_thread,
+    sessions_folder,
+)
+from legion.services.channels._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.channels._overseer import new_guardian_id
+
+
+def test_change_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
+    guardian = Guardian("river", "River", ["Build the shop"])
+    create_guardian(tmp_path, guardian, "Character")
+    updated = change_guardian(tmp_path, guardian, name="Harbor", duties=["Review\r\nchanges", "Write\nguides"])
+    assert updated == read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Review changes", "Write guides"])
+    with pytest.raises(FileChangedError, match="changed meanwhile"):
+        change_guardian(tmp_path, guardian, name="Stone")
+    with pytest.raises(ValueError, match="at least one duty"):
+        change_guardian(tmp_path, updated, duties=[])
+    change_guardian(tmp_path, updated, duties=["Write guides"])
+    assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Write guides"])
+
+
+@pytest.mark.parametrize("field", ["profile.md", "notes.md"])
+def test_save_guardian_text_keeps_a_newer_edit(tmp_path: Path, field: GuardianTextField) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Developer"]), "Character")
+    old = read_guardian_text(tmp_path, "river", field)
+    assert old.text == ("Character" if field == "profile.md" else "")
+    profile.with_name(field).write_bytes(b"Newer\r\n")
+    with pytest.raises(FileChangedError, match="changed meanwhile"):
+        save_guardian_text(tmp_path, "river", field, "My edit", tag=old.tag)
+    assert profile.with_name(field).read_bytes() == b"Newer\r\n"
+    current = read_guardian_text(tmp_path, "river", field)
+    save_guardian_text(tmp_path, "river", field, "My edit\n", tag=current.tag)
+    assert read_guardian_text(tmp_path, "river", field).text == "My edit\n"
+
+
+def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> None:
+    guardian = Guardian("river", "River", ["Developer"])
+    profile = create_guardian(tmp_path, guardian, "Character")
+    create_guardian(tmp_path, Guardian("stone", "Stone", ["Review"]), "Character")
+    own = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    peer = create_session(tmp_path, "stone", "codex", "codex-a", tmp_path)
+    save_thread(tmp_path, own.id, "conversation-a")
+    handoff = sessions_folder(tmp_path) / own.id / "handoff.md"
+    handoff.write_text("## Now\nWork to resume.", encoding="utf-8")
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir()
+    settings.write_text(
+        '{"schemaVersion":1,"agents":[],"channels":[{"id":"river-bot","kind":"telegram","target":"123","guardian":"river"},{"id":"stone-bot","kind":"telegram","target":"456","guardian":"stone"}]}',
+        encoding="utf-8",
+    )
+    assert guardian_channel_links(tmp_path, "river") == ["river-bot"]
+    valid = settings.read_bytes()
+    settings.write_text("bad settings", encoding="utf-8")
+    with pytest.raises(_settings_io.SettingsError):
+        delete_guardian(tmp_path, "river")
+    with pytest.raises(ValueError, match="already exists"):
+        create_guardian(tmp_path, guardian, "Replacement")
+    settings.write_bytes(valid)
+    assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
+    assert delete_guardian(tmp_path, "river") == "skip: Guardian river (already done)"
+    assert not profile.parent.exists()
+    assert list_guardians(tmp_path).problems == {}
+    assert new_guardian_id(tmp_path, "River") == "river-2"
+    assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        read_session(tmp_path, own.id)
+    assert read_session(tmp_path, peer.id).guardian == "stone"
+    assert [link.id for link in _settings_io.load(tmp_path).channels] == ["stone-bot"]
+    save_thread(tmp_path, own.id, "late-conversation")
+    with pytest.raises(ValueError, match="Could not save the handoff"):
+        save_handoff(tmp_path, own.id, "## Now\nMore work.")
+    assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
