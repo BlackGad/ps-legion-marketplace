@@ -24,7 +24,10 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     if not launch.session_id:
         return ""
     own = read_handoff(home, launch.session_id)
-    lines = ["## Handoff", "", json.dumps({"tags": own.tags}), "", "### Now", "", own.message, "", "### Other sessions", ""]
+    lines = ["## Handoff", ""]
+    if own.state == "missing":
+        lines.extend([json.dumps({"tags": own.tags}), ""])
+    lines.extend(["### Now", "", own.message, "", "### Other sessions", ""])
     others = [session for session in list_sessions(home, lambda _: None) if session.guardian == launch.guardian and session.id != launch.session_id][:5]
     if not others:
         return "\n".join([*lines, "None."])

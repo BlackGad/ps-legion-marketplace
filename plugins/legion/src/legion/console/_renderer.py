@@ -112,7 +112,7 @@ class Renderer:
         if piece.headers:
             lines = self._aligned_rows(piece)
             if lines is None:
-                lines = self._compact_choices(piece, compact_columns) if compact_columns else [_text(piece.headers[0], _HEADER), *[_cell_text(row[0], tight=True) for row in piece.rows]]
+                lines = self._compact_choices(piece, compact_columns)
         else:
             lines = [_cell_text(row[0], tight=False) for row in piece.rows]
         if self.width is not None:

@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -187,36 +186,4 @@ def test_first_session_restores_the_headings_after_scrolling(monkeypatch: pytest
 
         driving = driver.submit(scroll)
         assert page.choose(first=False) == "0"
-        driving.result()
-
-
-def test_launch_cancels_a_pending_limits_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    reading = Event()
-    stopped = Event()
-
-    def limits_view(stop_requested: Callable[[], bool]) -> View:
-        reading.set()
-        eventually(stop_requested, "launch to cancel the limits read", timeout=5)
-        stopped.set()
-        return View([])
-
-    def launch(_selected: str | None) -> int:
-        eventually(stopped.is_set, "limits reader to see cancellation", timeout=5)
-        return 7
-
-    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
-
-        def open_limits_then_launch() -> None:
-            try:
-                eventually(lambda: "❯ New session" in screen.getvalue(), "start page", timeout=5)
-                pipe.send_text("\x1b[B\r")
-                eventually(reading.is_set, "limits read started", timeout=5)
-                pipe.send_text("\r\x1b[A\r")
-            except Exception:
-                pipe.send_text("\x03")
-                raise
-
-        driving = driver.submit(open_limits_then_launch)
-        assert start_page(tmp_path, no_color=True, launch=launch, views={"Limits": limits_view}) == 7
         driving.result()

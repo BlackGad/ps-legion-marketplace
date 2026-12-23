@@ -247,7 +247,6 @@ def _report_overseer(
         arguments=arguments,
         pair=pair,
         kind=kind,
-        show_start=show_start,
         interactive_page=interactive_page,
     )
     code = show_start_page(repo, home, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(session_id)

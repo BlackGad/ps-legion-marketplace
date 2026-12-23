@@ -55,6 +55,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._session import Session
+from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
     create_session,
     list_sessions,
@@ -352,13 +353,12 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
 @pytest.mark.integration
 @pytest.mark.parametrize("tool", ["claude", "codex"])
 @pytest.mark.parametrize("kind", ["telegram", "fixture-renamed"])
-def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
+def test_missing_token_skips_a_default_channel_and_refuses_a_required_one(
     unassigned_repo: Path, home: Path, recording_account: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tool: str, kind: str
 ) -> None:
     if kind != "telegram":
         renamed_channel(home, tmp_path, monkeypatch)
     token = home / f".legion/channels/{kind}/main" / (".env" if kind == "telegram" else "secret.txt")
-    # Check that a missing token refuses the launch before the listener starts.
     real_popen = subprocess.Popen
 
     def child(words: list[str], **kwargs: Any) -> Any:
@@ -366,13 +366,17 @@ def test_missing_token_file_refuses_for_claude_and_codex_naming_the_file(
         return real_popen(words, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", child)
-    assert run(["--home", str(home), "--repo", str(unassigned_repo), "--guardian", "fixture", "--account", f"{tool}-a"]) == 1
+    command = ["--home", str(home), "--repo", str(unassigned_repo), "--guardian", "fixture", "--account", f"{tool}-a"]
+    assert run([*command, "--channel", "main"]) == 1
     setup = TELEGRAM_SETUP if kind == "telegram" else "configure the fixture"
     assert capsys.readouterr().err.splitlines()[-1] == f"Error: {token} is missing; {setup}"
     assert not token.parent.exists()
     assert not (unassigned_repo / ".legion/guardian").exists()
     assert not sessions_folder(home).exists()
     assert not recording_account.exists()
+    assert run(command) == 0
+    assert f"Starting without channel main. {token} is missing; {setup}" in capsys.readouterr().err
+    assert json.loads(recording_account.read_bytes())["receipt"]["channel"] == ""
 
 
 @pytest.mark.integration
@@ -1225,6 +1229,38 @@ def test_repository_setup_consent(home: Path, unconfigured_repo: Path, recording
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("answer", ["yes", "no", None])
+def test_continuation_offers_repository_setup(home: Path, unconfigured_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str | None) -> None:
+    session = seed_session(home, unconfigured_repo, "codex-a", THREAD)
+    codex_transcript(home, THREAD)
+    calls = fake_account(monkeypatch, 0)
+    scripted_input(monkeypatch, f"{answer}\n" if answer else "", terminal=answer is not None)
+
+    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == (1 if answer is None else 0)
+    output = capsys.readouterr()
+    assert _overseer.SETUP_QUESTION in output.out + output.err
+    assert (unconfigured_repo / _repository.PROJECT_FILE).is_file() == (answer == "yes")
+    assert bool(calls) == (answer == "yes")
+    assert not (unconfigured_repo / ".legion/guardian").exists()
+
+
+@pytest.mark.integration
+def test_continuation_ignores_unused_repository_assignment(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = seed_session(home, repo, "codex-a", THREAD)
+    codex_transcript(home, THREAD)
+    assignment = repo / ".legion/guardian"
+    assignment.write_text("invalid guardian ID\n", encoding="utf-8")
+    git = shutil.which("git")
+    assert git
+    subprocess.run([git, "-C", str(repo), "add", "-f", ".legion/guardian"], check=True)
+    calls = fake_account(monkeypatch, 0)
+
+    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == 0
+    assert calls[0][0] == "codex-a"
+    assert assignment.read_text(encoding="utf-8") == "invalid guardian ID\n"
+
+
+@pytest.mark.integration
 def test_channel_refusal_leaves_repository_unconfigured(unconfigured_repo: Path, home: Path, recording_account: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     scripted_input(monkeypatch, "yes\n")
 
@@ -1711,7 +1747,7 @@ def test_explicit_filters_start_fresh_and_subfolder_uses_root(home: Path, repo: 
     assert launched[0][1].account == "claude-a"
 
 
-@pytest.mark.parametrize("problem", ["missing record", "unreadable record", "unreadable thread", "missing conversation"])
+@pytest.mark.parametrize("problem", ["missing record", "unreadable record"])
 def test_lost_session_is_named_without_starting_another_one(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], problem: str) -> None:
     settings = _settings_io.load(home)
     settings.agents = [agent for agent in settings.agents if agent.id == "codex-a"]
@@ -1723,39 +1759,31 @@ def test_lost_session_is_named_without_starting_another_one(home: Path, repo: Pa
         (folder / "session.json").unlink()
     if problem == "unreadable record":
         (folder / "session.json").write_text("{", encoding="utf-8")
-    if problem == "unreadable thread":
-        (folder / "thread.json").write_text("{", encoding="utf-8")
     calls = fake_account(monkeypatch, 0)
     assert run(["--home", str(home), "--session", session.id]) == 1
     output = capsys.readouterr().err
-    expected = {
-        "missing record": "is missing or unreadable",
-        "unreadable record": "is missing or unreadable",
-        "unreadable thread": "is unreadable, so restore it or choose New session",
-        "missing conversation": "has no conversation to open, so choose New session",
-    }[problem]
-    assert session.id in output
-    assert expected in output
+    assert f"Session {session.id} is missing or unreadable" in output
     assert not calls
     assert list(sessions_folder(home).iterdir()) == [folder]
 
 
 @pytest.mark.parametrize("evidence", ["same", "missing", "different"])
-def test_copilot_overseer_session_arguments(home: Path, repo: Path, launched: list, evidence: str) -> None:
+def test_copilot_overseer_session_arguments(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, evidence: str) -> None:
     if evidence != "missing":
         folder = home / "copilot/session-state" / (THREAD if evidence == "same" else "rival")
         folder.mkdir(parents=True)
         (folder / "workspace.yaml").write_text(f"name: {THREAD}\n", encoding="utf-8")
     session = seed_session(home, repo, "copilot-a", THREAD)
-    code = run(["--home", str(home), "--session", session.id])
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), "--session", session.id]) == 0
+    [(account, arguments, _, _, _, _)] = calls
+    assert account == "copilot-a"
     if evidence == "same":
-        assert code == 0
-        launch = launched[0][1]
-        assert launch.session_id == session.id
-        assert launch.arguments == [f"--resume={THREAD}"]
+        assert f"--resume={THREAD}" in arguments
     else:
-        assert code == 1
-        assert not launched
+        thread = read_thread(home, session.id)
+        assert thread != THREAD
+        assert f"--session-id={thread}" in arguments
 
 
 @pytest.mark.parametrize("unavailable_thread", ["", "missing"])
@@ -1775,13 +1803,40 @@ def test_copilot_reopens_a_selected_conversation_without_a_hook(home: Path, repo
     assert latest.id not in capsys.readouterr().err
 
 
-def test_unrecorded_codex_session_does_not_reopen_an_older_conversation(home: Path, repo: Path, launched: list, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("record", ["missing", "damaged", "conversation gone"])
+def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], record: str) -> None:
     seed_session(home, repo, "codex-a", THREAD)
     codex_transcript(home, THREAD)
     latest = seed_session(home, repo, "codex-a")
-    assert run(["--home", str(home), "--session", latest.id]) == 1
-    assert not launched
-    assert f"Session {latest.id} has no recorded conversation" in capsys.readouterr().err
+    save_session(home, replace(latest, title="Review"))
+    handoff = "## Now\nCarry this work forward."
+    save_handoff(home, latest.id, handoff)
+    if record == "damaged":
+        (sessions_folder(home) / latest.id / "thread.json").write_text("{", encoding="utf-8")
+    elif record == "conversation gone":
+        save_thread(home, latest.id, "22222222-2222-2222-2222-222222222222")
+
+    def account(_agent: Agent, arguments: list[str], _home: Path, *, launch_id: str, before_start: Callable[[dict[str, str]], None], after_start: Callable[[], None], **_options: object) -> int:
+        assert "resume" not in arguments
+        environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch_id}
+        before_start(environment)
+        after_start()
+        receipt = _launch_record.read_guardian_launch(home, launch_id)
+        assert receipt is not None
+        assert receipt.session_id == latest.id
+        assert receipt.call_id in mode_text(environment, {"hook_event_name": "SessionStart", "source": "startup", "session_id": "fresh-thread"})
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", account)
+    assert run(["--home", str(home), "--session", latest.id, "--no-channel"]) == 0
+    output = capsys.readouterr().err
+    assert f"Session {latest.id} is opening a new conversation" in output
+    assert "approve the legion hooks once with /hooks" in output
+    assert read_thread(home, latest.id) == "fresh-thread"
+    assert read_handoff(home, latest.id).text == handoff
+    sessions = list_sessions(home, pytest.fail)
+    assert len(sessions) == 2
+    assert next(item for item in sessions if item.id == latest.id).title == "Review"
 
 
 def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2169,11 +2224,10 @@ def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> N
     [
         ("project", "project.json: invalid JSON"),
         ("guardian", "is missing, so restore the Guardian or choose New session"),
-        ("thread", "has no recorded conversation, so choose New session"),
     ],
 )
 def test_continuation_refusal_explains_the_problem(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, problem: str, message: str) -> None:
-    session = seed_session(home, repo, "codex-a", "" if problem == "thread" else THREAD, guardian="gone" if problem == "guardian" else "fixture")
+    session = seed_session(home, repo, "codex-a", THREAD, guardian="gone" if problem == "guardian" else "fixture")
     if problem == "project":
         (repo / _repository.PROJECT_FILE).write_text("{", encoding="utf-8")
     else:
@@ -2182,8 +2236,6 @@ def test_continuation_refusal_explains_the_problem(home: Path, repo: Path, monke
         assert run(["--home", str(home)]) == 0
     assert message in screen.getvalue()
     assert f"❯ {session.id}" in screen.getvalue()
-    if problem == "thread":
-        assert "approve the legion hooks once with /hooks" in screen.getvalue()
 
 
 def test_error_after_the_tool_starts_does_not_reopen_the_page(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

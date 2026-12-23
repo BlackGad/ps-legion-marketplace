@@ -88,8 +88,8 @@ def read_handoff(home: Path, session_id: str) -> SessionHandoff:
     text = None
     try:
         data = retry_busy(read, lambda error: error)
-        _check_size(data)
         text = data.decode("utf-8")
+        _check_size(data)
         if not text:
             return SessionHandoff(path, "empty", text)
         return SessionHandoff(path, "ok", text, _now(text))
@@ -97,8 +97,8 @@ def read_handoff(home: Path, session_id: str) -> SessionHandoff:
         return SessionHandoff(path, "missing")
     except OSError:
         return SessionHandoff(path, "unreadable")
-    except UnicodeDecodeError:
-        return SessionHandoff(path, "damaged")
+    except UnicodeDecodeError as error:
+        return SessionHandoff(path, "damaged", error.object.decode("utf-8", errors="replace"))
     except ValueError as error:
         return SessionHandoff(path, "damaged", text, repair=f"The session that owns it can fix the file. {error}")
 

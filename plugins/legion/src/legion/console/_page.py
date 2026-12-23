@@ -277,10 +277,7 @@ class Page:
             after_render=after_render,
         )
         app.ttimeoutlen = 0.1
-        try:
-            return app.run()
-        finally:
-            app.renderer.reset()
+        return app.run()
 
 
 def discard_terminal_input() -> None:

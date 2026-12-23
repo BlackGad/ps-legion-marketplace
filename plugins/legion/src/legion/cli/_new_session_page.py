@@ -126,7 +126,6 @@ def launch(
     kind: str | None,
     first: bool = True,
     after_start: Callable[[], None] | None = None,
-    pause_for_warnings: bool = False,
 ) -> int | None:
     interactive_input = sys.stdin.isatty()
     terminal = interactive_input and sys.stdout.isatty()
@@ -189,7 +188,7 @@ def launch(
     if terminal and not fully_specified:
         discard_terminal_input()
     ready.had_scaffold = had_scaffold
-    return _start(repo, home, ready, pair=pair, needs_setup=needs_setup, after_start=after_start, pause_for_warnings=pause_for_warnings)
+    return _start(repo, home, ready, pair=pair, needs_setup=needs_setup, after_start=after_start)
 
 
 def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool) -> _overseer.Launch | None:
@@ -203,19 +202,19 @@ def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable
     return build(selected) if selected is not None else None
 
 
-def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, needs_setup: bool, after_start: Callable[[], None] | None, pause_for_warnings: bool) -> int | None:
+def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, needs_setup: bool, after_start: Callable[[], None] | None) -> int | None:
     if needs_setup and not confirm_setup(retry=ready.profile is not None):
         return None
     if pair is None:
         first_run(home)
     ready.setup_project = needs_setup
     if ready.pairing is None:
-        return _overseer.start_launch(repo, ready, after_start=after_start, pause_for_warnings=pause_for_warnings)
+        return _overseer.start_launch(repo, ready, after_start=after_start)
     pairing_command = "this again"
     if pair is None:
         pairing_kind, channel = ready.pairing
         pairing_command = f"legion --pair {channel} --kind {pairing_kind}"
-    code = _overseer.start_launch(repo, ready, pairing_command=pairing_command, after_start=after_start, pause_for_warnings=pause_for_warnings)
+    code = _overseer.start_launch(repo, ready, pairing_command=pairing_command, after_start=after_start)
     if code and not _stop_event.stop_raised(home):
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     return code

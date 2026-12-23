@@ -174,6 +174,10 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             assert not saved.isError
             saved_tags = json.loads(answer(saved).splitlines()[1])["tags"]
             assert saved_tags == {"handoff.md": text_tag(part)}
+            base = answer(await client.call_tool("context", {"max_tokens": 0}))
+            assert "Checking receipts." in base
+            assert "## Evidence" not in base
+            assert saved_tags["handoff.md"] not in base
             missing_tag = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part})
             assert missing_tag.isError
             assert "read handoff.md first" in answer(missing_tag)
@@ -228,6 +232,15 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             retried = await client.call_tool("overseer", {"session": launch.call_id, "handoff": joined, "tags": saved_tags})
             assert not retried.isError
             assert own_handoff.read_bytes() == joined.encode("utf-8")
+            for damaged in (b"## Now\n\xff", b"## Draft\nKeep this.", b"## Now\n\n## Evidence\n" + b"x" * (1024 * 1024 + 1)):
+                own_handoff.write_bytes(damaged)
+                full = await client.call_tool("context", {"session": own.id, "max_tokens": 0})
+                tags_line, repair, text = answer(full).split("\n\n", 2)
+                assert "damaged handoff" in repair
+                assert text == damaged[: 1024 * 1024 + 1].decode("utf-8", errors="replace")
+                repaired = await client.call_tool("overseer", {"session": launch.call_id, "handoff": joined, **json.loads(tags_line)})
+                assert not repaired.isError
+                assert own_handoff.read_bytes() == joined.encode("utf-8")
             monkeypatch.setenv("LEGION_ROLE", "member")
             assert (await client.call_tool("overseer", {"session": launch.call_id, "handoff": part})).isError
             assert (await client.call_tool("context", args)).isError
@@ -309,7 +322,7 @@ def test_handoff_limits_the_whole_part_in_utf8_bytes(tmp_path: Path) -> None:
     saved.path.write_bytes(oversized.encode())
     refused = read_handoff(home, own.id)
     assert refused.state == "damaged"
-    assert refused.text is None
+    assert refused.text == oversized
     assert "Shorten the whole handoff to at most 1 MiB" in refused.message
     save_handoff(home, own.id, part)
     assert read_handoff(home, own.id).text == part

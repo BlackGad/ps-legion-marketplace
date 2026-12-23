@@ -169,10 +169,12 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
     handoff_warning = []
     if launch.session:
         handoff = read_handoff(home, launch.session)
-        tags = handoff.tags
         data = handoff.text.encode("utf-8") if handoff.text is not None and handoff.state != "damaged" else None
+        truncated = data is not None and len(data) > FILE_BYTES
         preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None
-        files["handoff"] = BriefFile(path=str(handoff.path), state=handoff.state, text=preview, truncated=data is not None and len(data) > FILE_BYTES)
+        files["handoff"] = BriefFile(path=str(handoff.path), state=handoff.state, text=preview, truncated=truncated)
+        if handoff.state == "missing" or (data is not None and not truncated):
+            tags = handoff.tags
         if handoff.state in {"damaged", "unreadable"}:
             handoff_warning.append(handoff.message)
     dispatch_warnings: list[str] = []

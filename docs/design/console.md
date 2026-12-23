@@ -158,7 +158,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 - **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
-- Plain commands never ask and open no page. [Post](post.md#connecting-a-channel) says what they may change.
+- Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
 
 Pages follow the same rules everywhere:
 
@@ -171,7 +171,7 @@ Pages follow the same rules everywhere:
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
-**Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page when it opens a tool and ends after the launch.
+**Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. A repository assignment or explicit Guardian fills the Guardian choice. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 **Not built.** Channel pairing still uses numbered prompts in the terminal.
 

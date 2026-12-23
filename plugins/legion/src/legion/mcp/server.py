@@ -258,6 +258,8 @@ async def _read_session_handoff(home: Path, launch: GuardianLaunch, session: str
         text = part.text if part.state == "ok" and part.text is not None else part.message
         if session != launch.session_id:
             return f"Handoff of session {session}, for information. It is not work for this session.\n\n{text}"
+        if part.state == "damaged" and part.text is not None:
+            text += f"\n\n{part.text}"
         return f"{json.dumps({'tags': part.tags})}\n\n{text}"
 
     return await paged("context", produce, home=home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)

@@ -3,7 +3,6 @@
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from io import BytesIO
@@ -32,7 +31,7 @@ from legion.services.workers import _ssh
 _PROTOCOL = str(_exchange_archive.EXCHANGE_PROTOCOL)
 
 
-def probe_account(worker: str, system: WorkerSystem, identity: str, agent: Agent, cwd: Path, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> Measurement:
+def probe_account(worker: str, system: WorkerSystem, identity: str, agent: Agent, cwd: Path, deadline: float) -> Measurement:
     alias = ssh_alias(agent)
     if alias is None or worker.removeprefix("ssh:") != alias:
         raise ProbeError("worker unreachable")
@@ -40,10 +39,10 @@ def probe_account(worker: str, system: WorkerSystem, identity: str, agent: Agent
         call = workers.connect(alias, system, "probe", _PROTOCOL, identity, agent.id, deadline=deadline)
     except workers.WorkerError:
         raise ProbeError("worker unreachable") from None
-    return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True, unreachable_exit_code=255, stop_requested=stop_requested)
+    return probe_stdio(agent.tool, call.command, call.environment, cwd, deadline, wait_for_exit=True, unreachable_exit_code=255)
 
 
-def probe_worker_account(worker: ResolvedWorker, agent: Agent, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> Measurement:
+def probe_worker_account(worker: ResolvedWorker, agent: Agent, deadline: float) -> Measurement:
     assert worker.identity is not None
     assert worker.alias is not None
     try:
@@ -51,7 +50,7 @@ def probe_worker_account(worker: ResolvedWorker, agent: Agent, deadline: float, 
     except _ssh.WorkerNeedsDeployError as error:
         raise LimitsError(str(error)) from None
     with tempfile.TemporaryDirectory(prefix="legion-limits-") as folder:
-        return probe_account(worker.selector, system, worker.identity, agent, Path(folder), deadline, stop_requested=stop_requested)
+        return probe_account(worker.selector, system, worker.identity, agent, Path(folder), deadline)
 
 
 @dataclass(frozen=True)

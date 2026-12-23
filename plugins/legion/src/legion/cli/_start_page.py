@@ -1,13 +1,9 @@
-# ruff: noqa: PLC0415
-# Load the launcher and report services only when their rows are selected.
-
 import sys
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from threading import Event
 
 from click import ClickException
 
@@ -43,9 +39,8 @@ def _session_group(sessions: list[SessionRow]) -> ActionGroup:
     return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet.", compact_columns=[0, 2, 4])
 
 
-def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int | None], views: Mapping[str, Callable[[Callable[[], bool]], View]]) -> int:
+def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int | None], views: Mapping[str, Callable[[], View]]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
-    stop = Event()
     pending: dict[str, Future[View]] = {}
     root_selection = "new"
     all_selection = ""
@@ -80,11 +75,8 @@ def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int
         elif selected in views:
             existing = pending.get(selected)
             page = Page(View([Section(selected)]), color=color)
-            pending[selected] = page.show(lambda read=views[selected], stopped=stop.is_set: read(stopped), pending=existing if existing is not None and not existing.done() else None)
+            pending[selected] = page.show(views[selected], pending=existing if existing is not None and not existing.done() else None)
         else:
-            stop.set()
-            pending.clear()
-            stop = Event()
             discard_terminal_input()
             try:
                 code = launch(None if selected == "new" else selected)
@@ -110,9 +102,9 @@ def launch_selected(
     arguments: tuple[str, ...],
     pair: str | None,
     kind: str | None,
-    show_start: bool,
     interactive_page: bool,
 ) -> int | None:
+    from legion.cli._launch_prompt import confirm_setup
     from legion.cli._new_session_page import launch
     from legion.core._settings_io import SettingsError
     from legion.services.accounts._accounts import AccountError
@@ -130,7 +122,15 @@ def launch_selected(
     try:
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(home, selected, after_start=mark_started, pause_for_warnings=interactive_page, channels=channels, no_channel=no_channel, arguments=arguments)
+            return _overseer.continue_session(
+                home,
+                selected,
+                after_start=mark_started,
+                confirm_setup=partial(confirm_setup, retry=False) if sys.stdin.isatty() else None,
+                channels=channels,
+                no_channel=no_channel,
+                arguments=arguments,
+            )
 
         return launch(
             repo,
@@ -145,9 +145,8 @@ def launch_selected(
             arguments=arguments,
             pair=pair,
             kind=kind,
-            first=not show_start,
+            first=not interactive_page,
             after_start=mark_started,
-            pause_for_warnings=interactive_page,
         )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
         refusal = LaunchRefused if interactive_page and not started else ClickException
@@ -156,9 +155,9 @@ def launch_selected(
 
 def show_start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     views = {
-        "Guardians": lambda _stopped: _guardians_view(home, command),
-        "Limits": lambda stopped: _limits_view(home, command, stop_requested=stopped),
-        "Status": lambda _stopped: _status_view(repo, home, command),
+        "Guardians": partial(_guardians_view, home, command),
+        "Limits": partial(_limits_view, home, command),
+        "Status": partial(_status_view, repo, home, command),
     }
     return start_page(home, no_color=no_color, launch=launch, views=views)
 
@@ -173,7 +172,7 @@ def _guardians_view(home: Path, command: str) -> View:
         return View([Lines([Cell(str(error), role="danger")])])
 
 
-def _limits_view(home: Path, command: str, *, stop_requested: Callable[[], bool]) -> View:
+def _limits_view(home: Path, command: str) -> View:
     from legion.cli._limits_view import limits_view
     from legion.core._plugin import PackagedToolsError
     from legion.services import limits
@@ -184,7 +183,7 @@ def _limits_view(home: Path, command: str, *, stop_requested: Callable[[], bool]
         accounts = limits.configured_accounts(home)
         if not accounts:
             return View([Lines([NO_ACCOUNTS.replace("legion account add", f"{command} account add")])])
-        return limits_view(limits.limits(home, [agent.id for agent in accounts], remote_probe=partial(probe_worker_account, stop_requested=stop_requested), stop_requested=stop_requested))
+        return limits_view(limits.limits(home, [agent.id for agent in accounts], remote_probe=probe_worker_account))
     except (LimitsError, PackagedToolsError) as error:
         return View([Lines([Cell(str(error), role="danger")])])
 

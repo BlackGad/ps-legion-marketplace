@@ -515,6 +515,7 @@ def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[
     brief = read_brief(capsys)
     assert "knowledge_candidates" not in brief["files"]
     assert brief["files"]["handoff"] == {"path": str(handoff), "state": "ok", "text": preview, "truncated": True}
+    assert brief["tags"] == {}
     assert Path(brief["files"]["handoff"]["path"]).read_text(encoding="utf-8") == preview + pending
 
     assert read_brief(capsys, home=home) == brief

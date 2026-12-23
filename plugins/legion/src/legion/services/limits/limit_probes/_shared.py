@@ -1,7 +1,7 @@
 import math
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -184,9 +184,9 @@ def paid_row(
 
 
 # Run one exchange with an already selected command and account environment.
-def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float, *, stop_requested: Callable[[], bool] | None = None) -> Measurement:
+def probe(tool: str, command: AccountCommand, cwd: Path, deadline: float) -> Measurement:
     environment = command.environment(probe=cwd)
-    return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline, stop_requested=stop_requested)
+    return probe_stdio(tool, probe_words(tool, command, deadline), environment, cwd, deadline)
 
 
 def probe_words(tool: str, command: AccountCommand, deadline: float) -> list[str]:
@@ -204,7 +204,6 @@ def probe_stdio(
     cwd: Path,
     deadline: float,
     *,
-    stop_requested: Callable[[], bool] | None = None,
     wait_for_exit: bool = False,
     unreachable_exit_code: int | None = None,
 ) -> Measurement:
@@ -217,7 +216,6 @@ def probe_stdio(
             cwd,
             deadline,
             framed=reader.FRAMED,
-            stop_requested=stop_requested,
             wait_for_exit=wait_for_exit,
             unreachable_exit_code=unreachable_exit_code,
         ) as pipe:
