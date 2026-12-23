@@ -71,7 +71,7 @@ Each tool brings its own colour with its other settings.
 
 The console keeps the background and the ordinary text colour of the terminal. The other roles use the colours for dark. Legion cannot tell in every terminal which background it has, and these colours are hard to read on a light one. `--no-color` helps there.
 
-The row of the current choice sets both its background and its text.
+The row of the current choice sets its background, and the colour of text that has none of its own.
 
 A terminal with 16 colours shows the nearest ones:
 
@@ -131,7 +131,7 @@ Legion views ──────────────────────�
   Guardians
   Limits
   Status
-
+───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
 ↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
@@ -145,13 +145,13 @@ Legion views ──────────────────────�
 | Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
 | Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the name of the tool stands in place of the dot |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
-| Current choice | Amber `❯` and text on a dark blue row |
+| Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
 | Work that runs | Cyan `■`, with a word such as `Running` |
 | Review | Violet `⬡`, with a word such as `In progress` |
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
-| Side action, such as Back or Show all | Muted. Show all stands below its list, Back and Exit in a group of their own |
+| Side action, such as Back or Show all | Muted. Show all stands below its list. A line separates Back or Exit from the group above |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
 | Keys | One line above them. Keys are muted, their words are light blue, and the word of an action that destroys something is red |

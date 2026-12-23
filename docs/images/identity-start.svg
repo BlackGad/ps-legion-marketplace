@@ -8,7 +8,7 @@
   <!-- new session, selected -->
   <rect x="34" y="90" width="926" height="32" fill="#142334"/>
   <path d="M42 98l8 8-8 8" fill="none" stroke="#F5A524" stroke-width="2.5"/>
-  <text x="64" y="112" fill="#F5A524" font-weight="700">+ New session</text>
+  <text x="64" y="112" fill="#8EC5FF">+ New session</text>
   <!-- sessions -->
   <text x="40" y="162" font-weight="700" fill="#00CADD">Sessions</text>
   <path d="M136 157H960" stroke="#3B4D63"/>
@@ -21,7 +21,8 @@
   <text x="40" y="358" font-weight="700" fill="#00CADD">Legion views</text>
   <path d="M178 353H960" stroke="#3B4D63"/>
   <text x="64" y="390" fill="#8EC5FF">Guardians</text><text x="64" y="418" fill="#8EC5FF">Limits</text><text x="64" y="446" fill="#8EC5FF">Status</text>
-  <text x="64" y="484" fill="#8C9BAE">Exit</text>
+  <path d="M40 462H960" stroke="#3B4D63"/>
+  <text x="64" y="490" fill="#8C9BAE">Exit</text>
   <!-- keys -->
   <path d="M40 506H960" stroke="#3B4D63"/>
   <text x="40" y="536" fill="#8C9BAE" xml:space="preserve">↑/↓<tspan fill="#8EC5FF"> Move</tspan> · [Enter]<tspan fill="#8EC5FF"> Open</tspan> · [R]<tspan fill="#8EC5FF"> Rename</tspan> · [P]<tspan fill="#8EC5FF"> Pin</tspan> · [X]<tspan fill="#F06474"> Delete</tspan> · [Esc]<tspan fill="#8EC5FF"> Leave</tspan></text>
