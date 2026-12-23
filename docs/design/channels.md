@@ -191,7 +191,7 @@ The listener:
 
 The wake runs the tool's command with `inboxQueueArgs`, replacing the
 whole arguments `{session}` and `{pointer}`, under the account's profile
-and a 15 second budget. It goes to the Guardian's awake launch, and only
+and a 15 second budget. It goes to the launch that received the message, and only
 when the tool's startup hook recorded that launch's conversation ID
 through `hooks.threadEvidence`. On Windows no wake is sent when any final
 argument holds `%`, `!`, `^` or `"`, which a second command-shell pass
@@ -293,7 +293,7 @@ its `from` field.
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
 | Admission reserves each channel in its launch registration before the receiver starts. A live receiver PID also counts as busy, even if the process details cannot be read. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
-| `legion channel remove` refuses while any launch of the row's Guardian is awake. | A running session does not lose its channel halfway. |
+| `legion channel remove` refuses while a launch holds the channel and identifies that launch. | A running session keeps its channel until it closes. |
 
 ## When something goes wrong
 

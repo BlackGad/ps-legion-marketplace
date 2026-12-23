@@ -18,7 +18,7 @@ import psutil
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, run_folder
-from legion.core._live_guardian import LiveGuardian
+from legion.core._live_launch import LiveLaunch
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -148,20 +148,26 @@ def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]
             yield entry
 
 
-def awake_launches(home: Path) -> Iterator[LiveGuardian]:
-    for _, lines in _live_registrations(home):
+def awake_launches(home: Path) -> Iterator[LiveLaunch]:
+    for process, lines in _live_registrations(home):
         if len(lines) == 9 and lines[3] != "member":
             with contextlib.suppress(ValueError):
-                yield LiveGuardian(lines[4], lines[5], lines[3], lines[6], frozenset(filter(None, lines[7].split(","))), int(lines[8]))
+                yield LiveLaunch(
+                    process=process,
+                    tool=lines[1],
+                    guardian=lines[4],
+                    repository=lines[5],
+                    launch_id=lines[3],
+                    session_id=lines[6],
+                    channels=frozenset(filter(None, lines[7].split(","))),
+                    started=int(lines[8]),
+                )
 
 
-def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
+def guardian_registration(home: Path, launch_id: str) -> LiveLaunch | None:
     if not launch_id or launch_id == "member":
         return None
-    for process, lines in _live_registrations(home):
-        if len(lines) == 9 and lines[3] == launch_id:
-            return process, lines[1], lines[4], lines[5]
-    return None
+    return next((row for row in awake_launches(home) if row.launch_id == launch_id), None)
 
 
 def has_registered_ancestor(home: Path) -> bool:

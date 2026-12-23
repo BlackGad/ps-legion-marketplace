@@ -17,9 +17,8 @@ from launcher_fakes import only_on_path
 
 from legion.services.channels import _channel
 from legion.core import _validate
-from legion.core._home import REQUIRED_FILES
-from legion.core._home import resolve_directory
-from legion.core._home import settings_path
+from legion.core._home import REQUIRED_FILES, repo_key, settings_path
+from legion.core._stop_event import registered
 from waiting import eventually
 
 if sys.platform == "win32":
@@ -169,7 +168,7 @@ def wait_for_file(path: Path, child: subprocess.Popen[str]) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("receipt", ["published", "missing"])
-def test_remove_refuses_while_the_owning_guardian_is_awake(home: Path, capsys: pytest.CaptureFixture[str], receipt: str) -> None:
+def test_remove_refuses_while_a_session_holds_the_channel(home: Path, capsys: pytest.CaptureFixture[str], receipt: str) -> None:
     repo = home / "active-repo"
     repo.mkdir()
     ready = home / "registered"
@@ -182,7 +181,7 @@ from legion.core._stop_event import registered
 
 home, repo = Path(sys.argv[1]), Path(sys.argv[2])
 launch_id = "a" * 32
-with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo)):
+with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardian="keeper", repo=repo_key(repo), session_id="7c1e", channels=frozenset({"my-telegram"})):
     if sys.argv[4] == "published":
         publish_launch(launch_path(home, launch_id), "claude", "claude1", guardian="keeper", repo=repo, channel="my-telegram")
     Path(sys.argv[3]).touch()
@@ -195,12 +194,19 @@ with registered(home, account=("claude", "claude1"), launch_id=launch_id, guardi
             assert capsys.readouterr().out == "added: channel my-telegram\n"
             before = settings_path(home).read_bytes()
             assert legion(home, *REMOVE) == 1
-            where = f" in {resolve_directory(repo)}" if receipt == "published" else ""
-            assert capsys.readouterr().err == f"Error: Guardian keeper is awake{where}; close that session first\n"
+            assert capsys.readouterr().err == "Error: channel my-telegram is used by session 7c1e; close it first\n"
             assert settings_path(home).read_bytes() == before
         finally:
             child.communicate(input="x", timeout=10)
     assert legion(home, *REMOVE) == 0
+
+
+def test_remove_allows_a_console_only_session_of_the_same_guardian(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert legion(home, *add_words()) == 0
+    capsys.readouterr()
+    with registered(home, account=("claude", "claude1"), launch_id="a" * 32, guardian="keeper", repo=repo_key(home), session_id="7c1e"):
+        assert legion(home, *REMOVE) == 0
+    assert capsys.readouterr().out == "removed: channel my-telegram\n"
 
 
 @pytest.mark.integration
@@ -298,8 +304,8 @@ def test_remove_and_admission_race_one_wins(home: Path, monkeypatch: pytest.Monk
                 timeout=10,
             )
             assert result.returncode == 1
-            assert result.stderr.endswith("; close that session first\n")
-            assert result.stderr.startswith("Error: Guardian keeper is awake in ")
+            assert result.stderr.endswith("; close it first\n")
+            assert result.stderr.startswith("Error: channel my-telegram is used by session ")
             assert saved_channels(home)[0]["id"] == "my-telegram"
         finally:
             release.touch()

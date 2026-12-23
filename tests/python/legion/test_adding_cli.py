@@ -866,7 +866,7 @@ def test_resume(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypat
     (launch,) = captured
     recorded = latest == "recorded"
     assert launch.session_id == (stored.id if recorded else "")
-    assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
+    assert launch.arguments == (["reopen", session] if recorded else [])
     if not recorded:
         warning = f"session {stored.id} has no recorded conversation; starting a new session."
         assert capsys.readouterr().err.splitlines() == [f"{warning} {hint}" if hint else warning]
@@ -1151,7 +1151,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: captured.append(launch) or 0)
     assert _overseer.run(repo, tmp_path, no_channel=True, guardian="guardian-a") == 0
     (launch,) = captured
-    assert launch.arguments == ["continue as the overseer"]
+    assert launch.arguments == []
 
     class ReachedChildError(Exception):
         pass
@@ -1161,7 +1161,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
         raise ReachedChildError
 
     with pytest.raises(ReachedChildError):
-        _launch.run_account_result(page_tool, launch.arguments, tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+        _launch.run_account_result(page_tool, ["continue as the overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
     with pytest.raises(DispatchError, match="cannot run as a member"):
         start(tmp_path, member_request(repo, worktree, page_tool))
 

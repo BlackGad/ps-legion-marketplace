@@ -43,7 +43,7 @@ from legion.core._launch_record import (
     launch_path,
     publish_launch,
 )
-from legion.core._live_guardian import LiveGuardian
+from legion.core._live_launch import LiveLaunch
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._session_store import (
     create_session,
@@ -103,7 +103,6 @@ class Launch(BaseModel):
     environment: dict[str, str] = Field(default_factory=dict)
     channels: dict[str, str] = Field(default_factory=dict)
     required_channels: list[str] = Field(default_factory=list)
-    channel_arguments_at: int | None = None
     pairing: tuple[str, str] | None = None
     launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
@@ -227,20 +226,15 @@ def _launch(
         name = f"{guardian} · {repo.name}" if guardian else repo.name
         launch.arguments.extend(argument.replace("{name}", name) for argument in name_args.arguments)
     launch.arguments.extend(arguments)
-    launch.channel_arguments_at = len(launch.arguments)
-    launch.arguments.extend([*tool.overseer_args, "continue as the overseer"])
     return launch
 
 
 def _launch_arguments(launch: Launch, tool: str) -> list[str]:
-    at = launch.channel_arguments_at
-    if at is None:
-        return launch.arguments
     kinds = [launch.pairing[0]] if launch.pairing is not None else launch.channels
     integrations = [_channel._descriptor(kind).tools[tool] for kind in kinds]
     attach = [arg for ref in integrations for arg in ref.attach]
     separator = next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None)
-    return [*launch.arguments[:at], *attach, *launch.arguments[at:-1], *([separator] if separator else []), launch.arguments[-1]]
+    return [*launch.arguments, *attach, *get_tool(tool).overseer_args, *([separator] if separator else []), "continue as the overseer"]
 
 
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
@@ -256,20 +250,16 @@ def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
         raise OverseerError(f"{token} is missing; {state.setup}")
 
 
-def _busy_channel(channel: str) -> OverseerError:
-    return OverseerError(f"channel {channel} is busy; close its receiver first")
-
-
 def _check_requested_channels(home: Path, settings: PersonalisationSettings, guardian: str, channels: tuple[str, ...]) -> None:
     if channels:
-        busy = {channel for row in _stop_event.awake_launches(home) for channel in row.channels}
+        busy = {channel: row for row in _stop_event.awake_launches(home) for channel in row.channels}
         for channel in channels:
-            if channel in busy:
+            if holder := busy.get(channel):
                 _owned_channel(settings, channel, guardian)
-                raise _busy_channel(channel)
+                raise OverseerError(f"channel {channel} is used by {holder.session_label}; close it first")
 
 
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: set[str]) -> dict[str, Path]:
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: dict[str, LiveLaunch]) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
@@ -281,13 +271,21 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             raise OverseerError(CHANNEL_CHANGED)
         state = descriptor.states.get(agent.tool)
         folder = _home.channel_folder(state.folder, channel_id, home) if state is not None else None
-        if channel_id in busy or (folder is not None and _receivers.receiver_running(folder, descriptor, home)):
+        holder = busy.get(channel_id)
+        if holder is not None:
+            reason = f"channel {channel_id} is used by {holder.session_label}"
             if channel_id in launch.required_channels:
-                raise _busy_channel(channel_id)
+                raise OverseerError(f"{reason}; close it first")
             del launch.channels[kind]
-            click.echo(f"channel {channel_id} is busy; starting without it", err=True)
+            click.echo(f"{reason}; starting without it", err=True)
             continue
         if state is not None and folder is not None:
+            if reason := _receivers.check_receiver(folder, descriptor, home):
+                if channel_id in launch.required_channels:
+                    raise OverseerError(reason)
+                del launch.channels[kind]
+                click.echo(f"channel {channel_id} is busy; starting without it. {reason}", err=True)
+                continue
             _require_token(folder, state, home)
             folders[kind] = folder
     return folders
@@ -483,8 +481,8 @@ def _admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, 
     token, lock = _pairing_paths(home, state, channel)
     if not token.is_file():
         return token, False
-    for filename in descriptor.receiver_pid_files.values():
-        _receivers.check_receiver(token.parent / filename, home)
+    if reason := _receivers.check_receiver(token.parent, descriptor, home):
+        raise _channel.ChannelError(reason)
     try:
         registration.enter_context(FileLock(lock, timeout=0))
     except Timeout:
@@ -548,8 +546,8 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
     save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
 
 
-def _announce_session(launch: Launch, live: list[LiveGuardian], repository: str, connection: str, *, resumed: bool) -> None:
-    if launch.channel_arguments_at is not None and launch.pairing is None:
+def _announce_session(launch: Launch, live: list[LiveLaunch], repository: str, connection: str, *, resumed: bool) -> None:
+    if launch.pairing is None:
         click.echo(f"{'resuming' if resumed else 'starting'} overseer: {launch.account}, {connection}", err=True)
     if launch.session_id:
         if any(row.session_id and row.guardian == launch.guardian and row.repository == repository for row in live):
@@ -563,7 +561,12 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
         if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
+            code = subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
+            if code:
+                click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
+            else:
+                click.echo(f"opened {launch.account} in a new tab")
+            return code
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     resumed = bool(launch.session_id)
@@ -572,8 +575,8 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
         with FileLock(lock):
             live = list(_stop_event.awake_launches(home))
             if resumed and any(row.session_id == launch.session_id for row in live):
-                raise OverseerError(f"session {launch.session_id} is already running; close it first")
-            busy = {channel for row in live for channel in row.channels}
+                raise OverseerError(f"session {launch.session_id} is already running; run legion again to start a new session")
+            busy = {channel: row for row in live for channel in row.channels}
             clean_context_folders(home)
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
@@ -637,8 +640,8 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 channels=folders,
                 before_start=prepare_session,
             )
-    if launch.channel_arguments_at is not None and launch.pairing is None:
-        _report_launch_result(code, home, repo, launch, connection, resumed=resumed)
+    if launch.pairing is None:
+        _report_launch_result(code, home, repo, agent, connection, resumed=resumed)
     return code
 
 
@@ -770,15 +773,15 @@ def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool,
     return code
 
 
-def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, connection: str, *, resumed: bool) -> None:
+def _report_launch_result(code: int, home: Path, repo: Path, agent: Agent, connection: str, *, resumed: bool) -> None:
     if _stop_event.stop_raised(home):
         return
     if code:
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
         if resumed:
-            click.echo(f"to start a new session, run legion --account {launch.account}", err=True)
+            click.echo(f"to start a new session, run legion --account {agent.id}", err=True)
     else:
-        click.echo(f"launched {launch.account} ({launch.tool}) in {repo}, {connection}")
+        click.echo(f"launched {agent.id} ({agent.tool}) in {repo}, {connection}")
 
 
 def run(

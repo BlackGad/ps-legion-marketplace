@@ -38,9 +38,11 @@ flowchart LR
 
 **Knowledge about a project stays in the project.** Any Guardian that works there finds it. A Guardian carries only what is true for it everywhere.
 
+**A Guardian is never locked.**
+
 **Built.** Two sessions of one Guardian can work at the same time. A short session ID can have only one live launch. Sessions of that Guardian in the same repository share one handoff file, and the second start prints a notice.
 
-**Not built.** A separate handoff file for each session.
+**Not built.** Each session writes only its own part of the handoff.
 
 ### Where it is kept
 

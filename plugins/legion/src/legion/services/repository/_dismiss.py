@@ -192,7 +192,7 @@ def _still_orchestrated(legion: Path) -> bool:
 
 
 def _require_no_peers(home: Path, key: str, caller: str) -> None:
-    peers = sorted({row.guardian for row in awake_launches(home) if row.repository == key and row.launch_id != caller})
+    peers = sorted(row.session_label for row in awake_launches(home) if row.repository == key and row.launch_id != caller)
     if peers:
         raise RepositoryError(f"close {', '.join(peers)} first, then run dismiss again")
 

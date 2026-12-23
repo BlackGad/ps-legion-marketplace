@@ -349,7 +349,9 @@ Legion uses the naming options declared by each CLI skill. Claude receives the n
 
 `legion` and `legion --guardian <id>` continue the Guardian's most recent available conversation in the repository on its original account. Legion names unavailable conversations as it looks for an older one and shows the short session ID it opens. If the latest session is running, Legion announces a fresh start and leaves the older conversations alone. It starts fresh if none is available or when it finds a session with no recorded conversation on a tool that assigns the conversation ID itself. It shows any hook guidance supplied by the tool. In Codex, use `/hooks` to check approval for Legion's hook. If a continued launch exits with an error, Legion keeps its conversation and shows the command to start fresh.
 
-`--account`, `--tool`, `--channel` and `--no-channel` start a new session. With only `--argument` launch options, Legion still tries to continue the conversation and passes those arguments for that launch only. Each session can run only once. Sessions of one Guardian in the same repository share a handoff file, and the launcher prints a line about it at the second start. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+`--account`, `--tool`, `--channel` and `--no-channel` start a new session. With only `--argument` launch options, Legion still tries to continue the conversation and passes those arguments for that launch only. Each session can run only once. If two starts try to continue the same session, the second asks you to run `legion` again. Sessions of one Guardian in the same repository share a handoff file, and the launcher prints a line about it at the second start. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+
+On Windows, `legion --account <id>` can open a new Terminal tab. The original terminal reports that it opened the tab or shows the exit code if the Terminal command failed. The session reports its connection and result in the new tab.
 
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
@@ -491,7 +493,7 @@ Use the [Git attribution check](../plugins/legion/skills/legion-overseer/referen
 | `legion channel add --id <id> --kind telegram --target <chat> --guardian <id>` | Bind a verified Telegram destination to a Guardian |
 | `legion channel check --kind telegram --account <account> [--account <account>]... [--json]` | Show prerequisites for the requested accounts without launching a tool. Only Claude checks for Bun. JSON puts the same aligned rows shown in text in `data`. |
 | `legion channel list [--json]` | List channel IDs, kinds, Guardians and supported tools. |
-| `legion channel remove --id <id>` | Remove a channel binding after closing all launches of its Guardian |
+| `legion channel remove --id <id>` | Remove a channel binding. If a session holds the channel, close the session named in the refusal. |
 
 On first assignment, an eligible Claude subscription account lets Legion offer `Console only` and pairing options such as `Pair a Telegram channel`. `Console only` skips pairing and keeps existing channels supported by the chosen account. The channel list shows available IDs on their own and marks bound channels with `(occupied by <Guardian name>)`. Legion shows the display name. Until a Guardian has one, it uses the profile heading or the ID. Pick an available ID to continue pairing, or choose `Create a new channel` to use the suggested `<guardian>-<kind>` ID. Picking an occupied channel shows `<id> is occupied by <name>.` and asks again. Legion finishes asking about the Guardian, connection, account and repository before saving the assignment or preparing the repository.
 
@@ -547,7 +549,7 @@ Read the launch context in full at takeover, including after a resume and after 
 
 - **Context.** Repository mode, launch and routing, project file, scripts index, the caller's handoff and the other Guardians' handoff paths. The overseer reads `context` in full for owner notes, its own name, duties, profile and notes, one line per other Guardian, and the workflow.
 - **Work.** Strategy summary, active and unclosed dispatches, lesson candidates and launch account's saved usage. Truncated files have paths and partial collections have follow-up reads.
-- **Messages.** If the brief reports pending messages, call `inbox` from the Guardian session or run `legion mcp inbox` in its shell. Use `inbox_write` to send as that Guardian. Sending saves the message first. A supported tool can then nudge the recipient's live thread once Legion knows its ID. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
+- **Messages.** If the brief reports pending messages, call `inbox` from the Guardian session or run `legion mcp inbox` in its shell. Use `inbox_write` to send as that Guardian. Sending saves the message first, then nudges the recipient's newest live session with a supported tool and a known conversation ID. [Send and read messages](../plugins/legion/skills/legion-overseer/references/inbox.md)
 
 ### Save a decision or route work
 

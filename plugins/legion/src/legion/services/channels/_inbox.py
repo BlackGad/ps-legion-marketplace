@@ -33,7 +33,7 @@ from legion.core._home import (
     inbox_root,
     resolve_directory,
 )
-from legion.core._launch_record import read_registered_guardian_launch
+from legion.core._launch_record import GuardianLaunch, read_registered_guardian_launch
 from legion.core._session_store import read_thread
 from legion.core._run import run_command
 from legion.core._skill_limits import tool_label
@@ -212,27 +212,30 @@ def send(
     message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat(), repo=repo)
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
         raise AssertionError("duplicate message ID")
-    nudge(recipient, f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool.", home, warn)
+    pointer = f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool."
+    targets = sorted((row for row in awake_launches(home) if row.guardian == recipient and row.session_id), key=lambda row: row.started, reverse=True)
+    for target in targets:
+        launch = read_registered_guardian_launch(home, target.launch_id, recipient, target.repository)
+        if launch is not None and launch.session_id == target.session_id and nudge(launch, pointer, home, warn):
+            break
     return identifier
 
 
-def nudge(guardian: str, pointer: str, home: Path, warn: Callable[[str], None]) -> None:
-    target = max((row for row in awake_launches(home) if row.guardian == guardian and row.session_id), key=lambda row: row.started, default=None)
-    if target is None:
-        return
-    launch = read_registered_guardian_launch(home, target.launch_id, guardian, target.repository)
-    if launch is None or launch.session_id != target.session_id:
-        return
+# Return whether the launch was eligible for a wake attempt.
+def nudge(launch: GuardianLaunch, pointer: str, home: Path, warn: Callable[[str], None]) -> bool:
+    if not launch.session_id:
+        return False
     try:
-        session = read_thread(home, launch.session_id)
-        if not session:
-            return
         template = get_tool(launch.tool).inbox_queue_args
-        if not template or _queue_pointer(launch.account, session, pointer, home, template):
-            return
+        session = read_thread(home, launch.session_id) if template else ""
     except (AccountError, OSError, ValueError):
-        pass
-    warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
+        warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
+        return False
+    if not template or not session:
+        return False
+    if not _queue_pointer(launch.account, session, pointer, home, template):
+        warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
+    return True
 
 
 def _queue_pointer(account: str, session: str, pointer: str, home: Path, template: list[str]) -> bool:

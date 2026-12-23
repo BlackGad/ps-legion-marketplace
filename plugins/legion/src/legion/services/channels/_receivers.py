@@ -101,13 +101,12 @@ def watch_receiver(
     return False
 
 
-def check_receiver(path: Path, home: Path) -> None:
-    if identity := _channel.read_receiver(path, home, strict=True):
-        raise _channel.ChannelError(f"{path} names live process {identity[0]}. Close that receiver, or delete the file if none runs.")
-
-
-def receiver_running(folder: Path, descriptor: ChannelDescriptor, home: Path) -> bool:
-    return any(_channel.read_receiver(folder / filename, home, strict=True) for filename in descriptor.receiver_pid_files.values())
+def check_receiver(folder: Path, descriptor: ChannelDescriptor, home: Path) -> str | None:
+    for filename in descriptor.receiver_pid_files.values():
+        path = folder / filename
+        if identity := _channel.read_receiver(path, home, strict=True):
+            return f"{path} names live process {identity[0]}. Close that receiver, or delete the file if none runs."
+    return None
 
 
 def claim_pid_file(pid_file: Path, paths: list[Path], home: Path, require_owner: Callable[[], object]) -> bool:

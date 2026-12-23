@@ -329,10 +329,10 @@ For the CLI commands in the JSON table, exit 0 means success, including when `wa
 | `goal <title> has unclosed milestones; close or drop them first` | Close or drop the remaining milestones before retrying. |
 | ``Close this Legion session, run `legion update` from a terminal, then reopen Legion.`` | A Windows update from a registered session exits 1. Follow the message. |
 | `Replace accounts in each channel row with its guardian in personalisation.json, then run legion status.` | Launch, setup and update exit 1 and leave owner data unchanged. Edit the rows by hand and run `legion status` to check the home and repository. |
-| `session <id> is already running; close it first` | The prepared continuation would open a session already reserved by another launch. Rerun the launcher to open a fresh session. |
-| `channel <id> is busy; close its receiver first` | The explicitly requested channel has a running receiver or is reserved by a live launch. Omit that channel or close its receiver. |
+| `session <id> is already running; run legion again to start a new session` | Another launch reserved the same session before the prepared continuation could start. |
+| `channel <channel> is used by session <id>; close it first` | A live session holds the channel you requested or want to remove. For a new launch, you can also omit the required channel or choose `--no-channel`. |
+| `<path> names live process <pid>. Close that receiver, or delete the file if none runs.` | A receiver PID file blocks the channel without an active launch holding it. |
 | `the assigned Guardian changed during launch; run legion again` | The prepared launch used the default or started the first-time setup. Rerun to use the current assignment or pass `--guardian <id>` to select a peer. |
-| `Guardian <g> is awake in <repo>; close that session first` or `Guardian <g> is awake; close that session first` | Channel removal requires all of its Guardian's running launches to close. With several launches, the refusal reports their count. |
 | `Error: <source> points to the .legion folder "<folder>". Use its parent "<parent>" instead.` | Exit 1 for a recognised Legion data directory used as home. Pass its parent. `<source>` is `--home` or `LEGION_HOME`. |
 | `<path> contains a link; use a real path` during local run admission | The proposed run path has a linked component below the Legion home. Ask the owner to correct the path before retrying. |
 | `dispatch <id> still has a result to settle on worker <w>; run legion mcp dispatch -p action collect -p id <id>.` | Settle and close the remote run from a Guardian session for the run's repository. |

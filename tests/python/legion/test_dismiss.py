@@ -244,10 +244,10 @@ def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest
     if caller != "owner":
         guardian = "peer" if caller == "same-guardian" else "caller"
         monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian=guardian))
-    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo)):
+    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo), session_id="7c1e"):
         result = legion("dismiss", text="y\n")
     assert result.exit_code == 1, result.output
-    assert "close peer first, then run dismiss again" in result.output
+    assert "close session 7c1e first, then run dismiss again" in result.output
     assert "Apply?" not in result.output
     assert (repo / ".legion").exists()
 
@@ -262,12 +262,12 @@ def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.Mon
         class ConfirmWithPeer(io.StringIO):
             def readline(self, size: int = -1, /) -> str:
                 with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
-                    peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo)))
+                    peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo), session_id="7c1e"))
                 return super().readline(size)
 
         monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
         assert run(["dismiss"]) == 1
-    assert "close late-peer first, then run dismiss again" in capsys.readouterr().err
+    assert "close session 7c1e first, then run dismiss again" in capsys.readouterr().err
     assert (repo / ".legion").exists()
     assert exclude_text(repo) == before
 

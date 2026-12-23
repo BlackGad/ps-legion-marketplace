@@ -371,8 +371,12 @@ def test_live_receiver_pid_of_either_tool_refuses_with_the_declared_file_name(
         assert code == 0
         assert recording_account.exists()
         if contents == "live":
-            assert "channel main is busy; starting without it" in error.splitlines()
+            reason = f"{path} names live process {os.getpid()}. Close that receiver, or delete the file if none runs."
+            assert f"channel main is busy; starting without it. {reason}" in error.splitlines()
             assert json.loads(recording_account.read_bytes())["receipt"]["channel"] == ""
+            with pytest.raises(_overseer.OverseerError) as blocked:
+                _overseer.run(repo, home, tool="claude", channels=("main",))
+            assert str(blocked.value) == reason
 
 
 @pytest.mark.integration
@@ -753,7 +757,7 @@ def test_prepared_resume_refuses_a_registered_session_before_its_receipt(repo: P
     second = _overseer.Launch(account="copilot-a", tool="copilot", home=str(home), arguments=[], guardian="fixture", session_id=session.id)
     with _stop_event.registered(home, account=("copilot", "copilot-a"), launch_id=first.launch_id, guardian="fixture", repo=_home.repo_key(repo), session_id=first.session_id):
         assert not _launch_record.launch_path(home, first.launch_id).exists()
-        with pytest.raises(_overseer.OverseerError, match=f"session {session.id} is already running"):
+        with pytest.raises(_overseer.OverseerError, match=f"session {session.id} is already running; run legion again to start a new session"):
             _overseer.start_launch(repo, second, in_place=True)
     assert not recording_account.exists()
 
@@ -901,18 +905,22 @@ def live_codex(repo: Path, home: Path, recording_account: Path) -> Iterator[tupl
             assert running.returncode == 0, output + errors
 
 
+def deliver_owner_messages(repo: Path, home: Path, launch_id: str, *updates: int) -> int:
+    def poll_once(_token: str, _method: str, fields: dict[str, str], _files: object) -> JsonValue:
+        if "offset" in fields:
+            raise KeyboardInterrupt
+        return [{"update_id": number, "message": {"message_id": number, "chat": {"id": 123, "type": "private"}, "from": {"id": 123}, "text": "hello"}} for number in updates]
+
+    return _listener.run("main", repo, launch_id, home=home, post=poll_once)
+
+
 @pytest.mark.integration
 def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: Path, live_codex: tuple[_overseer.Launch, Path]) -> None:
     launch, queued = live_codex
     alias = repo / ".." / repo.name
 
-    def poll_once(_token: str, _method: str, fields: dict[str, str], _files: object) -> JsonValue:
-        if "offset" in fields:
-            raise KeyboardInterrupt
-        return [{"update_id": number, "message": {"message_id": number, "chat": {"id": 123, "type": "private"}, "from": {"id": 123}, "text": "hello"}} for number in (1, 2)]
-
     [guardian] = status(repo, home).guardians
-    listener = _listener.run("main", alias, launch.launch_id, home=home, post=poll_once)
+    listener = deliver_owner_messages(alias, home, launch.launch_id, 1, 2)
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
     assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
@@ -956,12 +964,20 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         receipt = _launch_record.read_guardian_launch(home, options["launch_id"])
         assert receipt is not None
         assert receipt.session_id not in (original.session_id, older.id)
+
+        assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
+        _inbox.send("fixture", "repo-a", "message before the newest has a thread", home)
         save_thread(home, receipt.session_id, "newest-thread")
+        assert deliver_owner_messages(repo, home, first.launch_id, 2) == _receivers.STOPPED
+        assert len(list((_home.message_folder(home, "fixture", "main") / "new").glob("*.json"))) == 2
+        owner_before_thread, waiting, owner_after_thread = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
+        assert waiting[:3] == ["queue", "--thread", THREAD]
+        assert owner_before_thread == owner_after_thread == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
 
         assert run(["--home", str(home), "status", "--json"]) == 0
         output = capsys.readouterr()
         assert f"session {original.session_id} is already running; starting a new session" in output.err.splitlines()
-        assert "channel main is busy; starting without it" in output.err.splitlines()
+        assert f"channel main is used by session {original.session_id}; starting without it" in output.err.splitlines()
         assert "starting overseer: codex-a, console only" in output.err.splitlines()
         assert "this Guardian's sessions in this repository share the handoff file" in output.err.splitlines()
         assert json.loads(output.out)["data"]["guardians"] == [
@@ -977,15 +993,15 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         lines = capsys.readouterr().out.splitlines()
         assert f"  fixture  session {receipt.session_id}  awake in {receipt.repo}  console only" in lines
         assert f"  fixture  session {original.session_id}  awake in {original.repo}  channel main" in lines
-        with pytest.raises(_channel.ChannelError, match="channel main has 2 running Guardian launches; close them first"):
+        with pytest.raises(_channel.ChannelError, match=f"channel main is used by session {original.session_id}; close it first"):
             _channel.remove(home, "main")
         _inbox.send("fixture", "repo-a", "message for the newest", home)
-        [pointer] = queued.read_text(encoding="utf-8").splitlines()
+        pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
         return 0
 
     monkeypatch.setattr(_overseer, "run_account", console_only)
-    with pytest.raises(_overseer.OverseerError, match="channel main is busy; close its receiver first"):
+    with pytest.raises(_overseer.OverseerError, match=f"channel main is used by session {original.session_id}; close it first"):
         _overseer.run(repo, home, channels=("main",))
     assert _overseer.run(repo, home) == 0
     [guardian] = status(repo, home).guardians
@@ -993,6 +1009,26 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
     assert (session.id, session.channel) == (original.session_id, "main")
     _inbox.send("fixture", "repo-a", "message after closing", home)
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
+
+
+@pytest.mark.integration
+def test_guardian_letter_skips_a_newer_session_without_wake_support(repo: Path, home: Path, live_codex: tuple[_overseer.Launch, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    first, queued = live_codex
+
+    def console_only(_agent: Agent, _arguments: list[str], _home_dir: Path, **options: Any) -> int:
+        options["before_start"]({_launch_record.LAUNCH_ID: options["launch_id"]})
+        receipt = _launch_record.read_guardian_launch(home, options["launch_id"])
+        assert receipt is not None
+        save_thread(home, receipt.session_id, "newer-claude-thread")
+        assert deliver_owner_messages(repo, home, first.launch_id, 1) == _receivers.STOPPED
+        _inbox.send("fixture", "repo-a", "hello", home)
+        return 0
+
+    monkeypatch.setattr(_overseer, "run_account", console_only)
+    assert _overseer.run(repo, home, tool="claude", no_channel=True) == 0
+    owner, letter = map(json.loads, queued.read_text(encoding="utf-8").splitlines())
+    assert owner == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
+    assert letter == ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."]
 
 
 @pytest.mark.integration
@@ -1163,7 +1199,7 @@ def test_public_explicit_options_and_literal_arguments(home: Path, repo: Path, l
     words = ["--account", "copilot-a", "--tool", "copilot", "--repo", str(repo), "--no-channel", *[f"--argument={value}" for value in literals]]
     assert run(["--home", str(home), *words]) == 0
     assert launched[0][1].arguments[0].startswith("--session-id=")
-    assert launched[0][1].arguments[1:] == ["--name=fixture · my project", *literals, "-i", "continue as the overseer"]
+    assert launched[0][1].arguments[1:] == ["--name=fixture · my project", *literals]
     assert not launched[0][2]
 
 
@@ -1425,26 +1461,32 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
     else:
         assert _overseer.start_launch(repo, launch, in_place=True) == 0
     output = capsys.readouterr()
+    start_line = "starting overseer: claude-a, channel main"
+    result_line = f"launched claude-a (claude) in {repo}, channel main"
     if scenario == "connected":
         assert events == ["getMyCommands", "setMyCommands", "getMyCommands", "setMyCommands", "started account"]
         assert list(menus) == ['{"type": "default"}', '{"type": "chat", "chat_id": 123}']
-        assert output.out.splitlines() == ["set: telegram menu"]
-        assert output.err.splitlines() == [f"session {launch.session_id}", "checking: telegram menu"]
+        assert output.out.splitlines() == ["set: telegram menu", result_line]
+        assert output.err.splitlines() == [start_line, f"session {launch.session_id}", "checking: telegram menu"]
         events.clear()
 
         assert _overseer.start_launch(repo, launch, in_place=True) == 0
         output = capsys.readouterr()
         assert events == ["getMyCommands", "getMyCommands", "started account"]
-        assert output.out.splitlines() == ["skip: telegram menu (already done)"]
-        assert output.err.splitlines() == [f"session {launch.session_id}", "checking: telegram menu"]
+        assert output.out.splitlines() == ["skip: telegram menu (already done)", result_line]
+        assert output.err.splitlines() == [start_line.replace("starting", "resuming"), f"session {launch.session_id}", "checking: telegram menu"]
     elif scenario == "failed-menu":
         assert events == ["getMyCommands", "started account"]
-        assert output.out == ""
-        assert output.err.splitlines() == [f"session {launch.session_id}", "checking: telegram menu", "warning: Telegram menu for channel main: getMyCommands failed (network error)"]
+        assert output.out.splitlines() == [result_line]
+        assert output.err.splitlines() == [start_line, f"session {launch.session_id}", "checking: telegram menu", "warning: Telegram menu for channel main: getMyCommands failed (network error)"]
+    elif scenario == "console":
+        assert events == ["started account"]
+        assert output.out.splitlines() == [f"launched claude-a (claude) in {repo}, console only"]
+        assert output.err.splitlines() == ["starting overseer: claude-a, console only", f"session {launch.session_id}"]
     else:
         assert events == ["started account"]
-        assert "telegram menu" not in output.out
-        assert output.err == ("starting pairing for channel main on claude-a\n" if scenario == "pairing" else f"session {launch.session_id}\n")
+        assert output.out == ""
+        assert output.err == "starting pairing for channel main on claude-a\n"
 
 
 @pytest.mark.integration
@@ -1717,7 +1759,7 @@ def test_bare_continues_latest_session_and_selects_channels(home: Path, repo: Pa
     assert _overseer.run(repo, home, arguments=arguments) == 0
     launch = launched[0][1]
     assert launch.session_id == session.id
-    assert launch.arguments == ["resume", THREAD, *arguments, "continue as the overseer"]
+    assert launch.arguments == ["resume", THREAD, *arguments]
     assert launch.channels == {"telegram": "main"}
 
 
@@ -1767,14 +1809,14 @@ def test_copilot_overseer_session_arguments(home: Path, repo: Path, launched: li
     launch = launched[0][1]
     if evidence == "same":
         assert launch.session_id == session.id
-        assert launch.arguments == [f"--resume={THREAD}", "-i", "continue as the overseer"]
+        assert launch.arguments == [f"--resume={THREAD}"]
     else:
         assert not launch.session_id
         prefix, new_id = launch.arguments[0].split("=")
         assert prefix == "--session-id"
         assert str(UUID(new_id)) == new_id
         assert new_id != THREAD
-        assert launch.arguments[1:] == ["--name=fixture · my project", "-i", "continue as the overseer"]
+        assert launch.arguments[1:] == ["--name=fixture · my project"]
 
 
 @pytest.mark.parametrize("unavailable_thread", ["", "missing"])
@@ -1833,16 +1875,14 @@ def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, l
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("tool", "prefix", "suffix"),
+    ("tool", "prefix"),
     [
-        ("claude", ["--resume", THREAD], []),
-        ("codex", ["resume", THREAD], []),
-        ("copilot", [f"--resume={THREAD}"], ["-i"]),
+        ("claude", ["--resume", THREAD]),
+        ("codex", ["resume", THREAD]),
+        ("copilot", [f"--resume={THREAD}"]),
     ],
 )
-def test_overseer_name_arguments_follow_the_tool_descriptor(
-    home: Path, repo: Path, launched: list, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, prefix: list[str], suffix: list[str]
-) -> None:
+def test_overseer_name_arguments_follow_the_tool_descriptor(home: Path, repo: Path, launched: list, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, prefix: list[str]) -> None:
     plugin = tmp_path / "plugin"
     shutil.copytree(_validate.PLUGIN_ROOT / "skills", plugin / "skills")
     shutil.copyfile(_validate.PLUGIN_ROOT / "tools.json", plugin / "tools.json")
@@ -1865,7 +1905,7 @@ def test_overseer_name_arguments_follow_the_tool_descriptor(
     settings.channels = []
     save_settings(home, settings)
     assert _overseer.run(repo, home) == 0
-    assert launched[0][1].arguments == [*prefix, "--fixture-title=fixture · my project", *suffix, "continue as the overseer"]
+    assert launched[0][1].arguments == [*prefix, "--fixture-title=fixture · my project"]
 
 
 def test_explicit_start_creates_another_session_on_the_same_account(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1999,7 +2039,7 @@ def test_claude_name_without_guardian_uses_repository_folder(home: Path) -> None
     launch = _overseer._launch(settings, settings.agents[0], (), (), home, repo=home.parent / "my project", guardian="")
     assert launch.arguments[0] == "--session-id"
     assert str(UUID(launch.arguments[1])) == launch.arguments[1]
-    assert launch.arguments[2:] == ["--name", "my project", "continue as the overseer"]
+    assert launch.arguments[2:] == ["--name", "my project"]
 
 
 @pytest.mark.integration
@@ -2099,8 +2139,13 @@ def test_deleted_guardian_profile_leaves_other_guardians_launching_and_status_li
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("in_place", "semicolon", "terminal", "use_tab"), [(True, False, True, False), (False, True, True, False), (False, False, False, False), (False, False, True, True)])
-def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, in_place: bool, semicolon: bool, terminal: bool, use_tab: bool) -> None:
+@pytest.mark.parametrize(
+    ("in_place", "semicolon", "terminal", "use_tab", "tab_code"),
+    [(True, False, True, False, 5), (False, True, True, False, 5), (False, False, False, False, 5), (False, False, True, True, 0), (False, False, True, True, 5)],
+)
+def test_terminal_selection_and_literal_transport(
+    repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], in_place: bool, semicolon: bool, terminal: bool, use_tab: bool, tab_code: int
+) -> None:
     launch = _overseer.Launch(
         account="copilot-a",
         home=str(home),
@@ -2116,14 +2161,16 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
         if command[0] != "wt.exe":
             return real_run(command, **kwargs)
         calls.append((command, kwargs))
-        return SimpleNamespace(returncode=5)
+        return SimpleNamespace(returncode=tab_code)
 
     monkeypatch.setattr(_overseer, "WINDOWS", True)
     monkeypatch.setattr(_overseer.shutil, "which", lambda name, **options: ("wt.exe" if terminal else None) if name == "wt" else real_which(name, **options))
     monkeypatch.setattr(_overseer.subprocess, "run", child)
     accounts = fake_account(monkeypatch, 5)
-    assert _overseer.start_launch(repo, launch, in_place=in_place) == 5
+    assert _overseer.start_launch(repo, launch, in_place=in_place) == (tab_code if use_tab else 5)
     if use_tab:
+        output = capsys.readouterr()
+        assert (output.out, output.err) == (("", "Error: the launch failed with exit code 5\n") if tab_code else ("opened copilot-a in a new tab\n", ""))
         [(command, options)] = calls
         assert command[0] == "wt.exe"
         assert not (options.get("creationflags", 0) & 0x08000000)  # CREATE_NO_WINDOW
@@ -2135,7 +2182,7 @@ def test_terminal_selection_and_literal_transport(repo: Path, home: Path, monkey
     else:
         assert calls == []
         [(account, arguments, _home_folder, cwd, _environment, _channels)] = accounts
-        assert (account, arguments, cwd) == ("copilot-a", launch.arguments, repo)
+        assert (account, arguments, cwd) == ("copilot-a", [*launch.arguments, "-i", "continue as the overseer"], repo)
 
 
 @pytest.mark.integration
@@ -2223,7 +2270,7 @@ def test_launched_overseer_adds_no_role_and_preserves_owner_shell(home: Path, re
         assert len(launch_id) == 32
         assert channels == {}
         calls.append(account.id if isinstance(account, Agent) else account)
-        assert (calls[-1], arguments, home_folder, cwd) == (agent.id, launch.arguments, _home.full_path(home), repo)
+        assert (calls[-1], arguments, home_folder, cwd) == (agent.id, [*launch.arguments, *_overseer.get_tool(tool).overseer_args, "continue as the overseer"], _home.full_path(home), repo)
         with monkeypatch.context() as session:
             # Run the CLI under precisely the environment supplied to the agent.
             session.setattr(os, "environ", environment.copy())
@@ -2287,7 +2334,7 @@ def test_terminal_payload_survives_rejoin_and_module_entry(repo: Path, home: Pat
     assert result.value.code == 5
     assert calls == []
     [(account, arguments, child_home, cwd, environment, _channels)] = accounts
-    assert (account, arguments, child_home, cwd) == ("copilot-a", launch.arguments, home, repo)
+    assert (account, arguments, child_home, cwd) == ("copilot-a", [*launch.arguments, "-i", "continue as the overseer"], home, repo)
     assert environment["BOT_FOLDER"] == bot
 
 
