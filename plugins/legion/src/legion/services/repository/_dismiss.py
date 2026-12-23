@@ -191,12 +191,6 @@ def _still_orchestrated(legion: Path) -> bool:
     return True
 
 
-def _require_no_peers(home: Path, key: str, caller: str) -> None:
-    peers = sorted(row.session_label for row in awake_launches(home) if row.repository == key and row.launch_id != caller)
-    if peers:
-        raise RepositoryError(f"close {', '.join(peers)} first, then run dismiss again")
-
-
 def dismiss(repo: Path, home: Path, yes: bool) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
@@ -207,7 +201,9 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
         return 0
 
     key = repo_key(repo)
-    _require_no_peers(home, key, caller)
+    peers = sorted({row.session_label for row in awake_launches(home) if row.repository == key and row.launch_id != caller})
+    if peers:
+        click.echo(f"Open sessions affected: {', '.join(peers)}.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:
@@ -217,7 +213,6 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
         return 0
 
     with FileLock(guardians_lock(home)), guard(repo, timeout=0) as guard_path:
-        _require_no_peers(home, key, caller)
         if not _still_orchestrated(legion):
             return 0
         changes.steps = _steps(repo, guard_path)

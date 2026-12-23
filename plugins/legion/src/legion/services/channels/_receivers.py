@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import click
 from filelock import FileLock
 
-from legion.core import _home, _stop_event
+from legion.core import _home, _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._settings_models import Channel, ChannelDescriptor, PersonalisationSettings
@@ -256,7 +256,9 @@ def start_receivers(launch: "Launch", repo: Path, home: Path, settings: Personal
         return stop.is_set() or _stop_event.stop_raised(home, pid=os.getpid())
 
     def warn(reason: str) -> None:
-        warn_stopped(binding, home, reason)
+        with suppress(_settings_io.SettingsError):
+            if binding in _settings_io.load(home).channels:
+                warn_stopped(binding, home, reason)
 
     def watch() -> None:
         if watch_receiver(pid_file, stopping, wait=stop.wait, clock=time.monotonic, home=home) and not stopping():

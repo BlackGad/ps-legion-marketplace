@@ -40,7 +40,7 @@ For container members that need custom repository tools, follow the [container e
 
 ## Dismiss orchestration
 
-Use `legion dismiss [--yes]` inside the repository, from its Guardian session or the owner's own shell. The printed `Dismiss plan:` lists the exact changes to orchestration files and lane worktrees. Run it without `--yes` first; closed input declines. Show the owner the printed plan, including that removing Private orchestration deletes local history unless `.legion/` was pushed. Shared file changes stay uncommitted. Rerun it with `--yes` only after the owner's approval. If dismissal names awake Guardians, ask the owner to close their other sessions in this repository before retrying. This includes other sessions of the calling Guardian. The calling Guardian can stay open. Report the final result, including any ignore lines left for the owner.
+Use `legion dismiss [--yes]` inside the repository, from its Guardian session or the owner's own shell. Run it without `--yes` to show the owner the file changes, lane worktrees and other open sessions before asking once. In the owner's terminal they can answer the prompt directly. If you show them the preview in chat, closed input declines and you can rerun with `--yes` after their approval. Removing Private orchestration deletes its local history. Shared file changes stay uncommitted. The open tools keep their conversations. Their next Legion call reports that the repository has no setup. Stop repository orchestration there. If the owner later asks for setup, start it from their own shell. Report the final result, including any ignore lines left for the owner.
 
 ## Update Legion
 

@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -7,13 +8,14 @@ from typing import IO, Any
 import anyio
 import pytest
 from app_fakes import make_link
+from filelock import FileLock
 from launch_fakes import seed_guardian
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 
 from legion.core._guardian_store import guardian_notes
 from legion.core._context import overseer_pack, required_reads
-from legion.core._home import repo_key, settings_path
+from legion.core._home import guardians_lock, repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._place import find_place
 from legion.core._session_rename import rename_session
@@ -31,6 +33,19 @@ from legion.mcp.server import build
 
 def answer(result: CallToolResult) -> str:
     return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+
+
+def test_rename_waits_for_launch_preparation(tmp_path: Path) -> None:
+    session = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    lock = guardians_lock(tmp_path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with FileLock(lock):
+            rename = executor.submit(rename_session, tmp_path, session.id, "New title")
+            with pytest.raises(FutureTimeout):
+                rename.result(timeout=0.25)  # wait-ok: the launch lock intentionally stays held
+        assert rename.result(timeout=5) is not None
+    assert read_session(tmp_path, session.id).title == "New title"
 
 
 def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

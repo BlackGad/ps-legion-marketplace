@@ -3,6 +3,7 @@
 import re
 import shutil
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import psutil
@@ -101,10 +102,19 @@ def remove(home: Path, channel_id: str) -> str:
         kept = [channel for channel in settings.channels if channel.id != channel_id]
         if len(kept) == len(settings.channels):
             return f"skip: channel remove {channel_id} (already done)"
-        if holder := next((row for row in _stop_event.awake_launches(home) if channel_id in row.channels), None):
-            raise ChannelError(f"channel {channel_id} is used by {holder.session_label}; close it first")
+        binding = next(channel for channel in settings.channels if channel.id == channel_id)
+        sessions = [row for row in _stop_event.awake_launches(home) if channel_id in row.channels]
+        result = f"removed: channel {channel_id}"
+        if sessions:
+            labels = sorted({row.session_label for row in sessions})
+            result += f" from {', '.join(labels)}."
+            # Removing a stale binding also works when its channel skill is missing or damaged.
+            with suppress(ChannelError, OSError, ValueError):
+                tools = _descriptor(binding.kind).tools
+                if any((ref := tools.get(row.tool)) and ref.receiver_pid_file and not ref.listener for row in sessions):
+                    result += " The tool's receiver can keep reading until the tool closes."
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
-        return f"removed: channel {channel_id}"
+        return result
 
 
 # The channel row this live Guardian launch owns. The receipt counts only when it matches the live registration, and
@@ -116,10 +126,15 @@ def owned_channel(home: Path, tool: str, *, launch_id: str | None = None) -> tup
         raise ChannelError(str(error)) from None
     if not launch.channel:
         raise ChannelError("this launch has no channel; relaunch with --channel <id>")
-    for row in _settings_io.load(home).channels:
-        if row.id == launch.channel and row.kind == launch.channel_kind and row.guardian == launch.guardian:
-            return launch, row
+    if binding := launch_binding(_settings_io.load(home), launch):
+        return launch, binding
     raise ChannelError(f"this launch does not own channel {launch.channel}")
+
+
+def launch_binding(settings: PersonalisationSettings | None, launch: GuardianLaunch) -> Channel | None:
+    if settings is not None:
+        return next((row for row in settings.channels if row.id == launch.channel and row.kind == launch.channel_kind and row.guardian == launch.guardian), None)
+    return None
 
 
 def receiver_identity(pid: int) -> tuple[int, float | None] | None:

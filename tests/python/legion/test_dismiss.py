@@ -242,8 +242,8 @@ def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("caller", ["owner", "guardian", "same-guardian"])
-def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("caller", "answer", "approved"), [("owner", "n\n", False), ("guardian", "y\n", True), ("same-guardian", "", True)])
+def test_dismiss_lists_awake_peers_and_asks_once(repo: Path, caller: str, answer: str, approved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     home = repo.parent
     if caller != "owner":
@@ -252,18 +252,27 @@ def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest
         read_contexts(home, launch)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo), session_id="7c1e"):
-        result = legion("dismiss", text="y\n")
-    assert result.exit_code == 1, result.output
-    assert "close session 7c1e first, then run dismiss again" in result.output
-    assert "Apply?" not in result.output
-    assert (repo / ".legion").exists()
+        result = legion("dismiss", "--yes") if caller == "same-guardian" else legion("dismiss", text=answer)
+        assert result.exit_code == 0, result.output
+        assert "Open sessions affected: session 7c1e." in result.output
+        assert result.output.count("Apply? [y/N]") == (0 if caller == "same-guardian" else 1)
+        assert (repo / ".legion").exists() is not approved
+        if approved:
+            followup = legion("mcp", "context")
+            assert followup.exit_code == 1, followup.output
+            assert "This repository has no Legion setup." in followup.output
+            shell = legion("status")
+            assert (shell.exit_code, shell.output) == (1, "Error: This repository has no Legion setup.\n")
+            status_json = legion("status", "--json")
+            assert status_json.exit_code == 1
+            assert json.loads(status_json.stdout)["error"]["message"] == "This repository has no Legion setup."
+            assert not (repo / ".legion").exists()
 
 
 @pytest.mark.integration
-def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_dismiss_applies_when_a_session_opens_at_confirmation(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     set_up("private")
     home = repo.parent
-    before = exclude_text(repo)
     with ExitStack() as peer:
 
         class ConfirmWithPeer(io.StringIO):
@@ -273,10 +282,9 @@ def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.Mon
                 return super().readline(size)
 
         monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
-        assert run(["dismiss"]) == 1
-    assert "close session 7c1e first, then run dismiss again" in capsys.readouterr().err
-    assert (repo / ".legion").exists()
-    assert exclude_text(repo) == before
+        assert run(["dismiss"]) == 0
+    assert capsys.readouterr().out.count("Apply? [y/N]") == 1
+    assert not (repo / ".legion").exists()
 
 
 @pytest.mark.integration

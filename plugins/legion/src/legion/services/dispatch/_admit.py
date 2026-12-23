@@ -592,13 +592,7 @@ def _reserve_and_spawn(
     key = os.path.normcase(str(worktree))
     commit = _check_worktree(home, request, key, contained=container is not None, pinned_commit=pinned_commit)
     destination = worker.kind
-    folder = None
-    if container is not None:
-        folder = guest_account(home, agent, request.repo, worktree)
-    elif remote is None:
-        folder = _account_folder(home, agent)
-        if busy := _journal.account_dispatch(home, agent.id, folder, contained_only=True):
-            raise _RefusalError(f"account '{agent.id}' is already in use by dispatch {busy}")
+    folder = guest_account(home, agent, request.repo, worktree) if container is not None else None
     if destination == "local":
         directory = Path(layout.directory)
         if not _home.owner_path_safe(directory, home):

@@ -285,31 +285,6 @@ def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str 
     return None
 
 
-# The active dispatch that holds an account's folder, if any.
-def account_dispatch(home: Path, account: str, folder: Path, *, contained_only: bool = False) -> str | None:
-    with _transaction(home, create=False) as connection:
-        if connection is None:
-            return None
-        rows = connection.execute(
-            "SELECT id, request, launch FROM dispatches WHERE state IN ('starting', 'running') OR json_extract(launch, '$.container_pending') = 1 ORDER BY requested_at, id"
-        ).fetchall()
-    for row in rows:
-        launch = json.loads(row["launch"])
-        # This is the recorded transport, independent of the account's current settings.
-        worker = launch.get("worker")
-        if recorded_ssh_alias(launch) is not None:
-            continue
-        if contained_only and not (parse_worker(worker)[0] == "container" or (worker is None and "engine" in launch)):
-            continue
-        if json.loads(row["request"])["account"] == account:
-            return row["id"]
-        if held_folder := launch.get("fingerprint", [None, None, None])[2]:
-            held = Path(held_folder)
-            if _home.is_under(folder, held, allow_equal=True) or _home.is_under(held, folder):
-                return row["id"]
-    return None
-
-
 def unimported_bundle(report: Path, id: str) -> Path:
     return report.with_name(f"{report.name}.{id}.unimported.bundle")
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,7 +22,7 @@ from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from launch_fakes import authorize, read_contexts, register_launch
+from launch_fakes import authorize, register_launch
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
@@ -1488,6 +1488,18 @@ def admit_without_running(dispatch: DispatchBench, id: str, **options: Any) -> R
         return dispatch.admit(id, **options)
 
 
+def test_local_admission_can_share_a_profile_with_a_contained_run(dispatch: DispatchBench) -> None:
+    worktree = dispatch.worktree.parent / "other"
+    git(dispatch.repo, "worktree", "add", "-qb", "other", str(worktree))
+    temp = worktree / ".legion/temp"
+    temp.mkdir(parents=True)
+    (temp / "brief-é.md").write_text(BRIEF_TEXT, encoding="utf-8")
+    admit_without_running(dispatch, "boxed", worktree=worktree)
+    with closing(sqlite3.connect(_home.dispatch_journal(dispatch.home))) as db, db:
+        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.worker', 'container') WHERE id = 'boxed'")
+    assert admit_without_running(dispatch, "local").id == "local"
+
+
 def finish_for_resume(dispatch: DispatchBench, *, cleanup: bool, key: str | None = TASK_KEY) -> None:
     admit_without_running(dispatch, "run-1", task_key=key)
     pid = os.getpid()
@@ -1812,10 +1824,7 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
-    with pytest.raises(DispatchError, match="Read current context"):
-        start(dispatch.home, request)
-    read_contexts(dispatch.home, dispatch.launch)
-    with pytest.raises(DispatchError, match="not orchestrated"):
+    with pytest.raises(DispatchError, match=r"^This repository has no Legion setup\.$"):
         start(dispatch.home, request)
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert _journal.get(dispatch.home, "automatic") is None

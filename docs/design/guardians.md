@@ -149,18 +149,18 @@ The console also does what must happen before a tool runs: it picks the account,
 
 ### Naming, pinning and deleting
 
-A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
+A new session has no title and shows as "no work yet". **Built** for `legion session list` and shell rename. The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. A rename waits briefly for a launch to finish its session update. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
 
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
 | Rename | Any session | **Built.** `legion session rename <id> <title>` | **Built.** Only the calling session, when its title is Guardian-owned or empty |
 | Pin, so that it stays on top of the list | Any session | No | No |
-| Delete | Any session, after a question | No | No |
+| Delete | **Not built.** Any session, after a question | No | No |
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
 - Deleting removes the session and its handoff part from Legion. It leaves the tool's own conversation alone. Letters that the session had stay open for [another session](post.md#one-worker-per-letter).
-- A session cannot be deleted while a tool that the console opened still runs it. Legion remembers deleted IDs and does not use them again.
+- The question names any open tool Legion knows is running the session. One yes deletes the session. The open tool can continue its own conversation and use its native tools. Legion remembers deleted IDs and does not use them again.
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 
@@ -388,9 +388,11 @@ Notes grow with every rule, and each session reads them in full. A new rule is s
 
 ## Changing and removing a Guardian
 
+**Not built.**
+
 - A new name shows everywhere at once. Sessions, topics and letters use the ID.
 - Duties can be added, changed and removed at any time. A Guardian keeps at least one.
-- Removing one first shows what goes with it: character, notes, duties, handoff and sessions. It is refused while a tool that the console opened still runs as this Guardian. For a chat in another app Legion cannot know, so the question names those sessions.
+- The removal question lists the character, notes, duties, handoff and sessions, and marks the sessions Legion knows are running. One yes removes the Guardian. Open tools can continue their own conversations and use their native tools.
 - Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
 - Its unfinished letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
 

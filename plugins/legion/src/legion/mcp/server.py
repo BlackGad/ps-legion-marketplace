@@ -40,8 +40,13 @@ from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
 from legion.core._context import context_call, overseer_pack
-from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._home import legion_home, resolve_directory, selected_home
+from legion.core._launch_record import (
+    MISSING_REPOSITORY_SETUP,
+    GuardianLaunch,
+    is_member,
+    read_guardian_launch,
+)
 from legion.core._place import find_place
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import SHORT_ID, read_session
@@ -551,7 +556,7 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
-def _check_tool_calls(server: FastMCP) -> None:
+def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
     # FastMCP permits coercion (including JSON strings into arrays) without input validation.
     protocol = server._mcp_server
     protocol.call_tool(validate_input=False)(server.call_tool)
@@ -562,6 +567,10 @@ def _check_tool_calls(server: FastMCP) -> None:
     async def checked_call(request: CallToolRequest) -> ServerResult:
         if error := _tool_call_error(request):
             return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=error)]))
+        if identifier := requesting_launch_id():
+            launch = await anyio.to_thread.run_sync(read_guardian_launch, legion_home(selected_home(home)), identifier)
+            if launch is not None and launch.repository_setup_missing:
+                return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=MISSING_REPOSITORY_SETUP)]))
         warnings: list[str] = []
         token = _call_warnings.set(warnings)
         try:
@@ -582,7 +591,7 @@ def _check_tool_calls(server: FastMCP) -> None:
 
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
-    _check_tool_calls(server)
+    _check_tool_calls(server, home)
 
     _add_status_tool(server, home)
     _add_context_tools(server, home)

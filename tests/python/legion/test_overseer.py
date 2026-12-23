@@ -975,8 +975,6 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
         lines = [line.split() for line in capsys.readouterr().out.splitlines()]
         assert f"fixture {receipt.session_id} awake in {receipt.repo} console only".split() in lines
         assert f"fixture {original.session_id} awake in {original.repo} main".split() in lines
-        with pytest.raises(_channel.ChannelError, match=f"channel main is used by session {original.session_id}; close it first"):
-            _channel.remove(home, "main")
         _inbox.send("fixture", "repo-a", "message for the newest", home)
         pointer = queued.read_text(encoding="utf-8").splitlines()[-1]
         assert json.loads(pointer)[0:3] == ["queue", "--thread", "newest-thread"]
@@ -993,6 +991,10 @@ def test_bare_start_beside_a_live_session_leaves_its_channel_and_wakes_the_newes
     assert (session.id, session.channel) == (original.session_id, "main")
     _inbox.send("fixture", "repo-a", "message after closing", home)
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
+    assert _channel.remove(home, "main") == f"removed: channel main from session {original.session_id}."
+    [guardian] = status(repo, home).guardians
+    [session] = guardian.sessions
+    assert (session.id, session.channel) == (original.session_id, None)
 
 
 @pytest.mark.integration

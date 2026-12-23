@@ -17,6 +17,7 @@ from legion.core._home import (
 )
 from legion.core._launch_record import (
     LAUNCH_ID,
+    MISSING_REPOSITORY_SETUP,
     GuardianLaunch,
     is_member,
     read_guardian_launch,
@@ -231,6 +232,8 @@ def calling_guardian(home: Path, repo: Path | None = None) -> GuardianLaunch:
         if repo is not None:
             raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
         raise RepositoryError("no Guardian launch; open a Guardian through Legion")
+    if launch.repository_setup_missing:
+        raise RepositoryError(MISSING_REPOSITORY_SETUP)
     return launch
 
 

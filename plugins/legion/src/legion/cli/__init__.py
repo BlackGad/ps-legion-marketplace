@@ -127,6 +127,16 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
     command = context.invoked_subcommand
     if _is_member() and command not in _MEMBER_COMMANDS:
         _refuse_member(context)
+    if command != "mcp" and not (command or "").startswith("_") and (identifier := os.environ.get("LEGION_LAUNCH_ID")):
+        from legion.core._launch_record import MISSING_REPOSITORY_SETUP, read_guardian_launch
+
+        launch = read_guardian_launch(_home.legion_home(_home.selected_home(home)), identifier)
+        if launch is not None and launch.repository_setup_missing:
+            if "--json" in context.meta["words"]:
+                from legion.cli._answer import exit_with_error
+
+                exit_with_error(context, MISSING_REPOSITORY_SETUP)
+            raise click.ClickException(MISSING_REPOSITORY_SETUP)
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
     if command in {"mcp", "status", "limits", "guardian", "session", "goals", "backlog", "update", "container", "channel", "account", "service"}:
         context.obj = home
