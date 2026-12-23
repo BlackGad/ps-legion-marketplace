@@ -1,23 +1,18 @@
 # Account eligibility and overseer sessions.
 # Hand-built, reason: Legion's launch/resume policy is application behavior; no library supplies it.
 
-import base64
 import os
 import re
-import shutil
-import subprocess
-import sys
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
 
 import click
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, Field
 
 from legion.core import (
     _home,
@@ -63,7 +58,6 @@ from legion.core._settings_models import (
     resolve_worker,
 )
 from legion.core._skill_limits import load_skill, tool_label
-from legion.services.accounts import _launchers
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launch import run_account
 from legion.services.channels import (
@@ -74,7 +68,6 @@ from legion.services.channels import (
 from legion.services.channels._guardian_choice import GuardianChoice, GuardianSelection
 from legion.services.repository import _repository
 
-WINDOWS = sys.platform == "win32"
 SETUP_QUESTION = "This repository is not set up. Set it up (private)? [Y/n]"
 LAUNCH_OPTIONS = "legion --guardian <id> --account <id>"
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}
@@ -90,8 +83,8 @@ class OverseerError(Exception):
         self.last = last
 
 
-# The account starts through legion's own account launch, in this terminal or in a new Terminal tab.
-class Launch(BaseModel):
+@dataclass
+class Launch:
     account: str
     home: str
     arguments: list[str]
@@ -104,11 +97,11 @@ class Launch(BaseModel):
     identity: Guardian | None = None
     session_id: str = ""
     new_thread: str = ""
-    environment: dict[str, str] = Field(default_factory=dict)
-    channels: dict[str, str] = Field(default_factory=dict)
-    required_channels: list[str] = Field(default_factory=list)
+    environment: dict[str, str] = field(default_factory=dict)
+    channels: dict[str, str] = field(default_factory=dict)
+    required_channels: list[str] = field(default_factory=list)
     pairing: tuple[str, str] | None = None
-    launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
+    launch_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 def _owned_channel(settings: PersonalisationSettings, channel_id: str, guardian: str) -> Channel:
@@ -249,7 +242,7 @@ def _check_requested_channels(home: Path, settings: PersonalisationSettings, gua
                 raise OverseerError(f"channel {channel} is used by {holder.session_label}; close it first")
 
 
-def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: dict[str, LiveLaunch]) -> dict[str, Path]:
+def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Launch, home: Path, busy: dict[str, LiveLaunch], warnings: list[str]) -> dict[str, Path]:
     if launch.channels and (agent.tool != launch.tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
@@ -267,14 +260,14 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             if channel_id in launch.required_channels:
                 raise OverseerError(f"{reason}; close it first")
             del launch.channels[kind]
-            click.echo(f"{reason}; starting without it", err=True)
+            warnings.append(f"{reason}; starting without it")
             continue
         if state is not None and folder is not None:
             if reason := _receivers.check_receiver(folder, descriptor, home):
                 if channel_id in launch.required_channels:
                     raise OverseerError(reason)
                 del launch.channels[kind]
-                click.echo(f"channel {channel_id} is busy; starting without it. {reason}", err=True)
+                warnings.append(f"channel {channel_id} is busy; starting without it. {reason}")
                 continue
             _require_token(folder, state, home)
             folders[kind] = folder
@@ -432,29 +425,24 @@ def _create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None
         click.echo(step.format(token_path=token, command=pairing_command))
 
 
-def _launch_command(repo: Path, serialized: str) -> list[str]:
-    payload = base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("ascii")
-    return [sys.executable, "-m", "legion.services.channels._overseer", str(repo), payload]
-
-
-def _refresh_telegram_menu(channel: str | None, home: Path) -> None:
+def _refresh_telegram_menu(channel: str | None, home: Path) -> bool:
     if channel is None:
-        return
+        return False
     click.echo("checking: telegram menu", err=True)
     try:
         click.echo(_telegram.menu(channel, home))
     except (_telegram.TelegramError, _channel.ChannelError, OSError, RuntimeError) as error:
         reason = " ".join(str(error).split())
         click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
+        return True
+    return False
 
 
-def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
+def _context_size_warning(home: Path, context: GuardianLaunch) -> str | None:
     try:
-        warning = overseer_pack(home, context).size_warning
+        return overseer_pack(home, context).size_warning
     except Exception:
-        return  # The size preview must not prevent a session from starting.
-    if warning:
-        click.echo(warning, err=True)
+        return None  # The size preview must not prevent a session from starting.
 
 
 def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent: Agent) -> None:
@@ -479,22 +467,13 @@ def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None
         click.echo(f"session {launch.session_id}", err=True)
 
 
-def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
+def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None, pause_for_warnings: bool = False) -> int:
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
-    if WINDOWS and not in_place:
-        # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
-        serialized = launch.model_dump_json()
-        if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            code = subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
-            if code:
-                click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
-            else:
-                click.echo(f"opened {launch.account} in a new tab")
-            return code
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     resumed = bool(launch.session_id)
     repository = _home.repo_key(repo)
+    warnings: list[str] = []
     with ExitStack() as registration:
         with FileLock(lock):
             live = list(_stop_event.awake_launches(home))
@@ -511,7 +490,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                         raise OverseerError(CHANNEL_CHANGED) from None
                     raise
                 _require_overseer(agent.tool)
-                folders = _admit_channels(settings, agent, launch, home, busy)
+                folders = _admit_channels(settings, agent, launch, home, busy, warnings)
                 if launch.pairing is not None:
                     kind, channel = launch.pairing
                     token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
@@ -531,10 +510,14 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 _stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=repository, session_id=launch.session_id, channels=claimed)
             )
             channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
+        for warning in warnings:
+            click.echo(warning, err=True)
         connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"
         _announce_session(launch, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
-        _announce_context_size(home, context)
+        if warning := _context_size_warning(home, context):
+            click.echo(warning, err=True)
+            warnings.append(warning)
         with ExitStack() as receivers:
 
             def prepare_session(environment: dict[str, str]) -> None:
@@ -543,13 +526,17 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 receipt = launch_path(home, launch_id)
                 publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind, pairing=launch.pairing, session_id=launch.session_id)
                 registration.callback(receipt.unlink, missing_ok=True)
+                menu_warning = False
                 if launch.pairing is not None:
                     kind, pairing_channel = launch.pairing
                     environment[PAIRING_KIND] = kind
                     environment[PAIRING] = pairing_channel
                     click.echo(f"starting pairing for channel {pairing_channel} on {launch.account}", err=True)
                 else:
-                    _refresh_telegram_menu(launch.channels.get("telegram"), home)
+                    menu_warning = _refresh_telegram_menu(launch.channels.get("telegram"), home)
+                if pause_for_warnings and (warnings or menu_warning):
+                    click.echo("Press Enter to open the tool.", err=True)
+                    click.get_text_stream("stdin").readline()
                 _receivers.start_receivers(launch, repo, home, settings, folders, environment, receivers)
 
             code = run_account(
@@ -562,6 +549,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                 launch_id=launch.launch_id,
                 channels=folders,
                 before_start=prepare_session,
+                after_start=after_start,
             )
     if launch.pairing is None:
         _report_launch_result(code, home, repo, agent, connection, resumed=resumed)
@@ -730,7 +718,8 @@ def continue_session(
     home: Path,
     session_id: str,
     *,
-    in_place: bool,
+    after_start: Callable[[], None] | None = None,
+    pause_for_warnings: bool = False,
     channels: tuple[str, ...] = (),
     no_channel: bool = False,
     arguments: tuple[str, ...] = (),
@@ -769,7 +758,7 @@ def continue_session(
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
     launch.selection = "explicit"
     launch.had_scaffold = True
-    return start_launch(repo, launch, in_place=in_place)
+    return start_launch(repo, launch, after_start=after_start, pause_for_warnings=pause_for_warnings)
 
 
 def _launch_with_channels(
@@ -791,14 +780,3 @@ def _launch_with_channels(
     launch = _launch(settings, agent, channels, arguments, home, repo=repo, guardian=guardian, session_id=session_id, resume_args=resume_args)
     launch.required_channels = required_channels
     return launch
-
-
-# A regular Windows Terminal tab runs the launch prepared by its parent.
-if __name__ == "__main__":
-    try:
-        prepared = Launch.model_validate_json(base64.urlsafe_b64decode(sys.argv[2]))
-        raise SystemExit(start_launch(Path(sys.argv[1]), prepared, in_place=True))
-    except (OverseerError, _channel.ChannelError, _launchers.LauncherError, _settings_io.SettingsError, _repository.RepositoryError, OSError, ValueError) as error:
-        line = " ".join(str(error).split())
-        click.echo(line, err=True)
-        raise SystemExit(1) from None

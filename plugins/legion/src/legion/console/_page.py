@@ -1,3 +1,7 @@
+import os
+import ctypes
+import sys
+from contextlib import suppress
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from functools import lru_cache
@@ -28,6 +32,12 @@ from legion.console._list_piece import ListPiece
 from legion.console._renderer import Renderer
 from legion.console._section import Section
 from legion.console._view import View
+
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import termios
 
 
 class Page:
@@ -255,3 +265,14 @@ class Page:
             return app.run()
         finally:
             app.renderer.reset()
+
+
+def discard_terminal_input() -> None:
+    with suppress(OSError, ValueError):
+        fd = sys.stdin.fileno()
+        if not os.isatty(fd):
+            return
+        if sys.platform == "win32":
+            ctypes.WinDLL("kernel32").FlushConsoleInputBuffer(ctypes.c_void_p(msvcrt.get_osfhandle(fd)))
+        else:
+            termios.tcflush(fd, termios.TCIFLUSH)

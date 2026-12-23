@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 
 from click import ClickException
 
@@ -16,10 +17,14 @@ from legion.console import (
     View,
 )
 from legion.console._action_group import ActionGroup
-from legion.console._page import Page
+from legion.console._page import Page, discard_terminal_input
 from legion.core._session_row import SessionRow, session_rows
 
 RECENT = 5
+
+
+class LaunchRefused(ClickException):
+    pass
 
 
 def _session_group(sessions: list[SessionRow]) -> ActionGroup:
@@ -33,8 +38,9 @@ def _session_group(sessions: list[SessionRow]) -> ActionGroup:
     return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet.")
 
 
-def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int | None], views: Mapping[str, Callable[[], View]]) -> int:
+def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int | None], views: Mapping[str, Callable[[Callable[[], bool]], View]]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
+    stop = Event()
     pending: dict[str, Future[View]] = {}
     root_selection = "new"
     all_selection = ""
@@ -69,11 +75,15 @@ def start_page(home: Path, *, no_color: bool, launch: Callable[[str | None], int
         elif selected in views:
             existing = pending.get(selected)
             page = Page(View([Section(selected)]), color=color)
-            pending[selected] = page.show(views[selected], pending=existing if existing is not None and not existing.done() else None)
+            pending[selected] = page.show(lambda read=views[selected], stopped=stop.is_set: read(stopped), pending=existing if existing is not None and not existing.done() else None)
         else:
+            stop.set()
+            pending.clear()
+            stop = Event()
+            discard_terminal_input()
             try:
                 code = launch(None if selected == "new" else selected)
-            except ClickException as error:
+            except LaunchRefused as error:
                 message = error.format_message()
             else:
                 if code is not None:

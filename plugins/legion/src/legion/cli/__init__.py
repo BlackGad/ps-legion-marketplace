@@ -116,7 +116,10 @@ class _LegionGroup(click.Group):
     cls=_LegionGroup,
     invoke_without_command=True,
     context_settings={"ignore_unknown_options": True},
-    help="Open the start page with legion. Without a terminal, use --session <short id> to continue or --guardian <id> --account <id> to start a new session.",
+    help=(
+        "Open the start page with legion. The tool opens in the current terminal. "
+        "Without an interactive page, use --session <short id> to continue or --guardian <id> --account <id> to start a new session."
+    ),
 )
 @click.option("--version", is_flag=True, is_eager=True, expose_value=False, callback=_show_version, help="Show the version and exit.")
 @click.option("--home", type=click.Path(path_type=Path), help="Use this folder as the parent of .legion.")
@@ -224,7 +227,10 @@ def _report_overseer(
     owner_command = _owner_command(context)
     no_color = context.find_root().color is False
 
+    interactive_page = show_start and sys.stdin.isatty() and sys.stdout.isatty()
+
     def launch_selected(selected: str | None) -> int | None:
+        from legion.cli._start_page import LaunchRefused
         from legion.core._settings_io import SettingsError
         from legion.services.accounts._accounts import AccountError
         from legion.services.accounts._launchers import LauncherError
@@ -232,10 +238,16 @@ def _report_overseer(
         from legion.services.channels._channel import ChannelError
         from legion.services.repository._repository import RepositoryError
 
+        started = False
+
+        def mark_started() -> None:
+            nonlocal started
+            started = True
+
         try:
             if selected is not None:
                 _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-                return _overseer.continue_session(home, selected, in_place=not show_start, channels=channels, no_channel=no_channel, arguments=arguments)
+                return _overseer.continue_session(home, selected, after_start=mark_started, pause_for_warnings=interactive_page, channels=channels, no_channel=no_channel, arguments=arguments)
             from legion.cli._new_session_page import launch
 
             return launch(
@@ -252,17 +264,20 @@ def _report_overseer(
                 pair=pair,
                 kind=kind,
                 first=not show_start,
+                after_start=mark_started,
+                pause_for_warnings=interactive_page,
             )
         except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
-            raise click.ClickException(error_line(str(error)).removeprefix("Error: ")) from None
+            refusal = LaunchRefused if interactive_page and not started else click.ClickException
+            raise refusal(error_line(str(error)).removeprefix("Error: ")) from None
 
-    if show_start and sys.stdin.isatty() and sys.stdout.isatty():
+    if interactive_page:
         from legion.cli._start_page import start_page
 
         views = {
-            "Guardians": lambda: _start_guardians_view(home, owner_command),
-            "Limits": lambda: _start_limits_view(home, owner_command),
-            "Status": lambda: _start_status_view(repo, home, owner_command),
+            "Guardians": lambda _stopped: _start_guardians_view(home, owner_command),
+            "Limits": lambda stopped: _start_limits_view(home, owner_command, stop_requested=stopped),
+            "Status": lambda _stopped: _start_status_view(repo, home, owner_command),
         }
         code = start_page(home, no_color=no_color, launch=launch_selected, views=views)
     else:
@@ -753,7 +768,9 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
         context.exit(1)
 
 
-def _start_limits_view(home: Path, command: str) -> "View":
+def _start_limits_view(home: Path, command: str, *, stop_requested: Callable[[], bool]) -> "View":
+    from functools import partial
+
     from legion.cli._limits_view import limits_view
     from legion.console import Cell, Lines, View
     from legion.core._plugin import PackagedToolsError
@@ -765,7 +782,7 @@ def _start_limits_view(home: Path, command: str) -> "View":
         accounts = configured_accounts(home)
         if not accounts:
             return View([Lines([NO_ACCOUNTS.replace("legion account add", f"{command} account add")])])
-        return limits_view(limits_report(home, [agent.id for agent in accounts], remote_probe=probe_worker_account))
+        return limits_view(limits_report(home, [agent.id for agent in accounts], remote_probe=partial(probe_worker_account, stop_requested=stop_requested), stop_requested=stop_requested))
     except (LimitsError, PackagedToolsError) as error:
         return View([Lines([Cell(str(error), role="danger")])])
 

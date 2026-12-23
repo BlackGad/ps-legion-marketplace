@@ -14,7 +14,7 @@ from legion.console import (
     Section,
     View,
 )
-from legion.console._page import Page
+from legion.console._page import Page, discard_terminal_input
 from legion.core import _settings_io, _stop_event, _validate
 from legion.core._guardian import Guardian, validate_duty, validate_name
 from legion.core._guardian_store import list_guardians
@@ -124,6 +124,8 @@ def launch(
     pair: str | None,
     kind: str | None,
     first: bool = True,
+    after_start: Callable[[], None] | None = None,
+    pause_for_warnings: bool = False,
 ) -> int | None:
     interactive_input = sys.stdin.isatty()
     terminal = interactive_input and sys.stdout.isatty()
@@ -182,8 +184,10 @@ def launch(
     ready = pages.guardian(assigned, prepare, first=first) if assigned is None or (terminal and not fully_specified) else prepare(assigned, first)
     if ready is None:
         return None
+    if terminal and not fully_specified:
+        discard_terminal_input()
     ready.had_scaffold = had_scaffold
-    return _start(repo, home, ready, account=account, pair=pair, needs_setup=needs_setup)
+    return _start(repo, home, ready, pair=pair, needs_setup=needs_setup, after_start=after_start, pause_for_warnings=pause_for_warnings)
 
 
 def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable[[str | None], _overseer.Launch], *, terminal: bool, first: bool) -> _overseer.Launch | None:
@@ -197,19 +201,19 @@ def _with_account(pages: NewSessionPage, choice: GuardianChoice, build: Callable
     return build(selected) if selected is not None else None
 
 
-def _start(repo: Path, home: Path, ready: _overseer.Launch, *, account: str | None, pair: str | None, needs_setup: bool) -> int | None:
+def _start(repo: Path, home: Path, ready: _overseer.Launch, *, pair: str | None, needs_setup: bool, after_start: Callable[[], None] | None, pause_for_warnings: bool) -> int | None:
     if needs_setup and not confirm_setup(retry=ready.profile is not None):
         return None
     if pair is None:
         first_run(home)
     ready.setup_project = needs_setup
     if ready.pairing is None:
-        return _overseer.start_launch(repo, ready, in_place=not account)
+        return _overseer.start_launch(repo, ready, after_start=after_start, pause_for_warnings=pause_for_warnings)
     pairing_command = "this again"
     if pair is None:
         pairing_kind, channel = ready.pairing
         pairing_command = f"legion --pair {channel} --kind {pairing_kind}"
-    code = _overseer.start_launch(repo, ready, in_place=True, pairing_command=pairing_command)
+    code = _overseer.start_launch(repo, ready, pairing_command=pairing_command, after_start=after_start, pause_for_warnings=pause_for_warnings)
     if code and not _stop_event.stop_raised(home):
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     return code

@@ -87,7 +87,7 @@ A limit snapshot has `state` (`current`, `unlimited` or `unknown`), `observed_at
 
 | Command | Contract |
 | --- | --- |
-| `legion --session <short id>` | Continues that session on its saved account and repository, without opening a page or a new terminal. |
+| `legion --session <short id>` | Continues that session on its saved account and repository, without opening a page. |
 | `legion --guardian <id> [--repo <path>]` | Starts a new session for the named Guardian. It becomes the assignment when the repository has none. A peer launch keeps the existing assignment. A Guardian can have several live sessions. A busy default channel is skipped. A busy explicit `--channel` is refused. |
 | `legion --guardian <g> --pair <id> [--kind <kind>]` | Begins or resumes two-step pairing in an interactive Claude subscription session. The kind defaults to `telegram` and needs descriptor state for Claude. Requires a channel ID with no binding (a prepared folder with no Guardian is accepted) and a Guardian without a binding of that kind. Excludes `--channel` and `--no-channel`. The owner privately supplies the token in the file named by the first run. For Telegram, Legion finishes pairing at turn end once the owner approves a single chat. |
 | `legion repair [--repo <path>]` | Prints one repair or skip result. Needs a Guardian session and current base and place reads. A plain shell exits 1 with `open this repository through Legion: no Guardian launch for <repo>`. An unsuccessful repair exits 1 with a message. See [strategy recovery](docs/reference.md#write-move-or-close-work). |

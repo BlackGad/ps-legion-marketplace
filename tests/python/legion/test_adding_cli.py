@@ -854,15 +854,14 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     save_thread(home, stored.id, session)
     create_session(home, "sample", sample.tool, sample.id, repo)
 
-    def start(folder: Path, launch: _overseer.Launch, *, in_place: bool) -> int:
+    def start(folder: Path, launch: _overseer.Launch, **_options: object) -> int:
         assert folder == repo
-        assert in_place
         assert launch.session_id == stored.id
         assert launch.arguments == ["reopen", session]
         return 0
 
     monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.continue_session(home, stored.id, in_place=True) == 0
+    assert _overseer.continue_session(home, stored.id) == 0
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])

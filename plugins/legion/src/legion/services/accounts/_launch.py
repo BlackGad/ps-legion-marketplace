@@ -160,8 +160,11 @@ def run_account(
     launch_id: str = "",
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
+    after_start: Callable[[], None] | None = None,
 ) -> int:
-    result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
+    result = run_account_result(
+        account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start, after_start=after_start
+    )
     return 0 if result.stop_reason else result.code
 
 
@@ -177,6 +180,7 @@ def run_account_result(
     guardian: str = "",
     channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
+    after_start: Callable[[], None] | None = None,
 ) -> LaunchResult:
     agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
@@ -234,6 +238,8 @@ def run_account_result(
                 if stop_before_start():
                     return LaunchResult(0, None, stop_reason)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
+                if after_start is not None:
+                    after_start()
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
             finally:

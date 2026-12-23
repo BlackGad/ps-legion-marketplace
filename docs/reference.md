@@ -320,7 +320,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | Command | What it does |
 | --- | --- |
 | `legion` | Open the start page with New session selected, five recent sessions from all folders, and the Guardians, Limits and Status views. Show all opens the full list. |
-| `legion --session <short id>` | Continue a session in its own repository on its saved account. The command runs without a page or a new terminal. |
+| `legion --session <short id>` | Continue a session in its own repository on its saved account. The tool opens in the current terminal. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and running session IDs. If a Guardian needs a repair, the list shows its ID and the fix. |
 | `legion session list [--json]` | See sessions from every folder, with pinned sessions first and each group ordered by last use, with their short ID, Guardian name, title, account, folder name, last use and running state. The Guardian ID stands in when the name is unavailable. JSON gives the Guardian ID and name, full folder path, full title and exact last-used time. |
@@ -358,7 +358,7 @@ Press Enter on a session to continue its conversation in its original repository
 
 Use `--account` or `--tool` to select an account for a new session. Use `--channel <id>`, `--no-channel` or repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Each session can run only once at a time. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
-On Windows, opening a tool from the start page can open a new Terminal tab. The original terminal reports that it opened the tab or shows the exit code if the Terminal command failed. The session reports its connection and result in the new tab.
+The tool opens in the current terminal. If a launch warning needs your attention, press Enter after reading it to open the tool.
 
 The launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
 

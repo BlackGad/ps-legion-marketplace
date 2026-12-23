@@ -166,7 +166,7 @@ The account launcher and named-run supervisor use the same line bound before pas
 
 ### Guardians
 
-The CLI opens a read-only start page with recent sessions from all repositories and links to the Guardians, Limits and Status views. It gathers Guardian and account choices on the New session page. The service validates choices and prepares the launch from them. The CLI closes the alternate screen before asking for repository setup or starting a tool. Without a terminal, use `--session <short id>` to continue or `--guardian <id> --account <id>` to start a new session.
+The CLI opens a read-only start page with recent sessions from all repositories and links to the Guardians, Limits and Status views. It gathers Guardian and account choices on the New session page. The service validates choices and prepares the launch from them. The CLI closes the alternate screen before asking for repository setup or starting a tool in the same terminal. Without a terminal, use `--session <short id>` to continue or `--guardian <id> --account <id>` to start a new session.
 
 Each `~/.legion/guardians/<id>/` directory uses the same ID pattern as accounts. The directory name is the permanent ID used in assignments, channel bindings and mail addresses. `guardian.json` stores the display name and one or more single-line duties of at most 120 characters each. `profile.md` holds the character and `notes.md` holds the Guardian’s notes. The launcher derives a new ID from the name, falls back to `guardian`, and tries numbered suffixes starting at `-2` when an ID is taken. The launcher and pairing menu use the display name. A missing identity record is completed in a terminal under the existing ID. Status reports incomplete or invalid records.
 

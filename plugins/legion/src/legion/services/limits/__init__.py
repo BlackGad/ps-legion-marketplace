@@ -146,6 +146,7 @@ def limits(
     *,
     progress: Callable[[str], None] | None = None,
     remote_probe: Callable[[ResolvedWorker, Agent, float], Measurement] | None = None,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> list[AccountLimits]:
     if isinstance(accounts, (str, bytes)):
         raise LimitsError("pass account ids as a list or tuple")
@@ -164,6 +165,8 @@ def limits(
     running = _stop_event.running_members(home)
     checked: dict[str, LimitSnapshot] = {}
     for agent in selected:
+        if stop_requested is not None and stop_requested():
+            break
         if agent.id not in checked:
             if progress is not None:
                 progress(agent.id)
@@ -183,12 +186,12 @@ def limits(
                 )
             else:
                 guest_probe = partial(remote_probe, worker, agent) if worker.identity is not None and remote_probe is not None else None
-                checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
+                checked[agent.id] = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker, stop_requested=stop_requested)
     # A worker alias or profile can change while a probe is running.
     subscriptions: dict[str, _pool.Subscription] = {}
     with suppress(LimitsError):
         subscriptions = _pool.subscriptions(home, _configured_settings(home))
-    return [_account_report(agent, checked[agent.id], running[agent.tool, agent.id], subscriptions.get(agent.id)) for agent in selected]
+    return [_account_report(agent, checked[agent.id], running[agent.tool, agent.id], subscriptions.get(agent.id)) for agent in selected if agent.id in checked]
 
 
 def _foundry_snapshot() -> LimitSnapshot:
@@ -265,7 +268,7 @@ def check_account(
             command = account_command(agent, home)
             # A sharing violation during cleanup must not replace the result of the probe.
             with tempfile.TemporaryDirectory(prefix="legion-limits-", ignore_cleanup_errors=True) as folder:
-                measurement = probe(agent.tool, command, Path(folder), deadline)
+                measurement = probe(agent.tool, command, Path(folder), deadline, stop_requested=stop_requested)
         bound = worker_identity is None or matches_account_binding(home, agent, worker_identity)
     except ThrottledError as error:
         if error.retry_at is not None:
