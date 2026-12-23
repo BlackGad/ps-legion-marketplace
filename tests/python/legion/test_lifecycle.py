@@ -394,7 +394,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     seed_guardian(lifecycle.home, "keeper", "# Keeper\n")
     out = invoke("status").output
     assert "Guardians ─" in out
-    assert out.endswith("\nGuardian  State   Channel\nkeeper    asleep\n")
+    assert out.endswith("\nGuardian  Session  State   Channel\nkeeper             asleep\n")
     assert "Next:" not in out
     no_probe.assert_not_called()
 
