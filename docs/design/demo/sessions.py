@@ -55,7 +55,6 @@ class Session:
     handoff: str = ""
     declined: list[str] = field(default_factory=list)
     conversation: list[str] = field(default_factory=list)
-    running: bool = False
     history: bool = True
     came_from: str = ""  # the session whose handoff this one started with
 
@@ -67,10 +66,14 @@ class Session:
     def ago(self) -> str:
         minutes = int((time.time() - self.used) / 60)
         if minutes < 1:
-            return "just now"
+            return "active just now"
         if minutes < 60:
-            return f"{minutes} min ago"
-        return f"{minutes // 60} h ago" if minutes < 1440 else "yesterday" if minutes < 2880 else f"{minutes // 1440} days ago"
+            return f"active {minutes} min ago"
+        hours = minutes // 60
+        if hours < 24:
+            return f"active {hours} {'hour' if hours == 1 else 'hours'} ago"
+        days = hours // 24
+        return f"active {days} {'day' if days == 1 else 'days'} ago"
 
 
 @dataclass

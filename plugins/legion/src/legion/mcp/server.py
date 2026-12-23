@@ -42,7 +42,7 @@ from legion.core import _process, _stop_event
 from legion.core._atomic_write import FileChangedError
 from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
-from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
 from legion.core._pack import text_tag
 from legion.core._place import find_place
 from legion.core._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
@@ -77,7 +77,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.limits.limit_probes import PROBE_SECONDS
-from legion.services.repository._repository import calling_guardian, requesting_launch_id
+from legion.services.repository._repository import calling_guardian
 from legion.services.sessions._overseer_requests import (
     MEMBER,
     OPEN,
@@ -506,7 +506,9 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         folder = Path(repo) if repo is not None else Path.cwd()
         selected_home = _resolve_home(home)
         paging_home = resolve_directory(legion_home(selected_home))
-        launch_id = requesting_launch_id() if view == "takeover" else None
+        launch_id = None
+        if view == "takeover":
+            launch_id = "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
         if view == "takeover" and tag is not None:
             receipt = await anyio.to_thread.run_sync(lambda: takeover_launch(overseer_repository(folder, "read a takeover brief"), paging_home))
             launch_id = receipt.launch_id

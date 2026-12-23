@@ -1,9 +1,11 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict
 
 
-class AwakeSession(BaseModel):
+class StatusSession(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    id: str | None
+    id: str
     repository: str
-    channel: str | None
+    last_activity: datetime

@@ -246,7 +246,7 @@ For Telegram, the time of the message says when it was written. An own program s
 
 ### Which session gets the notice
 
-**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. A Guardian letter wakes the newest live session of its recipient with a supported tool and a known conversation ID. The Post routing rules below are **not built**.
+**Built** for the [current channels](channels.md) and Guardian inbox. A busy default channel stays with the session using it. An explicit request for that channel is refused. A channel message wakes the launch that received it when its tool supports waking and its conversation ID is known. That launch can read the channel's queue. For a Guardian letter, Legion tries the most recently active recipient session with a launch note, a supported tool and a known conversation ID. It tries the next window or session when a wake fails. The Post routing rules below are **not built**.
 
 A Guardian can have several sessions. Post records the sending session with each outgoing message, and a message in a topic shows the title of that session, or its short ID.
 
@@ -328,7 +328,7 @@ Use the resolved repository root and Guardian ID as the address. Post stores one
 
 ### How a session proves its address
 
-The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post checks it against the live registration and matching Guardian launch receipt in the host's home. The tool, Guardian and repository key must agree. The receipt supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
+The [local door](service.md#the-local-door) checks the host key. That check alone grants no mailbox access. On each internal request the Legion client supplies its launch ID separately from the letter. Post reads the Guardian launch note in the host's home. The note supplies the resolved repository and sender. A caller cannot set its own sender, authority or reading address.
 
 Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. `require_registered_guardian` also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
 

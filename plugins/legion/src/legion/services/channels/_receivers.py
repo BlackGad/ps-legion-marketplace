@@ -14,7 +14,7 @@ from filelock import FileLock
 
 from legion.core import _home, _settings_io, _stop_event
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._launch_record import LAUNCH_ID
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._settings_models import Channel, ChannelDescriptor, PersonalisationSettings
 from legion.services.channels import _channel, _telegram
 
@@ -197,7 +197,8 @@ def _listener_worker(
     stopping: Callable[[], bool],
     on_warning: Callable[[str], None],
 ) -> Callable[[], None] | None:
-    registration = _stop_event.guardian_registration(home, launch.launch_id)
+    receipt = read_guardian_launch(home, launch.launch_id)
+    registration = _stop_event.registered_launcher(home, receipt) if receipt is not None else None
     if registration is None:
         return None
     # Start the first listener in the launch thread so startup errors reach the existing launcher error path.
@@ -231,7 +232,7 @@ def _listener_worker(
             stop_listener(process, pid_file, home)
 
     def registration_live() -> bool:
-        return _stop_event.guardian_registration(home, launch.launch_id) == registration
+        return receipt is not None and _stop_event.registered_launcher(home, receipt) == registration
 
     def supervise() -> None:
         supervise_listener(run_listener, registration_live, stopping, wait=stop.wait, clock=time.monotonic, on_warning=on_warning)

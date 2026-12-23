@@ -18,8 +18,6 @@ from legion.core._home import resolve_directory, same_path
 if sys.platform != "win32":
     import pwd
 
-# Shells and launchers between an agent CLI and this process; matched without case and without ".exe".
-SKIPPED_NAMES = frozenset({"pwsh", "powershell", "cmd", "sh", "bash", "zsh", "uv", "legion"})
 WINDOWS = sys.platform == "win32"
 STOP_SECONDS = 3.0
 PYTHON_NAME = re.compile(r"python[0-9.]*")
@@ -63,20 +61,6 @@ def ancestors(pid: int, lookup: Optional[Lookup] = None) -> list[ProcessInfo]:
         seen.add(parent.pid)
         child = parent
     return chain
-
-
-# The nearest ancestor that is not a shell or launcher; a chain of only shells is refused, since a shell may be short-lived.
-def owner_process(pid: Optional[int] = None, lookup: Optional[Lookup] = None) -> ProcessInfo:
-    chain = ancestors(os.getpid() if pid is None else pid, lookup)
-    owner = next((process for process in chain if not is_skipped(process.name)), None)
-    if owner is None:
-        raise LookupError("cannot find the agent session process")
-    return owner
-
-
-def is_skipped(name: str) -> bool:
-    name = name.lower().removesuffix(".exe")
-    return name in SKIPPED_NAMES or PYTHON_NAME.fullmatch(name) is not None
 
 
 def process_info(pid: int) -> Optional[ProcessInfo]:

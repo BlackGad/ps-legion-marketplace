@@ -34,10 +34,6 @@ def sessions(output, pictures):
     assert list(memory.guardians) == ["river"] and memory.sessions[0].work == "fix login"
     assert memory.sessions[0].declined == ["shop"] and memory.sessions[0].account == "claude-a"
     data()
-    memory = Memory.load()
-    memory.session("b20d").running = True
-    memory.session("7c1e").running = True
-    memory.save()
     replay.play(root, [
         ("Populated start", "%p = e94a"), "%r = 7c1e", " 2" + ENTER,
         "%x = b20d", ENTER, "%x = b20d", "y",

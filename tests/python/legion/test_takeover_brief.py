@@ -15,16 +15,11 @@ from app_fakes import make_link
 from cli_runner import run
 from dispatch_fakes import reserve
 from launch_fakes import read_contexts, register_launch
-from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import TextContent
-from strategy_fixtures import seed
-
 from legion.core._home import repo_key, settings_path
-from legion.core._stop_event import registered
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
-from legion.core._session_store import sessions_folder
 from legion.core._pack import build_place_pack
 from legion.core._place import find_place
+from legion.core._session_store import sessions_folder
 from legion.mcp.server import build
 from legion.services.channels import _channel
 from legion.services.repository import _guard
@@ -32,6 +27,9 @@ from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
 from legion.services.status._takeover import takeover_brief
 from legion.services.strategy import backlog_list, goals_list
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.types import TextContent
+from strategy_fixtures import seed
 
 pytest_plugins = ["status_parity"]
 
@@ -523,7 +521,7 @@ def test_context_holds_owner_text_hub_index_and_candidates_path(launched: tuple[
 
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["Private", "Shared"])
-def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(launched: tuple[Path, Path], mode: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     if mode == "Private":
         git(repo, "rm", "--cached", "-r", ".legion")
@@ -551,6 +549,12 @@ def test_takeover_brief_matches_with_explicit_repo_and_writes_nothing(launched: 
 
     assert read_brief(capsys, "-p", "repo", str(repo), home=home) == brief
     after = snapshot(repo.parent)
+    session_record = handoff_path(home).with_name("session.json")
+    first, last = before.pop(session_record), after.pop(session_record)
+    assert first is not None
+    assert last is not None
+    assert last[0] == first[0]
+    assert last[1] > first[1]
     # Reading strategy takes the repository guard. On POSIX its empty lock file can remain after release.
     guard = repo / ".git/overseer.lock.takeover"
     for files in (before, after):
@@ -633,8 +637,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert snapshot(new.parent) == before
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]) == 60
-    with registered(home, account=("codex", "codex-a"), launch_id=os.environ["LEGION_LAUNCH_ID"], guardian="keeper", repo=repo_key(repo)):
-        assert run(["mcp", "inbox"]) == 0
+    assert run(["mcp", "inbox"]) == 0
     inbox = json.loads(capsys.readouterr().out)
     assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]
     assert inbox["warnings"] == ["skipped unreadable message file 002.json"]
@@ -666,7 +669,7 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         profile.write_text(f"# {guardian}\n", encoding="utf-8")
         removed = "removed: channel main"
         if guardian == "peer":
-            removed += ". Unread messages stay saved; add the channel again for keeper to read them."
+            removed += f" from session {handoff_path(home).parent.name} (active just now). Unread messages stay saved; add the channel again for keeper to read them."
         assert _channel.remove(home, "main") == removed
         brief = read_brief(capsys, "-p", "repo", str(repo))
         assert brief["launch"]["channel"] == ""
@@ -676,8 +679,7 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
         assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is bool(expected)
-        with registered(home, account=("claude", "claude-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(repo)):
-            assert run(["mcp", "channel"]) == 0
+        assert run(["mcp", "channel"]) == 0
         assert [message["id"] for message in json.loads(capsys.readouterr().out)["data"]["messages"]] == expected
         assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper"))

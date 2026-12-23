@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -33,7 +32,7 @@ def write_guardian_registration(home: Path, repo: Path, *, pid: int, tool: str, 
     # These fixtures also model dead or mismatched PIDs that registered() cannot create.
     path = run_folder(home) / f"{pid}.pid"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{pid}\n{tool}\n{account}\n{launch_id}\n{guardian}\n{repo_key(repo)}\n\n\n{time.monotonic_ns()}", encoding="utf-8")
+    path.write_text(f"{pid}\n{tool}\n{account}\n{launch_id}\n{guardian}\n{repo_key(repo)}", encoding="utf-8")
     return path
 
 

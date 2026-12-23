@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from filelock import Timeout
+
 from legion.core import _settings_io, _stop_event
 from legion.core._home import (
     legion_home,
@@ -18,7 +19,7 @@ from legion.core._home import (
     resolve_directory,
     same_path,
 )
-from legion.core._launch_record import GuardianLaunch
+from legion.core._launch_record import GuardianLaunch, is_member, read_guardian_launch
 from legion.core._settings_models import Channel
 from legion.services.channels import (
     _channel,
@@ -162,12 +163,12 @@ def run(
     refusal = f"launch {launch_id!r} does not own channel {channel!r} in this repository"
 
     def require_owner() -> tuple[GuardianLaunch, Channel]:
-        try:
-            launch, row = _channel.owned_channel(root, "channel listen", launch_id=launch_id)
-        except _channel.ChannelError:
-            raise TelegramError(refusal) from None
+        launch = None if is_member(os.environ) else read_guardian_launch(root, launch_id)
+        if launch is None or registration is None or _stop_event.registered_launcher(root, launch) != registration:
+            raise TelegramError(refusal)
+        row = _channel.launch_binding(_settings_io.load(root), launch)
         ref = descriptor.tools.get(launch.tool)
-        if _stop_event.guardian_registration(root, launch_id) != registration or not ref or not ref.listener or row.kind != "telegram" or row.id != channel or not same_path(launch.repo, repo):
+        if row is None or not ref or not ref.listener or row.kind != "telegram" or row.id != channel or not same_path(launch.repo, repo):
             raise TelegramError(refusal)
         return launch, row
 
@@ -176,7 +177,8 @@ def run(
     try:
         repo = resolve_directory(repo)
         descriptor = _channel._descriptor("telegram")
-        registration = _stop_event.guardian_registration(root, launch_id)
+        initial = None if is_member(os.environ) else read_guardian_launch(root, launch_id)
+        registration = _stop_event.registered_launcher(root, initial) if initial is not None else None
         launch, _ = require_owner()
         folder = bot_folder(channel, root)
         filenames = descriptor.receiver_pid_files

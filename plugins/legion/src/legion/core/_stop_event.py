@@ -1,6 +1,6 @@
 # Every long-lived legion process (each `legion mcp` server, each `legion run` wrapper) registers a file holding its process id
 # in <home>/.legion/run/. An update or a full uninstall writes the stop file there; each registered process sees it within
-# a second and exits, so uv can replace legion's files. Only the standard library and psutil are used.
+# a second and exits, so uv can replace legion's files. Guardian registrations also protect launch notes during cleanup.
 
 import contextlib
 import os
@@ -17,8 +17,8 @@ import psutil
 
 from legion.core import _process
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
-from legion.core._live_launch import LiveLaunch
+from legion.core._home import owner_path_safe, repo_key, run_folder
+from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
@@ -51,8 +51,6 @@ def registered(
     launch_id: str = "",
     guardian: str = "",
     repo: str = "",
-    session_id: str = "",
-    channels: frozenset[str] = frozenset(),
 ) -> Iterator[None]:
     pid = os.getpid()
     registration = run_folder(home) / f"{pid}.pid"
@@ -61,7 +59,7 @@ def registered(
     if launch_id:
         contents += f"\n{launch_id}"
     if guardian:
-        contents += f"\n{guardian}\n{repo}\n{session_id}\n{','.join(sorted(channels))}\n{time.monotonic_ns()}"
+        contents += f"\n{guardian}\n{repo}"
     atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
         with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
@@ -148,26 +146,37 @@ def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]
             yield entry
 
 
-def awake_launches(home: Path) -> Iterator[LiveLaunch]:
-    for process, lines in _live_registrations(home):
-        if len(lines) == 9 and lines[3] != "member":
-            with contextlib.suppress(ValueError):
-                yield LiveLaunch(
-                    process=process,
-                    tool=lines[1],
-                    guardian=lines[4],
-                    repository=lines[5],
-                    launch_id=lines[3],
-                    session_id=lines[6],
-                    channels=frozenset(filter(None, lines[7].split(","))),
-                    started=int(lines[8]),
-                )
+def registered_launcher(home: Path, launch: GuardianLaunch) -> psutil.Process | None:
+    # The receiver follows the launcher that owns its lifetime.
+    identity = [launch.launch_id, launch.guardian, repo_key(launch.repo)]
+    return next((process for process, lines in _live_registrations(home) if lines[3:6] == identity and lines[1] == launch.tool), None)
 
 
-def guardian_registration(home: Path, launch_id: str) -> LiveLaunch | None:
-    if not launch_id or launch_id == "member":
-        return None
-    return next((row for row in awake_launches(home) if row.launch_id == launch_id), None)
+def discard_crashed_launches(home: Path) -> None:
+    folder = run_folder(home)
+    if not owner_path_safe(folder, home):
+        return
+    with contextlib.suppress(OSError, ValueError, IndexError, OverflowError, psutil.Error):
+        # Take the notes first. A launcher registers before it publishes its note.
+        notes = [path for path in folder.iterdir() if path.suffix == ".launch" and LAUNCH_ID_PATTERN.fullmatch(path.stem)]
+        if not notes:
+            return
+        live: set[str] = set()
+        for registration in folder.iterdir():
+            if registration.suffix != ".pid":
+                continue
+            if not owner_path_safe(registration, home):
+                return
+            lines = registration.read_text(encoding="utf-8").splitlines()
+            pid = int(lines[0])
+            if pid <= 0 or registration.stem != str(pid):
+                return
+            if len(lines) >= 4 and psutil.pid_exists(pid):
+                live.add(lines[3])
+        for path in notes:
+            if path.stem not in live:
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
 
 
 def has_registered_ancestor(home: Path) -> bool:

@@ -7,7 +7,6 @@ from legion.core import _process
 from legion.core._process import (
     ProcessInfo,
     ancestors,
-    owner_process,
     process_started_at,
     same_start_time,
 )
@@ -53,16 +52,6 @@ def test_own_chain_starts_at_the_parent_and_goes_back_in_time() -> None:
         assert parent.started_at <= child_start or same_start_time(parent.started_at, child_start)
 
 
-def test_own_owner_is_an_ancestor_or_refused() -> None:
-    # In a container the chain can hold only shells and launchers; then the refusal is the right answer.
-    chain = ancestors(os.getpid())
-    if not any(not _process.is_skipped(item.name) for item in chain):
-        with pytest.raises(LookupError, match="cannot find the agent session process"):
-            owner_process()
-        return
-    assert owner_process().pid in {item.pid for item in chain}
-
-
 def test_same_start_time_uses_a_500_millisecond_window() -> None:
     assert same_start_time(BASE, BASE + timedelta(milliseconds=499))
     assert not same_start_time(BASE, BASE - timedelta(milliseconds=500))
@@ -70,41 +59,10 @@ def test_same_start_time_uses_a_500_millisecond_window() -> None:
     assert same_start_time(BASE.replace(tzinfo=None), BASE)
 
 
-@pytest.mark.parametrize("name", ["pwsh", "powershell.exe", "CMD.EXE", "sh", "bash", "zsh", "uv.exe", "python", "python3", "python3.12", "Python.exe"])
-def test_shell_names_are_skipped(name: str) -> None:
-    lookup = table((10, 9, "python.exe", 30), (9, 8, name, 20), (8, 1, "claude.exe", 10), (1, 0, "init", 0))
-    assert owner_process(10, lookup).name == "claude.exe"
-
-
-@pytest.mark.parametrize("name", ["claude", "codex.exe", "node", "copilot", "pythonista", "uvx"])
-def test_other_names_are_owners(name: str) -> None:
-    lookup = table((10, 9, "python", 30), (9, 8, name, 20), (8, 1, "claude", 10), (1, 0, "init", 0))
-    assert owner_process(10, lookup).pid == 9
-
-
-def test_legion_launcher_chain_finds_the_agent() -> None:
-    lookup = table(
-        (10, 9, "python.exe", 50),
-        (9, 8, "legion.exe", 40),
-        (8, 7, "uv.exe", 30),
-        (7, 6, "cmd.exe", 20),
-        (6, 1, "claude.exe", 10),
-    )
-    assert owner_process(10, lookup).pid == 6
-
-
-def test_shell_only_chain_is_refused() -> None:
-    lookup = table((10, 9, "python", 30), (9, 8, "bash", 20), (8, 7, "zsh", 10))
-    with pytest.raises(LookupError, match="cannot find the agent session process"):
-        owner_process(10, lookup)
-
-
 def test_reused_parent_pid_ends_the_chain() -> None:
     # Pid 9 now belongs to a process started after its "child", so it is not the real parent.
     lookup = table((10, 9, "python", 30), (9, 8, "claude", 40), (8, 1, "codex", 5))
     assert ancestors(10, lookup) == []
-    with pytest.raises(LookupError, match="cannot find the agent session process"):
-        owner_process(10, lookup)
 
 
 def test_same_tick_parent_stays_in_the_chain(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,12 +82,6 @@ def test_windows_parent_started_after_its_child_ends_the_chain(monkeypatch: pyte
         9: ProcessInfo(9, 1, "uv", BASE + timedelta(microseconds=1)),
     }
     assert ancestors(10, processes.get) == []
-
-
-def test_reused_pid_behind_a_shell_is_refused() -> None:
-    lookup = table((10, 9, "python", 30), (9, 8, "bash", 20), (8, 1, "claude", 25))
-    with pytest.raises(LookupError, match="cannot find the agent session process"):
-        owner_process(10, lookup)
 
 
 def test_parent_loops_end_the_chain() -> None:
