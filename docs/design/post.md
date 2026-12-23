@@ -529,7 +529,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 1. Only the owner in `legion` can allow it, for one topic at a time.
 2. Name the channel and the Guardian and warn: **"Anyone who controls this channel can give orders in your name, including approving a merge or other dangerous work."**
 3. Ask for a typed `yes`. Anything else leaves it off.
-4. The right ends when [the topic changes](#when-a-topic-changes), when the owner takes away an ability that it needs, and for all topics of a channel when its [key is lost or stolen](#changing-a-key).
+4. The right ends when [the topic changes](#when-a-topic-changes), and when the owner takes away an ability that it needs. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
 Each right has its own ID, and Post records it with each order that arrives. When a right ends, its open orders become information. A new right does not revive them.
 
@@ -695,7 +695,7 @@ The key alone says which channel is calling. A name inside a message proves noth
 | The call has | Answer |
 | --- | --- |
 | A known key and an allowed action | Accepted |
-| No key, or an unknown, expired or old one | `401`, and nothing is stored |
+| No key, or an unknown or old one | `401`, and nothing is stored |
 | A known key, but an action or topic that is not allowed | `403`, and nothing is stored |
 
 | Key | Does Post need it again? | How it is kept |
@@ -707,32 +707,31 @@ No channel key or token is written to settings, state, logs, errors, letters or 
 
 ### Changing a key
 
+A new key always stops the old one at once. The owner does not have to say whether somebody got it.
+
 ```mermaid
 sequenceDiagram
     actor O as Owner
     participant L as legion
     participant P as Post
     participant X as Own program
-    O->>L: make a new key
-    L->>O: just changing it, or did somebody get it?
-    alt Somebody has it, or it is lost
-        L->>P: stop the old key now
-        P->>P: end the right to orders in all topics of this channel
-        P-->>O: new key, shown once
-    else Just changing it
-        P-->>O: new key, shown once
-        Note over P: Both keys work
-        O->>X: put in the new key
-        X->>P: first call with the new key
-        P->>P: stop the old key
-    end
+    O->>L: change the key
+    L->>O: danger box
+    O->>L: yes
+    L->>P: make a new key
+    P->>P: stop the old key
+    P->>P: open orders of this channel become information
+    P-->>O: new key, shown once
+    O->>X: put in the new key
+    X->>P: first call with the new key
 ```
 
-Both answers ask in [the danger box](visual-identity.md#the-danger-box) before anything changes. When the old key stops now, the box lists the topics whose right to orders ends and says that the channel is off until the new key is in place.
-
-Stopping a key also ends every open line and unfinished call that uses it. While both keys work, the page of the channel shows this and can stop the old one at once. An unused new key expires after a day. The old one then stays, unless it was stopped, and in that case the channel is off until the owner makes another key.
-
-Topics, purposes and waiting messages stay. For a bot, the owner answers the same question, gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot. A program cannot change its own key, because then a stolen key could lock the owner out.
+- The owner types `yes` in [the danger box](visual-identity.md#the-danger-box) first.
+- The old key ends every open line and unfinished call that uses it. The channel is off until the program has the new key. Messages wait meanwhile.
+- Orders that came with the old key and are still open become information, because somebody else may have sent them. The topics keep their right to orders for new messages.
+- Topics, purposes, the menu and waiting messages stay.
+- For a bot, the owner gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot and then stops using the old one.
+- A program cannot change its own key, because then a stolen key could lock the owner out.
 
 ## Protecting the door
 

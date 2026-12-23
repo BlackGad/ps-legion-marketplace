@@ -276,7 +276,8 @@ River · Character ────────────────────�
 │                                                              │
 │ Channel     Fern                                             │
 │                                                              │
-│ The old key stops working when the new one is first used.    │
+│ The old key stops working at once. The channel is off until  │
+│ the new key is in place.                                     │
 ╰──────────────────────────────────────────────────────────────╯
 ❯ Type yes to change the key:
 ```
