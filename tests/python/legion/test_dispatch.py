@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -933,7 +934,7 @@ def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, sto
 def test_interrupted_dispatch_command_does_not_reserve_a_run(dispatch: DispatchBench) -> None:
     arguments = dispatch.temp / "start.json"
     arguments.write_text(json.dumps({"action": "start", "request": dispatch.arguments("interrupted")}), encoding="utf-8")
-    # Deliver SIGINT inside this fixture process so Ctrl+C does not reach the test runner on Windows.
+    # On Windows, Ctrl+C would also reach the test runner, so the command interrupts itself there.
     script = (
         "import _thread, sys, threading\n"
         "from legion.cli import main\n"
@@ -949,9 +950,12 @@ def test_interrupted_dispatch_command_does_not_reserve_a_run(dispatch: DispatchB
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr) as process:
             try:
                 eventually(lambda: "Waiting for another start or worker update on this computer..." in log.read_text(encoding="utf-8"), "command to report the wait")
-                assert process.stdin is not None
-                process.stdin.write(b"x")
-                process.stdin.flush()
+                if sys.platform == "win32":
+                    assert process.stdin is not None
+                    process.stdin.write(b"x")
+                    process.stdin.flush()
+                else:
+                    process.send_signal(signal.SIGINT)
                 assert process.wait(timeout=5) == 1
             finally:
                 if process.poll() is None:
