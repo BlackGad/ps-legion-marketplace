@@ -124,20 +124,21 @@ Sessions ───────────────────────�
   ID     Guardian   Title                     Account    Last activity
   7c1e   River      Fix the login page        ● codex-a  active just now
   a2f0   Stone      Write the release notes   ● claude-a active 2 min ago
-  b310   River      Review checkout           ● codex-a  active 8 min ago
-  f5e9   River      Update payment tests      ● codex-a  active 12 min ago
-  c338   Stone      Check the guide           ● claude-a active 1 hour ago
 
   Show all
 
+  Continue existing session on another account…
+
 Legion views ──────────────────────────────────────────────────────────
   Guardians   River, Stone
+  Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
+  Inbox       2 open letters
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [Esc] Leave
+↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
 ```
 
 | Part | How it looks |
