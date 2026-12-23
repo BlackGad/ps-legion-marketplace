@@ -328,6 +328,7 @@ Topics ────────────────────────�
 Connection ───────────────────────────────────────────────────────────
   Key             works  checked 2 min ago
   Messages        none failed
+  Topics          on
 
   Send a test message
   Change the key
@@ -365,6 +366,22 @@ Topic ────────────────────────�
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
 - Delete opens [the danger box](#the-danger-box).
+- A channel that works with and without topics has the row Topics, on or off. Turning it off asks in the danger box when there are topics:
+
+```text
+╭─ Turn off topics? ───────────────────────────────────────────╮
+│                                                              │
+│ Channel     @my_test_bot                                     │
+│                                                              │
+│ ── Will be deleted ───────────────────────────────────────── │
+│                                                              │
+│ Links       shop            →  shop                          │
+│             reviews         ⇄  Stone                         │
+│                                                              │
+│ Turning topics on again does not bring them back.            │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to turn off topics:
+```
 
 Commands use the same sections, lists and colours, without the header. A command does not print the mark before its answer, a progress line or an error.
 

@@ -657,7 +657,8 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - A message that Post drops or refuses for good counts as read, so it does not block the next one. After a temporary fault Post reads it again.
 - Post alone reads a bot's messages. A bot that another program already reads must be released there first. This includes a bot of the current [channels](channels.md): it is connected either there or to Post.
 - The owner names a topic in `legion`, and Post creates it in Telegram. Renaming works the same way.
-- **Use it for one thing** removes all topics of a bot from Legion and gives the whole bot one purpose, after a yes that lists them.
+- A bot works with topics or without them. The owner switches this on the page of the channel, and Post changes the setting in Telegram.
+- Turning topics off removes all topics of the bot from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages. Turning topics on keeps it for the part outside the topics.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
 
