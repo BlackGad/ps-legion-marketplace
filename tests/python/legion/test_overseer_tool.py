@@ -15,7 +15,9 @@ from legion.core._guardian_store import guardian_notes
 from legion.core._context import overseer_pack, required_reads
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._pack import text_tag
 from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._session_rename import rename_session
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
@@ -73,13 +75,15 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert note in answer(attached)
             assert "Console only: no channel connected." in answer(attached)
             assert "No handoff saved for this session." in answer(attached)
-            assert '`overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>"})`' in answer(attached)
+            assert '"tags": {"handoff.md": "none"}' in answer(attached)
             assert attached.structuredContent is None
             assert call_id in mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": current})
             assert call_id not in answer(outside)
             assert call_id not in launch_path(home, current).read_text(encoding="utf-8")
             assert call_id not in answer(await client.call_tool("context"))
-            assert (sessions_folder(home) / own.id / "reads.json").is_file()
+            current_launch = read_guardian_launch(home, current)
+            assert current_launch is not None
+            assert Reads(home, current_launch).path.is_file()
 
             same = await client.call_tool("overseer", {"session": call_id})
             assert not same.isError
@@ -161,12 +165,22 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
-            assert not (await client.call_tool("overseer")).isError
+            attached = await client.call_tool("overseer")
+            assert not attached.isError
+            assert '{"tags": {"handoff.md": "none"}}' in answer(attached)
             assert required_reads(home, launch, []) == []
             part = "## Now\nChecking receipts.\n\n## Evidence\n" + "One row of evidence.\n" * 110
-            saved = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "max_tokens": 1})
+            saved = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": {"handoff.md": "none"}, "max_tokens": 1})
             assert not saved.isError
-            assert answer(saved) == "Handoff saved."
+            saved_tags = json.loads(answer(saved).splitlines()[1])["tags"]
+            assert saved_tags == {"handoff.md": text_tag(part)}
+            missing_tag = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part})
+            assert missing_tag.isError
+            assert "read handoff.md first" in answer(missing_tag)
+            stale = await client.call_tool("overseer", {"session": launch.call_id, "handoff": "## Now\nOther work.", "tags": {"handoff.md": "none"}})
+            assert stale.isError
+            assert f'read handoff.md first. Call `context({{"session": "{own.id}"}})`.' in answer(stale)
+            assert own_handoff.read_bytes() == part.encode("utf-8")
             assert not (await client.call_tool("context", {"path": str(tmp_path)})).isError
             assert required_reads(home, launch, [place]) == []
 
@@ -178,7 +192,7 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
                 ("## Now\n```inline `code`\n```\n## Evidence\nHidden heading.", "Close the code fence"),
                 (f"## Now\nReview.\n## Evidence\n{launch.call_id}", "Remove any call IDs"),
             ):
-                denied = await client.call_tool("overseer", {"session": launch.call_id, "handoff": invalid})
+                denied = await client.call_tool("overseer", {"session": launch.call_id, "handoff": invalid, "tags": saved_tags})
                 assert denied.isError
                 assert reason in answer(denied)
                 assert launch.call_id not in answer(denied)
@@ -206,6 +220,14 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             second = (continued.structuredContent or {})["result"]
             assert first["text"] + second["text"] == heading + part
             assert second["next"] == ""
+            reread = await client.call_tool("context", {"session": own.id, "max_tokens": 0})
+            tags_line, text = answer(reread).split("\n\n", 1)
+            assert text == part
+            assert json.loads(tags_line)["tags"] == saved_tags
+            joined = text + "Other work.\n"
+            retried = await client.call_tool("overseer", {"session": launch.call_id, "handoff": joined, "tags": saved_tags})
+            assert not retried.isError
+            assert own_handoff.read_bytes() == joined.encode("utf-8")
             monkeypatch.setenv("LEGION_ROLE", "member")
             assert (await client.call_tool("overseer", {"session": launch.call_id, "handoff": part})).isError
             assert (await client.call_tool("context", args)).isError
@@ -244,8 +266,8 @@ def test_handoff_base_bounds_peer_text_and_survives_damage(tmp_path: Path) -> No
     (sessions_folder(home) / peers[-1].id / "handoff.md").write_bytes(b"\xff")
     damaged = overseer_pack(home, launch)
     assert f"Session {own.id} has a damaged handoff at {handoff}" in damaged.text
-    assert "restore a UTF-8 file" in damaged.text
-    assert f"{peers[-1].id} · Review 5 · {peers[-1].last_used.isoformat(timespec='seconds')} · Damaged handoff. That session can save a new one." in damaged.text
+    assert "Restore a regular UTF-8 file" in damaged.text
+    assert f"{peers[-1].id} · Review 5 · {peers[-1].last_used.isoformat(timespec='seconds')} · Damaged handoff. That session can repair it." in damaged.text
     assert damaged.read_tag == base.read_tag
     assert not damaged.unreadable
     exact = "## Now\n" + "é" * 508 + "\n"
@@ -350,7 +372,9 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
     note = guardian_notes(home, "river")
     note.write_bytes(b"\xff")
     repair = f"`{note}` is not UTF-8. Save it as UTF-8."
-    reads = sessions_folder(home) / own.id / "reads.json"
+    launch = read_guardian_launch(home, identifier)
+    assert launch is not None
+    reads = Reads(home, launch).path
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
@@ -394,7 +418,9 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     publish_launch(launch_path(home, identifier), own.tool, own.account, guardian=own.guardian, repo=tmp_path, channel="", session_id=own.id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", identifier)
     guardian_notes(home, "river").write_text("Owner note.\n" * 4300, encoding="utf-8")
-    reads = sessions_folder(home) / own.id / "reads.json"
+    launch = read_guardian_launch(home, identifier)
+    assert launch is not None
+    reads = Reads(home, launch).path
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:

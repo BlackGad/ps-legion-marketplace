@@ -26,7 +26,7 @@ Reply through the channel named in the base context. The launch receipt's `chann
 
 Name the chosen account before any authorized relaunch. Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
 
-After approval, give the owner the launch command, [save the handoff](takeover.md#save-the-handoff), and close the launch. The owner can pick the session in `legion` or run `legion --session <short id>` from any folder. Check the short ID shown at startup.
+After approval, give the owner the launch command, and [save the handoff](takeover.md#save-the-handoff). The owner can pick the session in `legion` or run `legion --session <short id>` from any folder. Check the short ID shown at startup.
 
 To start a fresh session with explicit account or channel settings, use this form.
 
@@ -34,7 +34,7 @@ To start a fresh session with explicit account or channel settings, use this for
 legion --account <id> --tool <tool> --channel <id> --repo <repo>
 ```
 
-The opened session follows the [takeover steps](takeover.md) and confirms on the verified channel. If the owner asks to pick up work from another session of this Guardian, read its handoff by short ID. See [legion-personalisation](../../legion-personalisation/SKILL.md) for continuation and account selection.
+The opened session follows the [takeover steps](takeover.md) and confirms on a connected channel when it has one. If the owner asks to pick up work from another session of this Guardian, read its handoff by short ID. See [legion-personalisation](../../legion-personalisation/SKILL.md) for continuation and account selection.
 
 ## Read owner messages
 

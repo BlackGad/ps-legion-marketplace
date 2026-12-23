@@ -78,16 +78,21 @@ def test_missing_folder_keeps_selection_and_explains_retry(monkeypatch: pytest.M
     assert "restore its original folder." in output
 
 
-def test_running_session_is_marked_and_cannot_be_continued(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_enter_selects_a_running_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     session = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
     launch_id = "1" * 32
+    selected = []
+
+    def launch(session_id: str | None) -> int:
+        selected.append(session_id)
+        return 0
+
     with registered(tmp_path, account=(session.tool, session.account), launch_id=launch_id, guardian=session.guardian, repo=repo_key(tmp_path), session_id=session.id):
         publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
-        with terminal(monkeypatch, "\x1b[B\r\x1b\r", rows=24) as screen:
-            assert run(["--home", str(tmp_path)]) == 0
-    output = screen.getvalue()
-    assert "just now · running" in output
-    assert f"Session {session.id} is already running, so close its tool before continuing." in output
+        with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
+            assert start_page(tmp_path, no_color=True, launch=launch, views={}) == 0
+    assert "just now · running" in screen.getvalue()
+    assert selected == [session.id]
 
 
 def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

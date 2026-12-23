@@ -87,6 +87,7 @@ class TakeoverBrief(BaseModel):
     accounts: BriefCollection[BriefAccount]
     limits: list[str]
     files: dict[str, BriefFile]
+    tags: dict[str, str]
     strategy: BriefStrategy
     dispatches: BriefCollection[DispatchStatus]
     inbox_pending: bool
@@ -164,10 +165,12 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         "scripts": repo / ".legion/scripts/index.md",
     }
     files = {key: _read_file(path, repo) for key, path in repo_files.items()}
+    tags: dict[str, str] = {}
     handoff_warning = []
     if launch.session:
         handoff = read_handoff(home, launch.session)
-        data = handoff.text.encode("utf-8") if handoff.text is not None else None
+        tags = handoff.tags
+        data = handoff.text.encode("utf-8") if handoff.text is not None and handoff.state != "damaged" else None
         preview = data[:FILE_BYTES].decode("utf-8", errors="ignore") if data is not None else None
         files["handoff"] = BriefFile(path=str(handoff.path), state=handoff.state, text=preview, truncated=data is not None and len(data) > FILE_BYTES)
         if handoff.state in {"damaged", "unreadable"}:
@@ -181,6 +184,7 @@ def takeover_brief(folder: Path, home: Path | None, *, progress: Callable[[str],
         accounts=_collection(accounts),
         limits=limits,
         files=files,
+        tags=tags,
         strategy=_strategy(repo),
         dispatches=_collection(dispatches, read_failed=bool(dispatch_warnings)),
         inbox_pending=has_pending(receipt.guardian, home),

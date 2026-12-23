@@ -354,9 +354,9 @@ The launcher offers only accounts whose tools declare the `overseer` role, inclu
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
-Press Enter on a session to continue its conversation in its original repository and on its original account. If the session is already running, close its tool before continuing. If Legion cannot continue, the page keeps the selected row and gives the next step. When a Codex session has no recorded conversation, Legion shows how to approve its hooks.
+Press Enter on a session to continue its conversation in its original repository and on its original account. A running session opens the same conversation again. Its connected channel stays with the window that holds it. If Legion cannot continue, the page keeps the selected row and gives the next step. When a Codex session has no recorded conversation, Legion shows how to approve its hooks.
 
-Use `--account` or `--tool` to select an account for a new session. Use `--channel <id>`, `--no-channel` or repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Each session can run only once at a time. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+Use `--account` or `--tool` to select an account for a new session. Use `--channel <id>`, `--no-channel` or repeated `--argument=<word>` to set options for one launch, including a launch by short session ID. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
 The tool opens in the current terminal. When a warning pauses a launch from the start page, press Enter after reading it. If you have no accounts, the command to add one stays in the terminal after the New session page closes.
 
@@ -549,7 +549,7 @@ A session you start yourself is never a legion member.
 
 1. Open the repository with `legion`. The model calls `overseer` for the base and `context` for what this place adds. If the call ID is for a different launch, the model calls `overseer({})` to attach. If the tool is missing or still fails, the model reports it and stops Guardian work. Put `--home <home>` before `mcp` for an alternate launch home. Read the takeover brief once and repeat the reads after compaction.
 2. The takeover brief checks the launch repository. Context and writes verify the calling Guardian session. If the base names an unreadable file, repair it as directed and read the base again before writes or dispatch. If a write names required context reads, make those calls, finish their pages and retry once.
-3. Nothing takes over automatically. To reopen the current conversation, finish its handoff and close its launch first. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
+3. Nothing takes over automatically. You can reopen the current conversation from the start page or by short session ID. [Takeover checks and stop rule](../plugins/legion/skills/legion-overseer/references/takeover.md#takeover-checks)
 
 
 Read the base and place context in full at takeover, including after a resume and after context compaction, then recover current work from the takeover brief. Both MCP status views can return pages. Follow `next` and join the text before using the brief, or use `max_tokens: 0` for the whole view in one response. Read the full handoff through `context` with the short session ID if the preview is truncated. Reconcile it with the open dispatches. [Takeover steps](../plugins/legion/skills/legion-overseer/references/takeover.md) · [Paging details](design/paged-answers.md)
@@ -865,7 +865,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Session handoff | `<home>/.legion/sessions/<short id>/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-A session saves its complete handoff through `overseer`. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion reads and saves parts up to 1 MiB of UTF-8. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders. In an owner shell it uses the assigned Guardian's most recent session in the repository.
+A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion reads and saves parts up to 1 MiB of UTF-8. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders. In an owner shell it uses the assigned Guardian's most recent session in the repository.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 

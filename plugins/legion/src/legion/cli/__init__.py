@@ -256,7 +256,7 @@ def _report_overseer(
 
 def _launch_command() -> click.Command:
     @click.command("", help=_LAUNCH_HELP)
-    @click.option("--session", "session_id", help="Continue the session with this short ID.")
+    @click.option("--session", "session_id", help="Open the conversation with this short session ID, including when it is running.")
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the repository.")
     @click.option("--tool")

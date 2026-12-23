@@ -40,6 +40,7 @@ from legion.core._launch_record import (
 )
 from legion.core._live_launch import LiveLaunch
 from legion.core._output import NO_ACCOUNTS, error_line
+from legion.core._reads import Reads
 from legion.core._session_store import (
     SHORT_ID,
     create_session,
@@ -98,7 +99,7 @@ class Launch:
     profile: str | None = None
     identity: Guardian | None = None
     session_id: str = ""
-    new_thread: str = ""
+    thread: str = ""
     environment: dict[str, str] = field(default_factory=dict)
     channels: dict[str, str] = field(default_factory=dict)
     required_channels: list[str] = field(default_factory=list)
@@ -195,7 +196,7 @@ def _launch(
         environment={"LEGION_HOME": full_home},
         pairing=pairing,
         session_id=session_id,
-        new_thread=new_thread,
+        thread=new_thread,
     )
     if channels and agent.provider is not None:
         raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
@@ -262,7 +263,8 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
             if channel_id in launch.required_channels:
                 raise OverseerError(f"{reason}; close it first")
             del launch.channels[kind]
-            warnings.append(f"{reason}; starting without it")
+            if holder.session_id != launch.session_id:
+                warnings.append(f"{reason}; starting without it")
             continue
         if state is not None and folder is not None:
             if reason := _receivers.check_receiver(folder, descriptor, home):
@@ -461,15 +463,23 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
         return
     if not launch.session_id:
         launch.session_id = create_session(home, guardian, agent.tool, agent.id, repo).id
-        unstarted.callback(remove_unstarted_session, home, launch.session_id)
-        if launch.new_thread:
-            save_thread(home, launch.session_id, launch.new_thread)
+        unstarted.callback(_discard_unstarted_session, home, launch)
+        if launch.thread:
+            save_thread(home, launch.session_id, launch.thread)
         return
     session = read_session(home, launch.session_id)
     same_folder = _home.same_path(session.folder, _home.resolve_directory(repo))
     if session.guardian != guardian or session.tool != agent.tool or session.account != agent.id or not same_folder:
         raise OverseerError(f"session {session.id} changed during launch; run legion again")
     save_session(home, replace(session, last_used=max(session.last_used, datetime.now(UTC))))
+
+
+def _discard_unstarted_session(home: Path, launch: Launch) -> None:
+    with FileLock(_home.guardians_lock(home)):
+        session = read_session(home, launch.session_id)
+        if session.last_used != session.created or any(row.session_id == session.id and row.launch_id != launch.launch_id for row in _stop_event.awake_launches(home)):
+            return
+        remove_unstarted_session(home, session.id)
 
 
 def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None:
@@ -489,8 +499,6 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
     with ExitStack() as registration, ExitStack() as unstarted:
         with FileLock(lock):
             live = list(_stop_event.awake_launches(home))
-            if resumed and any(row.session_id == launch.session_id for row in live):
-                raise _session_running(launch.session_id)
             busy = {channel: row for row in live for channel in row.channels}
             needs_token = None
             with _claim_repository(repo, home, launch) as guardian:
@@ -527,6 +535,8 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
         connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"
         _announce_session(launch, connection, resumed=resumed)
         context = GuardianLaunch(agent.tool, agent.id, launch.launch_id, guardian, _home.resolve_directory(repo), channel, channel_kind, launch.pairing, launch.session_id)
+        if launch.session_id:
+            registration.callback(Reads(home, context).discard)
         warned = _announce_context_size(home, context) or bool(warnings)
         with ExitStack() as receivers:
 
@@ -534,7 +544,18 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                 if not (launch_id := environment.get(LAUNCH_ID)):
                     return
                 receipt = launch_path(home, launch_id)
-                publish_launch(receipt, agent.tool, agent.id, guardian=guardian, repo=repo, channel=channel, channel_kind=channel_kind, pairing=launch.pairing, session_id=launch.session_id)
+                publish_launch(
+                    receipt,
+                    agent.tool,
+                    agent.id,
+                    guardian=guardian,
+                    repo=repo,
+                    channel=channel,
+                    channel_kind=channel_kind,
+                    pairing=launch.pairing,
+                    session_id=launch.session_id,
+                    thread=launch.thread,
+                )
                 registration.callback(receipt.unlink, missing_ok=True)
                 menu_warning = False
                 if launch.pairing is not None:
@@ -565,7 +586,7 @@ def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this aga
                 after_start=mark_started,
             )
     if launch.pairing is None:
-        _report_launch_result(code, home, repo, agent, connection, resumed=resumed)
+        _report_launch_result(code, home, repo, agent, connection)
     return code
 
 
@@ -646,13 +667,11 @@ def pairing_options(settings: PersonalisationSettings, guardian: str, account: s
     }
 
 
-def _report_launch_result(code: int, home: Path, repo: Path, agent: Agent, connection: str, *, resumed: bool) -> None:
+def _report_launch_result(code: int, home: Path, repo: Path, agent: Agent, connection: str) -> None:
     if _stop_event.stop_raised(home):
         return
     if code:
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
-        if resumed:
-            click.echo("To start fresh, choose New session in legion.", err=True)
     else:
         click.echo(f"launched {agent.id} ({agent.tool}) in {repo}, {connection}")
 
@@ -723,10 +742,6 @@ def prepare_launch(
     return launch
 
 
-def _session_running(session_id: str) -> OverseerError:
-    return OverseerError(f"Session {session_id} is already running, so close its tool before continuing.")
-
-
 def continue_session(
     home: Path,
     session_id: str,
@@ -744,8 +759,6 @@ def continue_session(
         session = read_session(home, session_id)
     except ValueError:
         raise OverseerError(f"Session {session_id} is missing or unreadable, so check the short ID in the session list.") from None
-    if any(row.session_id == session_id for row in _stop_event.awake_launches(home)):
-        raise _session_running(session_id)
     try:
         folder = _home.resolve_directory(session.folder)
         if not folder.is_dir() or not _home.same_path(folder, session.folder):
@@ -776,6 +789,7 @@ def continue_session(
         raise OverseerError(f"Session {session_id} has no conversation to open, so choose New session.")
     _check_requested_channels(home, settings, session.guardian, channels)
     launch = _launch_with_channels(repo, home, settings, agent, session.guardian, channels, arguments, no_channel=no_channel, session_id=session_id, resume_args=words)
+    launch.thread = thread
     launch.selection = "explicit"
     launch.had_scaffold = True
     return start_launch(repo, launch, after_start=after_start, pause_for_warnings=pause_for_warnings)

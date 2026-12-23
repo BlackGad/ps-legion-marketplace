@@ -17,6 +17,8 @@ History stays in Git: every strategy write is one commit, and closed items get r
 
 A tag is the number of microseconds since 1970 on the local clock, in lowercase base36, such as `hp5ydxf1da`. That is 10 characters until about 2086, so tags compare correctly as text. Legion issues each tag inside its command as `max(now, last issued + 1 µs)`. Callers never make tags. All overseers of a repository run on one computer and share its clock.
 
+A session reads and saves its own handoff with `tags.handoff.md`, the file’s text hash or `none` when missing, and a save returns the new tag.
+
 ## The repository guard
 
 The repository guard lives in the Git directory (`overseer.lock.takeover`). Strategy reads and writes, log appends, `context_write` and `dismiss` hold it for their short critical section, and interactive callers wait up to 5 seconds to acquire it, including for dispatch admission, collect and close. Background settlement waits up to 60 seconds. Dismiss attempts the guard without waiting. A timeout reports that the repository is busy. I/O failures report their own error. Admission holds the home dispatch lock while waiting for the repository guard and recording the start, so a busy repository can delay admissions for other repositories in the same home.
@@ -127,6 +129,8 @@ The overseer then:
 3. tells the owner in one line who did what;
 4. retries, drops its change, or asks the other overseer by a Guardian-to-Guardian message.
 
+A stale handoff tag returns the exact read call so the Guardian can join both changes and retry with the current tag, with no lock around the compare and replace.
+
 The refusal uses the oldest real tag in the conflicting paths, or says `read fresh` when every conflict was `none` or unnamed. If the tag is older than the log, reread the affected items. The overseer skill holds this workflow.
 
 ## Worked example
@@ -150,7 +154,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 
 ## Launch and dismiss
 
-- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian may have several live sessions. A short session ID can have only one live launch.
+- Several Guardians may be awake on one repository. The assigned Guardian (`.legion/guardian`) stays the default for a bare launch, and an explicit peer launch leaves it in place. Each Guardian may have several live sessions. The same short session ID can be open in several windows.
 - Under the Guardian registration lock (`guardians.lock`), admission rechecks the scaffold and assignment. A prepared launch that selected the default or started first-time setup is refused if a different Guardian is now assigned. When several launches were prepared without an assignment, the first to write it sets the default.
 - Dismiss refuses while another launch is awake in the repository, including sessions of the same Guardian. Close those sessions and retry. The caller's own launch is exempt. The owner's own shell can dismiss when no Guardian is awake. Dismiss refuses member and task sessions. A launch marker requires a Guardian session with current base and place reads.
 - Dismiss checks live registrations before prompting. After approval, it takes the registration lock, then the repository guard, and checks again before removing files. It holds both locks through removal. It rebuilds its steps after the approval and runs the rebuilt steps, so a change made during the prompt can change what is removed, including forced lane removals, without a second preview. This is the documented limit; dismiss compares nothing and takes no extra lock.

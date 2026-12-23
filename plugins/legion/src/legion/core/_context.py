@@ -24,7 +24,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     if not launch.session_id:
         return ""
     own = read_handoff(home, launch.session_id)
-    lines = ["## Handoff", "", "### Now", "", own.message, "", "### Other sessions", ""]
+    lines = ["## Handoff", "", json.dumps({"tags": own.tags}), "", "### Now", "", own.message, "", "### Other sessions", ""]
     others = [session for session in list_sessions(home, lambda _: None) if session.guardian == launch.guardian and session.id != launch.session_id][:5]
     if not others:
         return "\n".join([*lines, "None."])
@@ -33,7 +33,7 @@ def _handoff_summary(home: Path, launch: GuardianLaunch) -> str:
     for session in others:
         part = read_handoff(home, session.id)
         if part.state == "damaged":
-            preview = "Damaged handoff. That session can save a new one."
+            preview = "Damaged handoff. That session can repair it."
         elif part.state == "unreadable":
             preview = "Could not read this handoff. Retry the read."
         else:

@@ -76,8 +76,8 @@ def carry_on(session: Session) -> None:
     """The usual case: same account, whole conversation."""
     start = len(look.page)
     where = account(session.account)
-    if session.running or not session.history or not where or not where.left:
-        reason = "The session is still open." if session.running else "The conversation is gone." if not session.history else (
+    if not session.history or not where or not where.left:
+        reason = "The conversation is gone." if not session.history else (
             f"{where.name} is empty. It renews {where.renews}." if where else "This account is no longer available.")
         look.bad(reason)
         look.quiet("Another account can continue from the handoff, but it won't have the old conversation.")
@@ -626,7 +626,7 @@ def legion(context, new, guardian, on, session_id, no_color) -> None:
     if session_id:
         session = memory.session(session_id) or stop(f"There is no session {session_id}. See: legion session list")
         target = on or session.account
-        if not memory.accounts_ready or not account(target) or not account(target).left or (target == session.account and (session.running or not session.history)):
+        if not memory.accounts_ready or not account(target) or not account(target).left or (target == session.account and not session.history):
             stop(f"{target} is unavailable. Add --account to continue from the handoff on another one.")
         moved = target != session.account
         session = use(session, target)

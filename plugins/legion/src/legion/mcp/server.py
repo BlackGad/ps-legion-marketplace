@@ -39,11 +39,13 @@ from pydantic import (
 from legion.cli import _resolve_home
 from legion.cli._answer import Answer, failure
 from legion.core import _process, _stop_event
+from legion.core._atomic_write import FileChangedError
 from legion.core._context import context_call, overseer_pack
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import GuardianLaunch, is_member
+from legion.core._pack import text_tag
 from legion.core._place import find_place
-from legion.core._session_handoff import read_handoff, save_handoff
+from legion.core._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
 from legion.core._session_store import SHORT_ID, read_session
 from legion.core._reads import Reads
 from legion.core._run import hidden_creation_flags
@@ -231,7 +233,7 @@ async def _read_context(home: Path, launch: GuardianLaunch, path: str | None, pa
             "context",
             produce,
             home=home,
-            scope=[launch.session_id, generation, key, pack.read_tag],
+            scope=[launch.launch_id, generation, key, pack.read_tag],
             page=page,
             tag=tag,
             max_tokens=max_tokens,
@@ -256,42 +258,56 @@ async def _read_session_handoff(home: Path, launch: GuardianLaunch, session: str
         text = part.text if part.state == "ok" and part.text is not None else part.message
         if session != launch.session_id:
             return f"Handoff of session {session}, for information. It is not work for this session.\n\n{text}"
-        return text
+        return f"{json.dumps({'tags': part.tags})}\n\n{text}"
 
     return await paged("context", produce, home=home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)
+
+
+def _save_session_handoff(home: Path, launch: GuardianLaunch, handoff: str, tags: dict[str, str]) -> str:
+    recovery = f"read {HANDOFF_FILE} first. Call `context({json.dumps({'session': launch.session_id})})`."
+    seen = tags.get(HANDOFF_FILE)
+    if seen is None:
+        raise ValueError(recovery)
+    try:
+        save_handoff(home, launch.session_id, handoff, verify=lambda: read_handoff(home, launch.session_id).tags.get(HANDOFF_FILE) == seen)
+    except FileChangedError:
+        raise ValueError(f"changed since you read it:\n{HANDOFF_FILE}\n{recovery}") from None
+    return f"Handoff saved.\n{json.dumps({'tags': {HANDOFF_FILE: text_tag(handoff)}})}"
 
 
 def _add_context_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
         description=(
             "Start overseer on the owner's request or at the start hook. Pass its call ID as session, or call with no arguments if Legion opened this chat. "
-            "Pass session and title to rename your session, or session and handoff to replace its handoff. Follow any recovery call in the answer. "
+            "Pass session and title to rename your session, or session, handoff and its tags to replace its handoff. Follow any recovery call in the answer. "
             "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
         structured_output=False,
     )
-    async def overseer(session: str | None = None, title: str | None = None, max_tokens: PageBudget = None, handoff: str | None = None) -> str:
+    async def overseer(session: str | None = None, title: str | None = None, max_tokens: PageBudget = None, handoff: str | None = None, tags: dict[str, str] | None = None) -> str:
         if is_member(os.environ):
             raise ValueError(MEMBER)
         owner_home = resolve_directory(legion_home(_resolve_home(home)))
         if title is not None and not session:
             raise ValueError("To rename, pass the call ID as session and the new title.")
         if handoff is not None and (not session or title is not None):
-            raise ValueError("To save a handoff, pass the call ID as session and the handoff text only.")
+            raise ValueError("To save a handoff, pass the call ID as session, the handoff text and its tags.")
+        if tags is not None and handoff is None:
+            raise ValueError("Pass tags when saving a handoff.")
         launch = await anyio.to_thread.run_sync(lambda: overseer_launch(owner_home, os.environ, session))
         if launch is None:
             return await anyio.to_thread.run_sync(overseer_list, owner_home)
         if title is not None:
             return await _finish_in_thread(lambda: overseer_title(owner_home, launch, title))
         if handoff is not None:
-            await _finish_in_thread(lambda: save_handoff(owner_home, launch.session_id, handoff))
-            return "Handoff saved."
+            return await _finish_in_thread(lambda: _save_session_handoff(owner_home, launch, handoff, tags or {}))
         base = await _read_context(owner_home, launch, None, 1, None, max_tokens, attaching=True)
         header = f"Session `{launch.call_id}`. You are Guardian {launch.guardian}."
         steps = (
             'Before working in a folder, call `context({"path":"<folder>"})`. To rename, call `overseer({"session":"<call ID>","title":"<short title>"})`. '
-            'To save your handoff, call `overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>"})`.'
+            'Read your full handoff with `context({"session":"<short ID>"})` before replacing it. Call '
+            '`overseer({"session":"<call ID>","handoff":"<complete text, starting with ## Now>","tags":{"handoff.md":"<tag from the read>"}})` to save it.'
         )
         if isinstance(base, Page):
             next_call = json.dumps({"page": 2, "tag": base.tag, "max_tokens": max_tokens or DEFAULT_PAGE_TOKENS})
@@ -528,10 +544,13 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return "Input validation error: use the four-character short session ID as text."
     if tool == "overseer":
         # SDK validation can echo the rejected value. Keep call IDs out of errors.
-        if arguments.keys() - {"session", "title", "handoff", "max_tokens"}:
-            return f"Input validation error: overseer accepts session, title, handoff and max_tokens. {OPEN}"
+        if arguments.keys() - {"session", "title", "handoff", "tags", "max_tokens"}:
+            return f"Input validation error: overseer accepts session, title, handoff, tags and max_tokens. {OPEN}"
         if any(arguments.get(key) is not None and not isinstance(arguments[key], str) for key in ("session", "title", "handoff")):
             return "Input validation error: session, title and handoff must be text."
+        tags = arguments.get("tags")
+        if tags is not None and (not isinstance(tags, dict) or any(not isinstance(value, str) for value in tags.values())):
+            return "Input validation error: tags must map file names to text tags."
         budget = arguments.get("max_tokens")
         if budget is not None and (type(budget) is not int or budget < 0):
             return "Input validation error: max_tokens must be a nonnegative integer."

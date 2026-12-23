@@ -1,18 +1,21 @@
 import stat
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe
+from legion.core._pack import text_tag
 from legion.core._session import CALL_ID_PATTERN
 from legion.core._session_store import SHORT_ID, sessions_folder
 from legion.core._text import markdown_headings, outside_fences
 
 type HandoffState = Literal["ok", "missing", "empty", "damaged", "unreadable"]
 _MAX_BYTES = 1024 * 1024
-_RESTORE = "The session that owns it can resolve any link problem, then restore a UTF-8 file beginning with `## Now` or save a new handoff."
+HANDOFF_FILE = "handoff.md"
+_RESTORE = "Restore a regular UTF-8 file beginning with `## Now`."
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,12 @@ class SessionHandoff:
     text: str | None = None
     now: str = ""
     repair: str = ""
+
+    @property
+    def tags(self) -> dict[str, str]:
+        if self.state == "missing":
+            return {HANDOFF_FILE: "none"}
+        return {HANDOFF_FILE: text_tag(self.text)} if self.text is not None else {}
 
     @property
     def message(self) -> str:
@@ -39,7 +48,7 @@ class SessionHandoff:
 def _path(home: Path, session_id: str) -> Path:
     if not SHORT_ID.fullmatch(session_id):
         raise ValueError("Use the four-character short session ID.")
-    return sessions_folder(home) / session_id / "handoff.md"
+    return sessions_folder(home) / session_id / HANDOFF_FILE
 
 
 def _check_file(path: Path, home: Path) -> None:
@@ -76,6 +85,7 @@ def read_handoff(home: Path, session_id: str) -> SessionHandoff:
         with path.open("rb") as stream:
             return stream.read(_MAX_BYTES + 1)
 
+    text = None
     try:
         data = retry_busy(read, lambda error: error)
         _check_size(data)
@@ -90,10 +100,10 @@ def read_handoff(home: Path, session_id: str) -> SessionHandoff:
     except UnicodeDecodeError:
         return SessionHandoff(path, "damaged")
     except ValueError as error:
-        return SessionHandoff(path, "damaged", repair=f"The session that owns it can fix the file. {error}")
+        return SessionHandoff(path, "damaged", text, repair=f"The session that owns it can fix the file. {error}")
 
 
-def save_handoff(home: Path, session_id: str, text: str) -> None:
+def save_handoff(home: Path, session_id: str, text: str, *, verify: Callable[[], bool] | None = None) -> None:
     path = _path(home, session_id)
     try:
         data = text.encode("utf-8")
@@ -109,7 +119,9 @@ def save_handoff(home: Path, session_id: str, text: str) -> None:
             raise FileNotFoundError
         with suppress(FileNotFoundError):
             _check_file(path, home)
-        retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False, verify=verify), lambda error: error)
+    except FileChangedError:
+        raise
     except PermissionError:
         raise ValueError(f"Could not save the handoff at {path}. Retry the save. If it still fails, check file access and close any program holding it open.") from None
     except (OSError, ValueError):

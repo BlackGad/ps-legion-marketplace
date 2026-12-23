@@ -38,7 +38,7 @@ If the repository has no Guardian, ask the owner to run `legion` in a terminal a
 
 At takeover, continue only after a complete context read and a successful takeover brief. Goals and backlog writes, dispatch and manual settlement check whether this session has read the current base and the relevant place.
 
-For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read. To reopen the conversation, [save the handoff](#save-the-handoff) and close its launch first.
+For a failed context read or brief, including any refusal, stop overseer work and tell the owner the reason in one message on the console and every connected channel. If Legion says to open the repository through Legion, ask the owner to open it with `legion`. After fixing the cause, start again with the full context read.
 
 ## Save the handoff
 
@@ -48,7 +48,7 @@ Use the [template](handoff-template.md). Start with `## Now` on the first line, 
 
 Each save replaces the whole part, so send everything still needed. If you no longer have the full text in view, read it first with `context({"session":"<short ID>"})` and follow its pages. Keep it short because every save and full read uses context for the entire text.
 
-Call `overseer({"session":"<call ID>","handoff":"<complete handoff text>"})`. Continue after `Handoff saved.` For a refusal, fix the named problem and retry. If Legion cannot read the file, retry the read and check file access before saving. The base shows summaries of other sessions of this Guardian for information about their work. Keep your session's work in its own part.
+Read the full handoff with `context({"session":"<short ID>"})` and follow every page. Use the returned `tags` in `overseer({"session":"<call ID>","handoff":"<complete handoff text>","tags":{"handoff.md":"<tag from the read>"}})`. The save returns the new tag. If Legion says the file changed, follow its read call, join the saved work with your changes and retry with the current tag. If Legion cannot read the file, retry the read and check file access before saving. The base shows summaries of other sessions of this Guardian for information about their work. Keep your session's work in its own part.
 
 ## Reconcile running work
 

@@ -40,14 +40,14 @@ flowchart LR
 
 **A Guardian is never locked.**
 
-**Built.** Sessions of one Guardian can work at the same time. A short session ID can have one live launch. Each session saves its own handoff part.
+**Built.** Sessions of one Guardian can work at the same time. When two windows open the same session, their messages can mix in the tool’s conversation and the Guardian combines both windows’ work in the shared handoff.
 
 ### Where it is kept
 
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | **Built.** `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
-| Session: its record, its handoff part, what it has read | **Built.** `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. Legion records completed context reads in `reads.json` and the session's handoff in `handoff.md`. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
+| Session: its record and handoff part | **Built.** `sessions/<short id>/` in the Legion home holds `session.json` and, when an ID is known, `thread.json`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | Rules, goals and backlog | The repository | Legion, or the people who work on it |
 | Channel, topic, purpose, text, right, fingerprint of a key | Post's database | The service |
@@ -91,7 +91,7 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 | A session by its short ID | **Not built.** That session continues, or a copy of it starts, and its context. See [New, or continue](#new-or-continue) |
 | The call ID, as the start hook gives it | **Built.** The chat attaches to its own live launch and gets its base context. Finish a paged answer through `context` using the tag in the answer |
 | The call ID and a new title | **Built.** The Guardian can set its session's title when the owner has yet to title it |
-| The call ID and a handoff text | **Built.** `overseer` replaces the calling session's part after validation and replies with one line |
+| The call ID, handoff text and `tags` | **Built.** `overseer` replaces the calling session's part when its tag still matches and returns the new tag |
 
 The model starts only what the owner or the hook named. A deleted session cannot be continued, and the answer says so. A chat stays with its Guardian. Another Guardian needs another chat.
 
@@ -137,7 +137,7 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
 | Continue in another chat, tool or account | **Not built.** A new session. The context, and a copy of that session's handoff part |
 
-It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console explains how to recover when the session, account, Guardian, repository or conversation is unavailable. **Not built.** The console also offers only a copy while the session still runs, or when the account or the conversation is gone.
+It is the same chat only when Legion can tell: the console reopened it, or the app sends the ID of the chat and it matches. Otherwise Legion starts a copy. In a reopened desktop chat this costs nothing, because the conversation is still there. The console explains how to recover when the session, account, Guardian, repository or conversation is unavailable. **Not built.** The console also offers a copy when the account or the conversation is gone.
 
 A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
 
@@ -145,7 +145,7 @@ A copy starts with the same title and remembers where it came from. The first se
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
-**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated `startup` events keep the stored ID. Work without the repository setup is **Not built**.
+**Built** for console launches from a prepared repository. A session records its Guardian, tool, account, folder, creation and last-used times, optional title and the conversation ID when known. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Work without the repository setup is **Not built**.
 
 ### Naming, pinning and deleting
 
@@ -263,7 +263,7 @@ A long context costs quota on every read and hides what matters. Each line must 
 
 ### When it is read again
 
-Legion remembers which texts each session has read, including the base context and each place on its own. A text counts as read when the session fetches every page of its current version in order. Each worktree is a place of its own. A change to required text between pages restarts the read. If only optional base text changes, such as handoffs, other Guardians or the knowledge line, the remaining pages come from the page-one snapshot.
+Legion remembers which texts each launch has read, including the base context and each place on its own. A text counts as read when the session fetches every page of its current version in order. Each worktree is a place of its own. A change to required text between pages restarts the read. If only optional base text changes, such as handoffs, other Guardians or the knowledge line, the remaining pages come from the page-one snapshot.
 
 Before a Guardian writes goals, backlog or notes of a repository, or starts members there, it must have read the base context and that place. Otherwise Legion refuses and names what to read. This check belongs to the session and the place, so one session can work in several repositories. It takes the place of the [launch receipt for one repository](coordination.md#guardian-access).
 
@@ -372,7 +372,7 @@ After a no, the Guardian works without the project's memory and does not ask aga
 | Something about one project | That repository's notes or rules |
 | What is in progress | The session's handoff part |
 
-The Guardian saves its handoff at the end of each piece of work, before ending or handing over the session, before asking the owner something, and before its tool shortens the conversation when it knows. Each save replaces the whole part. After a crash, only saved work is available. The first line is `## Now`. The first section may use up to 1 KiB including the heading, with any code fences closed. The whole part may use up to 1 MiB when read or saved. A refusal tells the Guardian how to fix its text. A save replaces the file atomically, so an interrupted save leaves a complete prior or new part. The base and the takeover brief distinguish missing, empty, damaged and unreadable parts. They explain how to recover while the session can still start. Saving a handoff leaves completed reads current.
+The Guardian saves its handoff at the end of each piece of work, before ending or handing over the session, before asking the owner something, and before its tool shortens the conversation when it knows. Each save sends back the handoff tag. If it changed, the Guardian reads the full part again, joins the changes and retries. A save replaces the whole part and returns its new tag. After a crash, only saved work is available. The first line is `## Now`. The first section may use up to 1 KiB including the heading, with any code fences closed. The whole part may use up to 1 MiB when read or saved. A refusal tells the Guardian how to fix its text. A save replaces the file atomically, so an interrupted save leaves a complete prior or new part. The base and the takeover brief distinguish missing, empty, damaged and unreadable parts. They explain how to recover while the session can still start. Saving a handoff leaves completed reads current.
 
 For the other places, the Guardian picks one and tells the owner where it wrote it. The owner can change the character, notes and duties in `legion`. Adding a duty from a conversation needs the owner's yes.
 
