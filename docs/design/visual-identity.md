@@ -263,8 +263,8 @@ River · Character ────────────────────�
 │                                                              │
 │ ── Will also be deleted ──────────────────────────────────── │
 │                                                              │
-│ Links       @my_test_bot / outside topics                    │
-│             @my_test_bot / reviews                           │
+│ Links       My test bot / outside topics                     │
+│             My test bot / reviews                            │
 │                                                              │
 │ This cannot be undone.                                       │
 ╰──────────────────────────────────────────────────────────────╯
@@ -272,9 +272,19 @@ River · Character ────────────────────�
 ```
 
 ```text
+╭─ Change the key? ────────────────────────────────────────────╮
+│                                                              │
+│ Channel     Fern                                             │
+│                                                              │
+│ The old key stops working when the new one is first used.    │
+╰──────────────────────────────────────────────────────────────╯
+❯ Type yes to change the key:
+```
+
+```text
 ╭─ Allow orders? ──────────────────────────────────────────────╮
 │                                                              │
-│ Channel     @my_test_bot / reviews                           │
+│ Channel     My test bot / reviews                            │
 │ Guardian    Stone                                            │
 │ Repository  any repository                                   │
 │                                                              │
@@ -284,7 +294,7 @@ River · Character ────────────────────�
 ❯ Type yes to allow orders:
 ```
 
-- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -295,15 +305,15 @@ River · Character ────────────────────�
 ```text
 Channels ─────────────────────────────────────────────────────────────
 
-  ■ @my_test_bot     Telegram                                Connected
+  ■ My test bot      Telegram · @my_test_bot                Connected
 ❯ ├─ outside topics  ⇄  River
   ├─ shop            →  shop  releases and anything that is broken…
   └─ reviews         ⇄  Stone  ◆ you can give orders
 
-  ■ build.example    Build alerts                     1 message failed
+  ■ Build alerts     Own program                     1 message failed
   └─ all messages    ←  blog
 
-  ■ fern.example     My own program                          Connected
+  ■ Fern             Own program                            Connected
   └─ all messages    ⇄  no Guardian         Stopped: choose a Guardian
 
   ⇄ talk with a Guardian · → follow the work · ← leave messages
@@ -316,10 +326,13 @@ Channels ───────────────────────�
 One channel:
 
 ```text
-@my_test_bot · Telegram ──────────────────────────────────────────────
+My test bot · Telegram · @my_test_bot ────────────────────────────────
+
+Channel ──────────────────────────────────────────────────────────────
+❯ Name            My test bot
 
 Topics ───────────────────────────────────────────────────────────────
-❯ outside topics  ⇄  River
+  outside topics  ⇄  River
   shop            →  shop  releases and anything that is broken, but…
   reviews         ⇄  Stone  ◆ you can give orders
 
@@ -349,7 +362,7 @@ Actions ────────────────────────
 One topic, here for a talk with a Guardian:
 
 ```text
-@my_test_bot / reviews ───────────────────────────────────────────────
+My test bot / reviews ────────────────────────────────────────────────
 
 Topic ────────────────────────────────────────────────────────────────
 ❯ Name            reviews
@@ -391,7 +404,7 @@ Used for ───────────────────────�
 One item of [the menu](post.md#the-menu):
 
 ```text
-@my_test_bot / menu ──────────────────────────────────────────────────
+My test bot / menu ───────────────────────────────────────────────────
 
 Menu item ────────────────────────────────────────────────────────────
   Command         /review
@@ -407,18 +420,19 @@ Menu item ───────────────────────�
 ```
 
 - Only the action Message has the row Text. Enter opens it on the text page.
+- Every channel shows the name that its owner gave it. The provider and its own address, such as `@my_test_bot`, stand beside it in muted text.
 - A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
 - The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- What can be done with the whole channel or topic stands in its own section Actions. Delete is the last one there, in red, and opens [the danger box](#the-danger-box).
+- What can be done with the whole channel or topic stands in its own section Actions. Changing the key and deleting stand last, in red, and open [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text
 ╭─ Switch to simple mode? ─────────────────────────────────────╮
 │                                                              │
-│ Channel     @my_test_bot                                     │
+│ Channel     My test bot                                      │
 │                                                              │
 │ ── Will be deleted ───────────────────────────────────────── │
 │                                                              │

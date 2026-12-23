@@ -463,6 +463,8 @@ It needs incoming, outgoing or both, and simple mode, topics mode or both. With 
 
 A built-in channel states its abilities. For an own program the owner chooses them, and Post refuses anything beyond that choice.
 
+Every channel has a name that Legion shows everywhere. At first it is the name that the provider gives, or the one that the owner enters for an own program. The owner can change it at any time. A channel that can take the new name gets it as [a command](#commands-for-a-channel). In the others it changes only in Legion. A name proves nothing: the channel is known by its ID and key.
+
 Removing a topic ends its purpose and its right, and its waiting outgoing messages fail. Removing a channel does this for all its topics and stops its key and open calls. Letters that already arrived stay, without a way back. The ID of a removed topic or channel is not used again.
 
 ### A bot
@@ -604,13 +606,14 @@ A program gets the owner's changes as entries too:
 
 | Command | Carries | Counts in Legion |
 | --- | --- | --- |
+| `channel_update` | The new name of the channel | At once |
 | `mode_update` | `simple` or `topics` | After `done`. A switch to simple mode removes the topics then |
 | `topic_add` | Topic ID and name | After `done`. No message goes there before |
 | `topic_update` | Topic ID and new name. The ID stays | After `done` |
 | `topic_delete` | Topic ID | At once. Nothing more goes there |
 | `menu_update` | The whole [menu](#the-menu) | After `done` |
 
-- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` when it can show a menu.
+- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, `menu_update` when it can show a menu, and `channel_update` when it can take a new name.
 - A command names the wanted state, so a repeat does no harm.
 - The program answers `done`, `retry` or `failed`. Until then the page of the channel shows "waiting for the program". After `failed`, or without an answer for seven days, the old state stays and the page shows why.
 - A newer change of the same thing replaces a command that still waits.
@@ -655,6 +658,7 @@ A program says this after the owner's yes and each time it starts, because a new
 - its text format and the longest text of one message
 - whether it knows replies and threads
 - whether it can show a menu
+- whether it can take a new name
 
 In the same call, the program can state narrower limits for a topic. Without this call, Post sends only plain text. If a letter has a file that a topic cannot carry, Post does not accept the letter for that topic and tells the Guardian. If the program says later that it cannot carry the file, the waiting entry fails.
 
@@ -724,6 +728,8 @@ sequenceDiagram
     end
 ```
 
+Both answers ask in [the danger box](visual-identity.md#the-danger-box) before anything changes. When the old key stops now, the box lists the topics whose right to orders ends and says that the channel is off until the new key is in place.
+
 Stopping a key also ends every open line and unfinished call that uses it. While both keys work, the page of the channel shows this and can stop the old one at once. An unused new key expires after a day. The old one then stays, unless it was stopped, and in that case the channel is off until the owner makes another key.
 
 Topics, purposes and waiting messages stay. For a bot, the owner answers the same question, gets a new token from the provider and enters it in `legion`. Post accepts it only for the same bot. A program cannot change its own key, because then a stolen key could lock the owner out.
@@ -760,6 +766,7 @@ A channel that carries orders must be trusted: it can lie about who wrote a mess
 - The part for Telegram carries out [the commands for a channel](#commands-for-a-channel).
 - Telegram takes files up to 50 MB from a bot and gives it files up to 20 MB. For a larger file Post tells the sender this limit.
 - A bot can show [a menu](#the-menu).
+- A new name of the channel changes the display name of the bot. Its address, such as `@my_test_bot`, cannot change.
 - A bot has all four abilities. [Post switches the mode](#switching-the-mode-of-a-bot) in Telegram itself.
 - Removing a topic from Legion leaves it and its messages in Telegram. Someone who writes there is told that nobody reads it.
 - Telegram keeps messages only for a limited time while the service is off. Post's care for a message starts when it accepts it.
