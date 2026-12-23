@@ -11,7 +11,8 @@ from cli_runner import run
 from launch_fakes import register_launch
 
 from legion.core._home import REQUIRED_FILES
-from legion.core._launch_record import launch_path, publish_launch, read_thread
+from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
+from legion.core._session_store import read_thread, sessions_folder
 from legion.hook import _hook
 from legion.core import _knowledge_index, _plugin
 from legion.hook._hook import (
@@ -95,7 +96,9 @@ def test_subfolder_finds_the_repo_root(repo: Path) -> None:
 
 def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "home"
-    first = register_launch(home, "codex", "codex-a", repo=repo)
+    first = register_launch(home, "codex", "codex-a", repo=repo, session=True)
+    receipt = read_guardian_launch(home, first)
+    assert receipt is not None
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": first}
     foreign = tmp_path / "other"
     scaffold(foreign)
@@ -109,7 +112,7 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     instructions = mode_text(repo, env)
     assert "context tool or `legion mcp context`" in instructions
     assert "Follow next through every page" in instructions
-    assert not read_thread(home, first)
+    assert not read_thread(home, receipt.session_id)
     assert run(["mcp", "context"]) == 0
     text = json.loads(capsys.readouterr().out)["data"]
     assert f"Handoff: {repo / '.legion/state/handoff/fixture-guardian.md'}" in text
@@ -119,9 +122,9 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     monkeypatch.setattr(sys, "stdin", stdin(json.dumps(event)))
     assert _hook.main(["--format", "context-json"]) == 0
     assert json.loads(capsys.readouterr().out)["additionalContext"] == instructions
-    assert read_thread(home, first) == "fixture-thread"
+    assert read_thread(home, receipt.session_id) == "fixture-thread"
     assert mode_text(repo, env, {**event, "session_id": "another-thread"}) == instructions
-    assert read_thread(home, first) == "fixture-thread"
+    assert read_thread(home, receipt.session_id) == "another-thread"
     assert mode_text(repo, env | {"LEGION_ROLE": "member", "LEGION_TASK": "brief.md"}) == MEMBER
     assert "context tool" not in mode_text(repo, env | {"LEGION_TASK": "brief.md"})
     assert mode_text(foreign, env).endswith(NO_GUARDIAN)
@@ -129,15 +132,54 @@ def test_a_matching_receipt_gets_context_instructions_without_a_thread(repo: Pat
     assert mode_text(repo, env).endswith(NO_GUARDIAN)
 
 
+@pytest.mark.parametrize(
+    ("tool", "sources", "id_field", "event"),
+    [
+        ("claude", ("startup", "clear", "compact", "resume"), "session_id", {"hook_event_name": "SessionStart"}),
+        ("codex", ("startup", "clear", "compact", "resume"), "session_id", {"hook_event_name": "SessionStart"}),
+        ("copilot", ("startup", "new", "resume"), "sessionId", {}),
+    ],
+)
+def test_session_start_records_the_tool_conversation(repo: Path, tmp_path: Path, tool: str, sources: tuple[str, ...], id_field: str, event: dict[str, str]) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, tool, f"{tool}-a", repo=repo, session=True)
+    receipt = read_guardian_launch(home, launch_id)
+    assert receipt is not None
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+    thread = "first-thread"
+    for source in sources:
+        if source in ("clear", "new"):
+            thread = "second-thread"
+        assert "context tool" in mode_text(repo, env, event | {id_field: thread, "source": source})
+        assert read_thread(home, receipt.session_id) == thread
+    bad_event = {"hook_event_name": "Stop", id_field: "ignored", "source": "unknown"}
+    assert "context tool" in mode_text(repo, env, bad_event)
+    assert read_thread(home, receipt.session_id) == thread
+
+
+def test_unwritable_thread_record_keeps_hook_guidance(repo: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", "codex-a", repo=repo, session=True)
+    receipt = read_guardian_launch(home, launch_id)
+    assert receipt is not None
+    (sessions_folder(home) / receipt.session_id / "thread.json").mkdir()
+    env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
+    assert "context tool" in mode_text(repo, env, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
+
+
 @pytest.mark.integration
 def test_hook_uses_the_admitted_guardian_after_the_assignment_changes(repo: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
-    launch_id = register_launch(home, repo=repo, guardian="admitted")
+    launch_id = register_launch(home, repo=repo, guardian="admitted", session=True)
+    receipt = read_guardian_launch(home, launch_id)
+    assert receipt is not None
+    event = {"hook_event_name": "SessionStart", "session_id": "new-thread", "source": "clear"}
     (repo / ".legion" / "guardian").write_text("replacement\n", encoding="utf-8")
     deep = repo / "src"
     deep.mkdir()
-    result = run_hook(cwd=deep, LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    result = run_hook(cwd=deep, stdin=json.dumps(event), LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
     assert result.returncode == 0
+    assert read_thread(home, receipt.session_id) == "new-thread"
     profile = home / ".legion" / "guardians" / "admitted" / "profile.md"
     lines = result.stdout.splitlines()
     assert f"You are Guardian admitted; profile: {profile}" in lines

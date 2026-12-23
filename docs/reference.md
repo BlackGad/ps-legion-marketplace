@@ -347,11 +347,11 @@ The launcher offers only accounts whose tools declare the `overseer` role, inclu
 
 Legion uses the naming options declared by each CLI skill. Claude receives the name on start and resume, and Copilot receives it on start. The name uses the Guardian ID and repository folder, for example `my-guardian · my-project`. Copilot keeps the saved session's name on resume. Codex has no launch option to set a session name.
 
-Each repository and Guardian has its own saved launch. `legion` and `legion --guardian <id>` can reopen the selected Guardian's conversation when the account matches and the tool can verify the session. Copilot needs the saved session folder. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
+`legion` and `legion --guardian <id>` continue the Guardian's most recently used readable session in the repository on its original account when the tool can reopen the conversation. Legion shows the short session ID as it opens the tool. A missing or unreadable conversation is named and a new session starts. An explicit account, tool, channel or tool argument starts a new session. Pass tool arguments for each launch that needs them. An active session must close before the same Guardian can open another. Member resume uses the ID of a settled dispatch with a session UUID on the same account, worker and checkout.
 
 The launcher prints a size warning when the overseer's context pack exceeds 48 KiB. It shows the sizes of your contributions and keeps the full text. At startup it removes context folders whose launch receipts are gone.
 
-The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers saved launches, account selection and how the Guardian’s channel connects.
+The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation, account selection and how the Guardian’s channel connects.
 
 #### Member dispatches
 

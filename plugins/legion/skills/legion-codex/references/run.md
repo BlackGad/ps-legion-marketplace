@@ -14,7 +14,7 @@ Legion saves no quota from a run. At exit, the Codex skill checks the final none
 
 ## Interactive launch
 
-Use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) to open a Guardian session and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance) from that conversation. Once the owner approves the Legion hooks in Codex with `/hooks`, the first `SessionStart` event with a `session_id` records the thread for that launch. At exit Legion saves it for that repository and Guardian if the history still points to the launch. With a valid saved ID, the launcher uses `codex resume <id>`. Otherwise it starts a fresh conversation. Without hook approval, the launch leaves no thread ID for the next bare launch or for message pointers.
+Use the [launcher guide](../../legion-personalisation/SKILL.md#use-the-owners-settings) to open a Guardian session and follow [takeover](../../legion-overseer/SKILL.md#take-over-and-advance) from that conversation. When the owner approves the Legion hooks in Codex with `/hooks`, each `SessionStart` with a `session_id` records the current thread in the Legion session. If that thread still has a transcript in the account, the launcher uses `codex resume <id>`. A session without a recorded thread starts fresh on the next bare launch and has no thread for message pointers.
 
 Legion cannot name a Codex overseer session at launch. Say so and offer to reopen one.
 

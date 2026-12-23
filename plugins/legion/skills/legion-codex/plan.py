@@ -35,8 +35,16 @@ def reported_session_id(text: str) -> str | None:
     return ids[-1].lower() if ids else None
 
 
-def overseer_session(saved: str, _folder: Path, _tool: "ToolDescriptor") -> tuple[str, list[str]]:
-    return (saved, ["resume", saved]) if re.fullmatch(UUID, saved, re.IGNORECASE) else ("", [])
+def overseer_session(saved: str, folder: Path, _tool: "ToolDescriptor") -> tuple[str, list[str]]:
+    if re.fullmatch(UUID, saved, re.IGNORECASE):
+        # A reverted thread may have a separate rollout ID. Cold transcripts may be compressed.
+        suffix = re.compile(rf"-{saved}(?:_{UUID})?\.jsonl(?:\.zst)?$", re.IGNORECASE)
+        for directory in (folder / "sessions", folder / "archived_sessions"):
+            if directory.is_symlink() or directory.is_junction():
+                continue
+            if any(suffix.search(path.name) and path.is_file() and not path.is_symlink() for path in directory.rglob(f"rollout-*-{saved.lower()}*", case_sensitive=False)):
+                return saved, ["resume", saved]
+    return "", []
 
 
 # The Legion server's own launch pair: a launch that sets only `enabled` still needs a transport.

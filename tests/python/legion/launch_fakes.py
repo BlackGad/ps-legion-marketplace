@@ -7,19 +7,22 @@ from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
 from legion.core._home import run_folder
 from legion.core._launch_record import launch_path, publish_launch
+from legion.core._session_store import create_session
 
 
 def seed_guardian(home: Path, identifier: str, profile: str) -> Path:
     return create_guardian(home, Guardian(identifier, identifier, ["developer"]), profile)
 
 
-def register_launch(home: Path, tool: str = "claude", account: str = "owner", *, repo: Path | None = None, guardian: str = "fixture-guardian") -> str:
+def register_launch(home: Path, tool: str = "claude", account: str = "owner", *, repo: Path | None = None, guardian: str = "fixture-guardian", session: bool = False) -> str:
     launch_id = uuid4().hex
     folder = run_folder(home)
     folder.mkdir(parents=True, exist_ok=True)
     receipt = {"tool": tool, "account": account, "launchId": launch_id}
     if guardian:
         receipt.update(guardian=guardian, repo=str((repo or home).resolve()))
+        if session:
+            receipt["sessionId"] = create_session(home, guardian, tool, account, repo or home).id
     (folder / f"{launch_id}.launch").write_text(json.dumps(receipt), encoding="utf-8")
     return launch_id
 

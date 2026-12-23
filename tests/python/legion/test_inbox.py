@@ -285,7 +285,7 @@ def test_message_waits_for_sleeping_recipient(inbox_home: Path, repo: Path, fake
 
 def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path, repo: Path, fake_wrapper: Path) -> None:
     home = inbox_home.parent
-    live = register_launch(home, "codex", "codex-a", repo=repo)
+    live = register_launch(home, "codex", "codex-a", repo=repo, session=True)
     warnings: list[str] = []
     with registered(home, account=("codex", "codex-a"), launch_id=live, guardian=RECIPIENT, repo=repo_key(repo)):
         identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append)
@@ -296,7 +296,7 @@ def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path,
 
 def start_recipient(repo: Path, session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
     home = repo.parent
-    launch = register_launch(home, tool, account, repo=repo)
+    launch = register_launch(home, tool, account, repo=repo, session=True)
     mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
     pid = os.getpid()
     (run_folder(home) / f"{pid}.pid").write_text("\n".join((str(pid), tool, account, launch, RECIPIENT, repo_key(repo))), encoding="utf-8")

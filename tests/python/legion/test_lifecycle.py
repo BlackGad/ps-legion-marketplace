@@ -52,6 +52,7 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._run import CommandTimeoutError, RunResult
+from legion.core._session_store import create_session, sessions_folder
 from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 
@@ -2678,12 +2679,11 @@ def test_first_launch_on_old_rows_prints_only_the_line_and_writes_no_stamp(lifec
     stamp = lifecycle.home / ".legion/version"
     stamp.write_bytes(b"0.0.1\n")
     (lifecycle.home / ".legion/run").mkdir(exist_ok=True)
-    history = lifecycle.home / ".legion/state/overseer-launches.json"
-    history.parent.mkdir(exist_ok=True)
-    history.write_bytes(b"{}\n")
+    stored = create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
+    session = sessions_folder(lifecycle.home) / stored.id / "session.json"
     assignment = launch_repo / ".legion/guardian"
     profile = lifecycle.home / ".legion/guardians/fixture/profile.md"
-    files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, history, assignment, profile)}
+    files = {path: path.read_bytes() for path in (lifecycle.settings, stamp, session, assignment, profile)}
     monkeypatch.chdir(launch_repo)
 
     assert_only_old_rows_error(lifecycle.invoke(code=1))
@@ -2766,7 +2766,7 @@ def test_old_rows_from_legion_and_pick_print_one_line_for_zero_one_and_several_g
     assert status.stdout.splitlines().count(f"  {problem['problem']}. Fix: {problem['fix']}.") == 1
     assert_owner_data_unchanged(old_channel_rows)
     assert not (configured_repo / ".legion/guardian").exists()
-    assert not (lifecycle.home / ".legion/state/overseer-launches.json").exists()
+    assert not (lifecycle.home / ".legion/sessions").exists()
 
 
 @pytest.fixture
