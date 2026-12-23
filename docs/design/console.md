@@ -31,11 +31,15 @@ The first three are one drawing. An interactive page adds a pointer, keys and ac
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
+**Built** for the default `legion limits` table in colour and plain text, with JSON from the account snapshots.
+
 ## How a view becomes output
 
 - A service returns data. It never prints and never asks.
 - The engine turns a view into lines. It never reads data and never decides what is true.
 - The command or page chooses the form and owns the keyboard. For JSON it does not use the engine.
+
+**Built** for the default `legion limits` table. The command describes the table, its shorter reset values and its legend. The engine measures and draws those pieces.
 
 ## The pieces
 
@@ -51,7 +55,7 @@ A view is built from a small set of pieces. A page or command does not draw its 
 | Result | How it ended | One plain last line |
 | Action | Something to choose, only on interactive pages | See [Interactive pages](#interactive-pages) |
 
-An empty list says so and names the next step. **Built** for the bordered limits table and for the borderless lists of the other commands, each with its own drawing code.
+An empty list says so and names the next step. **Built** in the shared engine for the bordered limits table. Other commands draw their own borderless lists.
 
 ## Text with and without colour
 
@@ -60,6 +64,8 @@ Colour is on only when all of these are true:
 1. The output goes to a terminal.
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
+
+**Built** for the default limits table. Put `--no-color` before the command or after `limits`.
 
 There is no way to force colour into a file.
 
@@ -93,11 +99,11 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
    Paid      12 credits
 ```
 
-The width comes from the terminal. Without a terminal, the text has its full width, because a file has no edge. `--width <columns>` sets it by hand, for example for a message that is read on a phone.
+The width comes from the terminal. Without a terminal, the text has its full width, because a file has no edge. `legion limits --width <columns>` sets it by hand, for example for a message that is read on a phone.
 
-**Built** for `legion limits`: the full and the tight form.
+**Built** for the default limits table in full, tight and stacked form. Long text wraps in the stacked form. A wide glyph can take two columns at any width.
 
-Some characters take two columns, such as `❗` and many Asian letters. The engine counts columns, not characters, so borders stay straight. **Built** for `legion limits`.
+Some characters take two columns, such as `❗` and many Asian letters. The engine measures terminal columns to keep borders straight. **Built** for `legion limits`.
 
 ## JSON
 
@@ -160,12 +166,14 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 ## What must stay true
 
-- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine reads no markup in it and removes control characters, so such a text cannot recolour or clear the terminal or fake a line.
+- Text that comes from outside, such as a person's name in a channel or the title of a session, is shown as text. The engine reads no markup in it and removes control characters, so such a text cannot recolour or clear the terminal or fake a line. **Built** for the default limits table.
 - No view contains a token or the [call ID](guardians.md#the-session-id) of a session. A new key is shown once on its page, and there is no command or JSON that shows it again.
 
 ## Libraries
 
-Legion uses Rich to draw and measure, and Questionary for keys and typing. Both are hidden behind the engine and the interactive pages, so the rest of the code does not depend on them.
+**Built.** The engine uses Rich to measure terminal columns, format colour and wrap lines. The rest of Legion uses the engine's view pieces and renderer.
+
+**Not built.** Interactive pages use Questionary for keys and typing.
 
 ## Adding a view
 
