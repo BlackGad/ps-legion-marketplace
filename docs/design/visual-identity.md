@@ -338,9 +338,9 @@ Connection ───────────────────────
   Messages        none failed
   Mode            topics
 
+Actions ──────────────────────────────────────────────────────────────
   Send a test message
   Change the key
-
   Delete this channel
 ──────────────────────────────────────────────────────────────────────
   Back
@@ -360,8 +360,8 @@ Used for ───────────────────────�
   Repository      any
   Orders          ◆ you can give orders
 
+Actions ──────────────────────────────────────────────────────────────
   Send a test message
-
   Delete this topic
 ──────────────────────────────────────────────────────────────────────
   Back
@@ -412,7 +412,7 @@ Menu item ───────────────────────�
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- Delete opens [the danger box](#the-danger-box).
+- What can be done with the whole channel or topic stands in its own section Actions. Delete is the last one there, in red, and opens [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. When Telegram is in another mode than Legion, this row says so in yellow. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
 ```text

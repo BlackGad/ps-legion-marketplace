@@ -166,9 +166,9 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 Pages follow the same rules everywhere:
 
-- Actions stand in the section of the thing they act on.
+- On the pages of a channel and a topic, what acts on the whole channel or topic stands in the section Actions, with Delete last.
+- Other actions stand in the section of the thing they act on. An action that deletes something stands apart from them.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Actions that remove something form their own group.
 - Every deletion, and the right to give orders, asks in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are light grey. Only the word for a destructive action is red.
