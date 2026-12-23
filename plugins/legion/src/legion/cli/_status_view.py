@@ -70,14 +70,15 @@ def problem_count(report: StatusReport) -> str:
     return f"{count} {'problem' if count == 1 else 'problems'} found."
 
 
-def _guardian_rows(guardians: list[GuardianStatus], home: Path) -> list[list[Cell]]:
+def _guardian_rows(guardians: list[GuardianStatus], home: Path, *, more_sessions: int) -> list[list[Cell]]:
     now = datetime.now(UTC)
-    rows = []
-    for guardian in guardians:
-        if not guardian.sessions:
-            rows.append([Cell(guardian.id), Cell(""), Cell(""), Cell("none"), Cell("")])
-        for session in guardian.sessions:
-            rows.append([Cell(guardian.id), Cell(session.id), Cell(_display_path(session.repository, home)), Cell(activity_text(session.last_activity, now)), Cell(session.channel or "—")])
+    sessions = sorted(
+        ((guardian.id, session) for guardian in guardians for session in guardian.sessions),
+        key=lambda row: (row[1].last_activity, row[1].id),
+        reverse=True,
+    )
+    rows = [[Cell(guardian), Cell(session.id), Cell(_display_path(session.repository, home)), Cell(activity_text(session.last_activity, now))] for guardian, session in sessions]
+    rows.extend([Cell(guardian.id), Cell(""), Cell(""), Cell("" if more_sessions else "none")] for guardian in guardians if not guardian.sessions)
     return rows
 
 
@@ -157,7 +158,10 @@ def status_view(report: StatusReport, *, home: Path, legion: str = "legion") -> 
         guardian_empty = "None available. See Problems."
     elif not next_step:
         guardian_empty += f" Run {legion} to set one up."
-    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "Folder", "Last activity", "Channel"], _guardian_rows(report.guardians, home), guardian_empty)])
+    guardian_rows = _guardian_rows(report.guardians, home, more_sessions=report.more_sessions)
+    pieces.extend([Section("Guardians"), ListPiece(["Guardian", "Session", "Folder", "Last activity"], guardian_rows, guardian_empty)])
+    if report.more_sessions:
+        pieces.append(Lines([f"{report.more_sessions} more: {legion} session list"]))
     facts = _knowledge_facts(report.knowledge)
     repository = report.repository
     if repository.mode != "none":

@@ -218,7 +218,8 @@ def send(
             targets.setdefault(launch.session_id, []).append(launch)
     if not targets:
         return identifier
-    for session in list_sessions(home, warn):
+    failures: list[str] = []
+    for session in list_sessions(home, lambda _message: None):
         if session.guardian != recipient or session.id not in targets:
             continue
         launches = targets[session.id]
@@ -227,12 +228,14 @@ def send(
             with suppress(ValueError):
                 thread = read_thread(home, session.id)
                 launches.sort(key=lambda launch: launch.thread != thread)
-        if any(nudge(launch, pointer, home, warn) for launch in launches):
-            break
+        if any(nudge(launch, pointer, home, failures.append) for launch in launches):
+            return identifier
+    if failures:
+        warn(failures[0])
     return identifier
 
 
-# Return whether the launch was eligible for a wake attempt.
+# Return whether the wake succeeded.
 def nudge(launch: GuardianLaunch, pointer: str, home: Path, warn: Callable[[str], None]) -> bool:
     if not launch.session_id or not launch.thread:
         return False
@@ -243,9 +246,10 @@ def nudge(launch: GuardianLaunch, pointer: str, home: Path, warn: Callable[[str]
         return False
     if not template:
         return False
-    if not _queue_pointer(launch.account, launch.thread, pointer, home, template):
-        warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
-    return True
+    if _queue_pointer(launch.account, launch.thread, pointer, home, template):
+        return True
+    warn(f"message saved; {tool_label(launch.tool)} nudge failed.")
+    return False
 
 
 def _queue_pointer(account: str, session: str, pointer: str, home: Path, template: list[str]) -> bool:

@@ -1,13 +1,15 @@
 import re
 from dataclasses import replace
+from functools import partial
 from os.path import lexists
 from pathlib import Path
 
+from legion.core._atomic_write import FileChangedError, retry_busy
 from legion.core._home import owner_path_safe
 from legion.core._session import Session, validate_title
 from legion.core._session_store import (
     list_sessions,
-    read_session,
+    read_session_snapshot,
     save_session,
     sessions_folder,
 )
@@ -30,11 +32,16 @@ def rename_session(home: Path, prefix: str, title: str, *, list_command: str = "
             raise ValueError(f"{prefix} matches several sessions. {hint}")
         session_id = matches[0]
 
-    session = read_session(home, session_id)
-    if not by_owner and session.title_by_owner:
-        raise ValueError("The owner set this title. Ask the owner to rename the session.")
-    if session.title == title and session.title_by_owner == by_owner:
-        return None
-    renamed = replace(session, title=title, title_by_owner=by_owner)
-    save_session(home, renamed)
-    return renamed
+    while True:
+        snapshot = read_session_snapshot(home, session_id)
+        session = snapshot.session
+        if not by_owner and session.title_by_owner:
+            raise ValueError("The owner set this title. Ask the owner to rename the session.")
+        if session.title == title and session.title_by_owner == by_owner:
+            return None
+        renamed = replace(session, title=title, title_by_owner=by_owner)
+        try:
+            retry_busy(partial(save_session, home, renamed, previous=snapshot.data), lambda error: error)
+        except FileChangedError:
+            continue
+        return renamed

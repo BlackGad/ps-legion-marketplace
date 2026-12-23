@@ -211,11 +211,8 @@ def dismiss(repo: Path, home: Path, yes: bool) -> int:
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    caller = require_guardian(repo, home).launch_id if LAUNCH_ID in os.environ else ""
-
-    launches = list(session_launches(home))
-    own = next((row.session_id for row in launches if row.launch_id == caller), "")
-    peers = session_activity_labels(home, (row for row in launches if same_path(row.repo, repo) and row.session_id != own))
+    own = require_guardian(repo, home).session_id if LAUNCH_ID in os.environ else ""
+    peers = session_activity_labels(home, (row for row in session_launches(home) if same_path(row.repo, repo) and row.session_id != own))
     if peers:
         click.echo(f"Sessions affected: {', '.join(peers)}.")
     unfinished = _unfinished_dispatches(home, repo)

@@ -20,7 +20,6 @@ from legion.core._launch_record import launch_path, publish_launch, read_guardia
 from legion.core._pack import build_place_pack
 from legion.core._place import find_place
 from legion.core._session_store import sessions_folder
-from legion.core._stop_event import registered
 from legion.mcp.server import build
 from legion.services.channels import _channel
 from legion.services.repository import _guard
@@ -638,8 +637,7 @@ def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Pa
     assert snapshot(new.parent) == before
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]) == 60
-    with registered(home, account=("codex", "codex-a"), launch_id=os.environ["LEGION_LAUNCH_ID"]):
-        assert run(["mcp", "inbox"]) == 0
+    assert run(["mcp", "inbox"]) == 0
     inbox = json.loads(capsys.readouterr().out)
     assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]
     assert inbox["warnings"] == ["skipped unreadable message file 002.json"]
@@ -681,8 +679,7 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         publish_launch(launch_path(home, launch_id), "claude", "claude-a", guardian=guardian, repo=repo, channel="main", channel_kind="telegram")
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
         assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is bool(expected)
-        with registered(home, account=("claude", "claude-a"), launch_id=launch_id):
-            assert run(["mcp", "channel"]) == 0
+        assert run(["mcp", "channel"]) == 0
         assert [message["id"] for message in json.loads(capsys.readouterr().out)["data"]["messages"]] == expected
         assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is False
     monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, "codex", "codex-a", repo=repo, guardian="keeper"))

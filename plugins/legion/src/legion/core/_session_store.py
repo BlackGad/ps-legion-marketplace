@@ -2,18 +2,23 @@ import json
 import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from os import fstat, utime
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
-SESSION_LOCK_SECONDS = 2
+
+
+@dataclass(frozen=True)
+class SessionSnapshot:
+    session: Session
+    data: bytes
 
 
 def sessions_folder(home: Path) -> Path:
@@ -48,7 +53,7 @@ def create_session(home: Path, guardian: str, tool: str, account: str, folder: P
     raise ValueError("no short session IDs available")
 
 
-def save_session(home: Path, session: Session) -> None:
+def save_session(home: Path, session: Session, *, previous: bytes | None = None) -> None:
     path = _record_path(home, session.id, "session.json")
     if not path.parent.is_dir():
         raise ValueError(f"session {session.id} is missing")
@@ -56,7 +61,8 @@ def save_session(home: Path, session: Session) -> None:
     del data["last_activity"]
     if not session.pinned:
         del data["pinned"]
-    atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False)
+    verify = None if previous is None else lambda: path.read_bytes() == previous
+    atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
 
 
 def remove_unstarted_session(home: Path, session_id: str) -> None:
@@ -73,10 +79,16 @@ def touch_session(home: Path, session_id: str) -> None:
 
 
 def read_session(home: Path, session_id: str) -> Session:
+    return read_session_snapshot(home, session_id).session
+
+
+def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
     try:
-        with _record_path(home, session_id, "session.json").open("rb") as record:
+        path = _record_path(home, session_id, "session.json")
+        with retry_busy(lambda: path.open("rb"), lambda error: error) as record:
             used_at = datetime.fromtimestamp(fstat(record.fileno()).st_mtime, UTC)
-            data = json.load(record)
+            raw = record.read()
+        data = json.loads(raw)
         if not isinstance(data, dict) or data.get("id") != session_id:
             raise ValueError
         guardian, tool, account, folder, created = [data[key] for key in ("guardian", "tool", "account", "folder", "created")]
@@ -94,7 +106,8 @@ def read_session(home: Path, session_id: str) -> Session:
         pinned = data.get("pinned", False)
         if not isinstance(pinned, bool) or not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
             raise ValueError
-        return Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned)
+        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned)
+        return SessionSnapshot(session, raw)
     except (ValueError, OSError, OverflowError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
 

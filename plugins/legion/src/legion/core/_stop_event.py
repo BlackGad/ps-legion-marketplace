@@ -1,6 +1,6 @@
 # Every long-lived legion process (each `legion mcp` server, each `legion run` wrapper) registers a file holding its process id
 # in <home>/.legion/run/. An update or a full uninstall writes the stop file there; each registered process sees it within
-# a second and exits, so uv can replace legion's files. Only the standard library and psutil are used.
+# a second and exits, so uv can replace legion's files. Guardian registrations also protect launch notes during cleanup.
 
 import contextlib
 import os
@@ -108,7 +108,7 @@ def clear_stop(home: Path) -> None:
     stop_path(home).unlink(missing_ok=True)
 
 
-def _read_registration(registration: Path, *, for_cleanup: bool = False) -> tuple[psutil.Process, list[str]] | None:
+def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] | None:
     try:
         lines = registration.read_text(encoding="utf-8").splitlines()
         pid = int(lines[0])
@@ -118,9 +118,6 @@ def _read_registration(registration: Path, *, for_cleanup: bool = False) -> tupl
             started = datetime.fromtimestamp(process.create_time(), UTC)
             if (started <= written or _process.same_start_time(started, written)) and still_running(process):
                 return process, lines
-    except (PermissionError, psutil.AccessDenied):
-        if for_cleanup:
-            raise
     except (OSError, ValueError, IndexError, OverflowError, psutil.Error):
         pass
     return None
@@ -143,9 +140,9 @@ def running(home: Path) -> list[int]:
     return [process.pid for process in _registered_processes(home)]
 
 
-def _live_registrations(home: Path, *, for_cleanup: bool = False) -> Iterator[tuple[psutil.Process, list[str]]]:
+def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]]:
     for registration in run_folder(home).glob("*.pid"):
-        if owner_path_safe(registration, home) and (entry := _read_registration(registration, for_cleanup=for_cleanup)):
+        if owner_path_safe(registration, home) and (entry := _read_registration(registration)):
             yield entry
 
 
@@ -159,10 +156,23 @@ def discard_crashed_launches(home: Path) -> None:
     folder = run_folder(home)
     if not owner_path_safe(folder, home):
         return
-    with contextlib.suppress(OSError, psutil.AccessDenied):
+    with contextlib.suppress(OSError, ValueError, IndexError, OverflowError, psutil.Error):
         # Take the notes first. A launcher registers before it publishes its note.
-        notes = [path for path in folder.glob("*.launch") if LAUNCH_ID_PATTERN.fullmatch(path.stem)]
-        live = {lines[3] for _, lines in _live_registrations(home, for_cleanup=True) if len(lines) >= 4}
+        notes = [path for path in folder.iterdir() if path.suffix == ".launch" and LAUNCH_ID_PATTERN.fullmatch(path.stem)]
+        if not notes:
+            return
+        live: set[str] = set()
+        for registration in folder.iterdir():
+            if registration.suffix != ".pid":
+                continue
+            if not owner_path_safe(registration, home):
+                return
+            lines = registration.read_text(encoding="utf-8").splitlines()
+            pid = int(lines[0])
+            if pid <= 0 or registration.stem != str(pid):
+                return
+            if len(lines) >= 4 and psutil.pid_exists(pid):
+                live.add(lines[3])
         for path in notes:
             if path.stem not in live:
                 with contextlib.suppress(OSError):

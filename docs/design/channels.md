@@ -74,7 +74,7 @@ Owner messages today arrive by push or by queue and wake, as the kind's
 reference file for the tool says. Guardian messages always go to the inbox,
 whatever the channel kinds, and arrive by wake when the recipient's tool
 has `inboxQueueArgs` and a launch note with a known conversation. Legion
-chooses the eligible session with the newest activity. Other sessions pull. The skills also tell every session to read at the
+tries eligible windows in order of session activity until a wake succeeds. The skills also tell every session to read at the
 [pull moments](#pull), so a lost wake only delays a message.
 
 ## If it does not fit
@@ -294,7 +294,7 @@ its `from` field.
 | Reading marks only the returned batch read; nothing unread expires. | The owner's words are not lost while a session is busy. |
 | A later read tries to delete records read more than seven days earlier, with their files. | The queue does not grow without end. |
 | Admission checks the receiver PID files. A live or unverifiable process counts as busy. A busy default channel is skipped with a notice. A busy explicit channel is refused. The listener claims its file under a lock. Use a separate service account for each binding. | Two receivers would split the owner's messages between them. |
-| `legion channel remove` shows the sessions from launch notes that name the channel, with their last activity, before asking once. The approved removal deletes the binding. | The session stays open. Legion channel reads and sends require a current binding. |
+| `legion channel remove` deletes the binding and names the sessions from its launch notes with their last activity. | The session stays open. Legion channel reads and sends require a current binding. |
 
 ## When something goes wrong
 
@@ -311,7 +311,7 @@ its `from` field.
 | The access list has invalid content | Nobody is allowed; the listener moves past that batch without saving it. |
 | A read finds the queue or inbox busy | It answers "channel is busy; try again" or "inbox is busy; try again". |
 | Settings cannot be read or are invalid | At start the listener refuses. While running it keeps its place and saves nothing from the current fetch until it can prove ownership again. |
-| A wake fails | The message is already saved; the session finds it at its next read. The sender of an inbox message sees "message saved; `<tool>` nudge failed." |
+| Every eligible inbox wake fails | The message stays saved for the next inbox read. The sender sees one warning, "message saved; `<tool>` nudge failed." |
 | A saved record has invalid content | The read warns and tries to set it aside as `.invalid-<name>`. A record that cannot be read from disk is reported and left in place. |
 | An incoming file is too large or too slow | The message still arrives, with the file marked `skipped` and the reason. Both the size the service announces and the bytes received are checked against the kind's limit. Lookup and transfer share one deadline, checked between blocks, so a network wait already underway can end after it. |
 | An outgoing file is not allowed or too large | `channel_write` checks every file before sending anything and refuses the call, naming the file and the reason; a refusal for size also names the limit. |

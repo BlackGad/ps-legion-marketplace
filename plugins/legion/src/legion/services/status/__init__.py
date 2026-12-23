@@ -10,7 +10,6 @@ from pydantic import (
 )
 
 from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
-from legion.services.channels._channel import launch_binding
 from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
@@ -39,7 +38,7 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._launch_record import session_launches
+from legion.core._session import Session
 from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._session_store import list_sessions
 from legion.services.status._status_session import StatusSession
@@ -155,6 +154,7 @@ class StatusReport(BaseModel):
     outlanders: list[OutlanderStatus]
     channels: list[ChannelStatus]
     guardians: list[GuardianStatus]
+    more_sessions: int
     repository: RepositoryStatus
     knowledge: KnowledgeStatus
     strategy: Optional[StrategySummary] = None
@@ -333,13 +333,8 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
-def _repository_handoff(home: Path, folder: Path, guardian: str | None, warnings: list[str]) -> HandoffState | None:
-    try:
-        session_id = calling_guardian(home).session_id
-    except RepositoryError:
-        session_id = ""
+def _repository_handoff(home: Path, folder: Path, guardian: str | None, session_id: str, sessions: list[Session], warnings: list[str]) -> HandoffState | None:
     if not session_id and guardian:
-        sessions = list_sessions(home, warnings.append)
         session_id = next((row.id for row in sessions if row.guardian == guardian and same_path(resolve_directory(row.folder), folder)), "")
     if not session_id:
         return None
@@ -396,14 +391,17 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
     if shutil.which("git") is not None:
         with suppress(OSError, RepositoryError):
             dispatch_repo = code_root(repo)
-    repository = repository.model_copy(update={"handoff": _repository_handoff(home, resolve_directory(dispatch_repo), repository.guardian, warnings)})
+    caller = ""
+    with suppress(RepositoryError):
+        caller = calling_guardian(home).session_id
+    sessions = list_sessions(home, warnings.append) if guardians else []
+    repository = repository.model_copy(update={"handoff": _repository_handoff(home, resolve_directory(dispatch_repo), repository.guardian, caller, sessions, warnings)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
-    if activity:
-        linked = {launch.session_id: launch.channel for launch in session_launches(home) if launch_binding(settings, launch) is not None}
-        for session in list_sessions(home, warnings.append):
-            if session.guardian in activity:
-                activity[session.guardian].append(StatusSession(id=session.id, repository=str(session.folder), channel=linked.get(session.id), last_activity=session.last_activity))
-    guardian_status = [GuardianStatus(id=guardian, sessions=sessions) for guardian, sessions in activity.items()]
+    visible = [session for session in sessions if session.guardian in activity]
+    preview = visible[:5]
+    for session in preview:
+        activity[session.guardian].append(StatusSession(id=session.id, repository=str(session.folder), last_activity=session.last_activity))
+    guardian_status = [GuardianStatus(id=guardian, sessions=rows) for guardian, rows in activity.items()]
     problems.extend(_project_problems(dispatch_repo))
     return StatusReport(
         settings=settings_state,
@@ -411,6 +409,7 @@ def status(repo: Path, home: Optional[Path] = None) -> StatusReport:
         outlanders=outlanders,
         channels=channels,
         guardians=guardian_status,
+        more_sessions=len(visible) - len(preview),
         repository=repository,
         knowledge=KnowledgeStatus(
             state="on" if knowledge else "off" if knowledge is False else "not asked",

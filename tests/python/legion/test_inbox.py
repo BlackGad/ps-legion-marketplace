@@ -7,11 +7,9 @@ import sys
 import time
 from collections.abc import (
     Callable,
-    Iterator,
     Mapping,
     Sequence,
 )
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,9 +24,9 @@ from legion.core._home import (
     repo_key,
     settings_path,
 )
-from legion.core._launch_record import read_guardian_launch
+from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._run import RunResult, _cmd_line
-from legion.core._stop_event import registered
+from legion.core._session_store import create_session, save_thread, sessions_folder
 from legion.hook._hook import mode_text
 from legion.services.channels import _inbox
 from legion.services.channels._inbox import InboxMessage
@@ -294,26 +292,23 @@ def test_message_waits_when_live_launch_has_no_thread_evidence(inbox_home: Path,
     warnings: list[str] = []
     receipt = read_guardian_launch(home, live)
     assert receipt is not None
-    with registered(home, account=("codex", "codex-a"), launch_id=live):
-        identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append)
+    identifier = _inbox.send(RECIPIENT, "Guardian sender", "hello", home, warn=warnings.append)
     assert not warnings
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
     assert not fake_wrapper.exists()
 
 
 @pytest.fixture
-def start_recipient(repo: Path) -> Iterator[Callable[..., None]]:
+def start_recipient(repo: Path) -> Callable[..., None]:
     home = repo.parent
-    with ExitStack() as live:
 
-        def start(session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
-            launch = register_launch(home, tool, account, repo=repo, guardian=RECIPIENT, session=True)
-            receipt = read_guardian_launch(home, launch)
-            assert receipt is not None
-            mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
-            live.enter_context(registered(home, account=(tool, account), launch_id=launch))
+    def start(session: str, *, tool: str = "codex", account: str = "codex-a") -> None:
+        launch = register_launch(home, tool, account, repo=repo, guardian=RECIPIENT, session=True)
+        receipt = read_guardian_launch(home, launch)
+        assert receipt is not None
+        mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
 
-        yield start
+    return start
 
 
 def without_pwsh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,6 +446,35 @@ def test_failed_nudge_preserves_message_and_success(inbox_home: Path, repo: Path
     identifier = _inbox.send(RECIPIENT, "repo-a", "hello", repo.parent, warn=warnings.append)
     assert warnings == ["message saved; Codex nudge failed."]
     assert fake_wrapper.is_file()
+    assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
+
+
+@pytest.mark.usefixtures("fake_wrapper")
+@pytest.mark.parametrize("can_wake", [True, False])
+def test_send_tries_the_next_window_and_session_after_failed_wakes(inbox_home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, can_wake: bool) -> None:
+    home = repo.parent
+    older = create_session(home, RECIPIENT, "codex", "codex-a", repo)
+    newest = create_session(home, RECIPIENT, "codex", "codex-a", repo)
+    damaged = create_session(home, RECIPIENT, "codex", "codex-a", repo)
+    (sessions_folder(home) / damaged.id / "session.json").write_bytes(b"broken")
+    os.utime(sessions_folder(home) / older.id / "session.json", (100, 100))
+    save_thread(home, newest.id, "crashed")
+    for number, session, thread in [(1, newest, "crashed"), (2, newest, "other-window"), (3, older, "older")]:
+        path = launch_path(home, f"{number:032x}")
+        publish_launch(path, "codex", "codex-a", guardian=RECIPIENT, repo=repo, channel="", session_id=session.id, thread=thread)
+
+    attempts = []
+
+    def wake(_command: str, arguments: Sequence[str], **_options: object) -> RunResult:
+        thread = arguments[2]
+        attempts.append(thread)
+        return RunResult(exit_code=0 if can_wake and thread == "older" else 1, output="", error="", timed_out=False)
+
+    monkeypatch.setattr(_inbox, "run_command", wake)
+    warnings: list[str] = []
+    identifier = _inbox.send(RECIPIENT, "repo-a", "hello", home, warn=warnings.append)
+    assert attempts == ["crashed", "other-window", "older"]
+    assert warnings == ([] if can_wake else ["message saved; Codex nudge failed."])
     assert (inbox_path(inbox_home) / "new" / f"{identifier}.json").is_file()
 
 

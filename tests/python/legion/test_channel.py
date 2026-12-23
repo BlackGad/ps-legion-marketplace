@@ -174,7 +174,7 @@ def wait_for_file(path: Path, child: subprocess.Popen[str]) -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("receipt", ["published", "missing"])
-def test_remove_names_the_session_and_leaves_it_running(home: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, receipt: str) -> None:
+def test_remove_names_the_session_and_leaves_it_running(home: Path, capsys: pytest.CaptureFixture[str], receipt: str) -> None:
     repo = home / "active-repo"
     repo.mkdir()
     ready = home / "registered"
@@ -198,17 +198,10 @@ with registered(home, account=("claude", "claude1"), launch_id=launch_id):
             wait_for_file(ready, child)
             assert legion(home, *add_words()) == 0
             assert capsys.readouterr().out == "added: channel my-telegram\n"
-            if receipt == "published":
-                monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
-                assert legion(home, *REMOVE) == 0
-                preview = capsys.readouterr().out
-                assert preview.index(f"session {session.id} (active just now)") < preview.index("Remove channel my-telegram?")
-                assert saved_channels(home)
-            assert legion(home, *REMOVE, "--yes") == 0
+            assert legion(home, *REMOVE) == 0
             output = capsys.readouterr().out
             if receipt == "published":
-                assert f"removed: channel my-telegram from session {session.id} (active just now)." in output
-                assert "The tool's receiver can keep reading until the tool closes." in output
+                assert output.splitlines() == [f"removed: channel my-telegram from session {session.id} (active just now). The tool's receiver can keep reading until the tool closes."]
             else:
                 assert output.splitlines() == ["removed: channel my-telegram"]
             assert saved_channels(home) == []
@@ -315,15 +308,14 @@ def test_remove_can_follow_admission(home: Path, monkeypatch: pytest.MonkeyPatch
         try:
             wait_for_file(entered, launch)
             result = subprocess.run(
-                [sys.executable, "-m", "legion.cli", "--home", str(home), "channel", *REMOVE, "--yes"],
+                [sys.executable, "-m", "legion.cli", "--home", str(home), "channel", *REMOVE],
                 capture_output=True,
                 text=True,
                 check=False,
                 timeout=10,
             )
             assert result.returncode == 0, result.stderr
-            assert result.stdout.startswith("Sessions affected: session ")
-            assert "removed: channel my-telegram from session " in result.stdout
+            assert result.stdout.startswith("removed: channel my-telegram from session ")
             assert saved_channels(home) == []
         finally:
             release.touch()

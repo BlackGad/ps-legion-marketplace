@@ -10,7 +10,6 @@ import pytest
 from cli_runner import run
 from launch_fakes import register_launch
 from legion.core._launch_record import read_guardian_launch, record_thread
-from legion.core._stop_event import registered
 from legion.mcp._bridge import JsonObject
 from legion.mcp.server import build, call
 from legion.services.channels import _inbox
@@ -20,8 +19,7 @@ from legion.services.channels import _inbox
 def guardian_launch(home: Path, guardian: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     launch = register_launch(home, guardian=guardian)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with registered(home, account=("claude", "owner"), launch_id=launch):
-        yield
+    yield
 
 
 def profile(home: Path, guardian: str) -> None:
@@ -178,8 +176,7 @@ def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, mo
     assert launch is not None
     record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with registered(tmp_path, account=("codex", "codex-a"), launch_id=launch_id):
-        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
+    sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
     assert sent.ok
     assert sent.warnings == ["message saved; Codex nudge failed."]
     assert _inbox.has_pending(guardian, tmp_path)

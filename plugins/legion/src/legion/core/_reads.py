@@ -15,7 +15,9 @@ else:
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import owner_path_safe, run_folder
 from legion.core._launch_record import GuardianLaunch
-from legion.core._session_store import SESSION_LOCK_SECONDS, SHORT_ID
+from legion.core._session_store import SHORT_ID
+
+SESSION_LOCK_SECONDS = 2
 
 
 class Reads:

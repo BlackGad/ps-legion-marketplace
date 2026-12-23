@@ -211,10 +211,6 @@ def read_guardian(repo: Path, home: Path) -> str | None:
         raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
 
 
-def requesting_launch_id() -> str:
-    return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
-
-
 def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | None = None) -> GuardianLaunch:
     identifier = os.environ.get(LAUNCH_ID, "") if launch_id is None else launch_id
     launch = None if is_member(os.environ) else read_guardian_launch(home, identifier)

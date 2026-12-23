@@ -922,17 +922,12 @@ def channel_add(context: click.Context, channel_id: str, kind: str, target: str,
 
 
 @channel.command("remove", help="Remove a channel binding")
-@click.option("--yes", is_flag=True, help="Approve removal without a prompt.")
 @click.option("--id", "channel_id", required=True)
 @click.pass_context
-def channel_remove(context: click.Context, channel_id: str, yes: bool) -> None:
+def channel_remove(context: click.Context, channel_id: str) -> None:
     from legion.services.channels import _channel
 
-    def approve(labels: list[str]) -> bool:
-        click.echo(f"Sessions affected: {', '.join(labels)}.")
-        return yes or click.confirm(f"Remove channel {channel_id}?")
-
-    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id, approve=approve)])
+    _report_channel(context, lambda: [_channel.remove(_home.legion_home(context.obj), channel_id)])
 
 
 @channel.command("check", help="Show what a channel needs for each account, without starting any CLI")

@@ -923,7 +923,9 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     launch, queued = live_codex
     alias = repo / ".." / repo.name
 
-    [guardian] = status(repo, home).guardians
+    report = status(repo, home)
+    [guardian] = report.guardians
+    assert [channel.id for channel in report.channels] == ["main"]
     listener = deliver_owner_messages(alias, home, launch.launch_id, 1, 2)
     [owner_pointer] = queued.read_text(encoding="utf-8").splitlines()
     assert json.loads(owner_pointer) == ["queue", "--thread", THREAD, "--message", "New owner message on channel main; read it with the channel tool."]
@@ -934,9 +936,8 @@ def test_real_registration_reaches_status_listener_and_queues(repo: Path, home: 
     nudge = json.loads(guardian_pointer)
 
     [session] = guardian.sessions
-    assert (session.repository, session.channel, listener, nudge) == (
+    assert (session.repository, listener, nudge) == (
         str(_home.resolve_directory(repo)),
-        "main",
         _receivers.STOPPED,
         ["queue", "--thread", THREAD, "--message", "New Guardian message from repo-a; read it with the inbox tool."],
     )
@@ -987,12 +988,13 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
         assert "starting overseer: codex-a, console only" in output.err.splitlines()
         [guardian] = json.loads(output.out)["data"]["guardians"]
         assert guardian["id"] == "fixture"
-        assert [(row["id"], row["channel"]) for row in guardian["sessions"]] == [(receipt.session_id, None), (original.session_id, "main"), (older.id, None)]
+        assert [row["id"] for row in guardian["sessions"]] == [receipt.session_id, original.session_id, older.id]
+        assert all("channel" not in row for row in guardian["sessions"])
         assert all(row["last_activity"].endswith("Z") for row in guardian["sessions"])
         assert run(["--home", str(home), "status"]) == 0
         lines = [line.split() for line in capsys.readouterr().out.splitlines()]
-        assert any(line[:2] == ["fixture", receipt.session_id] and line[-4:-1] == ["active", "just", "now"] for line in lines)
-        assert any(line[:2] == ["fixture", original.session_id] and line[-1] == "main" for line in lines)
+        assert any(line[:2] == ["fixture", receipt.session_id] and line[-3:] == ["active", "just", "now"] for line in lines)
+        assert any(line[:3] == ["main", "telegram", "fixture"] for line in lines)
         earlier = datetime.now(UTC).timestamp() - 60
         os.utime(sessions_folder(home) / receipt.session_id / "session.json", (earlier, earlier))
         _inbox.send("fixture", "repo-a", "message for older launch with newer activity", home)
@@ -1008,13 +1010,11 @@ def test_new_session_beside_a_live_session_leaves_its_channel_and_wakes_the_newe
     assert run(["--home", str(home), "--repo", str(repo), "--guardian", "fixture", "--account", "codex-a", "--channel", "main"]) == 1
     assert f"{receiver} names live process {os.getpid()}. Close that receiver, or delete the file if none runs." in capsys.readouterr().err
     assert run(["--home", str(home), "--guardian", "fixture", "--account", "codex-a"]) == 0
-    [guardian] = status(repo, home).guardians
-    assert next(session.channel for session in guardian.sessions if session.id == original.session_id) == "main"
+    assert [channel.id for channel in status(repo, home).channels] == ["main"]
     _inbox.send("fixture", "repo-a", "message after closing", home)
     assert json.loads(queued.read_text(encoding="utf-8").splitlines()[-1])[0:3] == ["queue", "--thread", THREAD]
     assert _channel.remove(home, "main") == (f"removed: channel main from session {original.session_id} (active just now). Unread messages stay saved; add the channel again for fixture to read them.")
-    [guardian] = status(repo, home).guardians
-    assert all(session.channel is None for session in guardian.sessions)
+    assert not status(repo, home).channels
 
     # The removed binding's listener has stopped, while the old tool is still registered.
     seed_guardian(home, "another", "# Another Guardian\n")
@@ -1081,9 +1081,6 @@ def test_listener_rejects_wrong_repo_and_stale_receipt(repo: Path, home: Path, l
     receipt.write_text(json.dumps(published | {"repo": str(other)}), encoding="utf-8")
     assert _listener.run("main", other, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     receipt.write_text(json.dumps(published | {"launchId": "a" * 32}), encoding="utf-8")
-    [guardian] = status(repo, home).guardians
-    [session] = guardian.sessions
-    assert session.channel is None
     assert _listener.run("main", repo, launch.launch_id, home=home, post=unexpected_poll) == _receivers.REFUSED
     _inbox.send("fixture", "repo-a", "hello", home)
     assert not queued.exists()

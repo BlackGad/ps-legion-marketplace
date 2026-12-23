@@ -19,7 +19,6 @@ from legion.console._page import Page
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._session_store import create_session, save_session
 from legion.core._settings_models import Agent
-from legion.core._stop_event import registered
 from legion.services import limits
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
@@ -84,10 +83,9 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         selected.append(session_id)
         return 0
 
-    with registered(tmp_path, account=(session.tool, session.account), launch_id=launch_id):
-        publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
-        with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
-            assert start_page(tmp_path, no_color=True, launch=launch, views={}) == 0
+    publish_launch(launch_path(tmp_path, launch_id), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
+    with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
+        assert start_page(tmp_path, no_color=True, launch=launch, views={}) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
 

@@ -8,5 +8,4 @@ class StatusSession(BaseModel):
 
     id: str
     repository: str
-    channel: str | None
     last_activity: datetime
