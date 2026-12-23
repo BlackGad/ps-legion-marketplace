@@ -1,5 +1,6 @@
 # Assemble Legion context from local sources without writing or delivering it.
 
+import json
 import re
 import stat
 from dataclasses import dataclass
@@ -9,36 +10,41 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from legion.core._guardian import Guardian
-from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, GuardianListing, list_guardians
+from legion.core._guardian_store import (
+    GUARDIAN_FOLDER_FIX,
+    GUARDIAN_RECORD_FIX,
+    GuardianListing,
+    list_guardians,
+)
 from legion.core._home import (
     check_guardian_id,
-    handoff_path,
     owner_path_safe,
     repository_notes_path,
+    same_path,
     settings_path,
 )
+from legion.core._place import Place
 from legion.core._plugin import NAME_PATTERN, packaged_skills
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
+    imports_rules,
     markdown_headings,
     outside_fences,
 )
 from legion.core._validate import finding, problem_line
 
 _FIXED_HEADER = (
-    "Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n"
     "Fixed boundaries no override can lift: no secrets in files or output; credentials and other accounts stay off-limits; "
     "owner-only approvals stay with the owner; a member never starts agents or messages the owner.\n"
     "The owner's own words in this conversation beat everything below."
 )
 _HEADER = (
-    f"{_FIXED_HEADER}\n"
-    "The Guardian profile decides tone, persona, question style and message format; on those topics it wins over the notes.\n"
-    "Repository personal notes come before Guardian notes, and those before global notes, regardless of date. "
-    "Repository Overrides come before global Overrides regardless of date. "
-    "A newer dated line wins only within the same source and precedence tier. If still unclear, ask the owner.\n"
-    "State is facts, not rules."
+    "Legion context.\n" + _FIXED_HEADER + "\nUse this order when base and place texts disagree. Fixed boundaries, owner words in the conversation, "
+    "repository Overrides, global Overrides, safety defaults, "
+    "personal repository notes, Guardian notes, global notes, repository rules. "
+    "A newer dated line wins only within the same source and precedence tier. "
+    "Tone, persona, question style and message format follow the Guardian's character. If still unclear, ask the owner."
 )
 _SAFETY = "Ask before installing. Speak in plain words."
 _OVERSEER_DEFAULT = "Talk to the owner in their channel. Ask the owner in plain messages; never use a blocking question dialog. Dispatch tasks through Legion and review the results before delivery."
@@ -53,6 +59,19 @@ _OTHER_GUARDIANS = "Other Guardians"
 class ContextPack:
     text: str
     size_warning: str | None
+    content_tag: str
+    sources: dict[Path, str | None]
+    unreadable: dict[Path, str]
+
+    @property
+    def read_tag(self) -> str:
+        return text_tag(json.dumps([self.content_tag, {str(path): tag for path, tag in self.sources.items()}], sort_keys=True))
+
+    def matches_note_save(self, previous: "ContextPack", path: Path, original: str | None, updated: str) -> bool:
+        # Advance only if the saved note is the entire change to the required context.
+        original_tag = text_tag(_newlines(original)) if original is not None else None
+        expected = previous.sources | {path: text_tag(_newlines(updated))}
+        return not self.unreadable and path in previous.sources and previous.sources[path] == original_tag and self.content_tag == previous.content_tag and self.sources == expected
 
 
 @dataclass(frozen=True)
@@ -60,10 +79,18 @@ class _Source:
     label: str
     text: str = ""
     issue: Literal["missing", "unreadable"] | None = None
+    path: Path | None = None
+    reason: str = ""
+
+    @property
+    def repair(self) -> str:
+        if self.issue != "unreadable":
+            return ""
+        return self.reason or f"Legion cannot read `{self.path}`. Repair it before continuing."
 
     def display(self, text: str) -> str:
         if self.issue:
-            return f"{self.label} ({self.issue})"
+            return "\n\n".join(filter(None, (f"{self.label} ({self.issue})", self.repair)))
         return f"### {self.label}\n\n{text}" if text else ""
 
 
@@ -81,29 +108,20 @@ class _Notes:
         return self.source.display(self.overrides) if self.overrides and self.overrides.strip() else ""
 
 
-@dataclass(frozen=True)
-class PackSources:
-    home: Path
-    repo: Path
-    personal: _Notes
-    global_notes: _Notes
-    workflow: _Notes
-    profile: _Source
-    guardian_notes: _Source
-    guardian_listing: GuardianListing
-    shared: bool
-    guardian: str | None
-
-
 def _read(path: Path, root: Path, label: str) -> _Source:
+    reason = ""
     try:
-        if owner_path_safe(path, root) and stat.S_ISREG(path.stat().st_mode):
-            return _Source(label, path.read_text(encoding="utf-8-sig"))
+        if not owner_path_safe(path, root):
+            reason = f"`{path}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
+        elif stat.S_ISREG(path.stat().st_mode):
+            return _Source(label, path.read_text(encoding="utf-8-sig"), path=path)
     except FileNotFoundError:
-        return _Source(label, issue="missing")
-    except (OSError, UnicodeError):
+        return _Source(label, issue="missing", path=path)
+    except UnicodeError:
+        reason = f"`{path}` is not UTF-8. Save it as UTF-8."
+    except OSError:
         pass
-    return _Source(label, issue="unreadable")
+    return _Source(label, issue="unreadable", path=path, reason=reason)
 
 
 # Return the Overrides body (None when absent) and all non-override text.
@@ -125,9 +143,8 @@ def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
 
 
-def context_read_tag(text: str) -> str:
-    # The final section and size warning can change without invalidating a complete read.
-    return text_tag(text.rsplit(f"\n\n## {_OTHER_GUARDIANS}\n\n", 1)[0])
+def _newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _relative_reference(value: str) -> bool:
@@ -140,7 +157,7 @@ def _rules_reference(workflow: str) -> str:
         if match := re.fullmatch(rf"{re.escape(RULES_FILE_CHOICE)}`([^`]+)`", line):
             path = match[1]
             if _relative_reference(path):
-                return f"Read `{path}` if your tool did not load it."
+                return path
     return ""
 
 
@@ -148,13 +165,7 @@ def _skills(tool: str, channel: str | None) -> str:
     required = ["legion-overseer", "legion-personalisation", f"legion-{tool}"]
     if channel:
         required.append(f"legion-{channel}")
-    names = ", ".join(f"`{name}`" for name in required)
-    lines = [
-        f"Load now, even if already loaded in this session: {names}.",
-        "- `legion-knowledge`: when consulting the hub for research or planning, after two failed attempts, or when a failure looks familiar.",
-        "- `legion-voice`: when the owner sends a voice message or asks about voice, transcription or spoken replies.",
-    ]
-    return "\n".join(lines)
+    return "Load now, even if already loaded in this session: " + ", ".join(f"`{name}`" for name in required) + "."
 
 
 def _section(heading: str, *parts: str) -> str:
@@ -182,35 +193,11 @@ def build_member_pack(tool: str, *, contained: bool = False) -> str:
         _require_packaged_tool(tool)
         skills = f"Load now: `legion-member`, `legion-{tool}`."
     sections = [
-        f"{_FIXED_HEADER} If still unclear, ask the overseer.",
+        f"Legion context. Sections are in precedence order: when two disagree, the earlier one wins.\n{_FIXED_HEADER} If still unclear, ask the overseer.",
         _section("Safety defaults", f"{_SAFETY} {_MEMBER_DEFAULT}"),
         _section("Skills", skills),
     ]
     return "\n\n".join(sections) + "\n"
-
-
-def read_pack_sources(home: Path, repo: Path, *, mode: str, guardian: str | None = None) -> PackSources:
-    if mode not in ("Private", "Shared"):
-        raise ValueError("Context pack requires a repository mode")
-    if guardian is not None:
-        check_guardian_id(guardian)
-
-    shared = mode == "Shared"
-    workflow = _Notes.parse(_read(repo / ".legion/configuration/workflow.md", repo, "workflow.md"))
-    global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
-    personal = _Notes.parse(_read(repository_notes_path(home, repo), home, "repository notes.md")) if shared else workflow
-    profile = _Source("profile.md", issue="missing")
-    guardian_notes = _Source("Guardian notes.md")
-    guardians = GuardianListing({}, {})
-    if guardian:
-        folder = home / ".legion/guardians" / guardian
-        profile = _read(folder / "profile.md", home, "profile.md")
-        guardian_notes = _read(folder / "notes.md", home, "Guardian notes.md")
-        try:
-            guardians = list_guardians(home)
-        except (OSError, ValueError) as error:
-            guardians.problems[guardian] = finding(str(error), GUARDIAN_FOLDER_FIX)
-    return PackSources(home, repo, personal, global_notes, workflow, profile, guardian_notes, guardians, shared, guardian)
 
 
 def _guardian_identity(guardian: Guardian | None) -> str:
@@ -220,72 +207,113 @@ def _guardian_identity(guardian: Guardian | None) -> str:
     return f"{guardian.name} ({guardian.id})\n\nDuties\n\n{duties}"
 
 
-def _other_guardians(sources: PackSources) -> str:
+def _other_guardians(listing: GuardianListing, own: str) -> str:
     lines = []
-    listing = sources.guardian_listing
-    for identifier in sorted(listing.guardians.keys() | listing.problems.keys()):
-        if identifier == sources.guardian:
-            continue
+    size = 0
+    others = sorted((listing.guardians.keys() | listing.problems.keys()) - {own})
+    for identifier in others:
         if issue := listing.problems.get(identifier):
-            lines.append(f"- {problem_line(issue)}")
+            line = f"- {problem_line(issue)}"
         elif guardian := listing.guardians[identifier]:
-            lines.append(f"- {guardian.name} ({identifier}) — {' | '.join(guardian.duties)}")
+            line = f"- {guardian.name} ({identifier}) — {' | '.join(guardian.duties)}"
+        else:
+            continue
+        size += len(line.encode("utf-8")) + 1
+        if size > 2048:
+            lines.append(f"{len(others) - len(lines)} more. Run `legion guardian list`.")
+            break
+        lines.append(line)
     return "\n".join(lines) or "No other Guardians."
 
 
-# Callers supply session facts.
-def build_pack(
-    sources: PackSources,
-    *,
-    tool: str,
-    channel: str | None = None,
-    session: str = "",
-    knowledge: str = "",
-) -> ContextPack:
-    if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
-        raise ValueError("Context pack requires a valid tool and channel kind")
-    _require_packaged_tool(tool)
-
-    personal, global_notes, workflow, profile = sources.personal, sources.global_notes, sources.workflow, sources.profile
-    guardian_notes = sources.guardian_notes
-    identity = None
-    identity_issue = ""
-    if sources.guardian:
-        identity = sources.guardian_listing.guardians.get(sources.guardian)
-        issue = sources.guardian_listing.problems.get(sources.guardian)
-        if issue is not None:
-            identity_issue = problem_line(issue)
-    handoff_line = f"Handoff: {handoff_path(sources.repo, sources.guardian)}\n" if sources.guardian else ""
-    candidates = sources.home / KNOWLEDGE_CANDIDATES
-    sections = [
-        _HEADER,
-        _section(OVERRIDES_HEADING, personal.display_overrides(), global_notes.display_overrides()),
-        _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
-        _section("Owner notes", personal.source.display(personal.body), guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
-        _section("Guardian profile", _guardian_identity(identity), identity_issue, profile.display(profile.text)),
-        _section(
-            "Repository rules",
-            _SHARED_OVERRIDES if sources.shared and workflow.overrides is not None else "",
-            workflow.source.display(workflow.body) if sources.shared else "",
-            _rules_reference(workflow.body if sources.shared else workflow.source.text),
-        ),
-        _section("State", f"{handoff_line}Use the takeover brief to recover current work.", session, knowledge, f"Lesson candidates: {candidates}"),
-        _section("Skills", _skills(tool, channel)),
-        _section(_OTHER_GUARDIANS, _other_guardians(sources)) if sources.guardian else "",
-    ]
-
-    text = "\n\n".join(filter(None, sections)) + "\n"
+def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack:
     size = len(text.encode("utf-8"))
     warning = None
     if size > _LIMIT_BYTES:
         warning = f"Legion context is {size / 1024:.0f} KiB (~{size / 4000:.0f}k tokens per read)."
-        owner_parts = [(notes.source.label, (notes.overrides or "") + notes.body) for notes in (personal, global_notes)]
-        if sources.shared:
-            owner_parts.append((workflow.source.label, workflow.body))
-        owner_parts.append((profile.label, profile.text))
-        owner_parts.append((guardian_notes.label, guardian_notes.text))
-        parts = [f"{label} {len(part.encode('utf-8')) / 1024:.0f} KiB" for label, part in owner_parts if part]
-        if parts:
-            warning += f" Your parts: {', '.join(parts)}."
+        sizes = [f"{part.label} {len(part.text.encode('utf-8')) / 1024:.0f} KiB" for part in parts if part.text]
+        if sizes:
+            warning += f" Your parts: {', '.join(sizes)}."
         text += f"\n{warning}\n"
-    return ContextPack(text, warning)
+    sources = {part.path: None if part.issue else text_tag(part.text) for part in parts if part.path is not None}
+    unreadable = {part.path: part.repair for part in parts if part.path is not None and part.issue == "unreadable"}
+    return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
+
+
+def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None = None, session: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
+    if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
+        raise ValueError("Context pack requires a valid channel kind")
+    _require_packaged_tool(tool)
+    check_guardian_id(guardian)
+
+    global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
+    folder = home / ".legion/guardians" / guardian
+    profile = _read(folder / "profile.md", home, "profile.md")
+    guardian_notes = _read(folder / "notes.md", home, "Guardian notes.md")
+    try:
+        listing = list_guardians(home)
+    except (OSError, ValueError) as error:
+        listing = GuardianListing({}, {guardian: finding(str(error), GUARDIAN_FOLDER_FIX)})
+    issue = listing.problems.get(guardian)
+    identity = _guardian_identity(listing.guardians.get(guardian))
+    problem = problem_line(issue) if issue else ""
+    state = _section("State", session, knowledge, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread)
+    skills = _section("Skills", _skills(tool, channel))
+    sections = [
+        _HEADER,
+        _section("Overrides", global_notes.display_overrides()),
+        _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
+        _section("Owner notes", guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
+        _section("Guardian profile", identity, problem, profile.display(profile.text)),
+        state,
+        skills,
+    ]
+    base = "\n\n".join(sections) + "\n"
+    text = base + "\n" + _section(_OTHER_GUARDIANS, _other_guardians(listing, guardian)) + "\n"
+    parts = [global_notes.source, profile, guardian_notes]
+    if issue:
+        if issue["fix"] == GUARDIAN_RECORD_FIX:
+            parts.append(_Source("guardian.json", issue="unreadable", path=folder / "guardian.json"))
+        elif issue["fix"] == GUARDIAN_FOLDER_FIX:
+            parts.append(_Source("Guardians folder", issue="unreadable", path=folder.parent))
+    return _pack(text, parts, content=[_HEADER, sections[2], identity, problem, state, skills])
+
+
+def build_place_pack(home: Path, place: Place, *, launch_place: Place | None = None, auto_rules: str = "", import_prefix: str = "") -> ContextPack:
+    path = place.worktree
+    heading = _section("Place", str(path))
+    if not place.sealed:
+        text = f"{heading}\n\nThere is no .legion here.\n"
+        return _pack(text, [], content=[text])
+
+    workflow_root = place.main if place.private else path
+    workflow = _Notes.parse(_read(workflow_root / ".legion/configuration/workflow.md", workflow_root, "workflow.md"))
+    personal = workflow if place.private else _Notes.parse(_read(repository_notes_path(home, place.main), home, "repository notes.md"))
+    rules_name = _rules_reference(workflow.body)
+    rules = _read(path / rules_name, path, rules_name) if rules_name else _Source("")
+    rules_text = rules.display(rules.text)
+    if (
+        rules_name
+        and auto_rules
+        and launch_place is not None
+        and same_path(path, launch_place.worktree)
+        and not rules.issue
+        and (rules_name == auto_rules or (import_prefix and imports_rules(_read(path / auto_rules, path, auto_rules).text, import_prefix, rules_name)))
+    ):
+        rules_text = f"Rules file: `{rules_name}`. Open it directly when Legion asks you to reread this place."
+    goals = _section("Goals and backlog", "Use the goals and backlog tools with " + str(place.main) + " as repo.")
+    sections = [
+        heading,
+        _section("Overrides", personal.display_overrides()),
+        _section("Personal repository notes", personal.source.display(personal.body)),
+        _section(
+            "Repository rules",
+            _SHARED_OVERRIDES if not place.private and workflow.overrides is not None else "",
+            workflow.source.display(workflow.body) if not place.private else "",
+            rules_text,
+        ),
+        goals,
+    ]
+    text = "\n\n".join(sections) + "\n"
+    parts = [workflow.source, rules] if place.private else [personal.source, workflow.source, rules]
+    return _pack(text, parts, content=[heading, rules_text, goals])

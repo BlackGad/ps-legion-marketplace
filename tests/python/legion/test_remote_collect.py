@@ -13,7 +13,7 @@ import anyio
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize
+from launch_fakes import authorize, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from ssh_fake import SYSTEM, Workers
 
@@ -142,6 +142,8 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     home = tmp_path / "host"
     output = home / "wt/.legion/temp"
     output.mkdir(parents=True)
+    (home / "repo/.legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(home))
     authorize(home / "repo", monkeypatch)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     assert reserve(
@@ -421,10 +423,10 @@ def test_a_late_quota_hit_is_a_run_event_and_saves_no_limits(bench: Bench) -> No
 
 
 def test_collect_refuses_other_repository_before_any_ssh(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    authorize(bench.home / "other-repo", monkeypatch, home=bench.home)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(bench.home, session=True))
     bench.claim("lost")
     for abandon in (False, True):
-        with pytest.raises(RepositoryError, match="no Guardian launch for"):
+        with pytest.raises(RepositoryError, match="Read current context"):
             collect(bench.home, ID, abandon=abandon)
     assert bench.workers.calls() == []
     assert not list(bench.output.iterdir())

@@ -67,6 +67,11 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
     return visible
 
 
+def imports_rules(text: str, prefix: str, target: str) -> bool:
+    visible = "\n".join(outside_fences(text.splitlines()).values())
+    return re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible) is not None
+
+
 def markdown_headings(visible: dict[int, str]) -> dict[int, tuple[int, str]]:
     headings: dict[int, tuple[int, str]] = {}
     for index, line in visible.items():

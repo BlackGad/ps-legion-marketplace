@@ -42,19 +42,17 @@ def is_member(environment: Mapping[str, str]) -> bool:
     return environment.get("LEGION_ROLE", "").lower() == "member" or bool(environment.get("LEGION_TASK"))
 
 
+def tool_hooks(tool: str) -> dict:
+    return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
+
+
 # A hook rule from the tool's descriptor, such as "turnEnd" or "threadEvidence"; empty when the tool declares none.
 def hook_rule(tool: str, name: str) -> list[str]:
-    return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"].get(name) or []
+    return tool_hooks(tool).get(name) or []
 
 
 def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
-
-
-def context_path(home: Path, launch_id: str) -> Path:
-    if not LAUNCH_ID_PATTERN.fullmatch(launch_id):
-        raise ValueError("invalid context launch ID")
-    return launch_path(home.absolute(), launch_id).with_suffix(".context")
 
 
 def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> None:

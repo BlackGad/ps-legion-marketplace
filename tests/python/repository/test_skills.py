@@ -848,7 +848,7 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         assert rule in communication, rule
     takeover = read("legion-overseer/references/takeover.md")
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in takeover
-    assert "When the owner tells you a file changed, read your launch context again in full." in takeover
+    assert "When the owner tells you a file changed or a tool names a required read, read that answer again from page one." in takeover
     assert "legion-overseer/SKILL.md#follow-pack" in communication
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from legion.core._context import ContextFiles, overseer_pack
+from legion.core._context import read_prompt, required_reads
 from legion.core._home import (
     find_repo_root,
     owner_path_safe,
@@ -17,7 +17,6 @@ from legion.core._home import (
     same_path,
     settings_path,
 )
-from legion.core._launch_context import READ_CONTEXT
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -27,7 +26,8 @@ from legion.core._launch_record import (
     is_member,
     read_guardian_launch,
 )
-from legion.core._pack import context_read_tag
+from legion.core._place import find_place
+from legion.core._reads import Reads
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -66,39 +66,56 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
         return {}
     cwd = event.get("cwd")
     repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
-    # Only the session Legion launched for this repository can act.
-    if not same_path(launch.repo, resolve_directory(repo)):
-        return {}
+    same_repository = same_path(launch.repo, resolve_directory(repo))
     pairing = environment.get(PAIRING, "")
-    if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
+    if (
+        same_repository
+        and pairing
+        and launch.pairing == ("telegram", pairing)
+        and environment.get(PAIRING_KIND) == "telegram"
+        and not launch.channel
+        and launch.tool == _channel._descriptor("telegram").pairing_tool
+    ):
         result = finish_pairing(pairing, home, launch.guardian)
         return {"systemMessage": result} if result else {}
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return {}
-    found = attention(home, repo, budget_seconds=remaining)
-    if found.error:
+    reason = ""
+    if same_repository:
+        found = attention(home, repo, budget_seconds=remaining)
+        if found.error:
+            return {}
+        reason = attention_reason(found)
+    if time.monotonic() >= deadline:
         return {}
-    reason = attention_reason(found)
+    context_messages = ""
     try:
-        if time.monotonic() < deadline and (context_reason := _context_reason(home, launch)):
-            reason = f"{reason}\n{context_reason}" if reason else context_reason
-            if versions := stale_skills(launch.tool, environment):
-                loaded, installed = versions
-                reason += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
+        if (context_messages := _context_reason(home, launch)) and (versions := stale_skills(launch.tool, environment)):
+            loaded, installed = versions
+            context_messages += f"\nThis session loaded Legion skills {loaded}; {installed} is installed. Ask the owner to restart the session."
     except (OSError, RuntimeError, ValueError):
         pass  # A context error still permits an attention reminder.
-    return {"decision": "block", "reason": reason} if reason and time.monotonic() < deadline else {}
+    if context_messages and time.monotonic() < deadline:
+        reason = f"{reason}\n{context_messages}" if reason else context_messages
+    return {"decision": "block", "reason": reason} if reason else {}
 
 
 def _context_reason(home: Path, launch: GuardianLaunch) -> str:
-    prior = ContextFiles(home, launch).read_state()
-    if prior is None:
-        return READ_CONTEXT
-    if prior.tag != context_read_tag(overseer_pack(home, launch).text):
-        return f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
+    if not launch.session_id:
+        return ""
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):
         with suppress(SettingsError):
             hours = load_or_empty(home, references=False).reread_hours
-    return f"Your context reread is due. {READ_CONTEXT}" if hours > 0 and time.time() - prior.read_at >= hours * 3600 else ""
+    launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
+    places = {launch_place.key: launch_place} if launch_place else {}
+    for path in Reads(home, launch).places():
+        if path.is_dir() and (launch_place is None or not same_path(path, launch_place.worktree)):
+            place = find_place(path, home)
+            places[place.key] = place
+    problems: list[str] = []
+    calls = required_reads(home, launch, list(places.values()), hours=hours, launch_place=launch_place, problems=problems)
+    if calls:
+        problems.insert(0, read_prompt(calls))
+    return "\n".join(problems)

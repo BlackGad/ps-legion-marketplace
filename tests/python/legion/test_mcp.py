@@ -16,7 +16,7 @@ import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
 from launcher_fakes import only_on_path, write_executable
-from launch_fakes import authorize
+from launch_fakes import authorize, register_launch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -476,7 +476,7 @@ def test_mcp_dispatch_attachment_refusal_hides_source(dispatch: DispatchBench, t
 def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "input.txt"
     source.touch()
-    authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(dispatch.home, guardian=""))
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
@@ -493,7 +493,6 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
     repo, home = tmp_path / "repo", tmp_path
     repo.mkdir()
     write_scaffold(repo)
-    authorize(repo, monkeypatch)
     seed(repo)
 
     def run_git(*args: str) -> str:
@@ -506,6 +505,7 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
     run_git("config", "user.email", "fixture@example.invalid")
     run_git("add", "-A")
     run_git("commit", "--quiet", "-m", "Fixture")
+    authorize(repo, monkeypatch)
     head = run_git("rev-parse", "HEAD")
     write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 

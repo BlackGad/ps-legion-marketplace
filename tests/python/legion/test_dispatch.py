@@ -22,7 +22,7 @@ from click.testing import CliRunner
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from launch_fakes import authorize
+from launch_fakes import authorize, read_contexts, register_launch
 from launcher_fakes import only_on_path, write_executable
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
@@ -1477,7 +1477,7 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
         log.write_bytes(b"untouched")
         dispatch.refuse("existing", "output exists", connection=connection)
     authorize(invalid_repo, monkeypatch, "b", home=dispatch.home)
-    dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo))
+    dispatch.refuse("non-git", f"Context path must be an existing folder: {invalid_repo}", repo=str(invalid_repo))
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
@@ -1812,6 +1812,9 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
+    with pytest.raises(DispatchError, match="Read current context"):
+        start(dispatch.home, request)
+    read_contexts(dispatch.home, dispatch.launch)
     with pytest.raises(DispatchError, match="not orchestrated"):
         start(dispatch.home, request)
     assert git(repo, "worktree", "list", "--porcelain") == before
@@ -2155,7 +2158,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
     ("case", "reason"),
     [
         ("contained", "Remove securityLevel from project.json"),
-        ("guardian", "no Guardian launch for"),
+        ("guardian", "Read current context"),
         ("update", "an update is running; try again after it"),
         ("resume", "cannot resume earlier"),
     ],
@@ -2166,7 +2169,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         project.parent.mkdir(parents=True, exist_ok=True)
         project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
     elif case == "guardian":
-        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(dispatch.home, session=True))
     elif case == "update":
         stop_path(dispatch.home).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))

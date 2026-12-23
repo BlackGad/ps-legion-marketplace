@@ -800,7 +800,7 @@ def test_two_live_guardians_share_repository_operations(
                 environment = {"LEGION_HOME": str(home), _launch_record.LAUNCH_ID: launch.launch_id}
                 instructions = mode_text(repo, environment, {"hook_event_name": "SessionStart", "session_id": thread})
                 assert f"You are Guardian {launch.guardian};" in instructions
-                assert "context tool" in instructions
+                assert "Read the base" in instructions
                 receipt = _launch_record.read_guardian_launch(home, launch.launch_id)
                 assert receipt is not None
                 assert read_thread(home, receipt.session_id) == thread
@@ -810,6 +810,8 @@ def test_two_live_guardians_share_repository_operations(
                 context = json.loads(capsys.readouterr().out)["data"]
                 assert f"You are Guardian {launch.guardian};" in context
                 assert ("# Second profile" in context) == (launch == peer)
+                assert run(["mcp", "context", "-p", "path", str(repo)]) == 0
+                capsys.readouterr()
 
             monkeypatch.setenv(_launch_record.LAUNCH_ID, first.launch_id)
             assert run(["--home", str(home), "mcp", "inbox_write", "-p", "action", "send", "-p", "guardian", "second", "-p", "text", "for the peer"]) == 0
@@ -1402,7 +1404,7 @@ def test_guardian_launch_checks_the_connected_telegram_menu(home: Path, repo: Pa
         before_start(environment)
         if scenario == "pairing":
             instructions = mode_text(repo, environment)
-            assert "context tool" in instructions
+            assert "Read the base" not in instructions
             assert "Pairing channel main. Use legion-telegram to finish pairing." in instructions.splitlines()
         events.append("started account")
         return 0
