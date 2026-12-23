@@ -368,14 +368,9 @@ Connection ───────────────────────
   Mode            topics
 
 Capabilities ─────────────────────────────────────────────────────────
-  ✓ Incoming      brings messages to Legion
-  ✓ Outgoing      carries messages from Legion
-  ✓ Simple mode   the whole channel is one place
-  ✓ Topics mode   separate places inside
-  ✓ Menu          shows your list of commands
-  ✓ Emojis        puts one on your message
-  ✓ Files         carries files, pictures and voice
-  ✓ Text          Markdown
+  Incoming        ✓ text      ✓ files     ✓ menu
+  Outgoing        ✓ text      ✓ Markdown  ✓ files     ✓ emojis
+  Modes           ✓ simple    ✓ topics
 
 Actions ──────────────────────────────────────────────────────────────
   Send a test message
@@ -453,7 +448,7 @@ Actions ────────────────────────
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
 - The state stands on the right in green, yellow or red. A topic that stopped says what to do.
-- Capabilities show the full list. What the channel cannot do is muted and says "no". Nothing can be changed there.
+- Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. Nothing can be changed there.
 - Changing the key and deleting are red and open [the danger box](#the-danger-box).
 - A channel that has [both modes](post.md#connecting-a-channel) shows the row Mode. In simple mode the page has one row, "all messages", and no "Add a topic". Switching to simple mode asks in the danger box when there are topics:
 
@@ -477,6 +472,124 @@ Commands use the same sections, lists and colours, without the header. A command
 When space is tight, the double line goes first, then the wide letters of the name. In the limits the time of the reset goes first, then the bars. After that [lists and tables shrink](console.md#width) as they do today.
 
 JSON holds data only. Files, logs and chat text have the same words and lines without colour.
+
+### Connecting a channel
+
+First the kind. The names and lines come from [the installed skills](post.md#a-channel-from-a-skill):
+
+```text
+Connect a channel ────────────────────────────────────────────────────
+
+❯ Telegram          A bot of yours. You talk to Legion from your phone
+  Own program       Any program on this computer that calls Legion
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+Then the ID and the name, the same for every kind:
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+❯ ID              my-test-bot
+  Name            My test bot
+
+  The ID stays forever. The name can be changed at any time.
+
+Actions ──────────────────────────────────────────────────────────────
+  Continue
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+A skill brings [its own steps for pairing](post.md#pairing). For Telegram these are the token, which stays hidden, and the code:
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+  Bot             My test bot  @my_test_bot
+
+Capabilities ─────────────────────────────────────────────────────────
+  Incoming        ✓ text      ✓ files     ✓ menu
+  Outgoing        ✓ text      ✓ Markdown  ✓ files     ✓ emojis
+  Modes           ✓ simple    ✓ topics
+
+Is it your bot? ──────────────────────────────────────────────────────
+  Your code       482 913
+
+  Send this code to the bot from your phone. It works once,
+  for 10 minutes.
+
+  Waiting for the code…
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+```text
+Connect a channel / Telegram ─────────────────────────────────────────
+
+  Bot             My test bot  @my_test_bot
+  Code sent by    Alex  @alex_example
+
+Is this you? ─────────────────────────────────────────────────────────
+❯ Yes, connect      Only this person can write to Legion here
+  No                Nothing is connected. You get a new code
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+An own program gets its key and answers with its capabilities:
+
+```text
+Connect a channel / Own program ──────────────────────────────────────
+
+  Channel         Fern
+  Address file    ~\.legion\post\address.json
+  Key             ps-EXAMPLE-SHOWN-ONLY-ONCE
+
+  Put both into the settings of the program and start it.
+  The key is shown only now. Nobody can read it later.
+
+  Waiting for the program…
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+```text
+Connect a channel / Own program ──────────────────────────────────────
+
+  Channel         Fern
+
+Capabilities ─────────────────────────────────────────────────────────
+  Incoming        ✓ text      ✓ files     – menu
+  Outgoing        ✓ text      – Markdown  – files     – emojis
+  Modes           ✓ simple    – topics
+
+Connect this program? ────────────────────────────────────────────────
+❯ Yes, connect      It can do what the list says, and nothing else
+  No                Nothing is connected. The key stops
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+Every way ends with the same question:
+
+```text
+Connect a channel / My test bot ──────────────────────────────────────
+
+  ✓ Connected
+
+What is it for? ──────────────────────────────────────────────────────
+❯ ⇄  Talk with a Guardian   You write, a Guardian answers
+  →  Follow the work        Guardians tell you what happens
+  ←  Leave messages         You write, the letters wait
+
+  Decide later
+──────────────────────────────────────────────────────────────────────
+```
+
+- A key is amber, because it is something that only the owner gets.
+- While Legion waits for the other side, the line is yellow and the page goes on by itself.
 
 ## Where the look lives
 

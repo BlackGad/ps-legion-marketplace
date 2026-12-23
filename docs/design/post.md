@@ -450,32 +450,30 @@ What a channel can do is one piece of JSON. [A skill](#a-channel-from-a-skill) k
 ```json
 {
   "capabilities": {
-    "incoming": true,
-    "outgoing": true,
-    "modes": ["simple", "topics"],
-    "menu": true,
-    "emojis": ["👍", "👀", "🎉"],
-    "files": true,
-    "text": "markdown"
+    "incoming": ["text", "files", "menu"],
+    "outgoing": ["text", "markdown", "files", "emojis"],
+    "modes": ["simple", "topics"]
   }
 }
 ```
 
-| Capability | Meaning |
-| --- | --- |
-| `incoming` | Brings messages to Legion |
-| `outgoing` | Carries messages from Legion |
-| `modes` | `simple`: the whole channel is one place. `topics`: it has separate places inside |
-| `menu` | Can show [a menu](#the-menu) |
-| `emojis` | The emojis that a Guardian can put on a message as a reaction |
-| `files` | Can carry files, in each direction that the channel has. A picture and a recorded message are files too |
-| `text` | `markdown` or `plain` |
+| Group | Can hold | Meaning |
+| --- | --- | --- |
+| `incoming`: from the channel to Legion | `text` | Messages |
+| | `files` | Files, pictures and recorded messages |
+| | `menu` | The channel shows [a menu](#the-menu) and brings the choice |
+| `outgoing`: from Legion to the channel | `text` | Messages |
+| | `markdown` | Shows Markdown. Without it Post sends plain text |
+| | `files` | Files, pictures and recorded messages |
+| | `emojis` | A Guardian can put [an emoji](#emojis) on a message |
+| `modes` | `simple` | The whole channel is one place |
+| | `topics` | It has separate places inside |
 
-- A channel needs incoming, outgoing or both, and at least one mode. Anything else that is missing counts as no. Then Post sends plain text and no files.
+- **A direction is supported when its group holds anything.** There is no separate switch for it. A channel needs at least one direction and at least one mode.
 - The pages in `legion` show the full list, also what the channel cannot do.
 - For an own program the owner sees the list before saying yes. Post refuses anything that is not in the accepted list.
 - The program sends its list again each time it starts, because a new version can do more. What is gone counts at once. What is new waits for the owner's yes on the page of the channel, and the rest keeps working meanwhile.
-- To a channel without `files` Post does not accept a letter that has some, and tells the Guardian.
+- Post does not accept a letter with something that the group `outgoing` does not hold, such as a file, and tells the Guardian.
 - The channel splits a long text itself, because it knows its own format.
 
 ### The mode of a channel
@@ -518,7 +516,11 @@ Removing a topic ends its purpose and its right, and its waiting outgoing messag
   "id": "telegram",
   "name": "Telegram",
   "description": "A bot of yours. You talk to Legion from your phone",
-  "capabilities": { "incoming": true, "outgoing": true, "modes": ["simple", "topics"] }
+  "capabilities": {
+    "incoming": ["text", "files", "menu"],
+    "outgoing": ["text", "markdown", "files", "emojis"],
+    "modes": ["simple", "topics"]
+  }
 }
 ```
 
@@ -678,7 +680,7 @@ A Guardian can put an emoji on a message instead of writing one, for example �
 { "id": "e45", "kind": "reaction", "topic": "t7", "message": "m812", "emoji": "👀" }
 ```
 
-- Only an emoji from the list in the [capabilities](#capabilities) is accepted. Otherwise the Guardian gets that list back and can write a message.
+- Which emojis exist is a matter of the channel. If it does not know one, it answers `failed` with the reason, and the Guardian can write a message.
 - A new emoji of the same Guardian on the same message replaces the last one.
 - An emoji from the owner reaches nobody and never counts as a yes.
 
@@ -698,7 +700,7 @@ A program gets the owner's changes as entries too:
 | `topic_delete` | Topic ID |
 | `menu_update` | The whole [menu](#the-menu) |
 
-- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` when it can show a menu.
+- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` with `menu`.
 - A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
 - The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for seven days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
@@ -733,7 +735,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
-- The menu is only for a channel with incoming and outgoing that can show one. An empty list removes it.
+- The menu needs `menu` and outgoing `text`, because Legion answers in the channel. An empty list removes it.
 
 #### Results and message IDs
 

@@ -8,7 +8,7 @@
 | --- | --- |
 | Name and description | "Telegram", "A bot of yours. You talk to Legion from your phone" |
 | [Pairing](post.md#pairing) | Asks for the token of a bot, with the help text "Make a bot with @BotFather in Telegram and paste its token here." `getMe` gives the name, and the address such as `@my_test_bot`. Then it shows a code, and the owner sends it to the bot |
-| [Capabilities](post.md#capabilities) | All of them, with Markdown |
+| [Capabilities](post.md#capabilities) | All of them |
 | Reading | Asks Telegram for new messages. Only one reader per bot is possible |
 | Sending | Text, pictures, voice and files, up to 50 MB from a bot |
 | Emojis | Only those that Telegram allows as a reaction. A bot can put one on each message |
