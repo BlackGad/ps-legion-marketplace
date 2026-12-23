@@ -7,10 +7,18 @@ from typing import Any, BinaryIO, Optional
 
 import pytest
 from cli_runner import run as cli
+from settings_fakes import save_settings
 
+from legion.core import _settings_io
 from legion.core._home import repo_key, run_folder, settings_path
 from legion.core._launch_record import launch_path, publish_launch
-from legion.services.channels import _listener, _telegram
+from legion.core._settings_models import Agent, Provider, Worker
+from legion.services.channels import (
+    _channel,
+    _listener,
+    _receivers,
+    _telegram,
+)
 from legion.services.channels._telegram import TelegramError, parse_updates
 
 BOT_KEY = "123456:secret-token"
@@ -28,7 +36,13 @@ def own_launch(home: Path, repo: Path, *, pid: int | None = None, tool: str = "c
     settings = home / ".legion/configuration/personalisation.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(
-        '{"schemaVersion":1,"agents":[],"channels":[{"id":"main","kind":"telegram","target":"42","guardian":"fixture"}]}',
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "agents": [{"id": "account-a", "tool": tool, "configDir": str(home / "client")}],
+                "channels": [{"id": "main", "kind": "telegram", "target": "42", "guardian": "fixture"}],
+            }
+        ),
         encoding="utf-8",
     )
     registration = write_registration(home, repo, os.getpid() if pid is None else pid, tool, guardian)
@@ -60,6 +74,30 @@ def test_listener_refuses_missing_dead_wrong_tool_wrong_repo_foreign_guardian_or
     assert not (tmp_path / ".legion/channels").exists()
 
 
+@pytest.mark.parametrize("change", ["removed", "tool", "foundry", "ssh", "container"])
+def test_telegram_listener_requires_configured_local_subscription(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], change: str) -> None:
+    own_launch(tmp_path, tmp_path)
+    settings = _settings_io.load(tmp_path)
+    agent = settings.agents[0]
+    if change == "removed":
+        settings.agents.clear()
+    elif change == "tool":
+        agent.tool = "claude"
+    elif change == "foundry":
+        agent.provider = Provider.model_validate({"kind": "foundry", "endpoint": "https://example.invalid", "default": "a", "deployments": [{"name": "a"}]})
+    elif change == "ssh":
+        settings.workers = [Worker(id="fixture-worker", identity="b" * 32, os="linux")]
+        settings.agents = [Agent.model_validate({"id": agent.id, "tool": agent.tool, "worker": "fixture-worker"})]
+    else:
+        agent.worker = "container"
+    save_settings(tmp_path, settings)
+    monkeypatch.setattr(_telegram, "call_bot", lambda *_: pytest.fail("refused launch tried polling"))
+
+    # With no token file, reaching the token reader would report a missing token instead.
+    assert cli(listener_words(tmp_path, tmp_path)) == 5
+    assert capsys.readouterr().err == f"channel: launch {LAUNCH_ID!r} does not own channel 'main' in this repository\n"
+
+
 @pytest.mark.parametrize(("case", "expected"), [("bot.pid", 3), ("listener.pid", 3), ("unreadable", 5), (409, 3), (401, 4)])
 def test_listener_conflict_and_unauthorized_have_distinct_exits(
     tmp_path: Path, bot_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: int | str, expected: int
@@ -79,8 +117,12 @@ def test_listener_conflict_and_unauthorized_have_distinct_exits(
     error = capsys.readouterr().err
     if case == 409:
         assert error == "telegram: another program is polling this bot (Conflict: terminated by other getUpdates request)\n"
-    else:
+    elif case == 401:
         assert error.startswith("telegram: ")
+    elif case == "unreadable":
+        assert "cannot read" in error
+    else:
+        assert error == "telegram receiver claim is already held\n"
     if case != "listener.pid":
         assert not (bot_folder / "listener.pid").exists()
 
@@ -323,7 +365,7 @@ def test_invalid_settings_at_start_refuses_without_echoing_file_contents(tmp_pat
     script = Script()
     assert _listener.run("main", tmp_path, LAUNCH_ID, post=script, home=tmp_path) == 5
     assert not script.calls
-    assert capsys.readouterr().err == "telegram: cannot read valid Legion settings\n"
+    assert capsys.readouterr().err == "channel: cannot read valid Legion settings\n"
 
 
 def test_pid_file_is_claimed_exclusively(tmp_path: Path, bot_folder: Path) -> None:
@@ -339,3 +381,20 @@ def test_pid_file_is_claimed_exclusively(tmp_path: Path, bot_folder: Path) -> No
 
     assert _listener.run("main", tmp_path, LAUNCH_ID, post=post, home=tmp_path) == 0
     assert not path.exists()
+
+
+def test_receiver_claim_is_neutral_and_checks_all_receiver_paths(tmp_path: Path) -> None:
+    listener = tmp_path / "listener.pid"
+    bot = tmp_path / "bot.pid"
+    bot.write_text(str(os.getpid()), encoding="ascii")
+    assert not _receivers.claim_pid_file(listener, [listener, bot], tmp_path)
+    assert not listener.exists()
+    bot.write_bytes(b"\xff")
+    with pytest.raises(_channel.ChannelError, match="cannot read") as caught:
+        _receivers.claim_pid_file(listener, [listener, bot], tmp_path)
+    assert "telegram" not in str(caught.value).lower()
+    bot.unlink()
+    assert _receivers.claim_pid_file(listener, [listener, bot], tmp_path)
+    assert not _receivers.claim_pid_file(bot, [listener, bot], tmp_path)
+    _receivers.release_pid_file(listener, os.getpid(), tmp_path)
+    assert not listener.exists()

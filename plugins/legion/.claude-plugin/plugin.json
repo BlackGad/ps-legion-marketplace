@@ -1,4 +1,18 @@
 {
+  "mcpServers": {
+    "teams": {
+      "type": "stdio",
+      "command": "legion",
+      "args": ["channel", "serve", "--kind", "teams"],
+      "env": {
+        "LEGION_HOME": "${LEGION_HOME:-}",
+        "LEGION_LAUNCH_ID": "${LEGION_LAUNCH_ID:-}",
+        "LEGION_ROLE": "${LEGION_ROLE:-}",
+        "LEGION_TASK": "${LEGION_TASK:-}"
+      }
+    }
+  },
+  "channels": [{"server": "teams", "displayName": "Teams"}],
   "name": "legion",
   "version": "0.54.0",
   "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod."

@@ -78,7 +78,19 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert shutdowns == [True]
 
             def request_to_door(request: httpx.Request) -> httpx.Response:
-                return client.request(request.method, request.url, headers=request.headers)
+                # The test client may run on another HTTP library when an
+                # optional extra installs one, so pass plain values across.
+                answer = client.request(
+                    request.method,
+                    str(request.url),
+                    headers=dict(request.headers),
+                )
+
+                return httpx.Response(
+                    answer.status_code,
+                    headers=dict(answer.headers),
+                    content=answer.content,
+                )
 
             status_client = httpx.Client(transport=httpx.MockTransport(request_to_door))
             with monkeypatch.context() as patch:

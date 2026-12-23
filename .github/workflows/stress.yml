@@ -48,7 +48,7 @@ jobs:
           failed=0
           mkdir -p stress-results
           for n in $(seq 1 "$REPEATS"); do
-            uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n 6 -m integration --junitxml="stress-results/junit-$n.xml" || failed=1
+            uv run --project plugins/legion --frozen --extra mcp --extra host --extra teams --group dev pytest -n 6 -m integration --junitxml="stress-results/junit-$n.xml" || failed=1
           done
           exit $failed
       - if: always()

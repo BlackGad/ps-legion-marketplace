@@ -67,7 +67,7 @@ uv run --no-project python tools/check.py
 Run the process tests marked `integration` from the repository root with the same project environment. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh`; without it the PowerShell 7 cases skip. On Windows the process tests also parse `install.ps1` and `remote.ps1` with Windows PowerShell 5.1.
 
 ```powershell
-uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -m integration
+uv run --project plugins/legion --frozen --extra mcp --extra host --extra teams --group dev pytest -m integration
 ```
 
 Parallel worktrees each need their own `UV_PROJECT_ENVIRONMENT` (for example `.legion/temp/python/env-<lane>`): a shared environment's editable install can point at another worktree.

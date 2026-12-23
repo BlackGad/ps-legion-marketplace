@@ -6,7 +6,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -84,18 +84,38 @@ def plugin_version(plugin_root: Path) -> str:
         raise UvToolError(str(error)) from error
 
 
-# The version of the installed legion tool, or None when uv lists none.
-def installed_version(uv: str, *, updating: bool = False) -> Optional[str]:
-    result = run_command(uv, ["tool", "list"])
+def _installed_tool(uv: str, *, extras: Literal["optional", "required"] | None = None, updating: bool = False) -> str | None:
+    # uv can report argument errors before applying --color.
+    result = run_command(uv, ["tool", "list", *(["--show-extras"] if extras else []), "--color", "never"], env=launch_environment() | {"NO_COLOR": "1"})
     if result.exit_code != 0:
-        if updating:
-            raise UvToolError(f"Could not list installed uv tools (exit {result.exit_code}). Check uv and retry.")
-        return None
+        if extras is None:
+            if updating:
+                raise UvToolError(f"Could not list installed uv tools (exit {result.exit_code}). Check uv and retry.")
+            return None
+        if result.exit_code == 2 and result.error.partition("\n")[0].rstrip() == "error: unexpected argument '--show-extras' found":
+            if extras == "required":
+                raise UvToolError("legion install --teams needs a newer uv. Update uv with `uv self update` or your package manager, then try again.")
+            # Legion only enables Teams with a uv that can report installed extras.
+            return None
+        raise UvToolError("Could not check installed Legion extras. Use a uv version that supports `uv tool list --show-extras`.")
     for line in result.output.splitlines():
         words = line.split()
         if len(words) > 1 and words[0] == TOOL and words[1].startswith("v"):
-            return words[1].removeprefix("v")
+            return line
     return None
+
+
+# The version of the installed legion tool, or None when uv lists none.
+def installed_version(uv: str, *, updating: bool = False) -> Optional[str]:
+    line = _installed_tool(uv, updating=updating)
+    return line.split()[1].removeprefix("v") if line else None
+
+
+# Read uv's selection from its tool environment, including for callers outside the tool.
+def installed_teams(uv: str, *, require_support: bool = False) -> bool:
+    line = _installed_tool(uv, extras="required" if require_support else "optional") or ""
+    extras = line.partition(" [extras: ")[2].partition("]")[0]
+    return any(extra.strip() == "teams" for extra in extras.split(","))
 
 
 def bin_directory(uv: str) -> Optional[Path]:
@@ -314,20 +334,23 @@ def _service_for(uv: str, home: Path) -> Optional[InstalledHost]:
     return None if login_fenced() else InstalledHost(uv, home)
 
 
-def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False, update_shell: bool = False, worker: bool = False) -> CommandPlan:
+def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updating: bool = False, update_shell: bool = False, worker: bool = False, teams: bool = False) -> CommandPlan:
     version = plugin_version(root)
     installed = installed_version(uv, updating=updating)
+    teams_needed = teams and not installed_teams(uv, require_support=True)
     extras = ["mcp"] if worker else ["mcp", "host"]
     service = _service_for(uv, home) if "host" in extras else None
     path = home / SOURCE_RECEIPT
     refresh = receipt is not None and (not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt)
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
-    if refresh:
-        installed = None
-    check = service.check() if service is not None and installed == version else None
-    repair_path = installed == version and update_shell and path_repair_needed(uv)
-    return CommandPlan(uv, version, installed, extras, service, check, receipt, updating, update_shell, repair_path)
+    current = None if refresh or teams_needed else installed
+    check = service.check() if service is not None and current == version else None
+    repair_path = current == version and update_shell and path_repair_needed(uv)
+    plan = CommandPlan(uv, version, current, extras, service, check, receipt, updating, update_shell, repair_path)
+    if teams or (not worker and installed is not None and plan.replace and installed_teams(uv)):
+        return replace(plan, extras=[*extras, "teams"])
+    return plan
 
 
 def preview_command(root: Path, plan: CommandPlan) -> list[str]:

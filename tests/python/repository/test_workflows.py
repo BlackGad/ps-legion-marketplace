@@ -51,7 +51,7 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
 def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
     assert run_gate() == 0
-    uv = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
+    uv = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--extra", "teams", "--group", "dev"]
     assert all(command[: len(uv)] == uv for command in calls)
     lint, formatting, types, unit = (command[len(uv) :] for command in calls)
     assert lint[:2] == ["ruff", "check"]
@@ -332,7 +332,7 @@ def test_integration_process_matrix_and_gate() -> None:
     assert selected
     assert len(selected) == len(set(selected))
     assert all((REPO / path).is_file() for path in selected)
-    assert "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
+    assert "uv run --project plugins/legion --frozen --extra mcp --extra host --extra teams --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
     assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]

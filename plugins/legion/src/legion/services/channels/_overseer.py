@@ -15,7 +15,12 @@ from typing import Literal, Optional
 
 import click
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    TypeAdapter,
+)
 
 from legion.core import (
     _home,
@@ -55,6 +60,7 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
+from legion.services.channels._provider import ProviderError, load_provider
 from legion.services.repository import _repository
 
 WINDOWS = sys.platform == "win32"
@@ -94,6 +100,7 @@ class Launch(BaseModel):
     channels: dict[str, str] = Field(default_factory=dict)
     pairing: tuple[str, str] | None = None
     launch_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
+    _vault_checked: bool = PrivateAttr(default=False)
 
 
 _HISTORY = TypeAdapter(dict[str, LastLaunch])
@@ -191,10 +198,21 @@ def _select(settings: PersonalisationSettings, account: Optional[str], tool: Opt
         click.echo(f"Type a number from 1 to {len(eligible)}.")
 
 
-def _default_channel(settings: PersonalisationSettings, agent: Agent, guardian: str) -> tuple[str, ...]:
+def _default_channels(settings: PersonalisationSettings, agent: Agent, guardian: str) -> tuple[str, ...]:
     if agent.provider is not None:
         return ()
     return tuple(channel.id for channel in settings.channels if channel.guardian == guardian and agent.tool in _channel._descriptor(channel.kind).tools)
+
+
+def _unsupported_channel(settings: PersonalisationSettings, agent: Agent, guardian: str) -> str | None:
+    for row in settings.channels:
+        if row.guardian != guardian:
+            continue
+        descriptor = _channel._descriptor(row.kind)
+        if descriptor.uses_vault and (agent.provider is not None or agent.tool not in descriptor.tools):
+            names = " or ".join(tool_label(tool) for tool in descriptor.tools)
+            return f"{row.kind.capitalize()} channel {row.id} needs a local {names} subscription account"
+    return None
 
 
 def _launch(
@@ -215,7 +233,6 @@ def _launch(
     resume = bool(session_args and saved_session and session == saved_session)
     full_home = str(_home.full_path(home))
     launch = Launch(account=agent.id, tool=agent.tool, home=full_home, arguments=session_args, guardian=guardian, environment={"LEGION_HOME": full_home}, pairing=pairing)
-    integrations = []
     if channels and agent.provider is not None:
         raise OverseerError(f"account '{agent.id}' runs through Foundry: channels are not available on third-party providers")
     for channel_id in dict.fromkeys(channels):
@@ -224,26 +241,32 @@ def _launch(
         if agent.tool not in descriptor.tools:
             raise OverseerError(f"channel '{binding.id}' does not support tool '{agent.tool}'")
         launch.channels[binding.kind] = binding.id
-        integrations.append(descriptor.tools[agent.tool])
-    if pairing is not None:
-        integrations.append(_channel._descriptor(pairing[0]).tools[agent.tool])
-    channel_args = [arg for ref in integrations for arg in ref.attach]
     name_args = tool.overseer_name_args
     if name_args is not None and (not resume or name_args.on_resume):
         name = f"{guardian} · {repo.name}" if guardian else repo.name
         launch.arguments.extend(argument.replace("{name}", name) for argument in name_args.arguments)
-    launch.arguments.extend([*arguments, *channel_args, *tool.overseer_args])
-    if separator := next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None):
-        launch.arguments.append(separator)
-    launch.arguments.append("continue as the overseer")
+    launch.arguments.extend([*arguments, *tool.overseer_args, "continue as the overseer"])
     return launch, "" if tool.hooks.thread_evidence else session, resume
 
 
+def _admitted_arguments(launch: Launch, tool: str) -> list[str]:
+    kinds = [launch.pairing[0]] if launch.pairing is not None else launch.channels
+    if not kinds:
+        return launch.arguments
+    # Only admitted channels contribute managed arguments. Leave the owner's literal arguments intact.
+    integrations = [_channel._descriptor(kind).tools[tool] for kind in kinds]
+    arguments = launch.arguments.copy()
+    before_overseer = -1 - len(get_tool(tool).overseer_args)
+    arguments[before_overseer:before_overseer] = [arg for ref in integrations for arg in ref.attach]
+    if separator := next((ref.prompt_separator for ref in integrations if ref.prompt_separator), None):
+        arguments.insert(-1, separator)
+    return arguments
+
+
 def _token_path(folder: Path, state: ChannelState, home: Path) -> Path:
-    token = folder / state.token_file
-    if not _home.owner_path_safe(token, home):
-        raise OverseerError(_home.link_refusal(token))
-    return token
+    if state.token_file is None:
+        raise OverseerError("the channel descriptor requires a token file for this operation")
+    return _channel.token_path(folder, state.token_file, home, OverseerError)
 
 
 def _require_token(folder: Path, state: ChannelState, home: Path) -> None:
@@ -257,7 +280,8 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
     for kind, channel_id in launch.channels.items():
-        if not any(row.id == channel_id and row.kind == kind and row.guardian == launch.guardian for row in settings.channels):
+        row = next((row for row in settings.channels if row.id == channel_id and row.kind == kind and row.guardian == launch.guardian), None)
+        if row is None:
             raise OverseerError(CHANNEL_CHANGED)
         descriptor = _channel._descriptor(kind)
         if agent.tool not in descriptor.tools:
@@ -265,11 +289,37 @@ def _admit_channels(settings: PersonalisationSettings, agent: Agent, launch: Lau
         state = descriptor.states.get(agent.tool)
         if state is not None:
             folder = _home.channel_folder(state.folder, channel_id, home)
-            _require_token(folder, state, home)
-            for filename in descriptor.receiver_pid_files.values():
-                _receivers.check_receiver(folder / filename, home)
+            if state.credential == "os-vault":
+                load_provider(kind).read_binding(home, row)
+            else:
+                _require_token(folder, state, home)
+            for path in _channel.receiver_paths(folder, descriptor):
+                _receivers.check_receiver(path, home)
             folders[kind] = folder
     return folders
+
+
+def _check_launch_vault(launch: Launch, *, console_fallback: bool = False) -> None:
+    if launch._vault_checked:
+        return
+    home = Path(launch.home)
+    for kind, channel_id in list(launch.channels.items()):
+        provider = _channel.vault_provider(kind)
+        if provider is None:
+            continue
+        row = _owned_channel(_settings_io.load(home), channel_id, launch.guardian)
+        if row.kind != kind:
+            raise OverseerError(CHANNEL_CHANGED)
+        try:
+            provider.vault_ready(home, row)
+        except ProviderError as error:
+            if not console_fallback:
+                raise
+            del launch.channels[kind]
+            action = f"starting without {kind.capitalize()}" if launch.channels else "starting console only"
+            click.echo(f"{error}; {action}", err=True)
+        else:
+            launch._vault_checked = True
 
 
 def _environment(launch: Launch) -> dict[str, str]:
@@ -335,25 +385,29 @@ def _select_guardian(repo: Path, home: Path, explicit: str | None) -> tuple[str,
     return guardian, "first", profile
 
 
+def _check_selection(repo: Path, home: Path, guardian: str, selection: GuardianSelection, profile: str | None) -> str | None:
+    assigned = _repository.read_guardian(repo, home)
+    if assigned is None and selection == "assigned":
+        raise _missing_guardian(repo)
+    if assigned is not None and assigned != guardian and selection != "explicit":
+        raise OverseerError("the assigned Guardian changed during launch; run legion again")
+    _check_admission(home, guardian, profile)
+    return assigned
+
+
 @contextmanager
-def _claim_repository(repo: Path, home: Path, launch: Launch) -> Iterator[str]:
-    if launch.had_scaffold and not (repo / ".legion").exists():
+def _claim_repository(repo: Path, home: Path, guardian: str, *, selection: GuardianSelection, profile: str | None, had_scaffold: bool) -> Iterator[str]:
+    if had_scaffold and not (repo / ".legion").exists():
         raise OverseerError("this repository was dismissed during launch; run legion again")
     _repository.check_guardian_untracked(repo)
-    assigned = _repository.read_guardian(repo, home)
-    guardian = launch.guardian
-    if assigned is None and launch.selection == "assigned":
-        raise _missing_guardian(repo)
-    if assigned is not None and assigned != guardian and launch.selection != "explicit":
-        raise OverseerError("the assigned Guardian changed during launch; run legion again")
-    _check_admission(home, guardian, launch.profile)
+    assigned = _check_selection(repo, home, guardian, selection, profile)
     # The caller checks the channel and prepares the project when needed before committing the claim.
     yield guardian
     if assigned is None:
         for line in _repository.write_guardian(repo, guardian):
             click.echo(line)
-    if launch.profile is not None:
-        _home.create_guardian(home, guardian, launch.profile)
+    if profile is not None:
+        _home.create_guardian(home, guardian, profile)
 
 
 def _pairing_descriptor(kind: str) -> tuple[ChannelDescriptor, ChannelState]:
@@ -364,12 +418,16 @@ def _pairing_descriptor(kind: str) -> tuple[ChannelDescriptor, ChannelState]:
     return descriptor, state
 
 
-def _check_pairing_rows(settings: PersonalisationSettings, kind: str, channel: str, guardian: str | None) -> None:
-    if any(row.id == channel for row in settings.channels):
+def _check_pairing_rows(settings: PersonalisationSettings, channel: str, guardian: str | None, kind: str) -> Channel | None:
+    existing = next((row for row in settings.channels if row.id == channel), None)
+    if existing is not None:
+        if kind == existing.kind and _channel.vault_provider(kind) and guardian in (None, existing.guardian):
+            return existing
         raise OverseerError(f"channel {channel} already exists")
     for row in settings.channels:
         if guardian is not None and row.kind == kind and row.guardian == guardian:
             raise OverseerError(f"{guardian} already owns {kind} channel {row.id}")
+    return None
 
 
 def _check_pairing_agent(agent: Agent, required: str) -> None:
@@ -395,7 +453,7 @@ def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path,
 
 
 def _admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, guardian: str, kind: str, channel: str, registration: ExitStack) -> tuple[Path, bool]:
-    _check_pairing_rows(settings, kind, channel, guardian)
+    _check_pairing_rows(settings, channel, guardian, kind)
     descriptor, state = _pairing_descriptor(kind)
     _check_pairing_agent(agent, descriptor.pairing_tool or "")
     token, lock = _pairing_paths(home, state, channel)
@@ -418,12 +476,17 @@ def _create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None
     except FileExistsError:
         if not folder.is_dir():
             raise
+    _pairing_instructions(kind, token, pairing_command)
+
+
+def _pairing_instructions(kind: str, token: Path | None = None, pairing_command: str = "") -> None:
     pairing = _channel._descriptor(kind).pairing
     if pairing is None:
-        click.echo(f"Save the credential privately in {token}, then run {pairing_command}.")
+        if token is not None:
+            click.echo(f"Save the credential privately in {token}, then run {pairing_command}.")
         return
     for step in pairing.steps:
-        click.echo(step.format(token_path=token, command=pairing_command))
+        click.echo(step if token is None else step.format(token_path=token, command=pairing_command))
 
 
 def _launch_command(repo: Path, serialized: str) -> list[str]:
@@ -452,19 +515,20 @@ def _announce_context_size(home: Path, context: GuardianLaunch) -> None:
 
 
 def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_command: str = "this again") -> int:
+    _check_launch_vault(launch)
     launch.had_scaffold = launch.had_scaffold or (repo / ".legion").exists()
     if WINDOWS and not in_place:
         # Terminal rejoins arguments without escaping embedded quotes. Carry the JSON as one word.
         serialized = launch.model_dump_json()
         if _run.terminal_accepts([str(repo), sys.executable, serialized]) and (terminal := shutil.which("wt")):
-            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], check=False).returncode
+            return subprocess.run([terminal, "new-tab", "-d", str(repo), *_launch_command(repo, serialized)], env=_channel.command_environment(), check=False).returncode
     home = Path(launch.home)
     lock = _home.guardians_lock(home)
     with ExitStack() as registration:
         with FileLock(lock):
             clean_context_folders(home)
             needs_token = None
-            with _claim_repository(repo, home, launch) as guardian:
+            with _claim_repository(repo, home, launch.guardian, selection=launch.selection, profile=launch.profile, had_scaffold=launch.had_scaffold) as guardian:
                 settings = _settings_io.load(home)
                 try:
                     agent = _channel.require_agent(settings, launch.account)
@@ -481,6 +545,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
                         folders[kind] = token.parent
                     else:
                         needs_token = kind, token
+                arguments = _admitted_arguments(launch, agent.tool)
                 if launch.setup_project:
                     _prepare_repository(repo)
             if needs_token is not None:
@@ -512,7 +577,7 @@ def start_launch(repo: Path, launch: Launch, *, in_place: bool = False, pairing_
 
             code = run_account(
                 agent,
-                launch.arguments,
+                arguments,
                 home,
                 cwd=repo,
                 environment=_environment(launch),
@@ -556,11 +621,12 @@ def _prepare_repository(repo: Path) -> None:
 def _pairing_state(settings: PersonalisationSettings, pair: str, kind: str, home: Path, guardian: str | None = None) -> None:
     if not re.fullmatch(NAME_PATTERN, pair):
         raise OverseerError(f"id '{pair}' must match ^{NAME_PATTERN}$")
-    _, state = _pairing_descriptor(kind)
+    state = None if _channel.vault_provider(kind) else _pairing_descriptor(kind)[1]
     if not interactive():
         raise OverseerError("pairing requires an interactive terminal")
-    _check_pairing_rows(settings, kind, pair, guardian)
-    _pairing_paths(home, state, pair)
+    _check_pairing_rows(settings, pair, guardian, kind)
+    if state is not None:
+        _pairing_paths(home, state, pair)
 
 
 def _pairing_agents(settings: PersonalisationSettings, required: str | None) -> list[Agent]:
@@ -599,6 +665,22 @@ def _pairing_channels(settings: PersonalisationSettings, kind: str, state: Chann
             if entry.name not in bound and re.fullmatch(NAME_PATTERN, entry.name) and not _home.is_reparse(entry) and entry.is_dir():
                 channels[entry.name] = None
     return channels
+
+
+def _pairing_kinds(settings: PersonalisationSettings, guardian: str, account: str | None, tool: str | None, arguments: tuple[str, ...]) -> list[tuple[str, str]]:
+    owned = {row.kind for row in settings.channels if row.guardian == guardian}
+    kinds = []
+    # Keep the file-backed actions in their usual order before the optional console action.
+    for descriptor in sorted(_channel.descriptors(), key=lambda item: item.uses_vault):
+        if descriptor.pairing is None or descriptor.id in owned:
+            continue
+        if descriptor.uses_vault:
+            available = not (account or tool or arguments) and load_provider(descriptor.id).installed()
+        else:
+            available = tool in (None, descriptor.pairing_tool) and any(account is None or agent.id == account for agent in _pairing_agents(settings, descriptor.pairing_tool))
+        if available:
+            kinds.append((descriptor.id, descriptor.pairing.label))
+    return kinds
 
 
 def _ask_pairing(settings: PersonalisationSettings, home: Path, guardian: str, kinds: list[tuple[str, str]]) -> tuple[str, str] | None:
@@ -654,6 +736,50 @@ def _start_pairing(repo: Path, home: Path, launch: Launch, *, needs_setup: bool,
     return code
 
 
+def _pair_console(repo: Path, home: Path, channel: str, guardian: str, kind: str, *, selection: GuardianSelection, profile: str | None, needs_setup: bool) -> int:
+    if needs_setup and not _confirm_repository_setup(retry=profile is not None):
+        return 0
+    provider = load_provider(kind)
+    had_scaffold = (repo / ".legion").exists()
+    lock = _home.guardians_lock(home)
+    with ExitStack() as claim:
+        try:
+            with FileLock(lock):
+                _repository.check_guardian_untracked(repo)
+                _check_selection(repo, home, guardian, selection, profile)
+                existing = _check_pairing_rows(_settings_io.load_or_empty(home), channel, guardian, kind)
+                pid_file = provider.reserve(home, channel, claim, for_pairing=True)
+        except _channel.ChannelError as error:
+            raise OverseerError(str(error)) from None
+
+        def current() -> PersonalisationSettings:
+            _check_selection(repo, home, guardian, selection, profile)
+            settings = _settings_io.load_or_empty(home)
+            if _check_pairing_rows(settings, channel, guardian, kind) != existing:
+                raise OverseerError(f"channel {channel} changed during pairing; run legion again")
+            identity = _channel.read_receiver(pid_file, home)
+            if identity and identity[0] == os.getpid():
+                return settings
+            raise OverseerError(f"{kind.capitalize()} receiver claim for channel {channel} changed; run legion again")
+
+        def verify() -> None:
+            with FileLock(lock):
+                current()
+
+        def publish(key: str) -> None:
+            with FileLock(lock), _settings_io.writer(home, require_existing=False):
+                settings = current()
+                with _claim_repository(repo, home, guardian, selection=selection, profile=profile, had_scaffold=had_scaffold):
+                    if needs_setup:
+                        _prepare_repository(repo)
+                if existing is None:
+                    settings.channels.append(Channel(id=channel, kind=kind, guardian=guardian, target=key))
+                    _settings_io.save_locked(home, settings)
+
+        _pairing_instructions(kind)
+        return provider.pair(home, channel, existing, verify, publish)
+
+
 def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, connection: str) -> None:
     if _stop_event.stop_raised(home):
         return
@@ -661,6 +787,15 @@ def _report_launch_result(code: int, home: Path, repo: Path, launch: Launch, con
         click.echo(error_line(f"the launch failed with exit code {code}"), err=True)
     else:
         click.echo(f"launched {launch.account} ({launch.tool}) in {repo}, {connection}")
+
+
+def _check_channel_options(pair: str | None, kind: str | None, channels: tuple[str, ...], no_channel: bool) -> None:
+    if pair is not None and (channels or no_channel):
+        raise OverseerError("--pair cannot be combined with --channel or --no-channel")
+    if pair is None and kind is not None:
+        raise OverseerError("--kind requires --pair")
+    if channels and no_channel:
+        raise OverseerError("choose --channel or --no-channel, not both")
 
 
 def run(
@@ -677,50 +812,43 @@ def run(
     pair: str | None = None,
     kind: str | None = None,
 ) -> int:
-    if pair is not None and (channels or no_channel):
-        raise OverseerError("--pair cannot be combined with --channel or --no-channel")
-    if pair is None and kind is not None:
-        raise OverseerError("--kind requires --pair")
-    if channels and no_channel:
-        raise OverseerError("choose --channel or --no-channel, not both")
+    _check_channel_options(pair, kind, channels, no_channel)
     try:
         repo = _repository.code_root(repo)
     except _repository.RepositoryError:
         raise OverseerError("not a git repository; run legion inside one") from None
-    if not _home.settings_path(home).is_file():
-        raise OverseerError(NO_ACCOUNTS)
-    settings = _settings_io.load(home)
     pairing_kind = "telegram" if kind is None else kind
+    console_pairing = pair is not None and _channel.vault_provider(pairing_kind) is not None
+    if not console_pairing and not _home.settings_path(home).is_file():
+        raise OverseerError(NO_ACCOUNTS)
+    settings = _settings_io.load_or_empty(home) if console_pairing else _settings_io.load(home)
     if pair is not None:
-        _pairing_state(settings, pair, pairing_kind, home)
-        _check_pairing_account(settings, pairing_kind, account, tool)
+        _pairing_state(settings, pair, pairing_kind, home, guardian if console_pairing else None)
+        if not console_pairing:
+            _check_pairing_account(settings, pairing_kind, account, tool)
+        elif account or tool or arguments:
+            raise OverseerError(f"{pairing_kind.capitalize()} pairing uses the local console; omit --account, --tool and --argument")
     project = repo / _repository.PROJECT_FILE
     scaffold = repo / ".legion"
     had_scaffold = scaffold.exists()
-    needs_setup = any(not (scaffold / name).is_file() for name in _home.REQUIRED_FILES)
-    if project.exists():
+    needs_setup = not project.exists()
+    if not needs_setup:
         _validate_project(project)
     guardian, selection, profile = _select_guardian(repo, home, guardian)
     _check_admission(home, guardian, profile)
     pairing_command = "this again"
     if selection == "first" and pair is None and not (pick or channels or no_channel):
-        owned = {row.kind for row in settings.channels if row.guardian == guardian}
-        kinds = [
-            (descriptor.id, descriptor.pairing.label)
-            for descriptor in _channel.descriptors()
-            if descriptor.pairing is not None
-            and descriptor.id not in owned
-            and tool in (None, descriptor.pairing_tool)
-            and any(account is None or agent.id == account for agent in _pairing_agents(settings, descriptor.pairing_tool))
-        ]
+        kinds = _pairing_kinds(settings, guardian, account, tool, arguments)
         if kinds:
             pairing = _ask_pairing(settings, home, guardian, kinds)
-            no_channel = pairing is None and not owned
+            no_channel = pairing is None and not any(row.guardian == guardian for row in settings.channels)
             if pairing is not None:
                 pairing_kind, pair = pairing
                 pairing_command = f"legion --pair {pair} --kind {pairing_kind}"
     if pair is not None:
-        _check_pairing_rows(settings, pairing_kind, pair, guardian)
+        _check_pairing_rows(settings, pair, guardian, pairing_kind)
+        if _channel.vault_provider(pairing_kind):
+            return _pair_console(repo, home, pair, guardian, pairing_kind, selection=selection, profile=profile, needs_setup=needs_setup)
         required = _channel._descriptor(pairing_kind).pairing_tool
         eligible = settings.model_copy(update={"agents": _pairing_agents(settings, required)})
         selected = _select(eligible, account, required, (), None, guardian)
@@ -736,6 +864,7 @@ def run(
     if needs_setup and not _confirm_repository_setup(retry=profile is not None):
         return 0
     launch.setup_project = needs_setup
+    _check_launch_vault(launch, console_fallback=True)
     connection = ", ".join(f"channel {channel}" for channel in launch.channels.values()) or "console only"
     click.echo(f"{'resuming' if resume else 'starting'} overseer: {launch.account}, {connection}", err=True)
     code = start_launch(repo, launch, in_place=not account)
@@ -768,7 +897,9 @@ def _select_launch(
         arguments = tuple(last.arguments)
         saved_session = last.session
     if not no_channel:
-        channels = tuple(dict.fromkeys((*channels, *_default_channel(settings, selected, guardian))))
+        channels = channels or _default_channels(settings, selected, guardian)
+        if not channels and (reason := _unsupported_channel(settings, selected, guardian)) is not None:
+            click.echo(f"{reason}; starting console only", err=True)
     launch, session, resume = _launch(settings, selected, channels, arguments, saved_session, home, repo=repo, guardian=guardian)
     launch.saved = LastLaunch(
         account=selected.id,

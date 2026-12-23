@@ -51,10 +51,17 @@ def account_list(report: StatusReport, *, show_folder: bool = False) -> tuple[li
     return report.accounts, list_lines("accounts", rows)
 
 
-def channel_list(report: StatusReport) -> tuple[list[ChannelStatus], list[str]]:
+def channel_list(report: StatusReport, *, show_readiness: bool = False) -> tuple[list[ChannelStatus], list[str]]:
     if not report.channels:
         return [], ["No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"]
-    rows = [[channel.id, channel.kind, channel.guardian, f"supports: {', '.join(channel.tools) or 'none'}"] for channel in report.channels]
+    rows = []
+    for channel in report.channels:
+        detail = f"supports: {', '.join(channel.tools) or 'none'}"
+        if show_readiness and channel.teams is not None:
+            teams = channel.teams
+            receiver = "running" if teams.receiver_running else "stopped"
+            detail += f"  (binding {teams.binding}, dependencies {teams.extra}, vault {teams.vault}, receiver {receiver}, socket {teams.socket})"
+        rows.append((channel.id, channel.kind, channel.guardian, detail))
     return report.channels, list_lines("channels", rows)
 
 
@@ -114,7 +121,7 @@ def status_lines(report: StatusReport, *, legion: str = "legion") -> list[str]:
             )
         )
     if report.channels:
-        lines.extend(channel_list(report)[1])
+        lines.extend(channel_list(report, show_readiness=True)[1])
     if report.guardians:
         rows = []
         for guardian in report.guardians:

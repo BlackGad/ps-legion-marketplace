@@ -53,7 +53,7 @@ class InstalledTool:
         else:
             assert command == "uv"
             match list(args):
-                case ["tool", "list"]:
+                case ["tool", "list", "--color", "never"] | ["tool", "list", "--show-extras", "--color", "never"]:
                     output = f"legion v{self.version}" if self.version else ""
                 case ["tool", "dir"]:
                     output = str(self.root)

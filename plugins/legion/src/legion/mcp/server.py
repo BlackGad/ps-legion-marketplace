@@ -57,6 +57,7 @@ from legion.services.channels import (
     _queue,
     _telegram,
 )
+from legion.services.channels._provider import load_provider
 from legion.services.channels._telegram import OutgoingFile
 from legion.services.dispatch import (
     CollectResult,
@@ -311,6 +312,11 @@ def _add_channel_tools(server: FastMCP, home: Path | None) -> None:
 
         def write() -> Sent:
             _, row = _channel.owned_channel(channel_home, "channel_write")
+            if row.kind != "telegram":
+                provider = load_provider(row.kind)
+                if action == "send":
+                    return Sent(ids=provider.send(channel_home, row, deadline, text=text, fmt=format, reply_to=reply_to, files=files))
+                return Sent(ids=provider.react(channel_home, row, deadline, message=message, emoji=emoji))
             if action == "send":
                 return Sent(ids=_telegram.send(row.id, row.target, text, format, reply_to, files or [], home=channel_home, deadline=deadline))
             assert message is not None  # Required by action validation.

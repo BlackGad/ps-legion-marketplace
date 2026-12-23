@@ -26,7 +26,9 @@ READ_CONTEXT = "Read your launch context with the context tool or `legion mcp co
 
 def guardian_text(home: Path, launch: GuardianLaunch) -> str:
     if launch.channel:
-        channel = f"Connected channel: {launch.channel}."
+        kind = launch.channel_kind
+        label = f" ({kind.title()})" if kind else ""
+        channel = f"Connected channel: {launch.channel}{label}."
     elif launch.pairing and launch.tool == channel_pairing_tool(launch.pairing[0]):
         kind, name = launch.pairing
         channel = f"Pairing channel {name}. Use legion-{kind} to finish pairing."

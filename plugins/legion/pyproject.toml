@@ -20,9 +20,14 @@ legion = "legion.cli:main"
 [project.optional-dependencies]
 host = ["fastapi>=0.168.3,<1", "ps-service>=0.2.57,<0.3", "python-multipart>=0.0.34,<1", "uvicorn>=0.54,<1"]
 mcp = ["mcp>=1.30,<2"]
+teams = [
+    "microsoft-teams-apps==2.2.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "microsoft-teams-api==2.2.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "keyring==25.7.0; sys_platform != 'win32' or platform_machine != 'ARM64'",
+]
 
 [dependency-groups]
-dev = ["distlib>=0.4,<0.5; sys_platform == 'win32'", "ruff>=0.14.9", "pyright>=1.1.408", "pytest>=9.0.2", "pytest-cov>=7.0.0", "pytest-xdist>=3.8.0"]
+dev = ["distlib>=0.4,<0.5; sys_platform == 'win32'", "packaging", "ruff>=0.14.9", "pyright>=1.1.408", "pytest>=9.0.2", "pytest-cov>=7.0.0", "pytest-xdist>=3.8.0"]
 installed = ["legion[mcp]"]
 
 [build-system]

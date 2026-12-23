@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -61,6 +62,8 @@ from legion.core._skill_limits import tool_label
 from legion.core._validate import load_tool_descriptor, placement_refusal
 from legion.services.accounts import _accounts, _launchers
 from legion.services.accounts._profile import Profile, account_profile
+from legion.services.channels._channel import vault_provider
+from legion.services.channels._provider import ProviderError
 from legion.services.installation import (
     _knowledge_hub,
     _tool_install,
@@ -110,6 +113,7 @@ ERRORS = (
     _tool_install.ToolInstallError,
     _uv_tool.UvToolError,
     _knowledge_hub.KnowledgeError,
+    ProviderError,
     FootprintError,
     OSError,
 )
@@ -158,8 +162,11 @@ def plan(
     ref: str = "release",
     dry_run: bool = False,
     knowledge: bool | None = None,
+    teams: bool = False,
     finishing: bool = False,
 ) -> Plan:
+    if teams and platform.system() == "Windows" and platform.machine().upper() == "ARM64":
+        raise LifecycleError("legion install --teams is not available on Windows ARM64.")
     updating = intent == "update"
     if updating:
         click.echo("Checking the update source...", err=True)
@@ -179,7 +186,7 @@ def plan(
     roots: list[Copy] = []
     if not updating:
         _home_steps(changes, home)
-    _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing)
+    _installation_steps(changes, home, catalog, settings, origin, roots, knowledge=knowledge, finishing=finishing, teams=teams)
     if updating:
         if not any(step.needs_yes for step in changes.steps):
             changes.steps.clear()
@@ -298,7 +305,7 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
 
 
 def _installation_steps(
-    changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, knowledge: bool | None, finishing: bool
+    changes: Plan, home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings, source: _plugins.Source, roots: list[Copy], *, knowledge: bool | None, finishing: bool, teams: bool
 ) -> None:
     updating = changes.name == "update"
     copies: list[Copy] = []
@@ -357,7 +364,7 @@ def _installation_steps(
     if not updating and knowledge is not None:
         _plan_knowledge_choice(changes, home, settings, catalog, knowledge)
     _knowledge_steps(changes, home, catalog.tools, settings, knowledge_agents, catalog.wiki, enabled)
-    _plan_command(changes, home, source, roots, copies, fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change, finishing=finishing)
+    _plan_command(changes, home, source, roots, copies, fallback=not has_targets and not changes.failures, plugins_may_change=plugins_may_change, finishing=finishing, teams=teams)
     # Keep failed version checks visible even when the command is already current.
     changes.notices.extend(skipped)
 
@@ -459,7 +466,7 @@ def _plan_knowledge_removals(changes: Plan, home: Path, catalog: ToolsCatalog, s
         changes.steps.append(Step(line, f"{account} knowledge", folder, action, stop_on_failure=True, progress=f"Removing llm-wiki for {account} in {folder}..."))
 
 
-def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool) -> None:
+def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: list[Copy], copies: list[Copy], *, fallback: bool, plugins_may_change: bool, finishing: bool, teams: bool) -> None:
     updating = changes.name == "update"
     if fallback and source.explicit and not source.checkout:
         if updating:
@@ -484,7 +491,7 @@ def _plan_command(changes: Plan, home: Path, source: _plugins.Source, roots: lis
     expected_root = checkout_root or (_newest(copies)[1] if copies else PLUGIN_ROOT)
     receipt = f"{checkout_root}\n{source.digest}" if checkout_root else None
     try:
-        plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating)
+        plan = _uv_tool.plan_command(uv, expected_root, home, receipt, updating=updating, update_shell=not updating, teams=teams)
     except _run.CommandTimeoutError:
         raise _run.CommandTimeoutError("Update failed while checking the installed Legion command (timed out).") from None
     conditional = plugins_may_change and checkout_root is None
@@ -532,12 +539,13 @@ def _append_command_steps(changes: Plan, home: Path, plan: CommandPlan, expected
 
 
 def _command_description(plan: CommandPlan, *, conditional: bool, stamp: bool) -> str:
+    extra = " with the Teams extra" if "teams" in plan.extras else ""
     if conditional:
-        line = "Install or refresh the Legion command from the resulting plugin version if needed"
+        line = f"Install or refresh the Legion command{extra} from the resulting plugin version if needed"
     elif plan.replace and plan.updating:
         return f"Replace the Legion command with version {plan.version}."
     elif plan.replace:
-        line = "Refresh the legion command with uv (running Legion sessions end before replacement) and put uv's tool folder on your PATH if needed"
+        line = f"Refresh the legion command with uv{extra} (running Legion sessions end before replacement) and put uv's tool folder on your PATH if needed"
     elif plan.repair_path:
         line = "Put uv's tool folder on your PATH if needed"
     else:
@@ -644,6 +652,13 @@ def _remove_from(entry: CatalogTool, folder: Path, arguments: list[list[str]], d
 def _removal_handover(home: Path, hub: bool, stopped: bool, stop_cleanup: ExitStack, say: Say, *, purge: bool, dry_run: bool) -> str | StepResult:
     if dry_run:
         return "previewed"
+    if purge and owner_path_safe(settings_path(home), home):
+        for channel in _load_settings(home, []).channels:
+            if provider := vault_provider(channel.kind):
+                say(f"Removing the {channel.kind.capitalize()} vault entry for {channel.id}")
+                warning = provider.delete_registered_secret(home, channel.id)
+                if warning:
+                    say(warning)
     for line in _user_path.remove(home, purge):
         say(line)
     with_knowledge = False
@@ -701,7 +716,7 @@ def _command_step(home: Path, installed_root: Callable[[], Path | None], plan: C
             return StepResult("skipped (no successful plugin copy)", ready=False)
         applied = plan
         if conditional and _uv_tool.plugin_version(root) != plan.version:
-            applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell)
+            applied = _uv_tool.plan_command(plan.uv, root, home, plan.receipt, updating=plan.updating, update_shell=plan.update_shell, teams="teams" in plan.extras)
             if plan.service_check == CHECK_UNAVAILABLE:
                 applied = replace(applied, service_check=CHECK_UNAVAILABLE)
         outcome = _uv_tool.apply_command(root, home, applied, say)

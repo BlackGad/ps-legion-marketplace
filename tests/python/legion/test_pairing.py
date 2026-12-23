@@ -10,10 +10,12 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from launcher_fakes import recording_cli
+import teams_fakes
 
-from legion.core import _validate
 from legion.core._home import REQUIRED_FILES
 from waiting import eventually
+
+from legion.core import _settings_io, _validate
 
 PROFILE = ".legion/guardians/first/profile.md"
 SETTINGS = ".legion/configuration/personalisation.json"
@@ -104,6 +106,13 @@ def assert_unprepared(home: Path, repo: Path, record: Path) -> None:
     assert not (home / FOLDER).exists()
     assert not record.exists()
     assert list((home / ".legion/guardians").iterdir()) == [(home / PROFILE).parent]
+
+
+def test_launcher_help_describes_both_pairing_flows(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["--pair", "chat", "--help"]) == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "telegram (default, opens Claude)" in help_text
+    assert "teams (pairs or repairs in the console)" in help_text
 
 
 @pytest.mark.integration
@@ -618,3 +627,27 @@ def test_fast_start_console_choice_keeps_the_owned_channel(
     child = json.loads(record.read_bytes())
     assert child["receipt"]["channel"] == "bot"
     assert child["environment"]["TELEGRAM_STATE_DIR"] == str(folder)
+
+
+@pytest.mark.integration
+def test_fast_start_offers_telegram_and_preserves_the_owned_teams_channel(session: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    home, _repo, record = session
+    path = home / SETTINGS
+    data = json.loads(path.read_bytes())
+    data["channels"] = [{"id": "chat", "kind": "teams", "target": "fixture-key", "guardian": "first"}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    [row] = _settings_io.load(home).channels
+    teams_fakes.write_teams_binding(home, row)
+    teams_fakes.patch_probe(monkeypatch, lambda command, **_options: subprocess.CompletedProcess(command, teams_fakes._teams.CheckCode.READY))
+    input_text(monkeypatch, "1\n1\n1\ny\n")
+    assert run(["--home", str(home)]) == 0
+    output = capsys.readouterr()
+    assert "Pair a Telegram channel" in output.out
+    assert "Pair a Teams channel" not in output.out
+    assert output.err.splitlines() == ["starting overseer: claude-a, channel chat", teams_fakes.CLAUDE_NOTICE]
+    child = json.loads(record.read_bytes())
+    assert child["receipt"]["channel"] == "chat"
+    assert (home / HISTORY).exists()
+    input_text(monkeypatch)
+    assert run(["--home", str(home), "--pair", "bot", "--kind", "telegram"]) == 0
+    assert (home / FOLDER).is_dir()
