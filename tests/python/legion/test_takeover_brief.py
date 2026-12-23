@@ -573,7 +573,7 @@ def test_context_holds_owner_text_hub_continuation_and_candidates_path(launched:
     assert run(["mcp", "context"]) == 0
     pack = json.loads(capsys.readouterr().out)["data"]
     assert "Owner note: answer in short lines" in pack
-    assert f"Knowledge hub index: {hub / '_index.md'}" in pack
+    assert f"Knowledge hub: {hub}" in pack
     assert f"Lesson candidates: {home / '.legion/knowledge-candidates.md'}" in pack
     assert candidates not in pack
     assert "Unreconciled launch" not in pack

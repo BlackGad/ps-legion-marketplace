@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
@@ -35,6 +36,14 @@ class GuardianLaunch:
     channel_kind: str = ""
     pairing: tuple[str, str] | None = None
     session_id: str = ""
+
+    @property
+    def call_id(self) -> str:
+        # Use a separate value so the model never receives the internal launch ID used by Post.
+        if not self.session_id or self.pairing is not None:
+            return ""
+        suffix = sha256(f"overseer\0{self.launch_id}".encode()).hexdigest()[:32]
+        return f"{self.session_id}-{suffix}"
 
 
 # Either marker alone makes a session a member. The session-start hook needs this without third-party packages.

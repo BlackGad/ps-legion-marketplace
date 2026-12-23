@@ -121,7 +121,7 @@ message and saves nothing; the `channel` tool returns only queued
 messages. Legion's part is the launch and, when it can, the watch:
 
 - It adds the reference file's `attach` arguments and, if set,
-  `promptSeparator` before the prompt `continue as the overseer`.
+  `promptSeparator` before the launch prompt. A Guardian launch uses `start overseer` and a pairing launch uses `finish channel pairing`.
 - When the kind has `state` for the tool, it sets the state variable to
   the channel folder, so the part finds its credential there, and launch
   admission refuses a missing credential file.

@@ -311,7 +311,7 @@ def start_recipient(repo: Path) -> Iterator[Callable[..., None]]:
             launch = register_launch(home, tool, account, repo=repo, session=True)
             receipt = read_guardian_launch(home, launch)
             assert receipt is not None
-            mode_text(repo, {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
+            mode_text({"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch}, {"hook_event_name": "SessionStart", "session_id": session})
             live.enter_context(registered(home, account=(tool, account), launch_id=launch, guardian=RECIPIENT, repo=repo_key(repo), session_id=receipt.session_id))
 
         yield start

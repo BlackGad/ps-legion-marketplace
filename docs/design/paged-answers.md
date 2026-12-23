@@ -79,6 +79,8 @@ the reader to read again from page 1.
 A whole context answer or every page of the same version in order completes the read for that session and answer. A context change or session restart during paging requires starting the answer again from page one.
 Completion records the version used to check writes. The page tag identifies the full rendering shared by the pages of the saved snapshot.
 
+On attachment, `overseer` gives page one of the base as text. Follow its `context` call for page two, then follow each `next` with the same budget. The call ID appears only in the attachment text.
+
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are

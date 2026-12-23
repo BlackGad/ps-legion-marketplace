@@ -436,7 +436,7 @@ def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch
             elif operation == "note":
                 result = bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")
             elif operation == "start":
-                result = {"notice": mode_text(repo, {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}, {"source": "compact"})}
+                result = {"notice": mode_text({"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}, {"source": "compact"})}
             else:
                 result = stop(home, repo)
         finally:
@@ -450,7 +450,7 @@ def test_busy_reads_lock_has_a_short_wait(reader: tuple[Path, Path], monkeypatch
         assert isinstance(error, dict)
         assert "The session context is busy. Try again shortly." in error["message"]
     elif operation == "start":
-        assert "Read the base" in result["notice"]
+        assert "start overseer" in result["notice"]
     else:
         assert result["decision"] == "block"
         assert "build-a" in result["reason"]
@@ -474,14 +474,13 @@ def test_start_event_clears_this_sessions_reads(tmp_path: Path, tool: str, sourc
 
     event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
     env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
-    mode_text(peer, env, {**event, "source": "startup"})
+    mode_text(env, {**event, "source": "startup"})
     assert required_reads(home, launch, places) == []
-    notice = mode_text(peer, env, event)
+    notice = mode_text(env, event)
 
     assert required_reads(home, launch, places) == [context_call(), context_call(repo), context_call(peer)]
-    assert "Read the base" in notice
-    assert 'legion mcp context -p path "<folder>"' in notice
-    assert "After your tool shortens the conversation" in notice
+    assert "start overseer" in notice
+    assert "If it is missing or fails, tell the owner and do not act as a Guardian." in notice
 
 
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])

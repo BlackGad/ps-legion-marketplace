@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from legion.core._knowledge_index import knowledge_hub
-from legion.core._launch_context import REREAD_CONTEXT, guardian_text
+from legion.core._home import guardian_profile
+from legion.core._knowledge_index import hub_block, knowledge_hub
 from legion.core._launch_record import GuardianLaunch, tool_hooks
 from legion.core._pack import ContextPack, build_base_pack, build_place_pack
 from legion.core._place import Place, find_place
@@ -20,15 +20,16 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         prefix = hooks.get("importPrefix", "") if hooks.get("expandsRuleImports") else ""
         return build_place_pack(home, place, launch_place=launch_place, auto_rules=rules, import_prefix=prefix)
     hub = knowledge_hub(str(home))
-    session = f"Guardian launch: {launch.tool}/{launch.account}.\n{guardian_text(home, launch)}"
+    channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
+    session = f"Guardian launch: {launch.tool}/{launch.account}.\nYou are Guardian {launch.guardian}; profile: {guardian_profile(home, launch.guardian)}\n{channel}"
     return build_base_pack(
         home,
         launch.guardian,
         tool=launch.tool,
         channel=launch.channel_kind or None,
         session=session,
-        knowledge=f"Knowledge hub index: {hub / '_index.md'}" if hub is not None else "",
-        reread=REREAD_CONTEXT,
+        knowledge=hub_block(hub).text if hub is not None else "",
+        reread="After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work.",
     )
 
 

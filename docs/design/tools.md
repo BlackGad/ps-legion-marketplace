@@ -61,14 +61,14 @@ form of tool, including a desktop app.
 | The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
 | The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the plan adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
-| An interactive session started in the repository, taking a positional first prompt | Overseer | Yes | No. Legion starts it in the repository and appends the prompt `continue as the overseer`, which loads the overseer skill. |
+| An interactive session started in the repository, taking a positional first prompt | Overseer | Yes | Legion starts it in the repository and appends `start overseer`, which asks the model to call the `overseer` tool. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
 | The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the plan's fallback. |
 | An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |
 | A version reply to `--version` | Both | No | Install skips the version check and no minimum version can be enforced. |
 | A quota reply from a process | Both | No | Point the reader at a command that exits without a window, such as the install check, and report `no limit readout`. Capacity shows as unknown, which does not block dispatch. |
 | A rules file the tool reads by itself | Both | No | The agent must read repository instructions without help; Legion never writes imports. |
-| A session-start hook | Both | No | Overseer: the prompt loads the overseer skill, which reads the context. Member: the staged brief gives the task. |
+| A session-start hook | Both | No | An overseer can attach by calling `overseer({})`. A member follows the staged brief. |
 | A turn-end hook | Overseer | No | The overseer uses foreground waits. |
 | Reopen a saved session | Both | No | A fresh session takes over with the brief. |
 | Session name, inbox nudge, channels | Overseer | No | No name; the overseer reads stored messages; the owner works at the console. |
@@ -167,7 +167,7 @@ roles.
 | Optional | Without it |
 | --- | --- |
 | Legion's MCP server in the tool | The agent runs `legion mcp <tool>` in its shell: the same tools, checks and answers. The tool's permission settings then see shell commands instead of separate read and write tools. |
-| Session-start hook | The overseer skill reads `context` through MCP, or `legion mcp context` in the shell, at start and after a reset. |
+| Session-start hook | The start prompt asks the model to call `overseer({})` using the launch environment. |
 | Conversation ID | The receipt identifies the Guardian on its own; the session cannot be reopened. |
 | Turn-end hook | The overseer uses foreground waits. |
 | Channels and pairing | The owner works at the console. |
@@ -189,10 +189,11 @@ sequenceDiagram
     L->>L: Write the receipt for this launch
     L->>T: command + args, cwd = repository,<br/>profile in configEnv, LEGION_LAUNCH_ID, LEGION_HOME
     T->>S: Optional startup hook
-    S-->>T: Overseer context instructions, thread ID recorded
+    S-->>T: Call ID, thread ID recorded
     T->>M: Start Legion's MCP server with LEGION_LAUNCH_ID,<br/>or run legion mcp in the shell
-    T->>M: context, then dispatch and wait
-    M->>M: Check the launch ID against the receipt
+    T->>M: overseer, with call ID if supplied
+    M->>M: Check the live launch and its session
+    M-->>T: Base context
     T-->>L: Process exits
     L->>L: Remove the receipt
 ```
@@ -200,7 +201,7 @@ sequenceDiagram
 The arguments, in order: the reopen arguments from `overseer_session`, the
 name arguments from `overseerNameArgs`, the owner's `--argument` words,
 channel arguments, `overseerArgs`, a channel prompt separator if one is
-needed, and the prompt `continue as the overseer`. `LAUNCH_OVERRIDES`
+needed, and the prompt `start overseer`. Pairing launches use `finish channel pairing`. `LAUNCH_OVERRIDES`
 arguments go before all of them. Legion waits on the process; the receipt
 and Guardian registration last until it exits, and an update stops it.
 
@@ -537,8 +538,8 @@ session. An overseer launch gets a receipt whatever its first argument,
 so keep `NONINTERACTIVE_MODES` tokens out of its arguments.
 
 - [ ] **Launch.** A real launch opens a session in the repository that
-  reads the prompt `continue as the overseer`, loads the overseer skill,
-  reads `context` and runs `dispatch`. Not built: a tool without a
+  reads the prompt `start overseer`, attaches with `overseer`, reads the
+  base and place context, then runs `dispatch`. Not built: a tool without a
   positional first prompt.
 - [ ] **Legion's MCP tools.** With a server: the tool's MCP configuration
   passes `LEGION_LAUNCH_ID` through (`.mcp.json` uses
@@ -801,10 +802,10 @@ and checks `plugin.rootEnv`.
 uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" "${QUILL_PLUGIN_ROOT}/hooks/session_start.py" --format text
 ```
 
-Standard input is an optional JSON event; its `cwd` is used if present.
-`context-json` prints `{"additionalContext": text}` or `{}`. With a valid
-receipt it prints the overseer context instructions and records
-`threadEvidence` and clears the session's context reads. For a member it prints the member text.
+Standard input is an optional JSON event.
+`context-json` prints `{"additionalContext": text}` or `{}`. With a Guardian
+receipt it prints the `overseer` call ID and records `threadEvidence`.
+Resume, clear, fork, new and compact events clear that session's context reads. A member receives the member text.
 
 Claude Code and Codex send a start event after shortening a conversation when their hooks are enabled. Copilot CLI documents only `startup`, `resume` and `new` for `sessionStart` and does not report compaction. Every Guardian is instructed to reread the base and current place after compaction.
 
