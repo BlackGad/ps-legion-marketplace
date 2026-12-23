@@ -631,15 +631,27 @@ A channel that can show a menu offers the owner a list to choose from, such as t
 }
 ```
 
-- A choice comes back as an ordinary message with `"menu": "status"`. It has the same rights as text that the owner types in that topic, not more.
-- An empty list removes the menu.
+The owner changes the menu on the page of the channel. It belongs to the channel, not to one topic. Each item has a command, a description and one of these actions:
+
+| Action | What happens |
+| --- | --- |
+| Status, Limits, Inbox | Legion answers in the same topic at once. This needs no Guardian and uses no quota |
+| Guardian message | The text that the owner prepared goes to the Guardian of the topic where the item is chosen |
+
+- `status`, `limits` and `inbox` are reserved words. They always mean their own action.
+- A Guardian message counts the same as text that the owner types in that topic, not more.
+- In a topic without a Guardian the prepared text goes to a mailbox, as information. This is the mailbox of the topic's repository. If the topic has no repository or several, the letter waits in the [Inbox](console.md#interactive-pages) without an address, and the owner gives it to a Guardian.
+- A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
+- Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
+- A command has up to 32 small letters, digits or underscores.
+- The menu is only for a channel with incoming and outgoing that can show one. An empty list removes it.
 - `GET /channel` gives the current menu too.
 
 #### What a program can carry
 
 A program says this after the owner's yes and each time it starts, because a new version can do more. Each call replaces the last one. It describes the program and gives it no right. What the program may do stays the [owner's choice](#connecting-a-channel).
 
-- files, images and recorded messages, separately for each direction, and their largest size if the program has one
+- whether it carries files at all, and which: files, images and recorded messages, separately for each direction, and their largest size if the program has one
 - its text format and the longest text of one message
 - whether it knows replies and threads
 - whether it can show a menu

@@ -284,7 +284,7 @@ River · Character ────────────────────�
 ❯ Type yes to allow orders:
 ```
 
-- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic or a duty, and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -325,6 +325,14 @@ Topics ────────────────────────�
 
   + Add a topic
 
+Menu ─────────────────────────────────────────────────────────────────
+  /status         Status            What is running and what needs you
+  /limits         Limits            How much is left on each account
+  /inbox          Inbox             Letters that wait for me
+  /review         Guardian message  Check the open pull requests
+
+  + Add a menu item
+
 Connection ───────────────────────────────────────────────────────────
   Key             works  checked 2 min ago
   Messages        none failed
@@ -360,6 +368,25 @@ Topic ────────────────────────�
   Back
 ```
 
+One item of [the menu](post.md#the-menu):
+
+```text
+@my_test_bot / menu ──────────────────────────────────────────────────
+
+Menu item ────────────────────────────────────────────────────────────
+  Command         /review
+  Description     Check the open pull requests
+❯ Action          Guardian message
+  Message         Look at all open pull requests in this repository.
+                  Tell me which ones I can merge now, which ones are red
+                  and why, and what you do next.
+
+  Delete this menu item
+──────────────────────────────────────────────────────────────────────
+  Back
+```
+
+- Only a Guardian message has the row Message. Enter opens it on the text page.
 - A channel is lime, a topic is ordinary text, a Guardian rose and a repository blue.
 - The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
