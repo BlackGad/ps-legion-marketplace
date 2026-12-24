@@ -27,7 +27,7 @@ from legion.core._launch_record import (
 from legion.core._launch_writer import publish_launch
 from legion.core._line_stream import LineStream
 from legion.core._run import (
-    _cmd_line,
+    cmd_line,
 )
 from legion.core._settings_models import Agent
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
@@ -227,7 +227,7 @@ def run_account_result(
                     print(command.notice, flush=True)
                 words = command.words(arguments)
                 batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
-                line = _cmd_line(words) if batch else words
+                line = cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and stdout_reader is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not (member and agent.provider is None) else subprocess.PIPE
                 if launch is not None and not guardian:

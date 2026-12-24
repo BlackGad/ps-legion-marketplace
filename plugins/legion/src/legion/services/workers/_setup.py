@@ -34,7 +34,7 @@ from legion.services.workers import (
 )
 from legion.services.workers._ssh import (
     FAILURES,
-    _checked_worker,
+    checked_worker,
     setup_failure,
 )
 
@@ -183,7 +183,7 @@ def _hello_identity(worker: str, system: WorkerSystem, hello: dict[str, object],
 
 
 def remove(home: Path, worker: str) -> list[str]:
-    _checked_worker(worker)
+    checked_worker(worker)
     # Nothing changes on the worker. Its accounts go first, so no run is left without its record.
     if not _home.settings_path(home).is_file():
         return [f"skip: worker {worker} (already done)"]

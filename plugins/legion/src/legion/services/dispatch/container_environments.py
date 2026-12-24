@@ -47,7 +47,7 @@ encode_runtime_grants = _runtime_grants.encode_runtime_grants
 _DIGEST = r"sha256:[0-9a-f]{64}"
 _COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
 _REGISTRY = r"(?:[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?"
-_IMAGE_REFERENCE = re.compile(rf"((?:{_REGISTRY}/)?(?:{_COMPONENT}/)*{_COMPONENT})(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?@{_DIGEST}")
+IMAGE_REFERENCE = re.compile(rf"((?:{_REGISTRY}/)?(?:{_COMPONENT}/)*{_COMPONENT})(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?@{_DIGEST}")
 _BAD_IMAGE = "The image file must contain one image reference pinned by sha256 digest."
 _PRIVATE = "The container approval folder must be private and outside exposed folders."
 _SENSITIVE_ENV = re.compile(r"(?:^|_)(?:TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|API_KEY)(?:_|$)", re.IGNORECASE)
@@ -191,7 +191,7 @@ def _image_snapshot(path: Path, root: Path, info: os.stat_result) -> SourceSnaps
     except UnicodeDecodeError:
         raise ContainerEnvironmentError(_BAD_IMAGE) from None
     reference = line.removesuffix("\r\n") if line.endswith("\r\n") else line.removesuffix("\n")
-    match = _IMAGE_REFERENCE.fullmatch(reference)
+    match = IMAGE_REFERENCE.fullmatch(reference)
     if match is None or len(match[1]) > 255:
         raise ContainerEnvironmentError(_BAD_IMAGE)
     framed = b"".join(len(data).to_bytes(8) + data for data in (b"image", b"image", raw))
@@ -504,7 +504,7 @@ def _host_checkout(folder: Path, name: str) -> Path:
     # Find the checkout containing the invocation, independent of Git environment overrides.
     outside = f"Run legion container lock {name} from the host repository."
     try:
-        git = _contained._required("git")
+        git = _contained.required_program("git")
         top = _contained.run([str(git), "rev-parse", "--show-toplevel"], env=host_environment(), cwd=folder)
         if top.exit_code or not top.output.strip():
             raise ValueError

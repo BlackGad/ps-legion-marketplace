@@ -115,10 +115,10 @@ def bound_commands(seconds: float) -> Iterator[None]:
         _command_limit.reset(token)
 
 
-def _native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
+def native_command(command: str, arguments: Sequence[str]) -> str | list[str]:
     words = [command, *arguments]
     if sys.platform == "win32" and Path(command).suffix.lower() in {".cmd", ".bat"}:
-        return _cmd_line(words)
+        return cmd_line(words)
     return words
 
 
@@ -127,7 +127,7 @@ def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str
         env = os.environ.copy()
         del env["LEGION_BOOTSTRAP_PATH"]
     return subprocess.Popen(
-        _native_command(command, arguments),
+        native_command(command, arguments),
         stdin=subprocess.DEVNULL if stdin is None else stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL if bounded else (subprocess.STDOUT if live else subprocess.PIPE),
@@ -136,7 +136,7 @@ def _start_command(command: str, arguments: Sequence[str], env: Mapping[str, str
         cwd=cwd,
         start_new_session=sys.platform != "win32",
         # Suspended until it is in the job, so no process it starts can escape the timeout.
-        creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
+        creationflags=hidden_creation_flags() | (CREATE_SUSPENDED if sys.platform == "win32" else 0),
     )
 
 
@@ -167,7 +167,7 @@ def _bounded_stdout(process: subprocess.Popen[bytes], job: int | None, limit: in
         timed_out = True
     finally:
         if len(output) > limit or process.poll() is None or reader.is_alive():
-            _kill_tree(process, job)
+            kill_tree(process, job)
             process.wait()
         stream.close()
     if timed_out and _command_limit.get() is not None:
@@ -199,7 +199,7 @@ def run_command(
     job = None
     if sys.platform == "win32":
         try:
-            job = _windows_job(process.pid)
+            job = windows_job(process.pid)
         except OSError:
             process.kill()
             process.communicate()
@@ -217,12 +217,12 @@ def run_command(
             output, error = process.communicate(timeout=timeout)
             timed_out = False
         except subprocess.TimeoutExpired:
-            _kill_tree(process, job)
+            kill_tree(process, job)
             try:
                 output, error = process.communicate(timeout=DRAIN_SECONDS)
             except subprocess.TimeoutExpired:
                 # A descendant can still hold the pipes after the first stop; try the tree again.
-                _kill_tree(process, job)
+                kill_tree(process, job)
                 try:
                     output, error = process.communicate(timeout=DRAIN_SECONDS)
                 except subprocess.TimeoutExpired:
@@ -231,12 +231,12 @@ def run_command(
                     output, error = b"", b""
             timed_out = True
     except BaseException:
-        _kill_tree(process, job)
+        kill_tree(process, job)
         process.wait()
         raise
     finally:
         if job:
-            _close_job(job)
+            close_job(job)
     result = RunResult(exit_code=process.returncode if limit is not None or not timed_out else -1, output=_text(output), error=_text(error), timed_out=timed_out)
     if timed_out and limit is not None:
         raise CommandTimeoutError("Child command timed out")
@@ -268,20 +268,20 @@ def receive_bytes(
 ) -> tuple[int, bytes]:
     with (
         subprocess.Popen(
-            _native_command(command[0], command[1:]),
+            native_command(command[0], command[1:]),
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=environment,
             start_new_session=sys.platform != "win32",
-            creationflags=hidden_creation_flags() | (_CREATE_SUSPENDED if sys.platform == "win32" else 0),
+            creationflags=hidden_creation_flags() | (CREATE_SUSPENDED if sys.platform == "win32" else 0),
         ) as process,
         ThreadPoolExecutor(max_workers=2 if stdin is not None else 1) as executor,
     ):
         assert process.stdout is not None
         assert process.stderr is not None
         try:
-            job = _windows_job(process.pid) if sys.platform == "win32" else None
+            job = windows_job(process.pid) if sys.platform == "win32" else None
         except OSError:
             process.kill()
             raise
@@ -289,7 +289,7 @@ def receive_bytes(
 
         def kill() -> None:
             with suppress(OSError):
-                _kill_tree(process, job)
+                kill_tree(process, job)
 
         def expire() -> None:
             timed_out.set()
@@ -328,12 +328,12 @@ def receive_bytes(
                 kill()
             process.stdout.close()
             if job is not None:
-                _close_job(job)
+                close_job(job)
 
 
 # cmd.exe reads the whole line: quotes keep & | < > ^ literal, /v:off keeps !, and %cd:~,% (an empty
 # slice of a variable that always exists) stops %NAME% expansion. Backslashes before a quote are doubled for the C runtime.
-def _cmd_line(parts: Sequence[str]) -> str:
+def cmd_line(parts: Sequence[str]) -> str:
     quoted = []
     for part in parts:
         if "\n" in part or "\r" in part:
@@ -348,7 +348,7 @@ def _text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def _kill_tree(process: subprocess.Popen[bytes], job: Optional[int]) -> None:
+def kill_tree(process: subprocess.Popen[bytes], job: Optional[int]) -> None:
     # The job or process group still contains descendants after the original child exits.
     if sys.platform == "win32":
         if not job or not ctypes.WinDLL("kernel32").TerminateJobObject(ctypes.c_void_p(job), 1):
@@ -373,7 +373,7 @@ def _kill_tree(process: subprocess.Popen[bytes], job: Optional[int]) -> None:
         raise
 
 
-_CREATE_SUSPENDED = 0x00000004
+CREATE_SUSPENDED = 0x00000004
 _PROCESS_SET_QUOTA = 0x0100
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SUSPEND_RESUME = 0x0800
@@ -407,7 +407,7 @@ class _ExtendedLimits(ctypes.Structure):
 
 
 # Put the suspended process in a job, so a timeout can end its children after their parent exits, then let it run.
-def _windows_job(pid: int, *, kill_on_close: bool = False) -> int:
+def windows_job(pid: int, *, kill_on_close: bool = False) -> int:
     assert sys.platform == "win32"
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateJobObjectW.restype = ctypes.c_void_p
@@ -435,7 +435,7 @@ def _windows_job(pid: int, *, kill_on_close: bool = False) -> int:
         finally:
             kernel32.CloseHandle(process)
     except BaseException:
-        _close_job(job)
+        close_job(job)
         raise
     return job
 
@@ -447,6 +447,6 @@ def _assign_to_job(job: int, process: int) -> bool:
     return bool(kernel32.AssignProcessToJobObject(job, process))
 
 
-def _close_job(job: int) -> None:
+def close_job(job: int) -> None:
     assert sys.platform == "win32"
     ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(job))

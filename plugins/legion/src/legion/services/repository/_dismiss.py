@@ -32,7 +32,7 @@ from legion.services.repository._repository import (
     SHARED_IGNORE_LINES,
     ExternalEdit,
     RepositoryError,
-    _no_links,
+    refuse_links,
     code_root,
     contained_file,
     exclude_path,
@@ -71,7 +71,7 @@ def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
 
 def _rules_files(repo: Path) -> set[Path]:
     workflow = repo / ".legion/configuration/workflow.md"
-    _no_links(repo, workflow)
+    refuse_links(repo, workflow)
     paths = {repo / name for name, _ in rules_files()}
     for line in read_optional(workflow).splitlines():
         choice = line.removeprefix(RULES_FILE_CHOICE)
@@ -149,7 +149,7 @@ def _steps(repo: Path, lanes: list[Path], guard_path: Path | None = None) -> lis
     steps: list[Step] = []
     edits = repository_edits(repo)
     ignore = repo / ".gitignore"
-    _no_links(repo, ignore)
+    refuse_links(repo, ignore)
     histories = {contained_file(repo, name): history for name, history in edits.files.items()}
     if step := _ignore_step(exclude_path(repo), "Git exclude file", edits.exclude, (EXCLUDE_LINE,)):
         steps.append(step)
@@ -161,7 +161,7 @@ def _steps(repo: Path, lanes: list[Path], guard_path: Path | None = None) -> lis
     template = r"\r?\n".join(re.escape(line) for line in reference("rules-file-lines.md").rstrip().splitlines())
     section = re.compile(r"^(?:\r?\n)?" + template + r"(?:\r?\n|\Z)", re.MULTILINE)
     for path in sorted(rules_files | histories.keys()):
-        _no_links(repo, path)
+        refuse_links(repo, path)
         name = path.relative_to(repo).as_posix()
         history = histories.get(path, [])
         if path.is_file() and section.search(read_optional(path)):

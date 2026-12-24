@@ -222,7 +222,7 @@ def _program(env: dict[str, str]) -> str:
     return program
 
 
-def _checked_worker(worker: str) -> str:
+def checked_worker(worker: str) -> str:
     if not _WORKER.fullmatch(worker):
         raise WorkerError(f"worker '{worker}' is not a valid worker name.")
     return worker
@@ -276,7 +276,7 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
 
 def effective_config(worker: str, *, deadline: float | None = None) -> dict[str, list[str]]:
     # `ssh -G` reads the effective config locally and never connects. It gets Legion's own options, so overrides are reflected.
-    _checked_worker(worker)
+    checked_worker(worker)
     env = environment()
     try:
         command = [_program(env), "-G", "-T", *_options("no"), "--", worker]
@@ -300,7 +300,7 @@ def effective_config(worker: str, *, deadline: float | None = None) -> dict[str,
 
 def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
     # The check and the word pattern run before ssh starts; an interactive call is the same line with a terminal.
-    _checked_worker(worker)
+    checked_worker(worker)
     program = _PROGRAM[require_system(worker, system)]
     words = [verb, *operands]
     for word in words:
@@ -318,7 +318,7 @@ def _call(worker: str, *words: str, interactive: bool = False, contact: Literal[
 
 
 def first_contact(worker: str) -> str | None:
-    _checked_worker(worker)
+    checked_worker(worker)
     check_config(worker)
     call = _call(worker, "exit", contact="ask")
     try:

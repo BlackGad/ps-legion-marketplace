@@ -14,7 +14,7 @@ import pytest
 from launcher_fakes import LIMITS_FAKE_CLI, write_executable
 
 from legion.core._process import process_started_at
-from legion.core._run import _native_command
+from legion.core._run import native_command
 from legion.core._settings_models import Agent
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import AccountCommand
@@ -500,7 +500,7 @@ def test_claude_rereads_the_renewed_login_before_the_usage_request(tmp_path: Pat
     config = account.set_env["CLAUDE_CONFIG_DIR"]
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", config)
     reader = load_limits("claude")
-    command = _native_command(str(program), ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
+    command = native_command(str(program), ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"])
     reading = reader.measurement(reader.read_usage(config, time.monotonic() + 5, command))
     assert reading.rows[0].left == "73%"
     assert requests == [("/api/oauth/usage", "Bearer renewed-fixture")]

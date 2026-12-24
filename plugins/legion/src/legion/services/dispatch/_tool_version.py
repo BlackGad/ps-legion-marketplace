@@ -17,7 +17,7 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.installation._update import compare_versions
 
 _NUMBER = r"(?:0|[1-9][0-9]*)"
-_VERSION = rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+VERSION_PATTERN = rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 _LIMIT = 512
 # A CLI can unpack itself into the empty profile on first start.
 _VERSION_TIMEOUT_SECONDS = 60
@@ -67,7 +67,7 @@ def _present_on_path(tool: str) -> bool:
 def reported_version(tool: ToolDescriptor, result: RunResult) -> str | None:
     if (banner := tool.version_banner) is None or result.exit_code or result.timed_out or len(result.output) > _LIMIT:
         return None
-    match = re.fullmatch(banner.replace("{version}", f"(?P<version>{_VERSION})", 1), result.output)
+    match = re.fullmatch(banner.replace("{version}", f"(?P<version>{VERSION_PATTERN})", 1), result.output)
     return match["version"] if match else None
 
 

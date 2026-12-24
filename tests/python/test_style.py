@@ -13,6 +13,7 @@ from legion.hook import _hook
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / "plugins/legion/src"
 HOOKS = REPO / "plugins/legion/hooks"
+SKILLS = REPO / "plugins/legion/skills"
 
 
 def test_no_dict_any_in_src() -> None:
@@ -30,6 +31,30 @@ def test_mcp_sdk_imports_stay_in_mcp_package() -> None:
             names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             if any(name == "mcp" or name.startswith("mcp.") for name in names):
                 assert path.is_relative_to(SOURCE / "legion/mcp"), path
+
+
+def test_no_private_name_is_used_from_another_module() -> None:
+    def is_module(name: str) -> bool:
+        path = SOURCE / name.replace(".", "/")
+        return path.is_dir() or path.with_suffix(".py").is_file()
+
+    found: list[str] = []
+    for path in [*SOURCE.rglob("*.py"), *SKILLS.rglob("*.py")]:
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))))
+        modules: set[str] = set()
+        used: list[tuple[int, str]] = []
+        for node in nodes:
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "legion":
+                for alias in node.names:
+                    if is_module(f"{node.module}.{alias.name}"):
+                        modules.add(alias.asname or alias.name)
+                    elif alias.name.startswith("_"):
+                        used.append((node.lineno, alias.name))
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in modules and node.attr.startswith("_") and not node.attr.startswith("__"):
+                used.append((node.lineno, f"{node.value.id}.{node.attr}"))
+        found.extend(f"{path.relative_to(REPO).as_posix()}:{line}: {name}" for line, name in used)
+    assert found == []
 
 
 # -I -S: no site-packages and no user site, so the shipped entry script and its imports see only the standard library and the plugin source.

@@ -242,7 +242,7 @@ def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *
 
 
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
-    _ssh._checked_worker(alias)
+    _ssh.checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
     tool = get_tool(account_tool) if account_tool else None
     system = record.os if record else None
