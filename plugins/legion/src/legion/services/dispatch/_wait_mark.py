@@ -1,5 +1,6 @@
 # The file a running `legion wait` keeps fresh, so the reminder knows somebody waits. It is not a lock.
 import hashlib
+import stat
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -34,8 +35,11 @@ class WaitMark:
 
     def fresh(self) -> bool:
         try:
+            if not _home.owner_path_safe(self._path, self._home):
+                return False
+            found = self._path.stat()
             # The distance either way, so a clock set back cannot keep an old file fresh.
-            return _home.owner_path_safe(self._path, self._home) and abs(time.time() - self._path.stat().st_mtime) < FRESH_SECONDS
+            return stat.S_ISREG(found.st_mode) and abs(time.time() - found.st_mtime) < FRESH_SECONDS
         except OSError:
             return False
 
