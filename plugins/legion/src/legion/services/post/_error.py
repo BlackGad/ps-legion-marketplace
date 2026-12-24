@@ -4,7 +4,7 @@ from typing import Literal
 
 
 class PostError(ValueError):
-    def __init__(self, message: str, *, code: Literal["invalid", "missing", "conflict", "full", "unavailable"] = "invalid") -> None:
+    def __init__(self, message: str, *, code: Literal["invalid", "missing", "conflict", "full", "unavailable", "unauthorized", "forbidden", "rate"] = "invalid") -> None:
         super().__init__(message)
         self.code = code
 

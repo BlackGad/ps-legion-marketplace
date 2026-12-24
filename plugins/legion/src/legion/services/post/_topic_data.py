@@ -3,15 +3,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
     FiniteFloat,
 )
 
-
 from legion.core._home import same_path
-
+from legion.services.post._clean_text import one_line, short_name
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
@@ -24,8 +24,10 @@ class PostData(BaseModel):
 
 
 class Capabilities(PostData):
-    incoming: frozenset[Literal["text", "files", "menu"]] = frozenset()
-    outgoing: frozenset[Literal["text", "files", "emojis"]] = frozenset()
+    model_config = ConfigDict(validate_by_name=True)
+
+    incoming: frozenset[Literal["text", "files", "menu"]] = Field(default=frozenset(), validation_alias="toLegion", serialization_alias="toLegion")
+    outgoing: frozenset[Literal["text", "files", "emojis"]] = Field(default=frozenset(), validation_alias="fromLegion", serialization_alias="fromLegion")
     modes: frozenset[Mode]
 
 
@@ -52,7 +54,7 @@ class Topic(PostData):
 class TopicRef(PostData):
     channel: str
     id: str | None
-    name: str
+    name: Annotated[str, AfterValidator(short_name)]
 
 
 class SkippedTopic(TopicRef):
@@ -61,14 +63,15 @@ class SkippedTopic(TopicRef):
 
 class FilterText(PostData):
     id: str
-    text: str
+    text: Annotated[str, AfterValidator(one_line)]
 
 
 class Filters(PostData):
-    version: str
     texts: list[FilterText]
     failed: int = 0
     unconfirmed: int = 0
+    # Last, so a list read in pages gives its version at the end.
+    version: str
 
 
 class Message(PostData):
@@ -79,15 +82,18 @@ class Message(PostData):
     reply_to: str | None = None
 
 
-class SendReceipt(PostData):
+class ReceiptFields(PostData):
     message_id: str
     status: Literal["accepted", "nobody", "current", "no_way_back"]
     topics: list[TopicRef] = Field(default_factory=list)
-    current: Filters | None = None
     skipped: list[SkippedTopic] = Field(default_factory=list)
     answer: str | None = None
     failed: int = 0
     unconfirmed: int = 0
+
+
+class SendReceipt(ReceiptFields):
+    current: Filters | None = None
 
 
 class OutsideMessage(PostData):
@@ -131,6 +137,12 @@ class Entry(PostData):
     command: Command | None = None
     result: Result | None = None
     failure: str | None = None
+
+
+@dataclass(frozen=True)
+class ReadyEntry:
+    id: str
+    due: float
 
 
 @dataclass(frozen=True)

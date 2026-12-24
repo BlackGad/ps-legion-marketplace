@@ -47,13 +47,13 @@ def test_unchanged_reread_renews_snapshot(tmp_path: Path) -> None:
     [
         (["é" * 999 + "\r\n", "x" * 999 + "\n", "🦊"], 1, [1001, 1001]),
         (["é" * 1998 + "\r\n"], 1_000, []),
-        (["short\n", "🦊" * 2_001 + "\n", "end"], 1_000, [6, 2002, 3]),
+        (["short\n", "🦊" * 2_001 + "\n", "end"], 1_000, [6, 2000, 5]),
         (["🦊" * 40_001], 0, []),
         (["🦊" * 20_001 + "\n"] * 2, 25_000, []),
         ([], None, []),
     ],
 )
-def test_budget_preserves_rendered_lines(tmp_path: Path, lines: list[str], budget: int | None, lengths: list[int]) -> None:
+def test_pages_keep_the_budget_and_the_whole_text(tmp_path: Path, lines: list[str], budget: int | None, lengths: list[int]) -> None:
     rendered = "".join(lines)
     first = read_page(tmp_path, rendered, max_tokens=budget)
     store = tmp_path / ".legion/temp/pages"

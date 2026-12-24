@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing and the outgoing queue. A test channel brings and carries messages through Post's Python interface. Owner messages still use [channels](channels.md).
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. A test channel uses Post's Python interface. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -65,7 +65,7 @@ If a capability goes away later, a purpose that needs it stops and `legion` show
 
 ## Who gets a message
 
-**Built** in Post. Guardian tools and context are **not built**.
+**Built.**
 
 A Guardian sends one message and does not name topics. Post finds them. Three checks decide, and all three must pass:
 
@@ -102,6 +102,8 @@ sequenceDiagram
     P-->>G: accepted for main, shop and releases
     P->>T: deliver
 ```
+
+The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
 
 The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
 
@@ -187,7 +189,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Built** between Post and its test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text is information. Pairing and orders are **not built**.
+**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. Pairing for channels from skills and orders are **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -267,7 +269,7 @@ If Post cannot find the message being answered, it delivers the letter as anothe
 
 ## The life of a letter
 
-**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. The owner can read, give, put back and delete letters in Inbox.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for [the time the owner chose](#looking-back). The owner can read, give, put back and delete letters in Inbox.
 
 ```mermaid
 stateDiagram-v2
@@ -275,7 +277,7 @@ stateDiagram-v2
     New --> Taken: a session takes it
     Taken --> New: put back or its session is deleted
     Taken --> Done: the session finishes it
-    Done --> [*]: after three days
+    Done --> [*]: after the chosen time
     New --> [*]: owner deletes
     Taken --> [*]: owner deletes
     Taken --> New: owner gives it to another Guardian
@@ -287,7 +289,7 @@ stateDiagram-v2
 | --- | --- |
 | New | It waits without expiring. Nobody has to be running |
 | Taken | One session has it. Post records its Guardian, session, conversation and time. There is no time limit or renewal |
-| Done | The session finished it and may leave a note. The letter and its files stay for [three days](#looking-back) |
+| Done | The session finished it and may leave a note. The letter and its files stay for [the chosen time](#looking-back) |
 
 ### Who takes a letter
 
@@ -336,20 +338,26 @@ You:    Give the first one to Stone and delete the other
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
 - On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one. Inbox offers the same. A letter alone cannot ask for this. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
-- Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. Post keeps the original sender and address for repeat checks.
+- Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
 ### Looking back
 
-Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
+A finished letter can be read for the number of days that the owner chose on the [Options page](console.md#interactive-pages), 3 by default and at most 365. Then Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
 
-**Built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+The number counts at once, also while the Legion service runs: a letter whose time is over is hidden from the next call. Lists and context only read. Maintenance deletes the letters and their files in small parts, and reads the number again for each part. While the settings file is missing or cannot be read, nothing is deleted. Before fewer days delete letters, the page shows how many and asks.
+
+The number changes only how long a finished letter can be read. Post tries to send and keeps the results of sending for three days, whatever the number is.
+
+Every accepted letter, from a Guardian or a channel, leaves a receipt: the sender, the message ID, the letter ID, a fingerprint of the destination, reply and content, and the time. It has no text and no name. For three days from the arrival, the same content gets the first answer and other content is a conflict, whatever happened to the letter. After that the same message ID is a new message. The letter keeps its message ID.
+
+**Built.** Within this time the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
 - the text and file details. Post checks a file's digest when it sends the full file
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
+Looking back changes nothing. The owner can delete a finished letter before its time is over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. The [receipt](#looking-back) stays. To have the work done again, the owner asks for a new letter.
 
 ## Addresses and access
 
@@ -361,8 +369,8 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | --- | --- |
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
-| Owner on the computer | Inspect all mail, give, put back and delete letters. **Not built.** Pair channels and control their rights |
-| Channel | Bring or carry mail within its rights through the internal Python interface. External access is **not built** |
+| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage own-program channels through the owner HTTP calls. Pairing channels from skills and channel pages are **not built** |
+| Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
 
 ### How a session proves its address
 
@@ -407,7 +415,7 @@ sequenceDiagram
     P-->>S: Accepted with letter ID
 ```
 
-A unique sender Guardian and message ID decide concurrent repeats. The same destination, reply and logical manifest return the first receipt after Post checks the attachments. A change gives a conflict. Database writes finish independently of the connection.
+The receipt of a sender Guardian and message ID decides concurrent repeats. The same destination, reply and logical manifest return the first letter ID after Post checks the attachments. A change gives a conflict. Database writes finish independently of the connection.
 
 | Interruption | Recovery |
 | --- | --- |
@@ -418,13 +426,13 @@ A unique sender Guardian and message ID decide concurrent repeats. The same dest
 | Packs exist and the index is missing, empty, unreadable or incompatible at startup | Preserve the files and refuse Post calls. Status reports that Post is unavailable. Host management stays available |
 | The index cannot be opened during a call because of a passing storage error | Report the error for the call and try the index again on the next call |
 
-Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove a finished pack because a file is open, it keeps the row for a later attempt.
+Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove the pack of a deleted letter because a file is open, maintenance tries again, and so does the next start.
 
 **Not built.** An update stops before replacing an incompatible store with waiting mail or outgoing entries. An update that stops names the waiting letters. A message written before such an update is not an order. After the owner finishes that work, an update can delete the finished packs and receipts.
 
 ## Reading and handling
 
-**Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. Three days after a letter is done it is no longer readable and its message ID can be used again. Post prunes one expired pack at a time on startup and during use. New and taken letters stay.
+**Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. A done letter can be read for [the chosen time](#looking-back). New and taken letters stay.
 
 ### Internal HTTP operations
 
@@ -447,7 +455,7 @@ Every operation uses the host key. Guardian routes also require one `Legion-Call
 
 ## Connecting a channel
 
-Post stores capabilities, mode and topics and checks what the channel may carry. The wanted-state call, restoring topics from it, resending a command, pairing and console controls are **not built**.
+Post stores capabilities, mode and topics and checks what the channel may carry. An own program connects with its key and reads the wanted state. The owner's HTTP calls manage channels and topics and resend failed commands. Pairing for channels from skills and console controls are **not built**.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -499,6 +507,7 @@ With both modes the owner switches between them on the page of the channel. A sc
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
 - A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
+- If an own program's new capabilities drop the current mode, the owner call must send the new mode with those capabilities. The page asks the owner about the topics before it submits a switch to simple mode.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
@@ -590,6 +599,8 @@ Messages from anyone else are counted and dropped without an answer. [A new key]
 
 ### An own program
 
+**Built.**
+
 Legion makes the key, and the program proves to have it. The program runs by itself on the same computer. It always calls Legion, so it needs no server, and Legion does not start or stop it.
 
 ```mermaid
@@ -640,9 +651,9 @@ The owner is told on the computer when a right changes.
 
 ## Carrying messages out
 
-**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
 
-**Not built.** Own-program HTTP calls, channel pages, menu actions, and emojis.
+**Built** for own-program HTTP. Channel pages, menu actions and emojis are **not built**.
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
@@ -657,16 +668,22 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 
 ### Calls for an own program
 
+**Built.** Menu data waits for the menu feature.
+
 | Call | Meaning |
 | --- | --- |
-| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode, its topics, each with ID and name, and its menu? |
+| `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode and its topics, each with ID and name? |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
-| `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
+| `GET /channel/entries` | List ready messages and [commands](#commands-for-a-channel). Command fields match the single-entry answer. Message text and files are in the single-entry answer |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
 | `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
 | `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
+
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it. `forwarded: true` marks text that was passed on, or a writer that the program does not know. Both make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+
+The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
 Asking from time to time is enough. The open line only makes it faster, and after a break the program asks again. In topics mode a program names the topic in each message, and a message without one belongs to the part outside the topics. In simple mode Post refuses a message that names a topic. The program learns the mode from `GET /channel`.
 
@@ -684,9 +701,9 @@ The text of a message is JSON and names its files:
 }
 ```
 
-Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file starts with its ID and its position in the message, such as `f1~1-page.png`. The position keeps names unique even on systems that ignore case. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
 
-The files stay until the program reports a result that ends the entry.
+A retry takes the entry off the list until its retry time. By ID, the entry and its files stay available until a result ends the entry. If a transfer is cancelled, the connection breaks so the program can retry the download.
 
 #### Emojis
 
@@ -717,7 +734,7 @@ A program gets the owner's changes as entries too:
 | `menu_update` | The whole [menu](#the-menu) |
 
 - A channel gets topic commands with topics mode and `mode_update` with both modes. Menu commands are **not built**.
-- A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
+- A command names the wanted state, so a repeat does no harm. When Post refuses the result of a `topic_add`, the topic exists already. Read the entry again: it is now a `topic_update`. A newer change of the same thing replaces a command that still waits.
 - The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.
@@ -772,7 +789,7 @@ One letter can become several messages, for example a long text in parts or a fi
 
 ## Keys
 
-**Not built.**
+**Built** for own programs.
 
 Every call from a program carries its key:
 
@@ -786,7 +803,8 @@ The key alone says which channel is calling. A name inside a message proves noth
 | --- | --- |
 | A known key and an allowed action | Accepted |
 | No key, or an unknown or old one | `401`, and nothing is stored |
-| A known key, but an action or topic that is not allowed | `403`, and nothing is stored |
+| A known key, but an action the channel cannot do | `403`, and nothing is stored |
+| A message to an unknown or removed topic in topics mode | A receipt that says nobody reads this topic |
 
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
@@ -796,6 +814,8 @@ The key alone says which channel is calling. A name inside a message proves noth
 No channel key or token is written to settings, state, logs, errors, letters or a Guardian's context. A computer without such a safe cannot pair a channel that needs a token. Legion says so instead of falling back to a plain file. While the safe is locked, for example before the owner has signed in, the channel shows "waiting for the safe" and Post tries again.
 
 ### Changing a key
+
+**Built** for own program key replacement and revocation.
 
 A new key always stops the old one at once. The owner does not have to say whether somebody got it.
 
@@ -825,7 +845,7 @@ sequenceDiagram
 
 ## Protecting the door
 
-**Built.** The checks for the host key and the Guardian's call ID. The rest is **not built**.
+**Built** for the local host, Guardian and own program calls.
 
 - Every path keeps the checks for the address and the origin from [the local door](service.md#the-local-door). Which key opens it depends on the path:
 
@@ -837,11 +857,26 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Limits for the rate and the number of messages apply per channel. There is no limit for [files](#size-and-number-of-files).
+- An own program can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. Post answers `429` at either limit. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
-- The address of the service is written to a separate file without a key while it runs. A program reads it again after a restart, because the port can change.
+- The service publishes its `address` as `127.0.0.1:<port>` in `<home>/.legion/service/address.json`. A program that cannot connect reads the file again. The port can change, and a reader holding the file open can delay its replacement.
 
 A channel that carries orders must be trusted: it can lie about who wrote a message. A program that runs as the same user can read that user's files. These checks do not protect against it.
+
+## Owner channel calls
+
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, and `command_waiting`. Add and replace-key calls return the address and key once.
+
+| Call | Meaning |
+| --- | --- |
+| `GET /post/owner/channels` | List channels and their state |
+| `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
+| `PUT /post/owner/channels/{channel}` | Save changes to `name`, `mode` or `capabilities` |
+| `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
+| `DELETE /post/owner/channels/{channel}` | Remove the channel |
+| `PUT /post/owner/channels/{channel}/topics` | Save a topic with its ID, name and purpose |
+| `DELETE /post/owner/channels/{channel}/topics?id={topic}` | Remove a topic. Omit `id` to remove the topic outside the named topics |
+| `POST /post/owner/channels/{channel}/entries/{entry}/resend` | Send the latest failed command for its topic again |
 
 ## Service boundary and extension
 

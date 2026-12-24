@@ -7,9 +7,15 @@ from pydantic import (
     model_validator,
 )
 
+from legion.services.post._clean_text import printable
 from legion.services.post._part import Part
 
 METADATA_LIMIT = 64 * 1024**2
+
+
+def first_line_preview(text: str) -> str:
+    first = text[:120].splitlines()
+    return printable(first[0]).strip() if first else ""
 
 
 class Manifest(BaseModel):
@@ -29,8 +35,7 @@ class Manifest(BaseModel):
     def first_line(self) -> str:
         if not self.text.strip():
             return "(files only)"
-        first = self.text[:120].splitlines()
-        return "".join(char if char.isprintable() or char == "\u200d" else " " for char in first[0]).strip()
+        return first_line_preview(self.text)
 
     @property
     def size(self) -> int:

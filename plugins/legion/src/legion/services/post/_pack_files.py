@@ -18,6 +18,7 @@ from legion.core._service_contract import SERVICE_FOLDER
 from legion.services.post._attachment import Attachment
 from legion.services.post._error import PostError
 from legion.services.post._manifest import Manifest
+from legion.services.post._part import Part
 
 
 _INDEX_NAME = "index.sqlite3"
@@ -45,6 +46,8 @@ class PackFiles:
         if not owner_path_safe(lexical, Path(lexical.anchor)):
             raise PostError("Post storage path contains a link", code="unavailable")
         self.root = resolve_directory(lexical)
+        # Deleted letters whose files another program still holds open, oldest try first.
+        self._held: dict[str, None] = {}
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.name != "nt":
             info = self.root.stat()
@@ -106,14 +109,14 @@ class PackFiles:
             raise PostError("Letter pack has a missing or damaged manifest", code="unavailable") from None
 
     def attachment(self, letter_id: str, manifest: Manifest, part_id: str) -> Attachment:
-        folder = self.root / f"pack-{letter_id}"
         for index, part in enumerate(manifest.parts):
             if part.part_id == part_id:
-                path = folder / f"part-{index}"
-                break
-        else:
-            raise PostError("Attachment not found", code="missing")
+                return self.open_part(letter_id, index, part)
+        raise PostError("Attachment not found", code="missing")
 
+    def open_part(self, letter_id: str, index: int, part: Part) -> Attachment:
+        folder = self.root / f"pack-{letter_id}"
+        path = folder / f"part-{index}"
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError
@@ -123,6 +126,18 @@ class PackFiles:
 
     def discard(self, letter_id: str) -> None:
         self._remove(self.root / f"pack-{letter_id}")
+
+    # Removes a deleted letter's files, or remembers them for maintenance. The next start removes them too.
+    def release(self, letter_id: str) -> None:
+        try:
+            self.discard(letter_id)
+        except (OSError, PostError):
+            self._held[letter_id] = None
+
+    def retry_released(self, limit: int) -> None:
+        for letter_id in list(self._held)[:limit]:
+            self._held.pop(letter_id, None)
+            self.release(letter_id)
 
     def _remove(self, folder: Path) -> None:
         with suppress(FileNotFoundError):
