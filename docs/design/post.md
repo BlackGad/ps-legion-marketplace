@@ -219,8 +219,8 @@ Post gives each letter one of three levels:
 | Owner's word | The paired person's own text in a talk topic | Yes | Yes | No |
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
-- **Ordinary work** includes delegating, replying to a letter, adding a duty or creating `.legion`.
-- **Only the owner may approve** to merge, release, install, delete or spend.
+- **Ordinary work** includes delegating, replying to a letter, giving, putting back or deleting a letter in the Inbox, adding a duty or creating `.legion`.
+- **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
 - A yes counts only for the question that it answers, and an approval only for the action that the question or the order names.
@@ -319,11 +319,32 @@ The [context](guardians.md#what-is-in-it) of a session lists the letters it took
 - **Done is separate from a reply.** Most letters need no reply. A reply is a new letter that names the one it answers. It is marked as a reply, and nobody has to answer it.
 - **A session that nobody opens again** leaves its letters taken. The other sessions of this Guardian see them with that session and its last activity. Each of them can put a letter back, and so can the owner. Then it is new, and anyone who sees it can take it.
 - **Deleting a session** puts its unfinished letters back.
-- **If a letter is not taken, or not done, for a day**, Legion tells the owner once.
+- **A letter that is not taken, or not done, for a day** [needs the owner](#letters-that-need-the-owner).
 
-### What the owner can do
+### Letters that need the owner
 
-[Inbox](console.md#interactive-pages) shows the letters that need the owner first: those that waited for a day, those without a receiver, and those whose Guardian or folder is gone. The owner can give a letter to a Guardian, put it back or delete it. A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
+| A letter needs the owner when | Reason shown |
+| --- | --- |
+| Nobody took it for a day | Waiting since yesterday |
+| It was taken a day ago and is not done | Taken by river, last active 2 days ago |
+| It has no receiver | Choose a Guardian |
+| Its Guardian or folder is gone | moss is deleted |
+
+`legion` shows their number beside [Inbox](console.md#interactive-pages). The [context](guardians.md#what-is-in-it) of every Guardian says how many there are and nothing about their contents. The Guardian mentions it once, in the place where it talks with the owner, and again only when there are more. If no session is open, the letters wait.
+
+The owner can then ask any Guardian, in any session:
+
+```text
+River:  2 letters in the Inbox need you.
+You:    What is in there?
+River:  1. For blog: "The search shows old results". Waiting since yesterday
+        2. For Moss: "Look at the pictures". Moss is deleted
+You:    Give the first one to Stone and delete the other
+```
+
+- Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
+- On [the owner's word](#messages-from-outside), it gives a letter to a Guardian, puts it back or deletes it. Inbox offers the same. A letter alone cannot ask for this.
+- A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
 
 ## Addresses and access
 
@@ -341,7 +362,7 @@ Any number of sessions can work as one Guardian, including in the same repositor
 | Caller | Allowed work |
 | --- | --- |
 | Owner on the computer | Inspect all mail, pair channels and control their rights |
-| Local Guardian session | List and fetch letters of its own mailbox, confirm their delivery and handling, send information to a named mailbox and reply through permitted channels |
+| Local Guardian session | List and fetch letters of its own mailbox, confirm their delivery and handling, send information to a named mailbox and reply through permitted channels. **Not built.** List the [letters that need the owner](#letters-that-need-the-owner), and change them on the owner's word |
 | Channel | Bring mail from its paired source or carry mail to its paired destination, within its rights |
 | Member, unverified session, container or SSH worker | No Post access |
 
@@ -355,7 +376,7 @@ The [local door](service.md#the-local-door) checks the host key. That check alon
 
 Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. `require_registered_guardian` also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
 
-Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
+Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. **Not built.** The [letters that need the owner](#letters-that-need-the-owner) are the exception. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
 
 ## What travels
 
