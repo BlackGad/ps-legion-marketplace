@@ -34,7 +34,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
 from legion.core._plugin import PackagedToolsError, tool_file
@@ -271,7 +271,7 @@ def _plan(agent: Agent, request: Request, session: str | None, layout: RunLayout
             if plan.session != session or argument not in plan.args:
                 raise ValueError
         if resume is not None:
-            if plan.session is None or not valid_session_id(plan.session):
+            if plan.session is None or not valid_conversation_id(plan.session):
                 raise ValueError
         elif session is not None:
             plan.session = None  # The plan confirmed the resume. The result still comes from the tool.
@@ -539,7 +539,7 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
         if (
             previous.get("remote_outcome") == "collected"
             and session
-            and valid_session_id(session)
+            and valid_conversation_id(session)
             and "review_git_dir" not in previous
             and _home.same_path(Path(original["repo"]), request.repo)
             and _home.same_path(Path(original["worktree"]), request._checkout)

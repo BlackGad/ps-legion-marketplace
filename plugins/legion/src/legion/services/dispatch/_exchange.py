@@ -29,7 +29,7 @@ from legion.core import (
     _stop_event,
 )
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_BRIEF,
@@ -473,7 +473,7 @@ def _read_outcome(result: Result) -> Outcome:
         reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the result has invalid outcome timestamps") from None
-    return Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
+    return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset)
 
 
 def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:

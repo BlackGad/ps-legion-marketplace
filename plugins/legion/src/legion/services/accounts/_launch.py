@@ -17,7 +17,7 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
-from legion.core._conversation_id import valid_session_id
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -140,7 +140,7 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
             sys.stdout.buffer.flush()
         reported = stdout_reader.session_id
         session_id = reported
-    if private and session_id and not valid_session_id(session_id):
+    if private and session_id and not valid_conversation_id(session_id):
         session_id = None
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
