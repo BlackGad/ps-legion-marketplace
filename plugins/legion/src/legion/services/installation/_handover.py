@@ -26,6 +26,7 @@ if sys.platform == "win32":
 UV_WAIT_SECONDS = 60
 WINDOWS_DELETE_ATTEMPTS = 30
 FAILURE_PREFIX = "legion handover failed:"
+UPDATE_COMPLETE = "Legion updated."
 UPDATE_INSTALL_SECONDS = 180
 
 
@@ -204,7 +205,7 @@ def main() -> int:
         if register:
             _register_service(register, stream, flags)
         if update_version and not result:
-            print("Legion updated.", file=stream, flush=True)
+            print(UPDATE_COMPLETE, file=stream, flush=True)
     if result:
         return result
     for path in map(Path, purge):

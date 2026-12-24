@@ -306,7 +306,7 @@ def test_dismiss_lists_peer_activity_and_asks_once(repo: Path, caller: str, answ
         assert json.loads(turn_end(stop, home, environment)) == {}
         status_json = legion("status", "--json")
         assert status_json.exit_code == 0, status_json.output
-        assert json.loads(status_json.stdout)["data"]["repository"]["mode"] == "none"
+        assert "repository" not in json.loads(status_json.stdout)["data"]
         repeat = legion("dismiss", "--yes")
         assert (repeat.exit_code, repeat.output) == (0, SKIP)
         assert not (repo / ".legion").exists()

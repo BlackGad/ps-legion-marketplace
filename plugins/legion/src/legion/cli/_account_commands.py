@@ -1,12 +1,10 @@
 import re
 from collections.abc import Callable
-from pathlib import Path
 from typing import Optional
 
 import click
 
 from legion.cli._command_context import (
-    command_stores,
     owner_hint,
     report_lines,
     select_home,
@@ -38,15 +36,28 @@ _account_id_option = click.option("--id", "account_id", required=True, help="the
 @account.command("list", help="List the accounts: ID, tool, placement and plugin version")
 @report_options("Print the account rows as JSON.")
 def account_list(context: click.Context, as_json: bool, no_color: bool, width: int | None) -> None:
-    from legion.cli._status_view import account_list_piece
-    from legion.cli.reports._status import StatusReport
-    from legion.cli.reports._status_list import StatusListReport
+    from legion.cli._roster_view import account_list_piece
+    from legion.cli.reports._report import Reading, report_errors
+    from legion.cli.reports._roster import RosterReport
+    from legion.services.status._accounts import account_status
+    from legion.services.status._checks import Checks
+    from legion.services.status._models import AccountStatus, IssueCode
+    from legion.services.status._settings import settings_status
 
     select_home(context, as_json=as_json)
-    stores = command_stores(context)
+    home = context.meta["session_home"]
 
-    status = StatusReport(Path.cwd(), stores, owner_hint(context))
-    show_report(context, StatusListReport(status, "Accounts", lambda data: data.accounts, account_list_piece), as_json, no_color, width)
+    def read() -> Reading[list[AccountStatus]]:
+        with report_errors(OSError, ValueError):
+            configuration = settings_status(home)
+        checks = Checks()
+        rows = account_status(home, configuration.settings, configuration.tools, checks) if configuration.settings else []
+        count = len(configuration.problems) + int(not configuration.descriptors_ready)
+        count += sum(issue.code == IssueCode.CHECK_FAILED for issue in checks.issues)
+        note = f"{count} {'problem' if count == 1 else 'problems'} found. Run legion status to see them." if count else ""
+        return Reading(rows, note=note)
+
+    show_report(context, RosterReport("Accounts", read, account_list_piece), as_json, no_color, width)
 
 
 @account.command("models", help="Show or change a Foundry account's deployments")

@@ -5,7 +5,6 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 from threading import Thread
 
 import click
@@ -21,7 +20,7 @@ from legion.cli._session_actions import SessionActions
 from legion.cli._session_view import session_list_view
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._report import Report, ReportError
+from legion.cli.reports._report import Report
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
 from legion.console import (
@@ -54,10 +53,7 @@ def _report_view(name: str, report: Report) -> View:
 
 
 def _status_problems(report: StatusReport) -> Cell:
-    try:
-        count = len(report.read(check_uv=False).data.problems)
-    except ReportError:
-        count = 1
+    count = len(report.read().data.issues)
     return Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
 
 
@@ -79,7 +75,7 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
-def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None, Agent | None], int | None]) -> int:
+def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None, Agent | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
@@ -117,7 +113,13 @@ def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, laun
         NewSessionPage(stores.guardians, color=color),
         color=color,
     )
-    status = StatusReport(repo, stores, command)
+    status = StatusReport(stores, command)
+
+    def open_status() -> None:
+        from legion.cli._status_commands import run_status_command
+        from legion.cli._status_page import StatusPage
+
+        StatusPage(status, partial(run_status_command, stores.home), color=color).show()
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
@@ -128,7 +130,7 @@ def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, laun
         [
             Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
             report_action("Limits", LimitsReport(stores.home, command=command)),
-            report_action("Status", status),
+            Action("Status", Cell("Status", role="hint"), partial(actions.run, "Status", open_status), enter="Open"),
         ],
         "Legion views",
     )

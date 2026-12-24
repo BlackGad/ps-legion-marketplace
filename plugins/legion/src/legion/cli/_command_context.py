@@ -30,12 +30,10 @@ def command_stores(context: click.Context) -> "Stores":
 
 
 def owner_hint(context: click.Context) -> str:
-    from legion.core._generated import owner_shell_literal
+    from legion.core._generated import legion_hint
 
     home = context.meta["session_home"]
-    if _home.hint_needs_home(home, explicit=context.meta["explicit_home"] is not None):
-        return f"legion --home {owner_shell_literal(str(home))}"
-    return "legion"
+    return legion_hint(home, explicit=context.meta["explicit_home"] is not None)
 
 
 def report_lines(context: click.Context, change: Callable[[], list[str]], errors: tuple[type[Exception], ...], *, as_json: bool = False) -> None:
