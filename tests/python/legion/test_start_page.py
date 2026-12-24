@@ -42,6 +42,7 @@ from legion.services.status._models import ServiceReading, ServiceStatus, Status
 from legion.services.stores import Stores
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
+from vt_screen import shown
 from waiting import eventually
 
 
@@ -516,6 +517,25 @@ def test_status_details_scroll_to_the_end_of_a_long_error(monkeypatch: pytest.Mo
                     before_back = len(screen.getvalue())
                     pipe.send_text("\r")
                     eventually(lambda: "Check failed" in screen.getvalue()[before_back:], "Status is open again", timeout=5)
+            finally:
+                pipe.send_text("\x1b")
+
+        checking = driver.submit(visit)
+        page.show()
+        checking.result()
+
+
+def test_status_page_keeps_the_whole_folder_in_a_narrow_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "a-legion-home-with-a-long-folder-name"
+    home.mkdir()
+    monkeypatch.setattr("legion.host._host_client.read_service", stopped_service)
+    page = StatusPage(StatusPageReport(Stores(home)), lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, columns=40, rows=60) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: str(home.resolve()) in "".join(line.strip() for line in shown(screen.getvalue(), 40, 60)), "the whole folder", timeout=5)
             finally:
                 pipe.send_text("\x1b")
 

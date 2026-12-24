@@ -117,12 +117,12 @@ def status_groups(report: StatusReport) -> list[StatusGroup]:
         "Service": service,
         "Post": Cell(legion.post, role="done" if legion.post == "Ready" else None),
         "Knowledge": Cell(legion.knowledge.state),
-        "Folder": Cell(folder_label, word_limit=True),
+        "Folder": Cell(folder_label),
     }
     attached = [row.issue for row in [*accounts, *workers] if row.issue]
     findings = [issue for issue in report.issues if issue not in attached]
     system_rows = [StatusRow([Cell(issue.item), _problem_state(issue)], issue) for issue in findings]
-    system_rows.extend(StatusRow([Cell(name), replace(value, word_limit=True)]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
+    system_rows.extend(StatusRow([Cell(name), value]) for name, value in facts.items() if not any(issue.item == name for issue in findings))
     blocked = any(issue.item == "Settings" for issue in report.issues)
     hidden = "Not shown until the settings are fixed."
     return [
