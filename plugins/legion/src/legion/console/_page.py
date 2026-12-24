@@ -2,7 +2,7 @@ import os
 import ctypes
 import sys
 from contextlib import suppress
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from functools import lru_cache
 from io import StringIO
@@ -21,7 +21,7 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError
 
 from legion.console import _style
@@ -30,8 +30,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._cell import Cell
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
-from legion.console._page_keys import PageKeys, caption
-from legion.console._renderer import Renderer
+from legion.console._page_keys import PageKeys, caption, page_renderer
 from legion.console._section import Section
 from legion.console._view import View
 
@@ -48,20 +47,28 @@ class Page[T]:
         self.groups = groups
         self.color = color
 
-    def choose(self, *, first: bool, selected: str = "") -> Callable[[], T | None] | None:
+    def choose(
+        self,
+        *,
+        first: bool,
+        selected: str = "",
+        previews: Mapping[str, Cell] | None = None,
+        refresh: Callable[[Callable[[], None]], None] | None = None,
+    ) -> Callable[[], T | None] | None:
         # Exit and Back close the page directly, as does Escape on a child page.
         def close() -> None:
             return None
 
         leave = "Leave" if first else "Back"
-        groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell("Exit" if first else "Back", role="side"), close, enter=leave)])]
-        actions = [action for group in groups for action in group.actions]
-        at = next((index for index, action in enumerate(actions) if action.id == selected and selected), 0)
+        groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell("Exit" if first else "Back", role="side"), close, enter=leave)], rule=True)]
+        actions = {action.id: action for group in groups for action in group.actions}
+        order = list(actions)
+        at = selected if selected and selected in actions else order[0]
         keys = PageKeys()
 
         def move(event: KeyPressEvent) -> None:
             nonlocal at
-            at = (at + (1 if event.key_sequence[0].key == "down" else -1)) % len(actions)
+            at = order[(order.index(at) + (1 if event.key_sequence[0].key == "down" else -1)) % len(order)]
 
         def select(event: KeyPressEvent) -> None:
             event.app.exit(result=actions[at].run)
@@ -87,24 +94,19 @@ class Page[T]:
                     event.app.exit(result=action.run)
                     return
 
-        for key in dict.fromkeys(shortcut.key.lower() for action in actions for shortcut in action.shortcuts if shortcut.key):
+        for key in dict.fromkeys(shortcut.key.lower() for action in actions.values() for shortcut in action.shortcuts if shortcut.key):
             keys.bind(key, "", shortcut, hint=False)
         keys.bind("escape", leave, escape, eager=True)
         keys.cancel()
 
-        @lru_cache(maxsize=1024)
-        def render_group(index: int, width: int) -> list[str]:
-            group = groups[index]
-            rows = [[action.label, *action.cells] for action in group.actions]
-            return Renderer(width=width - 2, color=self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns)
-
+        render_group = self._group_renderer(groups, previews)
         control = FormattedTextControl(lambda: self._rows(groups, at, render_group), focusable=True)
         body = Window(
             control,
             height=Dimension(min=1, preferred=1),
-            get_vertical_scroll=lambda window: 0 if at == 0 else window.vertical_scroll,
+            get_vertical_scroll=lambda window: 0 if at == order[0] else window.vertical_scroll,
             always_hide_cursor=True,
-            cursorline=self.color,
+            wrap_lines=False,
         )
         heading = self._view_window(lambda: self.view)
 
@@ -112,22 +114,61 @@ class Page[T]:
             # A small window needs these rows for the list.
             return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
 
-        layout = Layout(HSplit([heading, Window(height=space), body, Window(height=space), keys.window(self.color)]), focused_element=body)
-        while True:
-            result: Callable[[], T | None] | None = self._run(layout, keys)
-            if result is not None:
-                return None if result is close else result
-            if not first or self._confirm_leave():
-                return None
+        layout = Layout(HSplit([heading, Window(height=space), body, keys.window(self.color)]), focused_element=body)
 
-    def _rows(self, groups: Sequence[ActionGroup[T | None]], at: int, render_group: Callable[[int, int], list[str]]) -> StyleAndTextTuples:
+        def after_render(app: Application[Callable[[], T | None] | None]) -> None:
+            nonlocal observing
+            if refresh is not None and not observing:
+                observing = True
+                refresh(app.invalidate)
+
+        while True:
+            observing = False
+            result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
+            if result is not None or not first or self._confirm_leave():
+                return None if result is close else result
+
+    @staticmethod
+    def _read[R](load: Callable[[], R], result: Future[R]) -> None:
+        try:
+            result.set_result(load())
+        except Exception as error:
+            result.set_exception(error)
+
+    def _group_renderer(self, groups: Sequence[ActionGroup[T | None]], previews: Mapping[str, Cell] | None = None) -> Callable[[int, int], list[str]]:
+        def render(index: int, width: int, details: Mapping[str, Cell]) -> list[str]:
+            group = groups[index]
+            rows = []
+            for action in group.actions:
+                row = [action.label, *action.cells]
+                if detail := details.get(action.id):
+                    row.append(detail)
+                rows.append(row)
+            return page_renderer(width - 2, self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns)
+
+        @lru_cache(maxsize=32)
+        def static_rows(index: int, width: int) -> list[str]:
+            return render(index, width, {})
+
+        def group_rows(index: int, width: int) -> list[str]:
+            details = {action.id: previews[action.id] for action in groups[index].actions if previews is not None and action.id in previews}
+            return render(index, width, details) if details else static_rows(index, width)
+
+        return group_rows
+
+    def _rows(self, groups: Sequence[ActionGroup[T | None]], at: str, render_group: Callable[[int, int], list[str]]) -> StyleAndTextTuples:
         width = get_app().output.get_size().columns
+        renderer = page_renderer(width, self.color)
         fragments: StyleAndTextTuples = []
-        index = 0
-        for number, group in enumerate(groups):
+        surface = _style.selection_background(renderer.screen_colors) if renderer.color else ""
+        pointer = ANSI(renderer.inline([Cell(_style.POINTER, role="owner")])).__pt_formatted_text__()
+        for index, group in enumerate(groups):
             if not group.actions and not group.heading:
                 continue
-            if fragments:
+            if group.rule:
+                fragments.extend(ANSI(renderer.rule()).__pt_formatted_text__())
+                fragments.append(("", "\n"))
+            elif fragments:
                 fragments.append(("", "\n"))
             if group.heading:
                 fragments.extend(ANSI(self._render(View([Section(group.heading)]), width)).__pt_formatted_text__())
@@ -136,20 +177,25 @@ class Page[T]:
                 empty = View([Lines([Cell(group.empty, role="side")])])
                 fragments.extend(ANSI(self._render(empty, width)).__pt_formatted_text__())
                 fragments.append(("", "\n"))
-            labels = render_group(number, width) if group.actions else []
+            labels = render_group(index, width) if group.actions else []
             if group.columns and labels:
                 columns, *labels = labels
                 fragments.append(("", "  "))
                 fragments.extend(ANSI(columns).__pt_formatted_text__())
                 fragments.append(("", "\n"))
-            for label in labels:
-                current = index == at
+            for action, label in zip(group.actions, labels, strict=True):
+                current = action.id == at
                 if current:
                     fragments.append(("[SetCursorPosition]", ""))
-                fragments.append(("class:pointer" if current and self.color else "", _style.POINTER if current else "  "))
-                fragments.extend(ANSI(label).__pt_formatted_text__())
-                fragments.append(("", "\n"))
-                index += 1
+                background = surface if current else ""
+                for line, value in enumerate(label.split("\n")):
+                    start = pointer if current and line == 0 else [("", "  ")]
+                    cells = [*start, *ANSI(value).__pt_formatted_text__()]
+                    fragments.extend((f"{background} {style}", text) for style, text, *_ in cells)
+                    if background:
+                        used = sum(get_cwidth(text) for _, text, *_ in cells)
+                        fragments.append((background, " " * max(0, width - used)))
+                    fragments.append(("", "\n"))
         return fragments[:-1]
 
     # Paint the loading message before starting the report reader.
@@ -190,12 +236,6 @@ class Page[T]:
                 fragments.append(("", "\n"))
             return fragments[:-1]
 
-        def read() -> None:
-            try:
-                result.set_result(load())
-            except Exception as error:
-                result.set_exception(error)
-
         observing = False
 
         def after_render(app: Application[str | None]) -> None:
@@ -204,13 +244,16 @@ class Page[T]:
                 observing = True
                 result.add_done_callback(lambda _result: app.invalidate())
                 if pending is None:
-                    Thread(target=read, daemon=True).start()
+                    Thread(target=self._read, args=(load, result), daemon=True).start()
             if result.done() and result.exception() is not None and not app.is_done:
                 app.exit()
 
         control = FormattedTextControl(content, focusable=True)
         body = Window(control, always_hide_cursor=True, get_vertical_scroll=lambda _window: line)
-        back_line = self._view_window(lambda: View([Lines([Cell(f"{_style.POINTER}{back_label}", role="side")])]))
+
+        groups = [ActionGroup([Action("", Cell(back_label, role="side"), lambda: None)], rule=True)]
+        render_group = self._group_renderer(groups)
+        back_line = Window(FormattedTextControl(lambda: self._rows(groups, "", render_group)), dont_extend_height=True)
         layout = Layout(HSplit([self._view_window(lambda: self.view), body, Window(height=1), back_line, keys.window(self.color)]), focused_element=body)
         self._run(layout, keys, after_render=after_render)
         if result.done():
@@ -269,7 +312,7 @@ class Page[T]:
 
     def _render(self, view: View, width: int) -> str:
         output = StringIO()
-        Renderer(width=width, color=self.color).write(view, output, screen=True)
+        page_renderer(width, self.color).write(view, output, screen=True)
         return output.getvalue().removesuffix("\n")
 
     def _view_window(self, view: Callable[[], View]) -> Window:
@@ -277,13 +320,11 @@ class Page[T]:
         return Window(control, dont_extend_height=True, always_hide_cursor=True)
 
     def _run[R](self, layout: Layout, keys: PageKeys, *, after_render: Callable[[Application[R]], None] | None = None) -> R:
-        style = Style.from_dict(_style.SCREEN_COLORS) if self.color else None
         depth = None if self.color else ColorDepth.DEPTH_1_BIT
         app: Application[R] = Application(
             layout=layout,
             key_bindings=keys.bindings,
             full_screen=True,
-            style=style,
             color_depth=depth,
             include_default_pygments_style=False,
             after_render=after_render,

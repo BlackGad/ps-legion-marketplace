@@ -407,6 +407,8 @@ adds; replace each value with the tool's own:
   "schemaVersion": 1,
   "id": "quill",
   "displayName": "Quill",
+  "accountColor": "#64B878",
+  "accountColor16": "green",
   "command": "quill",
   "configEnv": "QUILL_HOME",
   "signinArgs": ["login"],
@@ -443,7 +445,6 @@ adds; replace each value with the tool's own:
 from legion.services.limits.limit_probes import Measurement, ProbeError
 
 LABEL = "Quill"
-ICON = "Q"
 TABLE_WINDOWS = [[], [], []]
 WINDOW_SCOPES = {}
 ARGUMENTS = ("--version",)
@@ -680,6 +681,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.turnEnd` | Turn-end hook | O | `[field, value]` that marks the stop event. |
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
+| `accountColor`, `accountColor16` | Account colours | O | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
 | `minimumMemberVersion` | Older releases lack a feature | O, M | Install and update check the command on `PATH` against it, whatever the roles; dispatch checks the member's executable. Needs `versionBanner`. |
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
@@ -754,7 +756,7 @@ from `legion.services.limits.limit_probes`.
 
 | Export | Called | Contract |
 | --- | --- | --- |
-| `LABEL, ICON: str` | Status and limits view | Short name and one-character icon. |
+| `LABEL: str` | Limits and login guidance | Short tool name. |
 | `TABLE_WINDOWS: list` | Default limits table | Three sequences of row window names for 5 hours, Week and Month. For example, `[["5h"], ["weekly"], []]` shows a short and weekly window. |
 | `WINDOW_SCOPES: dict` | Default limits table | Limit IDs map to allowed windows. A value of `None` allows every window for that ID. Rows without a limit ID always pass. `TABLE_WINDOWS` then selects the windows to display. |
 | `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command. A local probe runs in a scratch folder with the account's profile selected and identity prefixes cleared. |

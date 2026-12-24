@@ -7,6 +7,7 @@ from pathlib import Path
 import click
 
 from legion.cli._launch_prompt import ask_pairing, check_pairing_request, confirm_setup
+from legion.cli._name_cells import account_cell, account_tools
 from legion.cli._output_options import color_enabled
 from legion.console import (
     Action,
@@ -45,6 +46,7 @@ class NewSessionPage:
         if not listing.guardians:
             return self._identity(None, finish, first=first, problems=problems)
         selected = ""
+        new_action = "new guardian"
 
         def open_guardian(key: str) -> _overseer.Launch | None:
             nonlocal selected
@@ -53,18 +55,19 @@ class NewSessionPage:
 
         def new_guardian() -> _overseer.Launch | None:
             nonlocal selected
-            selected = "new"
+            selected = new_action
             return self._identity(None, finish, first=False)
 
         rows = []
         for key, guardian in listing.guardians.items():
             label = f"{guardian.name} ({key})" if guardian and guardian.name != key else key
+            parts = [Cell(label, role="guardian")]
             if guardian and guardian.duties:
-                label += _style.SEPARATOR + "; ".join(guardian.duties)
+                parts.append(Cell(_style.SEPARATOR + "; ".join(guardian.duties)))
             if issue := listing.problems.get(key):
-                label += _style.SEPARATOR + issue["problem"]
-            rows.append(Action(key, Cell(label), partial(open_guardian, key)))
-        add = ActionGroup([Action("new", Cell(f"{_style.ADD} New Guardian", role="add"), new_guardian)])
+                parts.append(Cell(_style.SEPARATOR + issue["problem"]))
+            rows.append(Action(key, Cell(parts=parts), partial(open_guardian, key)))
+        add = ActionGroup([Action(new_action, Cell(" New Guardian", mark="add", role="add"), new_guardian)])
         page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), add], color=self.color)
         while (action := page.choose(first=first, selected=selected)) is not None:
             if (launch := action()) is not None:
@@ -72,7 +75,15 @@ class NewSessionPage:
         return None
 
     def account(self, name: str, accounts: Sequence[Agent], last: str | None, *, first: bool) -> str | None:
-        rows = [Action(agent.id, Cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), role="account"), partial(str, agent.id)) for agent in accounts]
+        tools = account_tools(agent.tool for agent in accounts)
+        rows = [
+            Action(
+                agent.id,
+                account_cell(f"{agent.id} ({agent.tool})" + (" (last)" if agent.id == last else ""), agent.tool, tools.get(agent.tool), tool_in_columns=True),
+                partial(str, agent.id),
+            )
+            for agent in accounts
+        ]
         action = Page(_view(f"Which account should {name} use?"), [ActionGroup(rows)], color=self.color).choose(first=first, selected=last or "")
         return action() if action is not None else None
 

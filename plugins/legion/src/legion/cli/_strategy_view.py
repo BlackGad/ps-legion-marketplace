@@ -8,7 +8,7 @@ from legion.console import (
     Section,
     View,
 )
-from legion.console import _style
+from legion.console._cell import Mark
 from legion.core._strategy_models import (
     BacklogList,
     ClosedItem,
@@ -25,18 +25,20 @@ def _status(item: Union[Goal, Milestone, Task]) -> str:
     return f"waiting: {item.waiting_on}" if item.status == "waiting" else item.status
 
 
-def _label(item: Union[Goal, Milestone, Task], name: str) -> str:
-    marker = {"active": _style.ACTIVE, "done": _style.DONE, "waiting": _style.WAITING}.get(item.status, "")
-    if marker:
-        marker += " "
-    text = marker + name
+def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, state: str = "") -> Cell:
+    marks: dict[str, Mark] = {"active": "running", "done": "done", "waiting": "waiting"}
+    mark = marks.get(item.status)
+    parts = [Cell(" " * indent)]
+    if mark:
+        parts.append(Cell(" ", mark=mark, role="running" if mark == "running" else "done" if mark == "done" else "low"))
+    parts.append(Cell(name, role="title"))
     if isinstance(item, (Goal, Milestone)) and item.external is not None:
-        text += f" [{item.external.provider}#{item.external.id}]"
+        parts.append(Cell(f" [{item.external.provider}#{item.external.id}]", role="id"))
     if item.status == "waiting":
-        text += f" (waiting: {item.waiting_on})"
-    elif item.status in ("paused", "dropped"):
-        text += f" ({item.status})"
-    return text
+        parts.append(Cell(f" (waiting: {item.waiting_on})", role="low"))
+    elif state or item.status in ("paused", "dropped"):
+        parts.append(Cell(f" ({state or item.status})", role="muted"))
+    return Cell(parts=parts)
 
 
 def _task_name(task: Task) -> str:
@@ -48,11 +50,6 @@ def _closed_pieces(rows: list[ClosedItem]) -> list[Piece]:
         return []
     cells = [[Cell(f"{row.title}: {row.outcome} ({row.why})"), Cell(row.date), Cell(row.kind)] for row in rows]
     return [Section("Closed"), ListPiece(["Item", "Date", "Kind"], cells)]
-
-
-def _roadmap_label(item: Union[Goal, Milestone, Task], name: str) -> str:
-    label = _label(item, name)
-    return f"{label} (planned)" if item.status == "planned" else label
 
 
 def _closing_lines(milestone: Milestone) -> list[str]:
@@ -70,7 +67,7 @@ def _closing_lines(milestone: Milestone) -> list[str]:
 
 def goal_list_view(report: GoalList) -> View:
     pieces: list[Piece] = [Section("Goals")] if report.goals else []
-    lines: list[str] = []
+    lines: list[str | Cell] = []
     ordered = set(report.goal_order)
     current_milestones = 0
     undecided_started = False
@@ -82,14 +79,14 @@ def goal_list_view(report: GoalList) -> View:
                 lines = []
             pieces.append(Section("Not ordered"))
             undecided_started = True
-        lines.append(_roadmap_label(goal, goal.title))
+        lines.append(_label(goal, goal.title, state="planned" if goal.status == "planned" else ""))
         for milestone in goal.milestones or []:
-            lines.append("  " + _roadmap_label(milestone, milestone.title))
+            lines.append(_label(milestone, milestone.title, indent=2, state="planned" if milestone.status == "planned" else ""))
             tasks = milestone.tasks or []
             next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None
             for task in tasks:
-                label = _roadmap_label(task, _task_name(task))
-                lines.append("    " + (label.removesuffix("(planned)") + "(next)" if task is next_task else label))
+                state = "next" if task is next_task else "planned" if task.status == "planned" else ""
+                lines.append(_label(task, _task_name(task), indent=4, state=state))
             if milestone.status in ("active", "waiting"):
                 current_milestones += 1
                 if not tasks and clean:
@@ -108,10 +105,10 @@ def goal_show_view(report: GoalShow) -> View:
         row = report.closed
         return View([Lines([f"{row.id} {row.kind} {row.title}: {row.outcome} ({row.why}) {row.date}"])] if row else [])
     goal = report.goal
-    rows = [[Cell(milestone.title), Cell(str(milestone.queue or "-")), Cell(_status(milestone))] for milestone in goal.milestones or []]
+    rows = [[Cell(milestone.title, role="title"), Cell(str(milestone.queue or "-"), role="muted"), Cell(_status(milestone))] for milestone in goal.milestones or []]
     clean = not report.problems and not report.interrupted
     empty = "No milestones recorded. Ask the overseer to add one." if clean else ""
-    pieces: list[Piece] = [Section(f"{goal.title} ({_status(goal)})"), ListPiece(["Milestone", "Queue", "Status"], rows, empty)]
+    pieces: list[Piece] = [Section(f"{goal.title} ({_status(goal)})"), ListPiece(["Milestone", "Queue", "Status"], rows, empty, right_state=True)]
     for milestone in goal.milestones or []:
         if milestone.tasks is not None:
             tasks = [_label(task, _task_name(task)) for task in milestone.tasks]
@@ -136,6 +133,6 @@ def backlog_view(report: BacklogList) -> View:
         title = item.title
         if item.external is not None:
             title += f" [{item.external.provider}#{item.external.id}]"
-        rows.append([Cell(title), Cell(f"{item.id[:4]}-{item.id[4:6]}-{item.id[6:8]}"), Cell(item.origin)])
+        rows.append([Cell(title, role="title"), Cell(f"{item.id[:4]}-{item.id[4:6]}-{item.id[6:8]}", role="muted"), Cell(item.origin, role="id")])
     empty = "No open backlog items. Ask the overseer to park one." if not report.problems and not report.interrupted else ""
     return View([*pieces, ListPiece(headers, rows, empty), *_closed_pieces(report.closed)])

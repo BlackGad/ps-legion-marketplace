@@ -4,10 +4,21 @@ from prompt_toolkit.application import get_app
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.layout import FormattedTextControl, Window
+from prompt_toolkit.output import ColorDepth
 
 from legion.console import _style
 from legion.console._cell import Cell
-from legion.console._renderer import Renderer
+from legion.console._renderer import Renderer, ScreenColors
+
+
+def page_renderer(width: int, color: bool) -> Renderer:
+    depth = get_app().color_depth
+    colors: ScreenColors = "standard"
+    if depth == ColorDepth.TRUE_COLOR:
+        colors = "truecolor"
+    elif depth == ColorDepth.DEPTH_8_BIT:
+        colors = "256"
+    return Renderer(width=width, color=color and depth != ColorDepth.DEPTH_1_BIT, screen_colors=colors)
 
 
 def caption(keys: str | Sequence[str], label: Cell) -> list[Cell]:
@@ -34,11 +45,14 @@ class PageKeys:
         def cancel(event: KeyPressEvent) -> None:
             event.app.exit(exception=KeyboardInterrupt())
 
-        self.bind("c-c", "Cancel", cancel)
+        self.bind("c-c", "", cancel, hint=False)
 
     def window(self, color: bool) -> Window:
         def text() -> ANSI:
             runs = [cell for hint in self.hints for cell in hint()]
-            return ANSI(Renderer(width=get_app().output.get_size().columns, color=color).inline(runs[:-1]))
+            size = get_app().output.get_size()
+            renderer = page_renderer(size.columns, color)
+            rule = renderer.rule() + "\n" if size.rows >= 8 else ""
+            return ANSI(rule + renderer.inline(runs[:-1]))
 
         return Window(FormattedTextControl(text), dont_extend_height=True, always_hide_cursor=True)

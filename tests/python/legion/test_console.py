@@ -1,9 +1,14 @@
 from io import StringIO
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import pytest
 from rich import console as rich_console
 from rich.cells import cell_len
 
+from legion.cli._name_cells import account_cell, account_tools
+from legion.cli._guardian_view import guardian_view
+from legion.cli._limits_view import limits_view
 from legion.console import (
     Cell,
     Facts,
@@ -14,6 +19,69 @@ from legion.console import (
     Table,
     View,
 )
+from legion.core._guardian_row import GuardianRow
+from legion.core._settings_models import ToolDescriptor
+from legion.core._validate import load_descriptors, load_tool_descriptor
+from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
+
+
+@pytest.mark.parametrize("width", [40, 80])
+def test_guardian_duties_keep_part_of_a_long_first_word(width: int) -> None:
+    duties = ["https://example.com/a/link/without/spaces/" * 2, "レビューを毎週確認する" * 4, "reviewer"]
+    guardian = GuardianRow(id="river", name="River", duties=duties, last_activity=None, problem=None)
+    output = StringIO()
+
+    Renderer(width=width).write(guardian_view([guardian]), output)
+
+    assert "• https://" in output.getvalue()
+    assert "• レビュー" in output.getvalue()
+    assert "• reviewer" in output.getvalue()
+
+
+def test_limits_align_shared_accounts_and_show_a_date_for_a_distant_reset() -> None:
+    now = datetime(2027, 1, 1, 12, tzinfo=UTC)
+    reset = now + timedelta(days=8)
+    limits = AccountLimits(
+        account="codex-a",
+        tool="codex",
+        running=0,
+        state="current",
+        pool=["codex-a", "codex-box"],
+        rows=[LimitRow(window="7d", used="12%", reset_at=reset), LimitRow(window="paid", used="11%")],
+    )
+    output = StringIO()
+
+    Renderer(width=110).write(limits_view([limits], now=now), output)
+
+    lines = output.getvalue().splitlines()
+    account = next(i for i, line in enumerate(lines) if "codex-a" in line)
+    assert "↳ codex-box" in lines[account + 1]
+    local = reset.astimezone()
+    assert f"in  8 days {local:%a} {local.day} {local:%b}" in lines[account + 1]
+    assert lines[account].index("89%") == lines[1].index("Paid")
+
+
+def test_shipped_tools_supply_both_account_colors() -> None:
+    tools = load_descriptors(ToolDescriptor, "tool.json")
+    assert tools
+    for tool in tools:
+        assert tool.account_color, tool.id
+        assert tool.account_color_16, tool.id
+
+
+@pytest.mark.parametrize(("field", "depth", "bad"), [("accountColor", "truecolor", "#broke"), ("accountColor16", "standard", [])])
+def test_invalid_account_color_keeps_the_tool_and_names_it(field: str, depth: Literal["truecolor", "standard"], bad: object) -> None:
+    shipped = load_tool_descriptor("codex")
+    assert shipped is not None
+    data = shipped.model_dump(by_alias=True, exclude_unset=True)
+    data[field] = bad
+
+    tool = ToolDescriptor.model_validate(data)
+    drawn = Renderer(color=True, screen_colors=depth).inline([account_cell("sample", tool.id, tool)])
+
+    assert tool.command == shipped.command
+    assert drawn == "● Codex sample"
 
 
 def test_renderer_keeps_wide_letters_in_an_indented_list_at_two_columns() -> None:
@@ -38,30 +106,32 @@ def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
 
 
 @pytest.mark.parametrize(
-    ("term", "account_style", "border_style"),
+    ("term", "colorterm", "account_style"),
     [
-        ("xterm-256color", "\x1b[38;5;114m", "\x1b[38;5;249m"),
-        ("xterm", "\x1b[32m", "\x1b[37m"),
+        ("xterm-256color", "truecolor", "\x1b[38;2;91;140;255m"),
+        ("xterm-256color", "", "\x1b[38;5;"),
+        ("xterm", "", "\x1b[94m"),
         ("dumb", "", ""),
     ],
 )
-def test_renderer_draws_account_names_in_green(monkeypatch: pytest.MonkeyPatch, term: str, account_style: str, border_style: str) -> None:
+def test_renderer_uses_tool_colour_or_tool_name(monkeypatch: pytest.MonkeyPatch, term: str, colorterm: str, account_style: str) -> None:
     monkeypatch.setattr(rich_console, "WINDOWS", False)
     monkeypatch.setenv("TERM", term)
-    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.setenv("COLORTERM", colorterm)
     monkeypatch.delenv("NO_COLOR", raising=False)
     output = StringIO()
-    view = View([Table(["Account"], [[[Cell("codex-a", role="account")]]])], note="Read at 12:00")
+    view = View([Table(["Account"], [[[account_cell("sample", "codex", account_tools(["codex"]).get("codex"))]]])], note="Read at 12:00")
 
     Renderer(color=True).write(view, output)
 
     drawn = output.getvalue()
     if account_style:
-        assert f"{account_style}codex-a\x1b[0m" in drawn
-        assert f"{border_style}┌" in drawn
-        assert f"{border_style}Read at 12:00\x1b[0m" in drawn
+        row = next(line for line in drawn.splitlines() if "sample" in line)
+        assert account_style in row
+        assert "● sample" in row
     else:
         assert "\x1b" not in drawn
+        assert "Codex sample" in drawn
 
 
 def test_renderer_keeps_limit_colors_in_a_16_color_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,7 +145,14 @@ def test_renderer_keeps_limit_colors_in_a_16_color_terminal(monkeypatch: pytest.
     Renderer(color=True).write(view, output)
 
     assert "\x1b[33m18%\x1b[0m" in output.getvalue()
-    assert "\x1b[31m0%\x1b[0m" in output.getvalue()
+    assert "\x1b[91m0%\x1b[0m" in output.getvalue()
+
+
+@pytest.mark.parametrize(("width", "header"), [(25, "◆ L E G I O N " + "═" * 11), (12, "◆ LEGION")])
+def test_renderer_fits_the_first_page_header(width: int, header: str) -> None:
+    output = StringIO()
+    Renderer(width=width).write(View([], header=True), output)
+    assert output.getvalue().splitlines() == [header]
 
 
 @pytest.mark.parametrize(

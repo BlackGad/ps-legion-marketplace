@@ -8,7 +8,6 @@ from legion.services.limits.limit_probes import LimitRow, Measurement
 from legion.services.limits.limit_probes._stdio import Stdio
 
 LABEL = "Sample Studio"
-ICON = "🟩"
 TABLE_WINDOWS = [["meter"], [], []]
 WINDOW_SCOPES = {"studio": None}
 ARGUMENTS = ("meter", "--json")

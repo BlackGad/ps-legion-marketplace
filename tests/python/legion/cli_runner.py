@@ -7,6 +7,7 @@ import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.output.vt100 import Vt100_Output
 
 from legion import cli as _cli
@@ -24,16 +25,19 @@ def run(arguments: list[str]) -> int:
 
 
 @contextmanager
-def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answers: str = "", *, columns: int = 100, rows: int = 15) -> Iterator[io.StringIO]:
+def terminal(monkeypatch: pytest.MonkeyPatch, keystrokes: str | None = "", answers: str = "", *, columns: int = 100, rows: int = 15, color: bool = False) -> Iterator[io.StringIO]:
     # Keep the page's keystrokes separate from answers to plain prompts.
     with monkeypatch.context() as patch, create_pipe_input() as keys:
         stdin = io.StringIO(answers)
         patch.setattr(stdin, "isatty", lambda: True)
         patch.setattr(sys, "stdin", stdin)
         patch.setattr(sys.stdout, "isatty", lambda: True)
-        patch.setenv("NO_COLOR", "1")
+        if color:
+            patch.delenv("NO_COLOR", raising=False)
+        else:
+            patch.setenv("NO_COLOR", "1")
         output = io.StringIO()
-        screen = Vt100_Output(output, lambda: Size(rows=rows, columns=columns), term="xterm", enable_cpr=False)
+        screen = Vt100_Output(output, lambda: Size(rows=rows, columns=columns), term="xterm", enable_cpr=False, default_color_depth=ColorDepth.TRUE_COLOR if color else None)
         with create_app_session(input=keys, output=screen):
             if keystrokes is not None:
                 keys.send_text(keystrokes + "\x03")

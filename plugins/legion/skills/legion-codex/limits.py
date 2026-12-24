@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
 
 LABEL = "Codex"
-ICON = "🔵"
 TABLE_WINDOWS = [["5h"], ["7d"], []]
 WINDOW_SCOPES = {"codex": None}
 ARGUMENTS = ("app-server", "--listen", "stdio://")

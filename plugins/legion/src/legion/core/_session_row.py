@@ -3,7 +3,7 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from legion.core._guardian_store import read_guardian
 from legion.core._home import guardian_profile
@@ -16,6 +16,7 @@ class SessionRow(BaseModel):
     guardian_name: str
     title: str | None
     account: str
+    tool: str = Field(default="", exclude=True)
     folder: Path
     last_activity: datetime
 
@@ -35,6 +36,7 @@ def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
             guardian_name=names[session.guardian],
             title=session.title,
             account=session.account,
+            tool=session.tool,
             folder=session.folder,
             last_activity=session.last_activity,
         )

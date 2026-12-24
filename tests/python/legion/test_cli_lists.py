@@ -79,12 +79,15 @@ def test_account_list_color_and_plain_output_match(account_home: Path, capsys: p
     colored = capsys.readouterr().out
     assert "\x1b[" in colored
     plain = re.sub(r"\x1b\[[0-9;]*m", "", colored)
+    assert "● claude-a" in plain
     for words in ([*root, "--no-color", *command], [*root, *command, "--no-color"]):
         assert run(words) == 0
-        assert capsys.readouterr().out == plain
+        output = capsys.readouterr().out
+        assert "●" not in output
+        assert any(line.split()[:2] == ["claude-a", "claude"] for line in output.splitlines())
     monkeypatch.setenv("NO_COLOR", "")
     assert run([*root, *command]) == 0
-    assert capsys.readouterr().out == plain
+    assert capsys.readouterr().out == output
 
 
 def test_channel_list_prints_kind_guardian_and_supported_tools(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -267,7 +270,7 @@ def test_session_list_reads_the_current_guardian_name_and_falls_back_to_id(tmp_p
 
 def test_guardian_list_shows_newest_activity_and_keeps_broken_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     home, folder = tmp_path / "home", tmp_path / "shop"
-    duties = ["Build the shop, including checkout", "Review changes"]
+    duties = ["Build the shop, including checkout and the mobile payment options for several storefronts", "Review changes", "Write guides", "Improve checkout", "Test payments"]
     create_guardian(home, Guardian("river", "River", duties), "# River")
     broken = create_guardian(home, Guardian("stone", "Stone", ["Write guides"]), "# Stone")
     broken.with_name("guardian.json").write_text("{", encoding="utf-8")
@@ -280,9 +283,13 @@ def test_guardian_list_shows_newest_activity_and_keeps_broken_guardians(tmp_path
     assert guardians[0] == {"id": "river", "name": "River", "duties": duties, "last_activity": newest.isoformat().replace("+00:00", "Z"), "problem": None}
     assert guardians[1]["id"] == "stone"
     assert "stone/guardian.json is unreadable" in guardians[1]["problem"]["problem"]
-    assert run([*root, "--width", "100"]) == 0
+    assert run([*root, "--width", "70"]) == 0
     output = capsys.readouterr().out
-    assert "Build the shop, including checkout; Review changes" in output
+    shortened = output.splitlines()[2].split("• ", 1)[1].split("…", 1)[0]
+    assert duties[0].startswith(shortened + " ")
+    assert "• Review changes" in output.splitlines()[3]
+    assert "• Write guides" in output.splitlines()[4]
+    assert "+2 more" in output.splitlines()[5]
     assert "active 2 min ago" in output
     assert "Fix:" in output
 

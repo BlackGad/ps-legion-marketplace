@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "fixture",
   "displayName": "Sample Studio",
+  "accountColor": "#64B878", "accountColor16": "green",
   "command": "sample-cli",
   "configEnv": "SAMPLE_HOME",
   "signinArgs": ["connect"],

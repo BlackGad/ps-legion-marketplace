@@ -8,3 +8,5 @@ class ListPiece:
     headers: list[str]
     rows: list[list[Cell]]
     empty: str = ""
+    separate_rows: bool = False
+    right_state: bool = False

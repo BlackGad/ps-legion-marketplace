@@ -20,6 +20,7 @@ from pydantic import (
     PrivateAttr,
     RootModel,
     ValidationError,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -588,6 +589,8 @@ class ToolDescriptor(ToolModel):
     schema_version: SchemaVersion
     id: Name
     display_name: Text | None = None
+    account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None
     command: Executable
     config_env: EnvironmentName
     signin_args: list[str]
@@ -608,6 +611,14 @@ class ToolDescriptor(ToolModel):
     plugin: Plugin
     hooks: Hooks
     install: Install
+
+    @field_validator("account_color", "account_color_16", mode="wrap")
+    @classmethod
+    def _optional_color(cls, value: object, validate: ValidatorFunctionWrapHandler) -> str | None:
+        try:
+            return validate(value)
+        except ValidationError:
+            return None
 
     @model_validator(mode="after")
     def _overseer_needs_arguments(self) -> Self:

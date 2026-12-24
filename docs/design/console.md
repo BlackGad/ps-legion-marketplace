@@ -30,7 +30,7 @@ flowchart LR
 | JSON | A program | The same command with `--json` |
 | HTML | A person in a browser | **Not built.** The dashboard uses the same view |
 
-The first three are one drawing. An interactive page adds a pointer, keys and actions. Text without colour has the same words, signs and columns in the same places. So a table that is fixed once is fixed everywhere.
+The first three share one view. An interactive page adds a pointer, keys and actions. A tool label identifies its account when the terminal uses no colour or the tool has no usable colour for it. In a table with a Tool column, that column identifies the account.
 
 JSON does not come from the drawing. It is the data of the same view, so a value that both show is the same. The drawing may shorten a value or add a mark for the reader, such as the account of this session.
 
@@ -41,6 +41,7 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 - A report in `cli/reports/` reads the service, returns typed data and diagnostics, and builds a view from that data. It turns expected failures into a report error. The view calculates ages from exact timestamps.
 - `cli/_report_output.py` sends data to JSON or gives the view and diagnostics to the terminal renderer. Status, Limits and Guardians use the same reports on the start page. Those pages read in the background.
 - `console/_renderer.py` measures and draws the view. `console/_style.py` holds the roles, colours, marks and borders, including the 16-colour palette. `console/_page.py` adds actions and key handling.
+- A cell can carry parts with their own roles and lines below its first line. A tool's account cell carries colour values from its descriptor. The renderer measures the visible parts in terminal columns. A page tracks the chosen action by its ID and adds details as its background reads finish.
 
 **Not built.** When data changes under an open dashboard, it reads the report again, makes a new view and draws the whole view again. The console and HTML renderers each draw that view from scratch.
 
@@ -68,7 +69,7 @@ Colour is on only when all of these are true:
 2. `NO_COLOR` is not set. This is the common variable that many programs follow.
 3. `--no-color` is not given. It works on every command and on `legion` itself.
 
-**Built** for status, limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Account names use soft green, with the terminal's green on 16-colour terminals. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
+**Built** for status, limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Each tool supplies its account colour. Put `--no-color` before the command or after the verb that draws the view, as in `legion account list --no-color`.
 
 There is no way to force colour into a file.
 
@@ -77,9 +78,9 @@ There is no way to force colour into a file.
 | Meaning | With colour | What remains without colour |
 | --- | --- | --- |
 | Selected row | Highlighted | `❯` in front |
-| Creates something | Green | `+` in front |
+| Creates something | Light blue | `+` in front |
 | Removes something | Red | The word "Delete", in its own group, and a question before it happens |
-| Low or empty | Yellow or red | `❗`, or the word "empty" |
+| Low or empty | Yellow or red | `!` and the percentage left |
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
 
@@ -91,26 +92,28 @@ The engine gets the width and fits the drawing to it. It never cuts a value sile
 
 | Space | What happens |
 | --- | --- |
-| Enough | Everything, such as `23 Dec 00:14 [in 2 hrs]` |
-| Tight | Each view names what it can shorten, such as only `[in 2 hrs]` |
+| Enough | Quota bar and percentage with an aligned countdown and local reset below |
+| Tight | Limits drops the local reset first and then the bar |
 | Still too narrow | A table or list with columns becomes one short block per row. Long fields wrap |
 
 ```text
-🔵 codex-a
-   5 hours   88%  [in 4 hrs]
-   Week      73%  [in 5 days]
-   Paid      12 credits
+Codex codex-a
+   5 hours  88%
+            in  4 hrs
+   Week     73%
+            in  5 days
+   Paid     12 credits
 ```
 
-A page to choose from shows one line per row. When the session columns do not fit, the row shows the short ID, shortened title and last activity.
+When the session columns do not fit on a page, each choice shows the short ID, shortened title and last activity on one line. A choice with several lines highlights all of them.
 
 The width comes from the terminal. Set it by hand with `--width <columns>` after the verb, for example `legion status --width 40` for a message that is read on a phone. Heading rules extend to that width. Redirected output uses its full width by default, with rules ending at the widest line of the view.
 
-**Built** for the default limits table in full, tight and stacked form. Stacked field values align where they fit, and long text wraps. A view can mark a cell as a message about its row group. Stacked messages appear without a column name. A message on a row of its own starts at the left edge, as with the limits block's `out until` line. A wide glyph can take two columns at any width.
+**Built** for the default limits table in full, tight and stacked form. In a stacked block, each countdown stays below its own window and bars appear where they fit. A message about a row group appears without a column name. A message on a row of its own starts at the left edge, as with the limits block's account-wide restriction.
 
-**Built** in all three forms. Each subscription gets one set of quota values, with blank quota fields for the accounts listed beneath it. A subscription or standalone account without a reading shows only `unknown` in those fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
+**Built** in all three forms. Each subscription gets one set of quota values. In the table, shared accounts begin on the reset row. In the stacked form, they follow the quotas. A subscription or standalone account without a reading shows only `unknown` in the quota fields. When a row shows `unknown`, a line below the table points to `legion limits --details`. That list shows each account's reason even when its subscription has a current reading.
 
-**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `❗` and many Asian letters. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
+**Built** for status, detailed limits, the account, channel, Guardian and session lists, and the goals and backlog reads. Wide lists align their columns. Narrow lists put the first field on its own line and label the fields below it. When a value moves below its label, it is indented by three columns where space permits. The roadmap keeps its indentation, and long titles and diagnostics wrap. The engine measures terminal columns, including two-column characters such as `界`. Status shows paths inside the selected home with a `~` prefix in text. JSON keeps the original path values.
 
 The session list shows the last part of each folder path. When the full columns are too wide, it tries shorter titles marked with an ellipsis. If the compact columns still do not fit, the stacked rows show the full titles. When read problems hide every row, the text shows the diagnostics alone.
 
@@ -124,7 +127,7 @@ Start and All sessions show the first read warning above the list. If there are 
 
 - Every command that shows something has `--json`. Ordinary commands that change something print text only. The shell route to the MCP tools always answers in JSON.
 - The data is the same as the matching MCP tool returns.
-- It holds the values behind the drawing: a full time with its zone instead of `[in 4 hrs]`, and no marks such as `❗`.
+- It holds the values behind the drawing, including the exact reset time and its zone. Drawing marks such as `!` are only in text.
 - `--no-color` and `--width` have no effect on it.
 - The look of the text can change at any time. A program that reads the text instead of JSON breaks sooner or later, and this is not a fault of Legion.
 
@@ -139,7 +142,7 @@ Each interactive page that shows something has a command with the same view:
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list shows short ID, Guardian name, title, account, folder and last activity, with pinned sessions first and each group ordered by most recent activity. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “active 20 min ago”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, duties and newest session activity. Text separates duties with semicolons. A Guardian with a broken record keeps its row and a repair hint.
+The session list shows short ID, Guardian name, title, account, folder and last activity, with pinned sessions first and each group ordered by most recent activity. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “active 20 min ago” or “active yesterday”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, up to three duties on separate lines, a count of any further duties, and newest session activity. Long duties end after a whole word when one fits. If the first word is too long, the list shows the start of it. JSON includes every full duty. A Guardian with a broken record keeps its row and a repair hint.
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
@@ -149,11 +152,11 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** New session, selected at first. Then the recent sessions from any folder, with short ID, Guardian, title, account, last activity. The page offers Guardians, Limits and Status. **Not built.** Channels follows Guardians. Inbox follows Status. A few words stand beside a view: the names of the Guardians, how many channels are connected and how many messages failed in the last day, the number of problems in Status, and the number of open letters. A zero is not shown. Limits has no words, because reading them would slow the page | Enter continues a session on its own account with its conversation. A refusal keeps the selected row and tells the owner what to do. **Not built.** On the selected session, `R` renames, `P` pins or unpins, and `X` deletes after confirmation. The page offers “Continue existing session on another account…” below the sessions |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits and Status. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. **Not built.** Channels with connection and failure counts, and Inbox with an open-letter count | Enter continues a session on its saved account. A refusal keeps the selected row and shows what to do. **Not built.** Session shortcuts and “Continue existing session on another account…” |
 | All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
-| Limits and Status | **Built.** The quota table and status report | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
+| Limits and Status | **Built.** The quota table and status report, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | One Guardian | **Not built.** Name, character and notes. Then its duties, then its actions | Enter changes. The character, the notes and a duty open on the [text page](#the-text-page). On a duty also `R` and `X` |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
@@ -171,7 +174,7 @@ Pages follow the same rules everywhere:
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
 - Every deletion, a new key and the right to give orders ask in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
-- **Built.** The keys stay at the bottom when the list scrolls. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are light grey. Only the word for a destructive action is red.
+- **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 

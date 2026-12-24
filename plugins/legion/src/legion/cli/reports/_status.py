@@ -16,13 +16,13 @@ class StatusReport:
         self.home = home
         self.command = command
 
-    def read(self) -> Reading[StatusData]:
+    def read(self, *, check_uv: bool = True) -> Reading[StatusData]:
         from legion.services.repository._repository import RepositoryError
         from legion.services.status import status
         from legion.services.strategy import StrategyError
 
         with report_errors(RepositoryError, StrategyError, OSError):
-            data = status(self.repo, self.home)
+            data = status(self.repo, self.home) if check_uv else status(self.repo, self.home, check_uv=False)
         return Reading(data, messages=data.warnings)
 
     def view(self, reading: Reading[StatusData]) -> View:

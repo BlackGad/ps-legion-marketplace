@@ -1,9 +1,12 @@
 from io import StringIO
-from typing import TextIO
+import re
+from typing import Literal, TextIO
 from unicodedata import category
 
 from rich.cells import cell_len, set_cell_size
+from rich.color import Color, ColorSystem
 from rich.console import Console
+from rich.style import Style
 from rich.text import Text
 from rich.theme import Theme
 
@@ -20,6 +23,15 @@ from legion.console._view import View
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
 _THEME = Theme(_style.COLORS)
 _STANDARD_THEME = Theme(_style.COLORS_16, inherit=False)
+# Rich caches a style's first ANSI encoding, so each palette needs its own colours.
+_PALETTE_THEME = Theme(
+    {
+        role: Style(color=style.color.downgrade(ColorSystem.EIGHT_BIT), bold=style.bold, italic=style.italic) if style.color else style
+        for role, style in ((role, Style.parse(value)) for role, value in _style.COLORS.items())
+    }
+)
+_WORD = re.compile(r"\S+")
+ScreenColors = Literal["truecolor", "256", "standard"]
 
 
 def _text(value: str, style: str = "") -> Text:
@@ -27,15 +39,58 @@ def _text(value: str, style: str = "") -> Text:
     return Text("".join(char for char in value if category(char) not in {"Cc", "Cf"}), style=style)
 
 
-def _cell_text(cell: Cell, *, tight: bool) -> Text:
-    value = cell.short if tight and cell.short is not None else cell.text
-    if tight and cell.role == "title" and cell_len(value) > 30:
-        value = set_cell_size(value, 29).rstrip() + _style.ELLIPSIS
-    return _text(value, "" if cell.role == "title" else cell.role or "")
+def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True) -> Text:
+    if (tight and cell.hide_when_tight) or (not bars and cell.hide_without_bar):
+        return Text()
+    value = cell.text
+    if tight and cell.role == "title" and cell_len(value) > _style.COMPACT_TITLE_WIDTH:
+        value = set_cell_size(value, _style.COMPACT_TITLE_WIDTH - 1).rstrip() + _style.ELLIPSIS
+    tool_color = cell.tool_color_16 if console.color_system in {"standard", "windows"} else cell.tool_color
+    if tool_color and console.color_system == "256":
+        tool_color = f"color({Color.parse(tool_color).downgrade(ColorSystem.EIGHT_BIT).number})"
+    if cell.mark:
+        mark = cell.fallback if console.color_system is None and cell.fallback is not None else _style.MARKS[cell.mark]
+        if cell.mark == "account" and console.color_system is not None and not tool_color and cell.fallback:
+            mark += f" {cell.fallback}"
+        value = mark * cell.repeat + value if mark else ""
+    style = "" if cell.role == "title" else cell.role or ""
+    text = _text(value, tool_color or style)
+    for part in cell.parts:
+        text.append(_cell_text(part, console, tight=tight, bars=bars))
+    return text
+
+
+def _cell_lines(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True) -> list[Text]:
+    return [_cell_text(part, console, tight=tight, bars=bars) for part in [cell, *cell.below]]
+
+
+def _physical_rows(cells: list[list[Text]]) -> list[list[Text]]:
+    return [[cell[index] if index < len(cell) else Text() for cell in cells] for index in range(max(map(len, cells), default=0))]
+
+
+def _word_ellipsis(line: Text, width: int) -> Text:
+    if cell_len(line.plain) <= width:
+        return line
+    end = 0
+    bullet = _style.MARKS["bullet"] + " "
+    start = len(bullet) if line.plain.startswith(bullet) else 0
+    for word in _WORD.finditer(line.plain, start):
+        if cell_len(line.plain[: word.end()]) >= width:
+            break
+        end = word.end()
+    if end:
+        return line[:end].append(_style.ELLIPSIS)
+    shortened = line.copy()
+    shortened.truncate(width - 1, overflow="crop")
+    shortened.rstrip()
+    return shortened.append(_style.ELLIPSIS)
 
 
 def _widths(headers: list[Text], blocks: list[list[list[Text]]]) -> list[int]:
-    return [max(cell_len(cell.plain) for cell in column) for column in zip(headers, *(row for block in blocks for row in block), strict=True)]
+    rows = [row for block in blocks for row in block]
+    if headers:
+        rows.insert(0, headers)
+    return [max(cell_len(cell.plain) for cell in column) for column in zip(*rows, strict=True)]
 
 
 def _bordered(headers: list[Text], blocks: list[list[list[Text]]], widths: list[int]) -> list[Text]:
@@ -73,11 +128,12 @@ def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, co
         if lines:
             lines.append(Text())
         for row in block:
-            label = _cell_text(row[0], tight=tight)
+            label = _cell_text(row[0], console, tight=tight)
             if label.plain:
                 lines.extend(label.wrap(console, width, overflow="fold"))
             for header, cell in zip(field_headers, row[1:], strict=True):
-                value = _cell_text(cell, tight=tight)
+                bars = width >= len(indent) + label_width + 20
+                value, *below = _cell_lines(cell, console, tight=tight, bars=bars)
                 if not value.plain:
                     continue
                 start = len(value.plain) - len(value.plain.lstrip())
@@ -86,15 +142,33 @@ def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, co
                     message_indent = indent if label.plain else ""
                     lines.extend(Text(message_indent).append(line) for line in field.wrap(console, width - len(message_indent), overflow="fold"))
                     continue
+                if cell.word_limit:
+                    available = width - len(indent) - label_width - 2
+                    if available >= 4:
+                        field = _word_ellipsis(field, available)
                 lines.extend(_field_lines(header, field, label_width, indent, width, console))
+                for continuation in below:
+                    if not continuation.plain:
+                        continue
+                    offset = len(indent) + label_width + 2
+                    needed = 4 if cell.word_limit else cell_len(continuation.plain)
+                    if width - offset < needed:
+                        offset = min(len(indent) + 3, max(0, width - 2))
+                    if cell.word_limit:
+                        lines.append(Text(" " * offset).append(_word_ellipsis(continuation, width - offset)))
+                    else:
+                        lines.extend(Text(" " * offset).append(line) for line in continuation.wrap(console, width - offset, overflow="fold"))
+            for continuation in row[0].below:
+                lines.extend(_cell_text(continuation, console, tight=tight).wrap(console, width, overflow="fold"))
     return lines
 
 
 class Renderer:
-    def __init__(self, *, width: int | None = None, color: bool = False) -> None:
+    def __init__(self, *, width: int | None = None, color: bool = False, screen_colors: ScreenColors = "truecolor") -> None:
         # Two columns can hold one wide glyph.
         self.width = max(2, width) if width is not None else None
         self.color = color
+        self.screen_colors: ScreenColors = screen_colors
 
     def write(self, view: View, output: TextIO, *, screen: bool = False) -> None:
         console = self._console(output, screen=screen)
@@ -105,35 +179,37 @@ class Renderer:
     def inline(self, cells: list[Cell]) -> str:
         output = StringIO()
         console = self._console(output, screen=True)
-        text = Text().join(_cell_text(cell, tight=False) for cell in cells)
+        text = Text().join(_cell_text(cell, console) for cell in cells)
         console.print(Text("\n").join(self._wrap(text, console)), soft_wrap=True)
         return output.getvalue().removesuffix("\n")
+
+    def rule(self) -> str:
+        return self.inline([Cell(_style.RULE * (self.width or 0), role="line")])
 
     def choice_rows(self, piece: ListPiece, compact_columns: list[int]) -> list[str]:
         output = StringIO()
         console = self._console(output, screen=True)
-        if piece.headers:
-            lines = self._aligned_rows(piece)
-            if lines is None:
-                lines = self._compact_choices(piece, compact_columns)
-        else:
-            lines = [_cell_text(row[0], tight=False) for row in piece.rows]
-        if self.width is not None:
-            for line in lines:
-                line.truncate(self.width, overflow="ellipsis")
+        lines = self._aligned_rows(piece, console)
+        if lines is None:
+            lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
         result = []
-        for line in lines:
-            console.print(line, soft_wrap=True)
+        for row in lines:
+            if self.width is not None:
+                for line in row:
+                    line.truncate(self.width, overflow="ellipsis")
+            console.print(Text("\n").join(row), soft_wrap=True)
             result.append(output.getvalue().removesuffix("\n"))
             output.seek(0)
             output.truncate()
         return result
 
-    def _compact_choices(self, piece: ListPiece, columns: list[int]) -> list[Text]:
+    def _compact_choices(self, piece: ListPiece, columns: list[int], console: Console) -> list[Text]:
         assert self.width is not None
+        if not columns:
+            return [Text("  ").join(_cell_text(cell, console, tight=True) for cell in row) for row in [[Cell(label, role="column") for label in piece.headers], *piece.rows]]
         first, title, last = columns
         headers = [_text(label, _style.HEADER) for label in piece.headers]
-        rows = [headers, *[[_cell_text(cell, tight=True) for cell in row] for row in piece.rows]]
+        rows = [headers, *[[_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows]]
         widths = _widths(headers, [rows[1:]])
         middle = self.width - widths[first] - widths[last] - 4
         lines = []
@@ -152,18 +228,28 @@ class Renderer:
             file=output,
             force_terminal=self.color,
             force_jupyter=False,
-            color_system=("truecolor" if screen else "auto") if self.color else None,
+            color_system=(self.screen_colors if screen else "auto") if self.color else None,
             legacy_windows=None if self.color and not screen else False,
             theme=_THEME,
         )
         if console.color_system in {"standard", "windows"}:
             console.push_theme(_STANDARD_THEME)
+        elif console.color_system == "256":
+            console.push_theme(_PALETTE_THEME)
         return console
 
     def _draw_view(self, view: View, console: Console) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
+        if view.header:
+            width = self.width or 80
+            name = _style.WIDE_NAME if width >= 17 else _style.NARROW_NAME
+            header = Text(_style.DIAMOND, style="owner").append(" ").append(name, "name")
+            if width > 17:
+                header.append(" ").append(_style.DOUBLE_RULE * (width - cell_len(header.plain)), "name")
+            header.truncate(width)
+            lines.append(header)
         for piece in view.pieces:
             separated = isinstance(piece, (Section, Facts)) or (isinstance(piece, Problem) and isinstance(previous, Problem)) or (isinstance(piece, Lines) and isinstance(previous, ListPiece))
             if separated and lines and lines[-1].plain:
@@ -183,12 +269,13 @@ class Renderer:
                     lines.extend(_field_lines(label, _text(value), label_width, "", self.width, console))
             elif isinstance(piece, Problem):
                 lines.extend(self._wrap(_text(piece.message, "danger"), console))
-                lines.extend(self._wrap(_text("Fix: " + piece.fix), console))
+                lines.extend(self._wrap(_text("Fix: ", _style.NOTE).append(_text(piece.fix, "running")), console))
             else:
                 lines.extend(self._draw_table(piece, console))
             previous = piece
         if view.note:
-            lines.extend(self._wrap(_text(view.note, _style.NOTE), console))
+            note = _cell_text(view.note, console) if isinstance(view.note, Cell) else _text(view.note, _style.NOTE)
+            lines.extend(self._wrap(note, console))
         for line in lines:
             line.rstrip()
         edge = self.width if self.width is not None else max((cell_len(line.plain) for line in lines), default=0)
@@ -207,44 +294,70 @@ class Renderer:
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
-            return [line for value in piece.lines for line in self._wrap(_cell_text(value, tight=False) if isinstance(value, Cell) else _text(value), console)]
+            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
-        if (aligned := self._aligned_rows(piece)) is not None:
-            return aligned
+        if (aligned := self._aligned_rows(piece, console)) is not None:
+            lines = aligned[0]
+            for index, row in enumerate(aligned[1:]):
+                if piece.separate_rows and index:
+                    lines.append(Text())
+                lines.extend(row)
+            return lines
         assert self.width is not None
         return _stacked([_text(header, _style.HEADER) for header in piece.headers], [[row] for row in piece.rows], self.width, console, tight=False)
 
-    def _aligned_rows(self, piece: ListPiece) -> list[Text] | None:
+    def _aligned_rows(self, piece: ListPiece, console: Console) -> list[list[Text]] | None:
         headers = [_text(header, _style.HEADER) for header in piece.headers]
+        columns = max(map(len, piece.rows), default=len(headers))
         for tight in (False, True):
-            rows = [[_cell_text(cell, tight=tight) for cell in row] for row in piece.rows]
-            widths = _widths(headers, [rows])
-            if self.width is None or sum(widths) + 2 * (len(widths) - 1) <= self.width:
+            rows = []
+            for row in piece.rows:
+                cells = [_cell_lines(cell, console, tight=tight) for cell in row]
+                cells.extend([] for _ in range(columns - len(row)))
+                rows.append(cells)
+            widths = _widths(headers, [_physical_rows(row) for row in rows])
+            if self.width is None or not headers:
+                break
+            for index, column in enumerate(zip(*piece.rows, strict=True)):
+                if any(cell.word_limit for cell in column):
+                    available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
+                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain), available))
+                    for row in rows:
+                        row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
+            if sum(widths) + 2 * (len(widths) - 1) <= self.width:
                 break
         else:
             return None
-        lines = []
-        for row in [headers, *rows]:
-            line = Text()
-            for cell, size in zip(row, widths, strict=True):
-                line.append(cell).append(" " * (size - cell_len(cell.plain) + 2))
-            line.rstrip()
-            lines.append(line)
-        return lines
+        if piece.right_state and self.width is not None:
+            widths[-1] += self.width - sum(widths) - 2 * (len(widths) - 1)
+        result = []
+        blocks = [_physical_rows(row) for row in rows]
+        if headers:
+            blocks.insert(0, [headers])
+        for block in blocks:
+            lines = []
+            for row in block:
+                line = Text()
+                for index, (cell, size) in enumerate(zip(row, widths, strict=True)):
+                    padding = size - cell_len(cell.plain)
+                    if piece.right_state and index == len(widths) - 1:
+                        line.append(" " * padding).append(cell)
+                    else:
+                        line.append(cell).append(" " * (padding + 2))
+                line.rstrip()
+                lines.append(line)
+            result.append(lines)
+        return result
 
     def _draw_table(self, table: Table, console: Console) -> list[Text]:
         headers = [_text(header, _style.HEADER) for header in table.headers]
-        blocks = [[[_cell_text(cell, tight=False) for cell in row] for row in block] for block in table.blocks]
-        widths = _widths(headers, blocks)
-        if self.width is None or sum(widths) + 3 * len(widths) + 1 <= self.width:
-            return _bordered(headers, blocks, widths)
-
-        tight = [[[_cell_text(cell, tight=True) for cell in row] for row in block] for block in table.blocks]
-        widths = _widths(headers, tight)
-        if sum(widths) + 3 * len(widths) + 1 <= self.width:
-            return _bordered(headers, tight, widths)
+        for tight, bars in ((False, True), (True, True), (True, False)):
+            blocks = [[line for row in block for line in _physical_rows([_cell_lines(cell, console, tight=tight, bars=bars) for cell in row])] for block in table.blocks]
+            widths = _widths(headers, blocks)
+            if self.width is None or sum(widths) + 3 * len(widths) + 1 <= self.width:
+                return _bordered(headers, blocks, widths)
         return _stacked(headers, table.blocks, self.width, console)
