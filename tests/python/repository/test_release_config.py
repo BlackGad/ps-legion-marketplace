@@ -25,18 +25,16 @@ def test_release_please_versions_all_three_manifests() -> None:
         assert plugin["version"] == manifest["."]
 
 
-def test_stable_moves_to_the_released_commit_without_force_or_checkout() -> None:
-    release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    stable = job_blocks(release)["stable"]
-    assert re.search(r"(?m)^    needs: release-please\s*$", stable)
-    assert "if: needs.release-please.outputs.release_created == 'true'" in stable
-    assert re.search(r"(?m)^    permissions:\n      contents: write\n(?!      )", stable)
-    assert re.search(r"(?m)^    timeout-minutes:", stable)
-    assert not re.search(r"actions/checkout|(?:-File|\. )\s*(?:\./)?(?:tests|plugins)/", stable, re.IGNORECASE)
-    assert "sha: ${{ steps.release.outputs.sha }}" in release
-    assert "SHA: ${{ needs.release-please.outputs.sha }}" in stable
-    assert "'^[0-9a-f]{40}$'" in stable
-    assert "refs/heads/stable" in stable
-    assert "force=false" in stable
-    assert "git/refs" in stable
-    assert not re.search(r"--force|force=true|CHANGELOG|version", stable, re.IGNORECASE)
+def test_stable_moves_to_the_released_commit_only_after_its_tests() -> None:
+    assert "stable" not in job_blocks((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    workflow = (WORKFLOWS / "stable.yml").read_text(encoding="utf-8")
+    assert "workflows: [tests, integration]" in workflow
+    move = job_blocks(workflow)["move"]
+    assert "github.event.workflow_run.event == 'push'" in move
+    assert re.search(r"(?m)^    permissions:\n      actions: read\n      contents: write\n(?!      )", move)
+    assert re.search(r"(?m)^    timeout-minutes:", move)
+    assert "actions/checkout" not in move
+    assert "foreach ($name in 'tests', 'integration')" in move
+    assert move.index("$run.conclusion -ne 'success'") < move.index("-X PATCH")
+    assert "force=false" in move
+    assert not re.search(r"--force|force=true", move)
