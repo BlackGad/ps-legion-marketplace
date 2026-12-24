@@ -10,6 +10,8 @@ import pytest
 from cli_runner import run, terminal
 from legion.cli._limits_view import remaining_capacity_cell
 from legion.cli._start_page import start_page
+from legion.cli._status_page import StatusPage
+from legion.cli.reports._status import StatusReport as StatusPageReport
 from legion.console import (
     Action,
     Cell,
@@ -493,3 +495,30 @@ def test_status_command_and_page_show_the_same_issue(
 
 def stopped_service(_home: Path) -> ServiceReading:
     return ServiceReading(service=ServiceStatus(state="stopped"), message="Legion service is not running")
+
+
+def test_status_details_scroll_to_the_end_of_a_long_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    message = "Fixture first line. " + "word " * 160 + "Fixture last line."
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(), message=message))
+    page = StatusPage(StatusPageReport(Stores(tmp_path)), lambda _: pytest.fail("no repair expected"), color=False)
+    with terminal(monkeypatch, None, columns=40, rows=14) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def visit() -> None:
+            try:
+                eventually(lambda: "Check failed" in screen.getvalue(), "Status issue", timeout=5)
+                pipe.send_text("\r")
+                try:
+                    eventually(lambda: "Fixture first line." in screen.getvalue(), "the start of the error", timeout=5)
+                    pipe.send_text("\x1b[B" * 40)
+                    eventually(lambda: "Fixture last line." in screen.getvalue(), "the end of the error", timeout=5)
+                finally:
+                    before_back = len(screen.getvalue())
+                    pipe.send_text("\r")
+                    eventually(lambda: "Check failed" in screen.getvalue()[before_back:], "Status is open again", timeout=5)
+            finally:
+                pipe.send_text("\x1b")
+
+        checking = driver.submit(visit)
+        page.show()
+        checking.result()

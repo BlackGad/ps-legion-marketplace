@@ -176,11 +176,15 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
         def press_keys() -> None:
             try:
                 eventually(lambda: "Legion ─" in screen.getvalue(), "Status rendered")
+                before_action = len(screen.getvalue())
                 pipe.send_text("\r")
                 if details:
-                    eventually(lambda: details in screen.getvalue(), "Details rendered")
-                    pipe.send_text("\r")
-                eventually(lambda: screen.getvalue().count("Legion ─") >= 2, "Status refreshed")
+                    try:
+                        eventually(lambda: details in screen.getvalue()[before_action:], "Details rendered", timeout=5)
+                    finally:
+                        before_action = len(screen.getvalue())
+                        pipe.send_text("\r")
+                eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
             finally:
                 pipe.send_text("\x1b")
 

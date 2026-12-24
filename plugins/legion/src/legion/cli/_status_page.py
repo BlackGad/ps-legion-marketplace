@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from concurrent.futures import Future
 from functools import partial
 
 import click
@@ -50,7 +51,9 @@ class StatusPage:
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
         if issue.fix is None or issue.fix.command is None:
-            Page(View([Section(issue.item), Lines([Cell(issue.message, role="danger")])]), color=self.color).choose(first=False)
+            details: Future[View] = Future()
+            details.set_result(View([Lines([Cell(issue.message, role="danger")])]))
+            Page(View([Section(issue.item)]), color=self.color).show(details.result, pending=details)
             return identity
         click.echo(issue.message)
         question = None
