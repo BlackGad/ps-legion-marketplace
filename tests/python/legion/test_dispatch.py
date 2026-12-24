@@ -527,13 +527,18 @@ def test_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench
             assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
 
 
-def test_dispatch_service_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dispatch_service_keeps_successful_receipt_when_attention_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     (dispatch.temp / "hold").touch()
 
-    def denied() -> None:
-        raise psutil.AccessDenied
+    connect = sqlite3.connect
 
-    monkeypatch.setattr(psutil, "process_iter", denied)
+    # Only the read-only journal reader, which the attention check uses, opens a URI.
+    def busy_reader(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        if kwargs.get("uri"):
+            raise sqlite3.OperationalError("database is locked")
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", busy_reader)
     receipt = start(dispatch.home, Request.model_validate(dispatch.arguments("first")))
     assert receipt.id == "first"
     assert not receipt.skip

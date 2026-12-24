@@ -18,6 +18,7 @@ from legion.core._settings_models import parse_worker
 from legion.services.dispatch import _attachments
 from legion.services.dispatch._contained_engine import Owner
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._wait_mark import WaitMark
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
@@ -668,6 +669,8 @@ def close_dispatch(home: Path, id: str) -> str:
                 raise DispatchError(str(error)) from None
         assert connection is not None
         connection.execute("UPDATE dispatches SET closed_at = ? WHERE id = ?", (time.time(), id))
+    # A killed wait leaves its file behind.
+    WaitMark(home, id).remove()
     return f"closed: dispatch {id}"
 
 
