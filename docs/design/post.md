@@ -361,8 +361,8 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | --- | --- |
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
-| Owner on the computer | Inspect all mail, give, put back and delete letters. **Not built.** Pair channels and control their rights |
-| Channel | Bring or carry mail within its rights through the internal Python interface. External access is **not built** |
+| Owner on the computer | Inspect all mail, give, put back and delete letters. Manage own-program channels through the owner HTTP calls. Pairing channels from skills and channel pages are **not built** |
+| Channel | Bring or carry mail within its rights through the internal Python interface or the local HTTP calls for own programs |
 
 ### How a session proves its address
 
@@ -499,6 +499,7 @@ With both modes the owner switches between them on the page of the channel. A sc
 - **To simple mode** removes all topics from Legion. If there are any, the owner first types `yes` in [the danger box](visual-identity.md#the-danger-box), which lists them. What was used outside the topics is then used for all messages.
 - **To topics mode** removes nothing. What was used for all messages stays for the part outside the topics.
 - A new version of a skill can lose the mode that is on. Then the channel stops, and the owner chooses the other mode with the same question.
+- If an own program's new capabilities drop the current mode, the owner call must send the new mode with those capabilities. The page asks the owner about the topics before it submits a switch to simple mode.
 
 The switch counts in Legion at once, and the channel gets `mode_update`.
 
@@ -644,7 +645,7 @@ The owner is told on the computer when a right changes.
 
 **Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
 
-**Not built.** Own-program HTTP calls, channel pages, menu actions, and emojis.
+**Built** for own-program HTTP. Channel pages, menu actions and emojis are **not built**.
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
@@ -665,14 +666,14 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | --- | --- |
 | `GET /channel` | Is this key accepted, what is the channel's ID, what may it do, and what must it look like: its mode and its topics, each with ID and name? |
 | `POST /channel/letters` | Bring a message with all its files in one `multipart/form-data` form. It carries the program's own message ID, so a repeat is recognised, and the time it was written. It can name the message that it `answers` |
-| `GET /channel/entries` | List what waits for this program: messages, [emojis](#emojis) and [commands](#commands-for-a-channel) |
+| `GET /channel/entries` | List ready messages and [commands](#commands-for-a-channel). Command fields match the single-entry answer. Message text and files are in the single-entry answer |
 | `GET /channel/entries/{entry}` | Fetch one entry as JSON |
 | `GET /channel/entries/{entry}/files/{file}` | Fetch [one file](#files-for-a-program) of a message |
 | `GET /channel/entries/{entry}/files` | Fetch all files of a message in one ZIP, or some of them with `?file=f1&file=f2` |
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
-In the multipart form, the first part is `metadata` with JSON fields `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. The `sender` field is a display name. In a talk topic, text or voice without `forwarded: true` carries the owner's word. A program sets `forwarded: true` for messages from anyone other than the paired writer and for forwarded messages. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
@@ -692,9 +693,9 @@ The text of a message is JSON and names its files:
 }
 ```
 
-Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file has its ID in front of its name, such as `f1-page.png`, so two files with the same name do not collide. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
+Each file has its own address and comes as plain bytes with its type. So the program needs no special reader and saves a file directly to disk. If a download breaks, it asks for the rest with an HTTP `Range` and does not start again. `voice` marks a recorded message. To get several files in one call, the program asks for a ZIP. In it each file starts with its ID and its position in the message, such as `f1~1-page.png`. The position keeps names unique even on systems that ignore case. Post writes the ZIP while it sends it and does not compress again. A broken ZIP starts again, so for very large files the single addresses are better.
 
-The files stay until the program reports a result that ends the entry.
+A retry takes the entry off the list until its retry time. By ID, the entry and its files stay available until a result ends the entry. If a transfer is cancelled, the connection breaks so the program can retry the download.
 
 #### Emojis
 
@@ -794,7 +795,8 @@ The key alone says which channel is calling. A name inside a message proves noth
 | --- | --- |
 | A known key and an allowed action | Accepted |
 | No key, or an unknown or old one | `401`, and nothing is stored |
-| A known key, but an action or topic that is not allowed | `403`, and nothing is stored |
+| A known key, but an action the channel cannot do | `403`, and nothing is stored |
+| A message to an unknown or removed topic in topics mode | A receipt that says nobody reads this topic |
 
 | Key | Does Post need it again? | How it is kept |
 | --- | --- | --- |
@@ -847,21 +849,21 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- An own program can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per channel. Post answers `429` at either limit. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
+- An own program can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. Post answers `429` at either limit. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
-- While the service runs, `<home>/.legion/service/address.json` holds its `address` as `127.0.0.1:<port>`. A program reads it again after a restart, because the port can change.
+- The service publishes its `address` as `127.0.0.1:<port>` in `<home>/.legion/service/address.json`. A program that cannot connect reads the file again. The port can change, and a reader holding the file open can delay its replacement.
 
 A channel that carries orders must be trusted: it can lie about who wrote a message. A program that runs as the same user can read that user's files. These checks do not protect against it.
 
 ## Owner channel calls
 
-These calls use the same service key as Inbox. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Add and replace-key calls return the address and key once.
+These calls use the same service key as Inbox and reject a Guardian call ID. The channel list gives each channel's settings, connection state, topics, waiting messages, failures, unconfirmed messages and pending commands. Each topic has `stopped`, a `reason` when stopped, and `command_waiting`. Add and replace-key calls return the address and key once.
 
 | Call | Meaning |
 | --- | --- |
 | `GET /post/owner/channels` | List channels and their state |
-| `POST /post/owner/channels` | Add an own program with `id`, `name`, `mode` and `capabilities` |
-| `PUT /post/owner/channels/{channel}` | Save `name`, `mode` and `capabilities` |
+| `POST /post/owner/channels` | Add an own program with `id`, `mode` and `capabilities`. Its optional `name` defaults to its ID |
+| `PUT /post/owner/channels/{channel}` | Save changes to `name`, `mode` or `capabilities` |
 | `POST /post/owner/channels/{channel}/key` | Replace the key after owner approval |
 | `DELETE /post/owner/channels/{channel}` | Remove the channel |
 | `PUT /post/owner/channels/{channel}/topics` | Save a topic with its ID, name and purpose |

@@ -7,20 +7,22 @@ from legion.host._local_guard import LocalGuard
 from legion.host._post_door import PostDoor
 from legion.host._post_maintenance import PostMaintenance
 from legion.host._program_door import ProgramDoor
+from legion.host._program_events import ProgramEvents
 from legion.host._program_owner import ProgramOwner
 from legion.host._service_state import ServiceState
 
 
-def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor) -> FastAPI:
-    programs = ProgramDoor(post.require_post, post.work)
+def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, events: ProgramEvents | None = None) -> FastAPI:
+    events = events if events is not None else ProgramEvents()
+    programs = ProgramDoor(post.require_post, post.work, events)
     app = FastAPI(
-        lifespan=PostMaintenance(post, programs).lifespan,
+        lifespan=PostMaintenance(post, events).lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
-    app.state.stop_program_events = programs.stop
+    app.state.stop_program_events = events.stop
     app.add_middleware(LocalGuard, state=state, programs=programs)
     post.mount(app)
     programs.mount(app)

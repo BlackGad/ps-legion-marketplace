@@ -2,8 +2,8 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass, replace
 from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,7 +16,6 @@ from legion.services.post._topic_data import (
     SavedTopic,
     Topic,
 )
-
 
 REPLACED_COMMAND = "Replaced by a newer command"
 _REMOVE_TOPICS = """UPDATE topics SET removed = 1, data = '', revision = '', epoch = '', changed_at = 0,
@@ -49,6 +48,12 @@ def queue_command(db: sqlite3.Connection, channel: str, command: Command, at: fl
     )
 
 
+class TopicStatus(Topic):
+    stopped: bool
+    reason: str | None
+    command_waiting: bool
+
+
 class TopicCatalog:
     def __init__(self, index: MailIndex, clock: Callable[[], float], guardian_exists: Callable[[str], bool], repository_root: Callable[[Path], Path], ready: Callable[[str], None]) -> None:
         self.index = index
@@ -56,11 +61,9 @@ class TopicCatalog:
         self.guardian_exists = guardian_exists
         self.repository_root = repository_root
         self.ready = ready
-        self.on_ready: Callable[[str], None] = lambda _: None
 
     def signal(self, channel: str) -> None:
         try:
-            self.on_ready(channel)
             self.ready(channel)
         except Exception:
             logging.getLogger("legion.post").warning("Post could not signal waiting entries")
@@ -84,6 +87,18 @@ class TopicCatalog:
     def saved_topics(self, channel: str) -> list[Topic]:
         with self.index.connection() as db:
             return [item.topic for item in self.topics(db, channel=channel)]
+
+    def topic_statuses(self, channel: str) -> list[TopicStatus]:
+        addresses = self.addresses(channel)
+        with self.index.connection() as db:
+            waiting = {row["topic"] for row in db.execute("SELECT topic FROM entries WHERE channel = ? AND json_extract(command, '$.topic') IS NOT NULL AND settled IS NULL", [channel])}
+            statuses = []
+            for item in self.topics(db, channel=channel):
+                reason = self.stopped_reason(item)
+                if reason is None and not self.usable(item, addresses):
+                    reason = "The Guardian or repository is unavailable"
+                statuses.append(TopicStatus(**item.topic.model_dump(), stopped=reason is not None, reason=reason, command_waiting=(item.topic.id or "") in waiting))
+            return statuses
 
     def repository(self, path: Path | None) -> Path | None:
         if path is None:
@@ -134,6 +149,11 @@ class TopicCatalog:
                 )
             if previous.mode != channel.mode and channel.mode == "simple":
                 db.execute(f"{_REMOVE_TOPICS} AND id != ''", [channel.id])
+                db.execute(
+                    """UPDATE entries SET settled = ?, failure = ?
+                       WHERE channel = ? AND settled IS NULL AND json_extract(command, '$.kind') IN ('topic_add', 'topic_update')""",
+                    [at, REPLACED_COMMAND, channel.id],
+                )
             if (previous.mode != channel.mode or previous.place != channel.place) and len(caps.modes) == 2:
                 queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), at)
                 queued = True
@@ -190,7 +210,7 @@ class TopicCatalog:
             )
             if topic.id is not None and (previous is None or previous.name != topic.name):
                 kind = "topic_update" if old is not None and old["established"] else "topic_add"
-                queue_command(db, channel, Command(kind=kind, topic=topic.id, name=topic.name), at)
+                queue_command(db, channel, Command(kind=kind, topic=topic.id, name=topic.name), at, provider_id=old["provider_id"] if old is not None else None)
                 queued = True
         if queued:
             self.signal(channel)
@@ -234,10 +254,19 @@ class TopicCatalog:
             raise PostError("A repository topic needs one repository")
 
     def active(self, item: SavedTopic) -> bool:
+        return self.stopped_reason(item) is None
+
+    def stopped_reason(self, item: SavedTopic) -> str | None:
         topic = item.topic
-        return (
-            topic.purpose is not None and self.supports(item.channel, topic.purpose) and (topic.guardians is None or bool(topic.guardians)) and (topic.repositories is None or bool(topic.repositories))
-        )
+        if topic.purpose is None:
+            return "Nobody reads this topic"
+        if not self.supports(item.channel, topic.purpose):
+            return "The channel cannot carry this purpose"
+        if topic.guardians == frozenset():
+            return "This topic needs a Guardian"
+        if topic.repositories == frozenset():
+            return "This topic needs a repository"
+        return None
 
     def addresses(self, channel: str | None = None) -> Addresses:
         with self.index.connection() as db:

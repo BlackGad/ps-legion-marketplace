@@ -20,6 +20,6 @@ async def read_metadata(request: Request) -> bytearray:
 async def read_post_data[T: BaseModel](request: Request, model: type[T]) -> T:
     body = await read_metadata(request)
     try:
-        return model.model_validate_json(body)
+        return model.model_validate_json(body, by_alias=True, by_name=False)
     except ValidationError:
         raise PostError("Send valid Post data") from None

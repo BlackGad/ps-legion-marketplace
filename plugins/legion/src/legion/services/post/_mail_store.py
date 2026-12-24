@@ -51,6 +51,8 @@ class MailStore:
         repository_root: Callable[[Path], Path] = resolve_directory,
         letter_notice: LetterNotice = lambda *_: None,
         entries_ready: Callable[[str], None] = lambda _: None,
+        messages_per_minute: int = 60,
+        waiting_per_topic: int = 1000,
     ) -> None:
         self._clock = clock
         self._session_exists = session_exists
@@ -62,7 +64,7 @@ class MailStore:
             self.keys = ProgramKeys(self._index, self.catalog, clock)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
-            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice)
+            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None

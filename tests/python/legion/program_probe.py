@@ -1,17 +1,16 @@
+import json
+import os
+import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
-import json
-import os
-import sys
 from pathlib import Path
 from time import time
 from zipfile import ZIP_STORED, ZipFile
 
 import httpx
-
 from post_fixtures import CALL_HEADER, LETTERS
 from test_service_host_process import running_host
 
@@ -53,7 +52,7 @@ def exercise_program(home: Path, call_id: str) -> None:
         "written_at": time(),
         "manifest": {"text": "fixture private question", "parts": [attachment("photo", "photo.png", image, "image/png")]},
     }
-    settings = {"id": "bridge", "name": "Bridge", "mode": "topics", "capabilities": {"incoming": ["text", "files"], "outgoing": ["text", "files"], "modes": ["topics"]}}
+    settings = {"id": "bridge", "name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["topics"]}}
     with running_host(env) as first, owner_client(home) as (owner, address):
         created = owner.post(owner_route, json=settings).raise_for_status()
         key = created.json()["key"]
@@ -115,7 +114,7 @@ def exercise_program(home: Path, call_id: str) -> None:
             for selected in ([], [("file", "f2"), ("file", "f2")]):
                 archive = program.get(f"{path}/files", params=tuple(selected)).raise_for_status()
                 with ZipFile(BytesIO(archive.content)) as zipped:
-                    parts = [("f2", image)] if selected else [("f1", voice), ("f2", image)]
+                    parts = [("f2~2", image)] if selected else [("f1~1", voice), ("f2~2", image)]
                     assert zipped.namelist() == [f"{identifier}-.._fixture-name.ogg__X-Injected_ yes" for identifier, _ in parts]
                     assert [zipped.read(name) for name in zipped.namelist()] == [data for _, data in parts]
                     assert all(item.compress_type == ZIP_STORED for item in zipped.infolist())

@@ -6,20 +6,6 @@ from ps.di import DI
 from legion.core._home import resolve_directory
 from legion.services.post._channel_mailbox import LetterNotice
 from legion.services.post._channel_post import ChannelOutbox, ChannelPost
-from legion.services.post._topic_data import (
-    Capabilities,
-    Channel,
-    Command,
-    Entry,
-    Filters,
-    Message,
-    OutsideMessage,
-    OutsideReceipt,
-    Result,
-    SendReceipt,
-    Topic,
-)
-from legion.services.post._submission import Submission
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError
 from legion.services.post._letter import Letter
@@ -29,8 +15,23 @@ from legion.services.post._manifest import Manifest
 from legion.services.post._part import Part
 from legion.services.post._post import Post
 from legion.services.post._reader import Reader
+from legion.services.post._submission import Submission
+from legion.services.post._topic_data import (
+    Capabilities,
+    Channel,
+    Command,
+    Entry,
+    Filters,
+    Message,
+    Mode,
+    OutsideMessage,
+    OutsideReceipt,
+    PostData,
+    Result,
+    SendReceipt,
+    Topic,
+)
 from legion.services.post._upload import Upload
-
 
 __all__ = [
     "Capabilities",
@@ -47,10 +48,12 @@ __all__ = [
     "Mailbox",
     "Manifest",
     "Message",
+    "Mode",
     "OutsideMessage",
     "OutsideReceipt",
     "Part",
     "Post",
+    "PostData",
     "PostError",
     "Reader",
     "Result",
@@ -70,9 +73,10 @@ def register_post(
     guardian_exists: Callable[[str], bool] = lambda _: True,
     repository_root: Callable[[Path], Path] = resolve_directory,
     letter_notice: LetterNotice = lambda *_: None,
+    entries_ready: Callable[[str], None] = lambda _: None,
 ) -> None:
     def open_post() -> Iterator[Post]:
-        with MailStore(home, session_exists=session_exists, guardian_exists=guardian_exists, repository_root=repository_root, letter_notice=letter_notice) as post:
+        with MailStore(home, session_exists=session_exists, guardian_exists=guardian_exists, repository_root=repository_root, letter_notice=letter_notice, entries_ready=entries_ready) as post:
             yield post
 
     container.register(Post).factory(open_post)

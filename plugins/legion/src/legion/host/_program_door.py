@@ -2,10 +2,9 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from typing import Protocol
-from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
@@ -15,7 +14,9 @@ from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_post_data
 from legion.host._post_zip import PostZip
 from legion.host._program_data import ProgramMessage
+from legion.host._program_events import ProgramEvents
 from legion.services.post import (
+    Entry,
     OutsideMessage,
     OutsideReceipt,
     Post,
@@ -24,7 +25,6 @@ from legion.services.post import (
     Submission,
     Upload,
 )
-from legion.services.post._outgoing import PackedPart
 from legion.services.post._program_keys import ProgramGrant
 
 
@@ -33,12 +33,10 @@ class Work(Protocol):
 
 
 class ProgramDoor:
-    def __init__(self, post: Callable[[], Post], work: Work) -> None:
+    def __init__(self, post: Callable[[], Post], work: Work, notifications: ProgramEvents) -> None:
         self.post = post
         self.work = work
-        self.loop: asyncio.AbstractEventLoop | None = None
-        self.changed: WeakValueDictionary[str, asyncio.Event] = WeakValueDictionary()
-        self.stopping = False
+        self.notifications = notifications
         self.calls: dict[asyncio.Task[None], ProgramGrant] = {}
 
     def mount(self, app: FastAPI) -> None:
@@ -52,26 +50,6 @@ class ProgramDoor:
         app.add_api_route(f"{entry}/files", self.zip, methods=["GET"])
         app.add_api_route(f"{entry}/result", self.result, methods=["POST"])
         app.add_api_route("/channel/events", self.events, methods=["GET"])
-
-    def start(self) -> None:
-        self.loop = asyncio.get_running_loop()
-        self.stopping = False
-        with suppress(PostError):
-            self.post().catalog.on_ready = self.signal
-
-    def stop(self) -> None:
-        self.stopping = True
-        for event in list(self.changed.values()):
-            event.set()
-
-    def signal(self, channel: str) -> None:
-        if self.loop is not None:
-            self.loop.call_soon_threadsafe(self.pulse, channel)
-
-    def pulse(self, channel: str) -> None:
-        event = self.changed.pop(channel, None)
-        if event is not None:
-            event.set()
 
     def revoke(self, channel: str, *, grant: ProgramGrant | None = None) -> None:
         for task, active in self.calls.items():
@@ -117,19 +95,16 @@ class ProgramDoor:
 
     async def ready(self, request: Request) -> list[dict[str, object]]:
         entries = await self.work(partial(self.post().outgoing.ready, self.grant(request).channel))
-        return [item.model_dump(exclude={"result", "failure", "sender_session"}, exclude_none=True) for item in entries]
+        return [entry_view(item) for item in entries]
 
     async def fetch(self, request: Request, entry: str) -> dict[str, object]:
         channel = self.grant(request).channel
         outgoing = self.post().outgoing
 
         def data() -> dict[str, object]:
-            item = outgoing.entry(channel, entry)
-            if item is None:
-                raise PostError("Choose an entry offered to this channel", code="forbidden")
-            view = item.model_dump(exclude={"command", "result", "failure", "sender_session"}, exclude_none=True)
-            if item.command is not None:
-                view.update(item.command.model_dump(exclude={"kind", "topic"}, exclude_none=True), command=item.command.kind)
+            item = outgoing.entry(channel, entry, required=True)
+            assert item is not None
+            view = entry_view(item)
             if item.kind == "message":
                 manifest = outgoing.manifest(channel, entry)
                 view.update(
@@ -144,12 +119,7 @@ class ProgramDoor:
         with ExitStack() as resources:
 
             def open_file() -> PostFile:
-                try:
-                    attachment = self.post().outgoing.attachment(self.grant(request).channel, entry, part)
-                except PostError as error:
-                    if error.code == "missing":
-                        raise PostError("Choose a file offered to this channel", code="forbidden") from None
-                    raise
+                attachment = self.post().outgoing.attachment(self.grant(request).channel, entry, part)
                 resources.callback(attachment.stream.close)
                 return PostFile(attachment, request.headers.getlist("range"), use_part_type=True)
 
@@ -160,23 +130,17 @@ class ProgramDoor:
     async def zip(self, request: Request, entry: str) -> StreamingResponse:
         outgoing = self.post().outgoing
         channel = self.grant(request).channel
-        try:
-            pack = await self.work(partial(outgoing.pack, channel, entry))
-        except PostError as error:
-            if error.code == "missing":
-                raise PostError("Choose files offered to this channel", code="forbidden") from None
-            raise
+        pack = await self.work(partial(outgoing.pack, channel, entry))
         selected = set(request.query_params.getlist("file"))
         if selected.difference(part.part_id for part in pack.manifest.parts):
             raise PostError("Choose files offered to this channel", code="forbidden")
-        parts = [PackedPart(index, part) for index, part in enumerate(pack.manifest.parts) if not selected or part.part_id in selected]
+        parts = {index: part for index, part in enumerate(pack.manifest.parts) if not selected or part.part_id in selected}
         return PostZip(parts, pack.open_part, self.work)
 
     async def result(self, request: Request, entry: str) -> Response:
         grant = self.grant(request)
         result = await read_post_data(request, Result)
         await self.work(partial(self.post().outgoing.record, grant.channel, entry, result, grant=grant))
-        self.pulse(grant.channel)
         return Response(status_code=204)
 
     async def events(self, request: Request) -> StreamingResponse:
@@ -184,8 +148,8 @@ class ProgramDoor:
 
         async def stream() -> AsyncIterator[str]:
             seen: set[str] = set()
-            while not self.stopping:
-                change = self.changed.setdefault(channel, asyncio.Event())
+            while not self.notifications.stopping:
+                change = self.notifications.change(channel)
                 entries = await self.work(partial(self.post().outgoing.ready, channel))
                 for item in entries:
                     if item.id not in seen:
@@ -194,6 +158,13 @@ class ProgramDoor:
                 await change.wait()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+def entry_view(item: Entry) -> dict[str, object]:
+    view = item.model_dump(exclude={"command", "result", "failure", "sender_session"}, exclude_none=True)
+    if item.command is not None:
+        view.update(item.command.model_dump(exclude={"kind", "topic"}, exclude_none=True), command=item.command.kind)
+    return view
 
 
 def log_refusal(status: int) -> None:

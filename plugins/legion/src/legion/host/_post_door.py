@@ -304,8 +304,6 @@ class PostDoor:
         return Inbox(post, self.known_inbox_address, activity)
 
     async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
-        if "legion-call-id" in request.headers:
-            raise HTTPException(403, "Use the Guardian's Inbox tool")
         return await self.inbox_request(request, owner=True)
 
     async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:

@@ -14,12 +14,14 @@ import uvicorn
 from legion.core._service_contract import SHUTDOWN_SECONDS
 from legion.host._door import make_app
 from legion.host._post_door import PostDoor
+from legion.host._program_events import ProgramEvents
+from legion.host._runner import Ready
 from legion.host._service_state import LOOPBACK, ServiceState
 from legion.host._uvicorn_server import Server
 
 
 class ServerRunner:
-    def __init__(self, open_door: Callable[[], AbstractContextManager[PostDoor]]) -> None:
+    def __init__(self, open_door: Callable[[Callable[[str], None]], AbstractContextManager[PostDoor]]) -> None:
         self.open_door = open_door
         self.server: Optional[Server] = None
         self.interrupted = False
@@ -43,15 +45,16 @@ class ServerRunner:
         if self.server is not None:
             self.server.should_exit = True
 
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ExitStack() as resources:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             listener.bind((LOOPBACK, 0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
-            post = resources.enter_context(self.open_door())
-            app = make_app(state, self._stop, post)
+            events = ProgramEvents()
+            post = resources.enter_context(self.open_door(events.signal))
+            app = make_app(state, self._stop, post, events)
             config = uvicorn.Config(
                 app,
                 host=LOOPBACK,
@@ -63,6 +66,7 @@ class ServerRunner:
                 log_config=None,
                 log_level=logging.CRITICAL,
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS,
+                timeout_notify=1,
             )
             self.server = Server(config, partial(ready, state), app.state.stop_program_events)
             try:

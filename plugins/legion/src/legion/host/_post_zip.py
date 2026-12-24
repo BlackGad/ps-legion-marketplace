@@ -10,15 +10,15 @@ from zipfile import ZIP_STORED, ZipFile
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from legion.services.post import Part
 from legion.services.post._attachment import Attachment
-from legion.services.post._outgoing import PackedPart
 
 
 class PostZip(StreamingResponse):
     def __init__(
         self,
-        parts: list[PackedPart],
-        attachment: Callable[[PackedPart], Attachment],
+        parts: dict[int, Part],
+        attachment: Callable[[int, Part], Attachment],
         work: Callable[[Callable[[], bytes | None]], Awaitable[bytes | None]],
     ) -> None:
         self.buffer = bytearray()
@@ -42,12 +42,11 @@ class PostZip(StreamingResponse):
         self.buffer.clear()
         return data
 
-    def archive(self, parts: list[PackedPart], attachment: Callable[[PackedPart], Attachment]) -> Generator[bytes]:
+    def archive(self, parts: dict[int, Part], attachment: Callable[[int, Part], Attachment]) -> Generator[bytes]:
         with ZipFile(self, "w", compression=ZIP_STORED) as archive:
-            for item in parts:
-                part = item.part
-                name = f"{part.part_id}-{part.display_name}".encode()[:65535].decode(errors="ignore")
-                with attachment(item).stream as source, archive.open(name, "w", force_zip64=True) as output:
+            for index, part in parts.items():
+                name = f"{part.part_id}~{index + 1}-{part.display_name}".encode()[:65535].decode(errors="ignore")
+                with attachment(index, part).stream as source, archive.open(name, "w", force_zip64=True) as output:
                     yield self.drain()
                     chunks = iter(lambda: source.read(128 * 1024), b"")
                     for chunk in part.checked_chunks(chunks):

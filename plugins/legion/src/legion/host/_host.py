@@ -1,11 +1,12 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import (
     ExitStack,
     contextmanager,
     suppress,
 )
 from datetime import UTC, datetime
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from secrets import token_hex
 
@@ -32,9 +33,12 @@ class Host:
                 # A status or stop command can briefly hold the lock while probing it.
                 with self.folder.acquire(timeout=1), self._logging() as log:
 
-                    def ready(state: ServiceState) -> None:
+                    def ready(state: ServiceState) -> Callable[[], bool] | None:
+                        publish_address = partial(self.folder.publish_address, state.address)
+                        retry_address = None if publish_address() else publish_address
                         self.folder.publish(state)
                         log.info("Legion service started")
+                        return retry_address
 
                     self.folder.remove()
                     try:

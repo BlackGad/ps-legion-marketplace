@@ -4,7 +4,9 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -13,19 +15,28 @@ from fastapi.testclient import TestClient
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
+from legion.host._post_summary import mail_summary
+from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
 from legion.services.post import (
     Capabilities,
     Channel,
     MailStore,
+    Manifest,
+    Part,
     PostError,
+    Reader,
+    Topic,
+)
+from legion.services.post import (
+    Message as PostMessage,
 )
 from legion.services.stores import Stores
 from pydantic import SecretStr
 from starlette.types import Message
 
 _OWNER = "/post/owner/channels"
-_SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"incoming": ["text", "files"], "outgoing": ["text", "files"], "modes": ["simple", "topics"]}}
+_SETTINGS = {"name": "Bridge", "mode": "topics", "capabilities": {"toLegion": ["text", "files"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
 _SETTINGS_SIMPLE = {**_SETTINGS, "mode": "simple"}
 
 
@@ -48,16 +59,20 @@ def metadata(identifier: str, *, topic: str | None = None, stamp: float = 1000, 
 
 
 @pytest.fixture
-def door(tmp_path: Path) -> Iterator[tuple[TestClient, FastAPI]]:
+def door(tmp_path: Path) -> Iterator[tuple[TestClient, FastAPI, MailStore]]:
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
-    with MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1000) as store, PostDoor.open(Stores(tmp_path), lambda: store) as post:
-        app = make_app(state, lambda: None, post)
+    events = ProgramEvents()
+    with (
+        MailStore(tmp_path, session_exists=lambda _: True, clock=lambda: 1000, entries_ready=events.signal, waiting_per_topic=1) as store,
+        PostDoor.open(Stores(tmp_path), lambda: store) as post,
+    ):
+        app = make_app(state, lambda: None, post, events)
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as owner:
-            yield owner, app
+            yield owner, app, store
 
 
-def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI]) -> None:
-    owner, _ = door
+def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, _, _ = door
     key = create(owner, _SETTINGS_SIMPLE)
     access = auth(key)
     assert owner.get(_OWNER).json()[0]["state"] == "waiting"
@@ -75,8 +90,10 @@ def test_program_key_connects_and_rotation_revokes_it(door: tuple[TestClient, Fa
     assert owner.get("/channel", headers=access).status_code == 401
     new_access = auth(rotated.json()["key"])
     assert owner.get("/channel", headers=new_access).json()["id"] == "bridge"
+    other = auth(create(owner, _SETTINGS_SIMPLE, "peer"))
     assert owner.delete(f"{_OWNER}/bridge").status_code == 204
     assert owner.get("/channel", headers=new_access).status_code == 401
+    assert owner.get("/channel", headers=other).status_code == 200
 
 
 def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_path: Path) -> None:
@@ -99,9 +116,9 @@ def test_unused_key_expires_at_ten_minutes_and_only_fingerprint_is_saved(tmp_pat
         assert store.keys.authenticate(auth(second.value)["Authorization"]).channel == config.id
 
 
-def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI]) -> None:
+def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI, MailStore]) -> None:
     async def exercise() -> None:
-        _, app = door
+        _, app, _ = door
         messages: list[Message] = []
 
         async def read() -> Message:
@@ -120,8 +137,8 @@ def test_door_refuses_before_receiving_a_body(door: tuple[TestClient, FastAPI]) 
     asyncio.run(exercise())
 
 
-def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient, FastAPI], caplog: pytest.LogCaptureFixture) -> None:
-    owner, _ = door
+def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient, FastAPI, MailStore], caplog: pytest.LogCaptureFixture) -> None:
+    owner, _, _ = door
     caplog.set_level(logging.INFO, logger="legion.post")
     key = create(owner, _SETTINGS_SIMPLE)
     peer = create(owner, _SETTINGS, "other")
@@ -148,12 +165,20 @@ def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient,
         owner.post("/channel/entries/missing/result", json={"status": given_text}, headers=access),
     ]
     assert [response.status_code for response in responses] == [403, 403, 403, 401, 401, 403, 403, 403, 403, 403, 400, 400, 400]
-    assert owner.get("/channel/entries/missing", headers=access).json() == responses[5].json()
+    unknown = "/channel/entries/missing"
+    unknown_responses = [
+        owner.get(unknown, headers=access),
+        owner.get(f"{unknown}/files", params={"file": given_name}, headers=access),
+        owner.get(f"{unknown}/files/{peer_entry}", headers=access),
+        owner.post(f"{unknown}/result", json={"status": "done"}, headers=access),
+    ]
+    assert [(response.status_code, response.json()) for response in unknown_responses] == [(response.status_code, response.json()) for response in responses[5:9]]
+    responses.extend(unknown_responses)
     slash = owner.get("/channel/letters/", params={"data": given_text}, headers=access, follow_redirects=False)
     assert slash.status_code == 404
     assert "location" not in slash.headers
     responses.append(slash)
-    no_files = {**_SETTINGS_SIMPLE, "capabilities": {"incoming": ["text"], "modes": ["simple"]}}
+    no_files = {**_SETTINGS_SIMPLE, "capabilities": {"toLegion": ["text"], "modes": ["simple"]}}
     assert owner.put(f"{_OWNER}/bridge", json=no_files).status_code == 204
     upload = json.loads(metadata(message_id)["metadata"])
     part = {"part_id": "part", "display_name": given_name, "digest": sha256(b"private").hexdigest(), "size": 7}
@@ -171,8 +196,8 @@ def test_refusals_hide_private_data_and_isolate_channels(door: tuple[TestClient,
             pytest.fail("a refusal exposed private data")
 
 
-def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tuple[TestClient, FastAPI]) -> None:
-    owner, _ = door
+def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, _, _ = door
     access = auth(create(owner, _SETTINGS))
     topics = f"{_OWNER}/bridge/topics"
     entries = "/channel/entries"
@@ -184,13 +209,26 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     for _ in range(2):
         assert owner.post(f"{entries}/{add}/result", headers=access, json={"status": "done", "topic_id": "remote"}).status_code == 204
     updated = owner.get(f"{entries}/{renamed}", headers=access).json()
+    assert owner.get(entries, headers=access).json() == [updated]
+    owner_command = owner.get(_OWNER).json()[0]["commands"][0]
+    assert owner_command["command"]["kind"] == "topic_update"
+    assert owner_command["provider_topic"] == "remote"
     assert updated["command"] == "topic_update"
     assert updated["name"] == "Renamed"
     assert updated["provider_topic"] == "remote"
     assert owner.post(f"{entries}/{renamed}/result", headers=access, json={"status": "failed"}).status_code == 204
-    assert owner.get(_OWNER).json()[0]["failed"][0]["id"] == renamed
+    failed = owner.get(_OWNER).json()[0]["failed"][0]
+    assert failed["id"] == renamed
+    assert failed["command"]["kind"] == "topic_update"
+    assert failed["provider_topic"] == "remote"
     assert owner.post(f"{_OWNER}/bridge/entries/{renamed}/resend").status_code == 204
-    assert owner.get(entries, headers=access).json()[0]["id"] != renamed
+    resent = owner.get(entries, headers=access).json()[0]
+    assert resent["id"] != renamed
+    assert resent["command"] == "topic_update"
+    assert resent["provider_topic"] == "remote"
+    assert owner.post(f"{entries}/{resent['id']}/result", headers=access, json={"status": "done", "reason": "unavailable"}).status_code == 204
+    assert owner.post(f"{_OWNER}/bridge/entries/{resent['id']}/resend").status_code == 409
+    assert owner.get(entries, headers=access).json() == []
     assert owner.put(topics, json={"id": "gone", "name": "Gone"}).status_code == 204
     removed = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "gone")
     assert owner.delete(topics, params={"id": "gone"}).status_code == 204
@@ -201,9 +239,9 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     assert cleanup[0]["provider_topic"] == "late-remote"
 
 
-def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI], tmp_path: Path) -> None:
+def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI, MailStore], tmp_path: Path) -> None:
     async def exercise() -> None:
-        owner, app = door
+        owner, app, _ = door
         key = create(owner, _SETTINGS_SIMPLE)
         started = asyncio.Event()
 
@@ -230,8 +268,61 @@ def test_rotation_aborts_an_unfinished_upload(door: tuple[TestClient, FastAPI], 
     asyncio.run(exercise())
 
 
-def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, FastAPI], monkeypatch: pytest.MonkeyPatch) -> None:
-    owner, _ = door
+@pytest.mark.parametrize(
+    ("change", "status", "receipt"),
+    [
+        ("destination", 200, "changed"),
+        ("topic", 200, "unread"),
+        ("capability", 403, None),
+    ],
+)
+def test_upload_rechecks_topic_and_capabilities(door: tuple[TestClient, FastAPI, MailStore], change: str, status: int, receipt: str | None) -> None:
+    owner, app, store = door
+    key = create(owner, _SETTINGS)
+    topic = {"id": "talk", "name": "Talk", "purpose": "talk", "guardians": ["keeper"]}
+    route = f"{_OWNER}/bridge/topics"
+    assert owner.put(route, json=topic).status_code == 204
+
+    async def exercise() -> None:
+        started = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def body():
+            form = json.loads(metadata("fixture-message", topic="talk")["metadata"])
+            form["manifest"]["parts"] = [{"part_id": "file", "display_name": "fixture.bin", "size": 4, "digest": sha256(b"data").hexdigest()}]
+            yield b'--post\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n' + json.dumps(form).encode()
+            yield b'\r\n--post\r\nContent-Disposition: form-data; name="file"; filename="fixture.bin"\r\n\r\nda'
+            started.set()
+            await resume.wait()
+            yield b"ta\r\n--post--\r\n"
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:9090") as client, asyncio.timeout(5):
+            headers = {**auth(key), "Content-Type": "multipart/form-data; boundary=post"}
+            async with asyncio.TaskGroup() as tasks:
+                upload = tasks.create_task(client.post("/channel/letters", headers=headers, content=body()))
+                await started.wait()
+                if change == "destination":
+                    edited = await client.put(route, json={**topic, "guardians": ["other"]}, headers=dict(owner.headers))
+                elif change == "topic":
+                    edited = await client.delete(route, params={"id": "talk"}, headers=dict(owner.headers))
+                else:
+                    caps = {"toLegion": ["text"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}
+                    edited = await client.put(f"{_OWNER}/bridge", json={**_SETTINGS, "capabilities": caps}, headers=dict(owner.headers))
+                assert edited.status_code == 204
+                resume.set()
+                response = await upload
+            assert response.status_code == status
+            if receipt is not None:
+                assert response.json()["status"] == receipt
+                assert response.json()["letter_id"] is None
+
+    asyncio.run(exercise())
+    for guardian in ("keeper", "other"):
+        assert store.waiting(Reader(guardian, "session", "conversation")) == []
+
+
+def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, _, _ = door
     access = auth(create(owner, _SETTINGS_SIMPLE))
     for i in range(60):
         response = owner.post("/channel/letters", files={"metadata": (None, metadata(f"message-{i}")["metadata"])}, headers=access)
@@ -240,20 +331,39 @@ def test_message_limits_count_new_letters_per_channel(door: tuple[TestClient, Fa
     assert repeat.json()["status"] == "unread"
     limited = owner.post("/channel/letters", files={"metadata": (None, metadata("message-over-limit")["metadata"])}, headers=access)
     assert limited.status_code == 429
-
-    # Exercise the backlog check with one real letter.
-    monkeypatch.setattr("legion.services.post._channel_mailbox.PROGRAM_WAITING_MESSAGES", 1)
     peer = auth(create(owner, _SETTINGS_SIMPLE, "peer"))
-    assert owner.put(f"{_OWNER}/peer/topics", json={"name": "Talk", "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
-    first = owner.post("/channel/letters", files={"metadata": (None, metadata("another-channel")["metadata"])}, headers=peer)
-    assert first.json()["status"] == "accepted"
-    assert owner.post("/channel/letters", files={"metadata": (None, metadata("full-channel")["metadata"])}, headers=peer).status_code == 429
+    assert owner.post("/channel/letters", files={"metadata": (None, metadata("first")["metadata"])}, headers=peer).json()["status"] == "unread"
 
 
-def test_rotation_ends_a_blocked_event_response(door: tuple[TestClient, FastAPI]) -> None:
-    owner, app = door
-    key = create(owner, _SETTINGS)
-    assert owner.put(f"{_OWNER}/bridge/topics", json={"id": "talk", "name": "Talk"}).status_code == 204
+def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, _, store = door
+    access = auth(create(owner, _SETTINGS))
+    for topic in ("first", "second"):
+        assert owner.put(f"{_OWNER}/bridge/topics", json={"id": topic, "name": topic, "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+
+    def bring(identifier: str, topic: str) -> httpx.Response:
+        return owner.post("/channel/letters", files={"metadata": (None, metadata(identifier, topic=topic)["metadata"])}, headers=access)
+
+    first = bring("message-1", "first").json()
+    assert first["status"] == "accepted"
+    assert bring("message-2", "first").status_code == 429
+    assert bring("message-3", "second").json()["status"] == "accepted"
+    reader = Reader("keeper", "session", "conversation")
+    store.take(reader, first["letter_id"])
+    assert bring("message-2", "first").status_code == 429
+    store.finish(reader, first["letter_id"])
+    assert bring("message-2", "first").json()["status"] == "accepted"
+
+
+@pytest.mark.parametrize("download", ["events", "file", "zip"])
+def test_rotation_ends_blocked_responses(
+    door: tuple[TestClient, FastAPI, MailStore],
+    queued_files: tuple[str, str],
+    download: str,
+) -> None:
+    owner, app, _ = door
+    entry, key = queued_files
+    path = {"events": "/channel/events", "file": f"{entry}/files/file", "zip": f"{entry}/files"}[download]
 
     async def exercise() -> None:
         blocked = asyncio.Event()
@@ -269,20 +379,229 @@ def test_rotation_ends_a_blocked_event_response(door: tuple[TestClient, FastAPI]
                 blocked.set()
                 await asyncio.Future()
 
-        scope = {
-            "type": "http",
-            "asgi": {"spec_version": "2.4"},
-            "path": "/channel/events",
-            "query_string": b"",
-            "method": "GET",
-            "headers": [(b"host", b"127.0.0.1:9090"), (b"authorization", auth(key)["Authorization"].encode())],
-        }
+        async def transfer() -> None:
+            scope = {
+                "type": "http",
+                "asgi": {"spec_version": "2.4"},
+                "path": path,
+                "query_string": b"",
+                "method": "GET",
+                "headers": [(b"host", b"127.0.0.1:9090"), (b"authorization", auth(key)["Authorization"].encode())],
+            }
+            if download == "events":
+                await app(scope, receive, send)
+            else:
+                with pytest.raises(asyncio.CancelledError):
+                    await app(scope, receive, send)
+
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:9090") as client, asyncio.timeout(5), asyncio.TaskGroup() as tasks:
-            line = tasks.create_task(app(scope, receive, send))
+            line = tasks.create_task(transfer())
             await blocked.wait()
             assert (await client.get("/channel", headers=auth(key))).status_code == 200
-            assert (await client.post(f"{_OWNER}/bridge/key", headers=dict(owner.headers))).status_code == 200
+            rotated = await client.post(f"{_OWNER}/bridge/key", headers=dict(owner.headers))
+            assert rotated.status_code == 200
             await line
-        assert messages[-1] == {"type": "http.response.body", "body": b"", "more_body": False}
+            assert (await client.get(f"{entry}/files/file", headers=auth(rotated.json()["key"]))).content == b"first"
+        assert messages[0]["status"] == 200
+        assert messages[-1].get("more_body") is (download != "events")
 
     asyncio.run(exercise())
+
+
+def test_channel_wire_settings_and_mode_round_trip(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, _, _ = door
+    settings = {"mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}}
+    access = auth(create(owner, settings))
+    channel = f"{_OWNER}/bridge"
+    obsolete = {"incoming": ["text"], "outgoing": ["text"], "modes": ["topics"]}
+    assert owner.put(channel, json={"capabilities": obsolete}).status_code == 400
+    for config in (owner.get(_OWNER).json()[0]["channel"], owner.get("/channel", headers=access).json()):
+        assert set(config["capabilities"]) == {"toLegion", "fromLegion", "modes"}
+        assert config["capabilities"]["toLegion"] == ["text"]
+        assert config["capabilities"]["fromLegion"] == ["text"]
+    assert owner.get(_OWNER).json()[0]["channel"]["name"] == "bridge"
+    assert owner.put(f"{channel}/topics", json={"id": "old", "name": "Old"}).status_code == 204
+    [topic] = owner.get(_OWNER).json()[0]["topics"]
+    assert (topic["id"], topic["stopped"], topic["reason"], topic["command_waiting"]) == ("old", True, "Nobody reads this topic", True)
+    [old] = owner.get("/channel/entries", headers=access).json()
+    simple = {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]}
+    refused = owner.put(channel, json={"capabilities": simple})
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "Send the new mode with these capabilities"
+    assert owner.get("/channel", headers=access).json()["topics"] == [{"id": "old", "name": "Old"}]
+    assert owner.put(channel, json={"mode": "simple", "capabilities": simple}).status_code == 204
+    assert owner.get(_OWNER).json()[0]["channel"]["capabilities"]["modes"] == ["simple"]
+    assert owner.put(channel, json=settings).status_code == 204
+    assert owner.get("/channel", headers=access).json()["topics"] == []
+    [mode] = owner.get("/channel/entries", headers=access).json()
+    assert (mode["command"], mode["mode"]) == ("mode_update", "topics")
+    assert owner.get(f"/channel/entries/{old['id']}", headers=access).status_code == 403
+    assert owner.post(f"{channel}/entries/{old['id']}/resend").status_code == 409
+    for topic_id in ("old", "unknown"):
+        response = owner.post("/channel/letters", files={"metadata": (None, metadata(topic_id, topic=topic_id)["metadata"])}, headers=access)
+        assert response.json() == {"status": "unread", "letter_id": None, "answer": "Nobody reads this topic."}
+
+
+def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastAPI, MailStore], caplog: pytest.LogCaptureFixture) -> None:
+    owner, _, _ = door
+    create(owner, _SETTINGS_SIMPLE)
+    channel = f"{_OWNER}/bridge"
+    call_id = "fixture-private-call-id"
+    headers = {"Legion-Call-Id": call_id}
+    responses = [
+        owner.post("/post/owner/inbox", headers=headers),
+        owner.get(_OWNER, headers=headers),
+        owner.post(_OWNER, headers=headers),
+        owner.put(channel, headers=headers),
+        owner.delete(channel, headers=headers),
+        owner.post(f"{channel}/key", headers=headers),
+        owner.put(f"{channel}/topics", headers=headers),
+        owner.delete(f"{channel}/topics", headers=headers),
+        owner.post(f"{channel}/entries/missing/resend", headers=headers),
+    ]
+    assert all(response.status_code == 403 and response.json() == responses[0].json() for response in responses)
+    assert call_id not in caplog.text + "".join(response.text + str(response.headers) for response in responses)
+
+
+@pytest.mark.parametrize(
+    ("sender", "forwarded", "preview", "authority"),
+    [
+        ("A" * 1000, False, "A" * 120, "owner_word"),
+        ("Reader\x1b[2J\u202e\nsecond line", True, "Reader [2J", "information"),
+    ],
+)
+def test_sender_is_cleaned_and_channel_precedes_it_in_preview(
+    door: tuple[TestClient, FastAPI, MailStore],
+    tmp_path: Path,
+    sender: str,
+    forwarded: bool,
+    preview: str,
+    authority: str,
+) -> None:
+    owner, _, store = door
+    access = auth(create(owner, _SETTINGS_SIMPLE))
+    assert owner.put(f"{_OWNER}/bridge/topics", json={"name": "Talk", "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+    form = json.loads(metadata("message")["metadata"])
+    form.update(sender=sender, forwarded=forwarded)
+    receipt = owner.post("/channel/letters", files={"metadata": (None, json.dumps(form))}, headers=access).json()
+    reader = Reader("keeper", "session", "conversation")
+    letter = store.fetch(reader, receipt["letter_id"]).envelope
+    assert (letter.source_name, letter.authority) == (preview, authority)
+    assert f"channel bridge · {preview} · fixture private text" in mail_summary(store, Stores(tmp_path).sessions, reader, None)
+
+
+@pytest.mark.parametrize("field", ["writer", "place", "authority", "owner_word", "channel"])
+def test_program_cannot_supply_post_owned_fields(door: tuple[TestClient, FastAPI, MailStore], field: str, caplog: pytest.LogCaptureFixture) -> None:
+    owner, _, _ = door
+    access = auth(create(owner, _SETTINGS_SIMPLE))
+    text = "fixture private metadata"
+    form = json.loads(metadata("message", text=text)["metadata"])
+    form[field] = text
+    response = owner.post("/channel/letters", files={"metadata": (None, json.dumps(form))}, headers=access)
+    assert response.status_code == 400
+    assert text not in response.text + str(response.headers) + caplog.text
+
+
+def test_concurrent_rotations_leave_one_key_and_old_key_cannot_report_results(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, app, _ = door
+    old = auth(create(owner, _SETTINGS))
+    assert owner.put(f"{_OWNER}/bridge/topics", json={"id": "talk", "name": "Talk"}).status_code == 204
+    [command] = owner.get("/channel/entries", headers=old).json()
+    result = f"/channel/entries/{command['id']}/result"
+
+    async def exercise() -> None:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:9090") as client:
+            rotated = await asyncio.gather(*(client.post(f"{_OWNER}/bridge/key", headers=dict(owner.headers)) for _ in range(8)))
+            assert [response.status_code for response in rotated] == [200] * 8
+            keys = [auth(response.json()["key"]) for response in rotated]
+            states = [await client.get("/channel", headers=headers) for headers in keys]
+            assert sorted(response.status_code for response in states) == [200, *([401] * 7)]
+            [active] = [key for key, response in zip(keys, states, strict=True) if response.status_code == 200]
+            assert (await client.post(result, json={"status": "done"}, headers=old)).status_code == 401
+            assert (await client.get("/channel/entries", headers=active)).json() == [command]
+
+    asyncio.run(exercise())
+
+
+@pytest.fixture
+def queued_files(door: tuple[TestClient, FastAPI, MailStore]) -> tuple[str, str]:
+    owner, _, store = door
+    key = create(owner, _SETTINGS_SIMPLE)
+    store.catalog.save_topic("bridge", Topic(name="Updates", purpose="follow", what_to_send="Updates"))
+    reader = Reader("keeper", "session", "conversation")
+    filters = store.topics.filters(reader, None)
+    files = {"file": ("one-note.txt", b"first"), "file-one": ("note.txt", b"second"), "FILE": ("one-NOTE.TXT", b"third")}
+    manifest = Manifest(text="Updates", parts=[Part(part_id=part_id, display_name=name, size=len(data), digest=sha256(data).hexdigest()) for part_id, (name, data) in files.items()])
+    message = PostMessage(id="updates", version=filters.version, text_ids=frozenset({filters.texts[0].id}))
+    with store.topics.send(reader, message, manifest) as sent:
+        for part_id, (_, data) in files.items():
+            sent.upload.start(part_id)
+            sent.upload.write(data)
+            sent.upload.end()
+    [entry] = owner.get("/channel/entries", headers=auth(key)).json()
+    return f"/channel/entries/{entry['id']}", key
+
+
+def test_zip_names_are_unique_and_files_stay_readable_during_retry(
+    door: tuple[TestClient, FastAPI, MailStore],
+    queued_files: tuple[str, str],
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    owner, _, _ = door
+    entry, key = queued_files
+    access = auth(key)
+    assert owner.post(f"{entry}/result", json={"status": "retry", "retry_at": 1030}, headers=access).status_code == 204
+    assert owner.get("/channel/entries", headers=access).json() == []
+    assert owner.get(entry, headers=access).json()["text"] == "Updates"
+    assert owner.get(f"{entry}/files/file", headers={**access, "Range": "bytes=1-"}).content == b"irst"
+    response = owner.get(f"{entry}/files", headers=access)
+    assert response.status_code == 200
+    with ZipFile(BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert len({name.casefold() for name in names}) == 3
+        assert names == ["FILE~1-one-NOTE.TXT", "file~2-one-note.txt", "file-one~3-note.txt"]
+        assert [archive.read(name) for name in names] == [b"third", b"first", b"second"]
+    assert not recwarn
+    assert owner.post(f"{entry}/result", json={"status": "arrived"}, headers=access).status_code == 204
+    for path in (entry, f"{entry}/files/file", f"{entry}/files"):
+        assert owner.get(path, headers=access).status_code == 403
+
+
+def test_parallel_incoming_repeats_and_rate_limit(door: tuple[TestClient, FastAPI, MailStore]) -> None:
+    owner, app, _ = door
+    access = auth(create(owner, _SETTINGS_SIMPLE))
+
+    async def exercise() -> None:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:9090") as client, asyncio.timeout(15):
+
+            async def bring(identifier: str, text: str) -> int:
+                form = metadata(identifier, text=text)["metadata"]
+                response = await client.post("/channel/letters", files={"metadata": (None, form)}, headers=access)
+                if response.status_code >= 400 and text in response.text + str(response.headers):
+                    pytest.fail("a refusal exposed private text")
+                return response.status_code
+
+            repeated = await asyncio.gather(*(bring("repeated", f"fixture text {i}") for i in range(8)))
+            assert sorted(repeated) == [200, *([409] * 7)]
+            new = await asyncio.gather(*(bring(f"new-{i}", "fixture new text") for i in range(60)))
+            assert sorted(new) == [*([200] * 59), 429]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"id":"message","written_at":NaN,"manifest":{"text":"fixture text"}}',
+        '{"id":"message","written_at":1e999,"manifest":{"text":"fixture text"}}',
+        '{"id":"message","written_at":1000,"manifest":{"text":"\\ud800"}}',
+        '{"id":"message","written_at":' + "9" * 5000 + ',"manifest":{"text":"fixture text"}}',
+        '{"id":"message","written_at":1000,"manifest":{"text":' + "[" * 2000,
+    ],
+)
+def test_invalid_metadata_is_refused_without_input(door: tuple[TestClient, FastAPI, MailStore], body: str) -> None:
+    owner, _, _ = door
+    access = auth(create(owner, _SETTINGS_SIMPLE))
+    response = owner.post("/channel/letters", files={"metadata": (None, body)}, headers=access)
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid Post metadata"}

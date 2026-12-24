@@ -42,6 +42,11 @@ class LocalGuard:
                     log_refusal(403)
                 await Response(status_code=403)(scope, receive, send)
                 return
+            owner_call = path == "/post/owner/inbox" or path == "/post/owner/channels" or path.startswith("/post/owner/channels/")
+            if owner_call and "legion-call-id" in headers:
+                log_refusal(403)
+                await JSONResponse({"detail": "Use an owner call"}, status_code=403)(scope, receive, send)
+                return
             await self.app(scope, receive, send)
             return
 
@@ -49,18 +54,15 @@ class LocalGuard:
 
     async def program_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         started = False
-        streaming = False
-        complete = False
+        events = False
 
         async def send_program(message: Message) -> None:
-            nonlocal started, streaming, complete
+            nonlocal started, events
             if message["type"] == "http.response.start":
                 log_refusal(message["status"])
                 started = True
-                streaming = "content-length" not in Headers(raw=message.get("headers", []))
+                events = Headers(raw=message.get("headers", [])).get("content-type", "").startswith("text/event-stream")
             await send(message)
-            if message["type"] == "http.response.body" and not message.get("more_body"):
-                complete = True
 
         try:
             if len(supplied) != 1 or not supplied[0].startswith("Bearer ps-"):
@@ -86,8 +88,10 @@ class LocalGuard:
                     raise
                 if not started:
                     await JSONResponse({"detail": "Use the current program key"}, status_code=401)(scope, receive, send_program)
-                elif streaming and not complete:
+                elif events:
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
+                else:
+                    raise
             finally:
                 self.programs.calls.pop(task, None)
         except PostError as error:

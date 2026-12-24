@@ -7,7 +7,7 @@ from pathlib import Path
 from filelock import FileLock
 from filelock import Timeout as LockTimeout
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._service_contract import SERVICE_FOLDER
 from legion.host._service_state import ServiceState
@@ -41,13 +41,24 @@ class ServiceFolder:
     def publish(self, state: ServiceState) -> None:
         data = state.model_dump(mode="json", exclude={"key"})
         data["key"] = state.key.get_secret_value()
-        discovery = json.dumps({"address": state.address}).encode("utf-8")
-        retry_busy(lambda: atomic_write_bytes(self.address, discovery, keep_mode=False))
         retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False))
 
+    def publish_address(self, address: str) -> bool:
+        try:
+            atomic_write_bytes(self.address, json.dumps({"address": address}).encode("utf-8"), keep_mode=False)
+        except AtomicWriteError as error:
+            if not _address_busy(error.failure):
+                raise
+            return False
+        return True
+
     def remove(self) -> None:
-        retry_busy(lambda: self.address.unlink(missing_ok=True))
         retry_busy(lambda: self.state.unlink(missing_ok=True))
+        try:
+            self.address.unlink(missing_ok=True)
+        except OSError as error:
+            if not _address_busy(error):
+                raise
 
     def acquire(self, *, timeout: float = 0) -> FileLock:
         return FileLock(self.lock, timeout=timeout, mode=0o600, fallback_to_soft=False, preserve_lock_file=True)
@@ -60,3 +71,8 @@ class ServiceFolder:
                 return False
         except LockTimeout:
             return True
+
+
+def _address_busy(error: OSError) -> bool:
+    # Windows can reject replacement or removal while another process reads the file.
+    return sys.platform == "win32" and getattr(error, "winerror", None) in {5, 32, 33}

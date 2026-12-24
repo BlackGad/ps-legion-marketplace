@@ -1,7 +1,6 @@
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
-from functools import partial
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -37,7 +36,7 @@ def build_container(home: Path) -> DI:
         return place.main
 
     @contextmanager
-    def open_post() -> Iterator[Post]:
+    def open_post(entries_ready: Callable[[str], None]) -> Iterator[Post]:
         with DI() as resources:
             stores = container.require(Stores)
             register_post(
@@ -47,14 +46,14 @@ def build_container(home: Path) -> DI:
                 guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
                 repository_root=repository_root,
                 letter_notice=PostNotices(stores.sessions, nudge).start,
+                entries_ready=entries_ready,
             )
             yield resources.require(Post)
 
-    def runner() -> ServerRunner:
-        open_door = partial(PostDoor.open, container.require(Stores), open_post)
-        return ServerRunner(open_door=open_door)
+    def open_door(entries_ready: Callable[[str], None]) -> AbstractContextManager[PostDoor]:
+        return PostDoor.open(container.require(Stores), lambda: open_post(entries_ready))
 
-    container.register(Runner).factory(runner)
+    container.register(Runner).factory(ServerRunner, open_door)
     container.register(Host).implementation(Host)
     container.register(HostClient).implementation(HostClient)
     digest = _home.repo_key(home).rsplit("-", 1)[-1]

@@ -9,7 +9,12 @@ from starlette.responses import JSONResponse, Response
 from legion.host._post_metadata import read_post_data
 from legion.host._program_data import NewProgram, ProgramSettings
 from legion.host._program_door import ProgramDoor
-from legion.services.post import Channel, Post, Topic
+from legion.services.post import (
+    Channel,
+    Post,
+    PostError,
+    Topic,
+)
 
 
 class ProgramOwner:
@@ -42,7 +47,7 @@ class ProgramOwner:
                 {
                     "channel": config,
                     "state": post.keys.state(config.id),
-                    "topics": post.catalog.saved_topics(config.id),
+                    "topics": post.catalog.topic_statuses(config.id),
                     "waiting": [item for item in pending if item.kind == "message"],
                     "failed": [item for item in history if item.result and item.result.status == "failed"],
                     "unconfirmed": [item for item in history if item.result and item.result.status == "unconfirmed"],
@@ -53,7 +58,7 @@ class ProgramOwner:
 
     async def add(self, request: Request) -> JSONResponse:
         data = await read_post_data(request, NewProgram)
-        config = Channel(id=data.id, name=data.name, mode=data.mode, capabilities=data.capabilities, own_program=True)
+        config = Channel(id=data.id, name=data.name if data.name is not None else data.id, mode=data.mode, capabilities=data.capabilities, own_program=True)
         key = await self.door.work(partial(self.post().keys.issue, config.id, create=config))
         return JSONResponse({"id": config.id, "address": self.address, "key": key.value}, status_code=201, headers={"Cache-Control": "no-store"})
 
@@ -63,7 +68,9 @@ class ProgramOwner:
         def save() -> None:
             catalog = self.post().catalog
             previous = catalog.configuration(channel)
-            config = previous.model_copy(update=dict(data))
+            if data.mode is None and data.capabilities is not None and previous.mode not in data.capabilities.modes:
+                raise PostError("Send the new mode with these capabilities")
+            config = previous.model_copy(update={name: value for name, value in data if value is not None})
             catalog.save_channel(config)
 
         await self.door.work(save)

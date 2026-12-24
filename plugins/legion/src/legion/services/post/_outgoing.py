@@ -30,7 +30,6 @@ from legion.services.post._topic_data import (
     SavedTopic,
 )
 
-
 KEEP_SECONDS = 3 * 24 * 60 * 60
 RETRY_SECONDS = 5
 _RESULT_REASONS = {
@@ -83,16 +82,9 @@ def queue_message(
 
 
 @dataclass(frozen=True)
-class PackedPart:
-    index: int
-    part: Part
-
-
-@dataclass(frozen=True)
 class OutgoingPack:
-    id: str
     manifest: Manifest
-    open_part: Callable[[PackedPart], Attachment]
+    open_part: Callable[[int, Part], Attachment]
 
 
 class Outgoing:
@@ -101,6 +93,7 @@ class Outgoing:
         self.files = files
         self.catalog = catalog
         self.clock = clock
+        self.ready_ids: dict[str, set[str]] = {}
 
     @staticmethod
     def counts(db: sqlite3.Connection, guardian: str) -> dict[str, int]:
@@ -112,12 +105,12 @@ class Outgoing:
         return {row["status"]: row["total"] for row in rows if row["status"] in {"failed", "unconfirmed"}}
 
     @staticmethod
-    def command_allowed(config: Channel | None, command: Command) -> bool:
+    def command_allowed(config: Channel | None, command: Command, topic: SavedTopic | None) -> bool:
         if config is None or config.mode not in config.capabilities.modes:
             return False
         if command.kind == "mode_update":
             return len(config.capabilities.modes) == 2 and command.mode == config.mode
-        return config.mode == "topics" and command.topic is not None
+        return config.mode == "topics" and command.topic is not None and (command.kind == "topic_delete" or (topic is not None and command.name == topic.topic.name))
 
     @staticmethod
     def fail(db: sqlite3.Connection, entry_id: str, now: float, reason: str) -> None:
@@ -131,7 +124,7 @@ class Outgoing:
             self.fail(db, row["id"], row["created"] + KEEP_SECONDS, "Delivery time expired")
             return False
         if row["command"] is not None:
-            if self.command_allowed(config, Command.model_validate_json(row["command"])):
+            if self.command_allowed(config, Command.model_validate_json(row["command"]), target):
                 return True
             self.fail(db, row["id"], at, "The channel cannot carry this command")
             return False
@@ -157,8 +150,6 @@ class Outgoing:
     @staticmethod
     def view(row: sqlite3.Row, topic: SavedTopic | None) -> Entry:
         command = Command.model_validate_json(row["command"]) if row["command"] is not None else None
-        if command is not None and command.kind == "topic_add" and topic is not None and topic.established and row["settled"] is None:
-            command = command.model_copy(update={"kind": "topic_update"})
         result = Result.model_validate_json(row["result"]) if row["result"] is not None else None
         if result is None and row["failure"] is not None:
             result = Result(status="failed")
@@ -166,7 +157,7 @@ class Outgoing:
             id=row["id"],
             topic=row["topic"] or None,
             kind="message" if command is None else "command",
-            provider_topic=topic.provider_id if topic is not None else row["provider_id"],
+            provider_topic=row["provider_id"] if command is not None else topic.provider_id if topic is not None else None,
             command=command,
             sender_session=row["session"],
             result=result,
@@ -176,8 +167,11 @@ class Outgoing:
     def ready(self, channel: str) -> list[Entry]:
         return self.read(channel)
 
-    def entry(self, channel: str, entry_id: str) -> Entry | None:
-        return next(iter(self.read(channel, entry_id=entry_id)), None)
+    def entry(self, channel: str, entry_id: str, *, required: bool = False) -> Entry | None:
+        item = next(iter(self.read(channel, entry_id=entry_id)), None)
+        if item is None and required:
+            raise PostError("Choose an entry offered to this channel", code="forbidden")
+        return item
 
     def history(self, channel: str) -> list[Entry]:
         return self.read(channel, history=True)
@@ -191,7 +185,7 @@ class Outgoing:
             rows = db.execute(
                 """SELECT * FROM entries WHERE channel = :channel AND (:id IS NULL OR id = :id)
                    AND ((:history AND settled IS NOT NULL AND failure IS NOT :replaced)
-                        OR (NOT :history AND settled IS NULL AND due <= :at)) ORDER BY rowid""",
+                        OR (NOT :history AND settled IS NULL AND (:id IS NOT NULL OR due <= :at))) ORDER BY rowid""",
                 {"channel": channel, "id": entry_id, "history": history, "at": at, "replaced": REPLACED_COMMAND},
             ).fetchall()
             return [self.view(row, topics.get(row["topic"])) for row in rows if history or self.check(db, row, at, topics.get(row["topic"]), addresses, config)]
@@ -203,10 +197,10 @@ class Outgoing:
         row = self.read_pack(channel, entry_id)
         pack_id = row["pack"]
 
-        def open_part(item: PackedPart) -> Attachment:
-            return self.files.open_part(pack_id, item.index, item.part)
+        def open_part(index: int, part: Part) -> Attachment:
+            return self.files.open_part(pack_id, index, part)
 
-        return OutgoingPack(pack_id, self.files.manifest(pack_id, row["digest"]), open_part)
+        return OutgoingPack(self.files.manifest(pack_id, row["digest"]), open_part)
 
     @contextmanager
     def file(self, channel: str, entry_id: str, part_id: str) -> Iterator[BinaryIO]:
@@ -215,7 +209,10 @@ class Outgoing:
 
     def attachment(self, channel: str, entry_id: str, part_id: str) -> Attachment:
         pack = self.pack(channel, entry_id)
-        return self.files.attachment(pack.id, pack.manifest, part_id)
+        for index, part in enumerate(pack.manifest.parts):
+            if part.part_id == part_id:
+                return pack.open_part(index, part)
+        raise PostError("Choose a file offered to this channel", code="forbidden")
 
     def read_pack(self, channel: str, entry_id: str) -> sqlite3.Row:
         if self.entry(channel, entry_id) is not None:
@@ -227,10 +224,9 @@ class Outgoing:
                 ).fetchone()
             if row is not None:
                 return row
-        raise PostError("Outgoing message not found", code="missing")
+        raise PostError("Choose an entry offered to this channel", code="forbidden")
 
     def record(self, channel: str, entry_id: str, result: Result, *, grant: ProgramGrant | None = None) -> None:
-        established = False
         with self.index.transaction() as db:
             if grant is not None:
                 ProgramKeys.check(db, grant)
@@ -254,29 +250,35 @@ class Outgoing:
                     return
                 due = at + RETRY_SECONDS if result.retry_at is None or result.retry_at <= at else result.retry_at
                 db.execute("UPDATE entries SET due = ?, result = ? WHERE id = ?", [due, result.model_dump_json(), entry_id])
-                return
-            failure = _RESULT_REASONS.get(result.reason) if result.reason is not None else None
-            db.execute("UPDATE entries SET result = ?, settled = ?, failure = ? WHERE id = ?", [result.model_dump_json(), at, failure, entry_id])
-            if added:
-                topic = row["topic"]
-                established = bool(
-                    db.execute(
-                        "UPDATE topics SET provider_id = ?, established = 1 WHERE channel = ? AND id = ? AND removed = 0 AND established = 0",
-                        [result.topic_id, channel, topic],
-                    ).rowcount
+            else:
+                if result.status in {"done", "arrived"}:
+                    result = result.model_copy(update={"reason": None})
+                failure = _RESULT_REASONS.get(result.reason) if result.reason is not None else None
+                db.execute("UPDATE entries SET result = ?, settled = ?, failure = ? WHERE id = ?", [result.model_dump_json(), at, failure, entry_id])
+                if added:
+                    topic = row["topic"]
+                    established = bool(
+                        db.execute(
+                            "UPDATE topics SET provider_id = ?, established = 1 WHERE channel = ? AND id = ? AND removed = 0 AND established = 0",
+                            [result.topic_id, channel, topic],
+                        ).rowcount
+                    )
+                    if established:
+                        db.execute(
+                            """UPDATE entries SET command = json_set(command, '$.kind', 'topic_update'), provider_id = ?
+                               WHERE channel = ? AND topic = ? AND settled IS NULL AND json_extract(command, '$.kind') = 'topic_add'""",
+                            [result.topic_id, channel, topic],
+                        )
+                    if result.topic_id is not None and config.mode == "topics" and self.catalog.topic(db, channel, topic) is None:
+                        queue_command(db, channel, Command(kind="topic_delete", topic=topic), at, provider_id=result.topic_id)
+                db.executemany(
+                    """INSERT INTO message_ids(channel, topic, id, entry) VALUES (?, ?, ?, ?)
+                       ON CONFLICT DO UPDATE SET entry = excluded.entry
+                       WHERE (SELECT rowid FROM entries WHERE id = excluded.entry) >=
+                             (SELECT rowid FROM entries WHERE id = message_ids.entry)""",
+                    ((channel, row["topic"], identifier, entry_id) for identifier in result.message_ids),
                 )
-                if result.topic_id is not None and config.mode == "topics" and self.catalog.topic(db, channel, topic) is None:
-                    queue_command(db, channel, Command(kind="topic_delete", topic=topic), at, provider_id=result.topic_id)
-                    established = True
-            db.executemany(
-                """INSERT INTO message_ids(channel, topic, id, entry) VALUES (?, ?, ?, ?)
-                   ON CONFLICT DO UPDATE SET entry = excluded.entry
-                   WHERE (SELECT rowid FROM entries WHERE id = excluded.entry) >=
-                         (SELECT rowid FROM entries WHERE id = message_ids.entry)""",
-                ((channel, row["topic"], identifier, entry_id) for identifier in result.message_ids),
-            )
-        if established:
-            self.catalog.signal(channel)
+        self.catalog.signal(channel)
 
     @staticmethod
     def validate_result(message: bool, result: Result, *, topic_added: bool) -> None:
@@ -292,7 +294,7 @@ class Outgoing:
         with self.index.transaction() as db:
             row = db.execute(
                 """SELECT rowid, * FROM entries WHERE id = ? AND channel = ? AND command IS NOT NULL AND settled IS NOT NULL
-                   AND (failure != ? OR json_extract(result, '$.status') = 'failed')""",
+                   AND ((result IS NULL AND failure != ?) OR json_extract(result, '$.status') = 'failed')""",
                 [entry_id, channel, REPLACED_COMMAND],
             ).fetchone()
             if (
@@ -304,7 +306,7 @@ class Outgoing:
             ):
                 raise PostError("Choose the latest failed command", code="conflict")
             command = Command.model_validate_json(row["command"])
-            if not self.command_allowed(self.catalog.channel(db, channel), command):
+            if not self.command_allowed(self.catalog.channel(db, channel), command, self.catalog.topic(db, channel, command.topic)):
                 raise PostError("The channel cannot carry this command")
             queue_command(db, channel, command, self.clock(), provider_id=row["provider_id"])
         self.catalog.signal(channel)
@@ -317,14 +319,14 @@ class Outgoing:
         at = self.clock()
         cutoff = at - KEEP_SECONDS
         addresses = self.catalog.addresses()
-        ready: set[str] = set()
+        ready: dict[str, set[str]] = {}
         with self.index.transaction() as db:
             topics = {(item.channel.id, item.topic.id or ""): item for item in self.catalog.refresh(db, addresses)}
             channels = {row["id"]: read_channel(row["data"]) for row in db.execute("SELECT id, data FROM channels WHERE removed = 0")}
             for row in db.execute("SELECT * FROM entries WHERE settled IS NULL").fetchall():
                 channel = row["channel"]
                 if self.check(db, row, at, topics.get((channel, row["topic"])), addresses, channels.get(channel)) and row["due"] <= at:
-                    ready.add(channel)
+                    ready.setdefault(channel, set()).add(row["id"])
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM sends WHERE saved_at <= ?", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
@@ -340,5 +342,8 @@ class Outgoing:
                 with suppress(OSError, PostError):
                     self.files.discard(pack)
                     db.execute("DELETE FROM outgoing_packs WHERE id = ?", [pack])
-        for channel in ready:
-            self.catalog.signal(channel)
+        previous = self.ready_ids
+        self.ready_ids = ready
+        for channel in ready.keys() | previous.keys():
+            if ready.get(channel) != previous.get(channel):
+                self.catalog.signal(channel)
