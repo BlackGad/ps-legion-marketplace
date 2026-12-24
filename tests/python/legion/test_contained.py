@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import hashlib
 import io
 import json
@@ -82,7 +83,7 @@ from test_limits import copilot_quota, copilot_replies
 from waiting import eventually
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 pytestmark = pytest.mark.integration
 
@@ -104,16 +105,6 @@ def writer_running(pid: int, written: float) -> bool:
 
 def wait_for_guest_file(path: Path) -> None:
     eventually(path.is_file, f"Docker fixture to create {path.name}", timeout=MEMBER_START_TIMEOUT)
-
-
-# A symlink, or a junction where Windows does not allow symlinks.
-def link(path: Path, target: Path) -> None:
-    try:
-        path.symlink_to(target, target_is_directory=True)
-    except OSError:
-        if sys.platform != "win32":
-            raise
-        _winapi.CreateJunction(str(target), str(path))
 
 
 def write_project(repo: Path, text: str) -> None:
@@ -156,7 +147,7 @@ def test_linked_project_folder_is_refused(tmp_path: Path) -> None:
     repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
     write_project(elsewhere, '{"schemaVersion": 1}')
     (repo / ".legion").mkdir(parents=True)
-    link(repo / ".legion" / "configuration", elsewhere / ".legion" / "configuration")
+    make_link(repo / ".legion" / "configuration", elsewhere / ".legion" / "configuration")
     with pytest.raises(SecurityError, match="contains a link"):
         _security.project_settings(repo)
 
@@ -235,7 +226,7 @@ def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
     (real / ".credentials.json").write_text("{}", encoding="utf-8")
     agents = tmp_path / ".legion" / "agents"
     agents.mkdir(parents=True)
-    link(agents / "claude-g", real)
+    make_link(agents / "claude-g", real)
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(agents / "claude-g"), "worker": "container"})
     with pytest.raises(SecurityError, match="contains a link"):
         _security.guest_folder(tmp_path, agent, settings_for(agent))
@@ -244,7 +235,7 @@ def test_account_folder_may_not_be_linked(tmp_path: Path) -> None:
 def test_alias_of_another_accounts_folder_is_an_overlap(tmp_path: Path) -> None:
     agent = guest(tmp_path)
     alias = tmp_path / "alias"
-    link(alias, Path(agent.config_dir))
+    make_link(alias, Path(agent.config_dir))
     neighbour = Agent.model_validate({"id": "claude-b", "tool": "claude", "configDir": str(alias)})
     with pytest.raises(SecurityError, match="claude-b"):
         _security.guest_folder(tmp_path, agent, settings_for(agent, neighbour))
@@ -1504,10 +1495,10 @@ def test_packaged_guest_refuses_linked_run_paths(packaged_guest: Path, tmp_path:
     base = tmp_path / "runs"
     root = base / GUEST_TOKEN
     if linked_base:
-        link(base, outside)
+        make_link(base, outside)
     else:
         base.mkdir()
-        link(root, outside)
+        make_link(root, outside)
     result = run_stock_helper(packaged_guest, action, root, *args, uid=0 if action == "stage-inputs" else 1000)
     assert result.returncode != 0
     assert b"run path contains a link" in result.stderr
@@ -2359,7 +2350,7 @@ def test_guest_folder_below_a_linked_parent_outside_the_home_is_refused(tmp_path
     (real / "acct").mkdir(parents=True)
     (real / "acct" / ".credentials.json").write_text("{}", encoding="utf-8")
     outside.mkdir()
-    link(outside / "linked", real)
+    make_link(outside / "linked", real)
     home = tmp_path / "home"
     home.mkdir()
     agent = Agent.model_validate({"id": "claude-g", "tool": "claude", "configDir": str(outside / "linked" / "acct"), "worker": "container"})
@@ -2370,7 +2361,7 @@ def test_guest_folder_below_a_linked_parent_outside_the_home_is_refused(tmp_path
 def test_guest_folder_below_a_linked_home_is_refused(tmp_path: Path) -> None:
     real, redirected = tmp_path / "real", tmp_path / "redirected"
     real.mkdir()
-    link(redirected, real)
+    make_link(redirected, real)
     agent = guest(redirected)
     with pytest.raises(SecurityError, match="contains a link"):
         _security.guest_folder(redirected, agent, settings_for(agent))

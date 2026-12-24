@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import json
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ from legion.services.stores import Stores
 from waiting import eventually
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 pytest_plugins = ["status_parity"]
 
@@ -68,10 +69,7 @@ def test_rules_read_failure_gives_a_fix(tmp_path: Path, monkeypatch: pytest.Monk
         real = repo / "real"
         real.mkdir()
         (real / rules.name).write_text("Use the repository checks.", encoding="utf-8")
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(real), str(folder))
-        else:
-            folder.symlink_to(real, target_is_directory=True)
+        make_link(folder, real)
         expected = f"`{rules}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
     elif problem == "encoding":
         folder.mkdir()

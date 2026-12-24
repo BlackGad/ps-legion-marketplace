@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import io
 import json
 import os
@@ -162,12 +163,7 @@ def test_pair_refuses_before_any_mutation(
         link.parent.mkdir()
         target = home / "elsewhere"
         target.mkdir()
-        if sys.platform == "win32":
-            cmd = shutil.which("cmd.exe")
-            assert cmd
-            subprocess.run([cmd, "/d", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
-        else:
-            link.symlink_to(target, target_is_directory=True)
+        make_link(link, target)
     elif case == "unattended":
         input_text(monkeypatch, terminal=False)
     elif case == "codex-tool":

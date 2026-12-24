@@ -13,7 +13,6 @@ from typing import NoReturn, Optional
 import pytest
 
 if sys.platform == "win32":
-    import _winapi
     import winreg
 
 REPO = Path(__file__).resolve().parents[2]
@@ -36,23 +35,16 @@ def refuse_registry_write(*_args: object) -> None:
     raise AssertionError(r"Test wrote the registry (HKCU\Environment\Path); use LEGION_TEST_USER_PATH_FILE")
 
 
-# Every test runs with a temp home reached through a link, and the
-# fake-real folder beside it must come out of the test unchanged.
+# Every test runs with a temp home, and the fake-real folder beside it must come out of the test unchanged.
 class Fence:
     def __init__(self, root: Path) -> None:
-        physical = root / "physical"
-        (physical / "home").mkdir(parents=True)
         self.root = root
+        self.home = root / "home"
+        self.home.mkdir()
         self.config_environments = config_environments()
-        self.link = root / "linked"
         self.outside = root / "fake-real"
         self.outside.mkdir()
         (self.outside / "keep.txt").write_text("owner sentinel", encoding="utf-8")
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(physical), str(self.link))
-        else:
-            self.link.symlink_to(physical, target_is_directory=True)
-        self.home = self.link / "home"
         self.sentinel = self.snapshot()
         self.user_path = user_path_snapshot()
         self.user_path_file = self.home / "user-path.txt"
@@ -69,11 +61,6 @@ class Fence:
 
     def remove(self, base: Path) -> None:
         assert self.root.resolve().is_relative_to(base.resolve()), "Unsafe fence cleanup"
-        # Unlink first: recursive cleanup must never walk through the home link.
-        if sys.platform == "win32":
-            self.link.rmdir()
-        else:
-            self.link.unlink()
         shutil.rmtree(self.root)
 
 

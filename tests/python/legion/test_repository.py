@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import os
 import shutil
 import stat
@@ -14,7 +15,7 @@ from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/history/.gitkeep")
 MODES = ("private", "shared")
@@ -379,10 +380,7 @@ def test_directory_link_refused_before_writes(repo: Path, tmp_path: Path, name: 
     if link.exists():
         shutil.rmtree(link)
     link.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(link))
-    else:
-        link.symlink_to(outside, target_is_directory=True)
+    make_link(link, outside)
     try:
         tree = snapshot(repo)
         with pytest.raises(RuntimeError, match="is a link; setup does not write through links"):
@@ -538,10 +536,7 @@ def test_private_refuses_linked_git_directory(repo: Path, tmp_path: Path) -> Non
     legion = repo / ".legion"
     legion.mkdir()
     link = legion / ".git"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(other / ".git"), str(link))
-    else:
-        link.symlink_to(other / ".git", target_is_directory=True)
+    make_link(link, other / ".git")
     try:
         with pytest.raises(RuntimeError, match="is a link"):
             setup(repo)

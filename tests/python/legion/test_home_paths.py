@@ -1,3 +1,4 @@
+from app_fakes import make_link
 from pathlib import Path
 
 import os
@@ -18,14 +19,16 @@ from legion.core._home import (
 )
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 
 def test_resolved_containment_follows_links_and_respects_directory_boundaries(fence: Fence) -> None:
-    scratch = fence.home / "paths"
+    linked_home = fence.root / "linked"
+    make_link(linked_home, fence.home)
+    scratch = linked_home / "paths"
     scratch.mkdir()
     physical = resolve_directory(scratch)
-    root = resolve_directory(fence.home)
+    root = resolve_directory(linked_home)
     assert is_under(physical, root)
     assert same_path(resolve_directory(scratch), physical)
     assert is_under(resolve_directory(scratch), physical, allow_equal=True)
@@ -36,10 +39,7 @@ def test_resolved_containment_follows_links_and_respects_directory_boundaries(fe
     same_directory = os.name == "nt" or (uppercase.is_dir() and str(resolve_directory(uppercase)) == str(physical))
     assert same_path(resolve_directory(uppercase), physical) == same_directory
     escape = scratch / "escape"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(fence.outside), str(escape))
-    else:
-        escape.symlink_to(fence.outside, target_is_directory=True)
+    make_link(escape, fence.outside)
     assert not is_under(resolve_directory(escape), physical)
 
 
@@ -49,10 +49,7 @@ def test_lexical_path_checks_keep_links_visible(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     link = home / "linked"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(link))
-    else:
-        link.symlink_to(outside, target_is_directory=True)
+    make_link(link, outside)
     assert is_under(link / "child", home)
     assert not owner_path_safe(link / "child", home)
     assert owner_path_safe(link, link)

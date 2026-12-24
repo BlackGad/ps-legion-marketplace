@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import json
 import os
 import re
@@ -71,7 +72,7 @@ from strategy_fixtures import write_orchestrated_scaffold
 from waiting import WaitTimeoutError, eventually
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 pytestmark = pytest.mark.integration
 
@@ -1221,7 +1222,7 @@ def invalid_attachment(folder: Path, first: Path, case: str) -> Path:
             if case == "junction":
                 if sys.platform != "win32":
                     pytest.skip("junctions are Windows reparse points")
-                _winapi.CreateJunction(str(folder), str(special))
+                make_link(special, folder)
             else:
                 attachment_symlink(special, folder, directory=True)
             return special / target.name
@@ -1344,10 +1345,7 @@ def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBenc
 
 def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBench, tmp_path: Path) -> None:
     alias = tmp_path / "redirected-home"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(dispatch.home), str(alias))
-    else:
-        attachment_symlink(alias, dispatch.home, directory=True)
+    make_link(alias, dispatch.home)
     source = tmp_path / "input.txt"
     source.write_bytes(b"attachment")
     try:
@@ -1397,10 +1395,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
         snapshot.rmdir()
     elif component == "inbox":
         inbox.rename(saved)
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(outside), str(inbox))
-        else:
-            attachment_symlink(inbox, outside, directory=True)
+        make_link(inbox, outside)
     elif component == "subfolder":
         leftover.parent.mkdir()
         leftover.write_bytes(b"keep")
@@ -2064,10 +2059,7 @@ def test_runner_rechecks_its_reservation(
 def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
     target = tmp_path / "outside"
     dispatch.temp.rename(target)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(target), str(dispatch.temp))
-    else:
-        dispatch.temp.symlink_to(target, target_is_directory=True)
+    make_link(dispatch.temp, target)
     try:
         dispatch.refuse("unsafe", "contains a link")
         assert sorted(path.name for path in target.iterdir()) == ["brief-é.md"]
@@ -2453,10 +2445,7 @@ def test_local_admission_refuses_an_existing_run_or_linked_base(dispatch: Dispat
         sentinel = tmp_path / "outside-run-base"
         sentinel.mkdir()
         base = dispatch.private.parent
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(sentinel), str(base))
-        else:
-            base.symlink_to(sentinel, target_is_directory=True)
+        make_link(base, sentinel)
         refusal = "contains a link; use a real path"
     else:
         dispatch.private.mkdir(parents=True)

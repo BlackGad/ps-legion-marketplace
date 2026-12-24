@@ -1,3 +1,5 @@
+from app_fakes import make_link
+
 # CLI tool installs against fakes: no real winget, npm, installer or download, and no real PATH or registry.
 import hashlib
 import json
@@ -24,7 +26,7 @@ from legion.core._settings_models import InstallRecipe, ToolDescriptor
 from legion.services.installation._tool_install import ToolInstaller, ToolInstallError
 
 if os.name == "nt":
-    import _winapi
+    pass
 
 REPO = Path(__file__).resolve().parents[3]
 SOURCES: dict[str, Any] = json.loads((REPO / "tests/fixtures/install/sources.json").read_text(encoding="utf-8"))
@@ -381,10 +383,7 @@ def test_repair_refuses_a_linked_tools_folder(bench: Bench) -> None:
     outside.mkdir()
     (outside / "keep.txt").write_text("sentinel", encoding="utf-8")
     bench.tools.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        _winapi.CreateJunction(str(outside), str(bench.tools))
-    else:
-        bench.tools.symlink_to(outside, target_is_directory=True)
+    make_link(bench.tools, outside)
     bench.serve(bench.serve_zip({"bin/az.cmd": "inert fixture"}), "zip")
     with pytest.raises(ToolInstallError, match="link"):
         bench.installer(yes=True).install("az", "zip")

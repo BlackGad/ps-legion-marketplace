@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import json
 import sys
 import tarfile
@@ -22,7 +23,7 @@ from legion.services.runs._entry import (
 from legion.services.runs._named_run import Launch, MemberCommand
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 TOKEN = "0123456789abcdef" * 2
 COMMIT = "a" * 40
@@ -87,10 +88,7 @@ def test_invalid_verb_and_arity_are_refused(context: RunContext, verb: str, oper
 def test_entry_refuses_a_link_above_the_run_base(context: RunContext, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(context.base.parent))
-    else:
-        context.base.parent.symlink_to(outside, target_is_directory=True)
+    make_link(context.base.parent, outside)
     with pytest.raises(RunRefusalError, match="run path contains a link"):
         call(context, "stage", COMMIT)
     assert list(outside.iterdir()) == []

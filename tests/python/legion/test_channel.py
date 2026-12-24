@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import builtins
 import io
 import json
@@ -22,7 +23,7 @@ from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 GIT = shutil.which("git")
@@ -123,10 +124,7 @@ def test_add_checks_only_the_requested_guardian_profile(home: Path, capsys: pyte
     if linked:
         outside = home / "outside"
         owner.rename(outside)
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(outside), str(owner))
-        else:
-            owner.symlink_to(outside, target_is_directory=True)
+        make_link(owner, outside)
     else:
         (owner / "profile.md").unlink()
     assert legion(home, *add_words(guardian="other", channel_id="second")) == 0

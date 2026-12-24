@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import json
 import os
 import shutil
@@ -31,7 +32,7 @@ from legion.services.stores import Stores
 from strategy_fixtures import GOAL, seed
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 pytest_plugins = ["status_parity"]
 
@@ -740,10 +741,7 @@ def test_status_reports_a_linked_project_folder(tmp_path: Path, monkeypatch: pyt
     target = write(tmp_path / "target/project.json", '{"schemaVersion":1}').parent
     project = tmp_path / _repository.PROJECT_FILE
     project.parent.parent.mkdir()
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(target), str(project.parent))
-    else:
-        project.parent.symlink_to(target, target_is_directory=True)
+    make_link(project.parent, target)
     [problem] = status(tmp_path, Stores(tmp_path)).problems
     assert problem["problem"] == "project.json is reached through a link"
 
@@ -964,10 +962,7 @@ def test_status_refuses_a_linked_guardians_folder(tmp_path: Path) -> None:
     home = tmp_path / "home"
     guardians = home / ".legion/guardians"
     guardians.parent.mkdir(parents=True)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(guardians))
-    else:
-        guardians.symlink_to(outside, target_is_directory=True)
+    make_link(guardians, outside)
     [problem] = status(tmp_path, Stores(home)).problems
     assert problem["problem"] == "guardians is a link; use a real folder"
 

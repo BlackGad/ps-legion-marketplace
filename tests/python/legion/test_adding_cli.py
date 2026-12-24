@@ -1,3 +1,4 @@
+from app_fakes import make_link
 import json
 import os
 import re
@@ -100,7 +101,7 @@ from ssh_fake import seed_worker_identity
 from strategy_fixtures import write_orchestrated_scaffold
 
 if sys.platform == "win32":
-    import _winapi
+    pass
 
 generator = test_tools_index.generator
 code_repo_template = test_repository.code_repo_template
@@ -326,10 +327,7 @@ def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: 
     skill = packaged_fixture / "plugins/legion/skills/legion-fixture"
     target = skill.rename(tmp_path / "outside-skill")
     try:
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(target), str(skill))
-        else:
-            skill.symlink_to(target, target_is_directory=True)
+        make_link(skill, target)
     except (OSError, NotImplementedError):
         pytest.skip("directory links are unavailable")
     try:
@@ -998,10 +996,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
             physical = profile / "outside"
             shutil.copytree(shipped, physical / "versioned/legion")
             installed = profile / "extensions"
-            if sys.platform == "win32":
-                _winapi.CreateJunction(str(physical), str(installed))
-            else:
-                installed.symlink_to(physical, target_is_directory=True)
+            make_link(installed, physical)
         else:
             shutil.copytree(shipped, installed)
         if fault == "ambiguous-copy":
