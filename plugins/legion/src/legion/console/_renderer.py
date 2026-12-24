@@ -232,15 +232,14 @@ class Renderer:
         first, title, last = columns
         headers = [_text(label, _style.HEADER) for label in piece.headers]
         rows = [headers]
-        for row in piece.rows:
-            cells = [_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)]
-            if not cells[first] and not cells[title]:
-                cells[title] = Text("  ").join(cell for index, cell in enumerate(cells) if index not in {first, last} and cell)
-            rows.append(cells)
+        rows.extend([_cell_text(cell, console, tight=index != title) for index, cell in enumerate(row)] for row in piece.rows)
         widths = _widths(headers, [rows[1:]])
         middle = self.width - widths[first] - widths[last] - 4
         lines = []
         for row in rows:
+            if not row[first] and not row[title]:
+                lines.append(Text())
+                continue
             line = Text().append(row[first])
             if middle > 0:
                 row[title].truncate(middle, overflow="ellipsis", pad=True)

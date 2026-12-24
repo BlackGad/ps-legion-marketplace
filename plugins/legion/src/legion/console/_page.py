@@ -151,7 +151,7 @@ class Page[T]:
             labels = iter(page_renderer(width - 2, self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns))
             result = [next(labels)] if group.columns and rows else []
             for action in group.actions:
-                result.append("\n".join(next(labels) for _ in range(1 + len(action.detail_rows))))
+                result.append("\n".join(filter(None, (next(labels) for _ in range(1 + len(action.detail_rows))))))
             return result
 
         @lru_cache(maxsize=32)

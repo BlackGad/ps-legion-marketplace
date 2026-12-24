@@ -33,10 +33,10 @@ def current_guardian_launch(sessions: SessionStore, launch: GuardianLaunch) -> G
             raise SessionRemovedError(launch.session_id)
         try:
             record = sessions.read(launch.session_id)
-            conversation = sessions.read_conversation(launch.session_id, launch.conversation_id)
         except (OSError, ValueError):
             return None
-        return open_chat_launch(record, conversation) if conversation.open_launch_id == launch.launch_id else None
+        conversation = next((item for item in record.conversations if item.id == launch.conversation_id and item.open_launch_id == launch.launch_id), None)
+        return open_chat_launch(record, conversation) if conversation is not None else None
     current = read_guardian_launch(sessions.home, launch.launch_id)
     if current and current.session_id and sessions.session_removed(current.session_id):
         raise SessionRemovedError(current.session_id)

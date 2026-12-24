@@ -130,7 +130,7 @@ The chat follows any recovery call in the answer. If the tool is missing or stil
 | --- | --- |
 | A new session | The Guardian's context |
 | Continue in the same chat | The same session and context, with the whole conversation that the tool keeps. The console gives each launch its own call ID |
-| Continue on the same account when the conversation is unavailable | A fresh conversation in the same session, with its title and handoff |
+| Continue on the same account when the chat is unavailable | A fresh chat in the same conversation record, with the session's title and handoff |
 | Continue on another account | The same session with that account's earlier conversation, or a fresh conversation |
 | Continue in another chat or app | The same session with a new conversation in the open chat |
 
@@ -151,7 +151,7 @@ flowchart LR
 | --- | --- |
 | Short ID, Guardian, title, pin, handoff, the [letters it took](post.md#finishing-it) | Account, tool, folder, the tool's own chat history, last activity |
 
-- **Continue** opens the conversation used last. **Continue on another account** adds a conversation to the session. If the session was on that account before, its old conversation goes on.
+- **Continue** opens the conversation used last. **Continue on another account** opens the conversation used last on that account. If there is no conversation to open in an available folder, Legion adds one. It uses the newest conversation's folder when available and the current folder otherwise.
 - A conversation that starts or goes on reads the handoff first, because it does not know what happened in the others.
 - The title and handoff belong to the session and are shared by all its conversations.
 - Two conversations of one session can run at the same time. The tag of the handoff shows when the other one saved first, and the later one reads it again and adds its part. Nothing is locked.

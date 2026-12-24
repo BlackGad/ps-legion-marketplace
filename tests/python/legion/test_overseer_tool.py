@@ -140,6 +140,28 @@ def test_call_succeeds_when_the_session_date_cannot_be_updated(tmp_path: Path, m
     assert GuardianCaller(SessionStore(tmp_path), {LAUNCH_ID: identifier}).find(launch.call_id) == launch
 
 
+def test_overseer_attaches_when_the_conversation_file_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    seed_guardian(home, "river", "Review the work.")
+    store = SessionStore(home)
+    session = store.create_session("river", "codex", "account-a", tmp_path)
+    [conversation] = session.conversations
+    identifier = "a" * 32
+    publish_launch(launch_path(home, identifier), "codex", "account-a", guardian="river", repo=tmp_path, channel="", session_id=session.id, conversation_id=conversation.id)
+    path = store.sessions_folder() / session.id / "conversations" / f"{conversation.id}.json"
+    path.unlink()
+    monkeypatch.setenv(LAUNCH_ID, identifier)
+
+    async def exercise() -> None:
+        async with create_connected_server_and_client_session(build(home)) as client:
+            result = await client.call_tool("overseer")
+            assert not result.isError
+            assert "Review the work." in answer(result)
+
+    anyio.run(exercise)
+    assert not path.exists()
+
+
 def test_guardian_rename_rechecks_an_owner_title_before_replacing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session = SessionStore(tmp_path).create_session("river", "codex", "account-a", tmp_path)
     fsync = os.fsync

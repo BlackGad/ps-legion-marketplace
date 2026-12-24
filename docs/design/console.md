@@ -174,7 +174,7 @@ A page that only asks something, such as pairing a channel, has no such command 
 
 ## Interactive pages
 
-An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in any folder or `legion --session <short id>` to continue in its saved folder. **Built.**
+An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in any folder or `legion --session <short id>` to continue. Add `--account <id>` to choose the account. **Built.**
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |

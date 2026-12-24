@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
+from legion.cli._limits_view import remaining_capacity_cell
 from legion.cli._start_page import start_page
 from legion.console import (
     Action,
@@ -32,6 +33,8 @@ from legion.services import limits, status
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
 from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -118,16 +121,6 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
         driving.result()
 
 
-def test_missing_folder_keeps_selection_and_explains_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    session = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path / "missing")
-    with terminal(monkeypatch, "\x1b[B\r\x1b\r", rows=24) as screen:
-        assert run(["--home", str(tmp_path)]) == 0
-    output = screen.getvalue()
-    assert output.count(f"❯ {session.id}") >= 2
-    assert f"The folder for session {session.id} is unavailable" in output
-    assert "restore its original folder." in output
-
-
 def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     session = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     launch_id = "1" * 32
@@ -153,7 +146,8 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
     assert selected == [session.id]
 
 
-def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("columns", "shows_earlier"), [(60, False), (100, True)])
+def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, shows_earlier: bool) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
     store.create_conversation(session.id, "codex", "codex-b", tmp_path)
@@ -169,10 +163,24 @@ def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: 
         assert selected.id == "claude-a"
         return 0
 
-    with terminal(monkeypatch, "\x1b[Ba\r", columns=100, rows=30) as screen:
+    with terminal(monkeypatch, "\x1b[Ba\r", columns=columns, rows=30) as screen:
         assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
-    assert "↳ codex-a" in screen.getvalue()
+    assert ("↳ codex-a" in screen.getvalue()) == shows_earlier
     assert "Continue on another account" in screen.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("tool", "used", "expected"),
+    [
+        ("codex", {"5h": "12%", "7d": "30%"}, "70% left"),
+        ("codex", {"5h": "70%", "7d": "40%"}, "30% left"),
+        ("copilot", {"session": "90%", "weekly": "40%", "included": "25%"}, "75% left"),
+        ("codex", {"5h": "unknown"}, "not known"),
+    ],
+)
+def test_account_page_capacity(tool: str, used: dict[str, str], expected: str) -> None:
+    report = AccountLimits(account=f"{tool}-a", tool=tool, state="current", running=0, rows=[LimitRow(window=window, used=value) for window, value in used.items()])
+    assert expected in Renderer().inline([remaining_capacity_cell(report)])
 
 
 @pytest.mark.parametrize("width", [24, 80])

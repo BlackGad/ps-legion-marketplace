@@ -3,7 +3,6 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 from typing import IO, Optional
 
@@ -34,11 +33,11 @@ def retry_busy[T](operation: Callable[[], T], error: Callable[[OSError], Excepti
 
 
 # verify runs after the temporary file is staged and just before the replace; False keeps the current file.
-def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None, keep_mtime: bool = False) -> None:
-    atomic_write(path, lambda stream: stream.write(data), keep_mode=keep_mode, add_mode=add_mode, verify=verify, keep_mtime=keep_mtime)
+def atomic_write_bytes(path: Path, data: bytes, *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
+    atomic_write(path, lambda stream: stream.write(data), keep_mode=keep_mode, add_mode=add_mode, verify=verify)
 
 
-def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None, keep_mtime: bool = False) -> None:
+def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode: bool = True, add_mode: int = 0, verify: Optional[Callable[[], bool]] = None) -> None:
     temp: Optional[Path] = None
     copied_read_only = False
     replacing = False
@@ -55,10 +54,6 @@ def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode:
             copied_read_only = not mode & stat.S_IWRITE
         elif add_mode:
             temp.chmod(temp.stat().st_mode | add_mode)
-        if keep_mtime:
-            with suppress(FileNotFoundError):
-                original = path.stat()
-                os.utime(temp, ns=(original.st_atime_ns, original.st_mtime_ns))
         if verify is not None and not verify():
             raise FileChangedError(f"{path} changed while it was being written")
         replacing = True

@@ -188,7 +188,9 @@ def launch_selected(
     try:
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(stores, selected, folder=repo, account=selected_account, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments)
+            return _overseer.continue_session(
+                stores, selected, folder=repo, account=selected_account or account, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments
+            )
 
         return launch(
             repo,

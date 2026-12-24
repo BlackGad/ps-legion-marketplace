@@ -1235,7 +1235,7 @@ def test_public_routes_use_python(home: Path, repo: Path, launched: list, monkey
     assert launched[0][1].account == "codex-a"
 
 
-@pytest.mark.parametrize("words", [["--unknown"], ["--dry-run"], ["--session", "1234", "--account", "codex-a"]])
+@pytest.mark.parametrize("words", [["--unknown"], ["--dry-run"], ["--session", "1234", "--guardian", "fixture"]])
 def test_public_usage_errors_never_launch(home: Path, launched: list, words: list[str]) -> None:
     assert run(["--home", str(home), *words]) == 2
     assert not launched
@@ -1751,11 +1751,45 @@ def test_intentional_stop_sends_no_receiver_failure_warning(
 
 
 def test_continuation_refuses_an_unavailable_account(home: Path, repo: Path, launched: list, capsys: pytest.CaptureFixture[str]) -> None:
-    session = SessionStore(home).create_session("fixture", "codex", "removed", repo)
+    session = SessionStore(home).create_session("fixture", "codex", "removed", repo / "missing")
     assert run(["--home", str(home), "--session", session.id]) == 1
     assert capsys.readouterr().err == f"Error: Account removed for session {session.id} is unavailable. Run `legion`, pick the session and choose an account.\n"
     assert SessionStore(home).list_sessions(pytest.fail) == [session]
     assert not launched
+
+
+@pytest.mark.parametrize(("keys", "expected"), [("\x1b[B\r", "codex-a"), ("\x1b[Ba\r", "claude-a"), ("", "claude-a")])
+def test_missing_folder_starts_a_conversation_from_here(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], keys: str, expected: str) -> None:
+    store = SessionStore(home)
+    session = seed_session(home, repo / "missing", "codex-a")
+    calls = fake_account(monkeypatch, 0)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
+    argv = ["--home", str(home)]
+    if keys:
+        with terminal_keys(monkeypatch, keys, rows=30):
+            assert run(argv) == 0
+    else:
+        store.create_conversation(session.id, "codex", "", repo / "missing", open_chat=True)
+        assert run([*argv, "--session", session.id, "--account", expected, "--no-channel"]) == 0
+    [call] = calls
+    assert call[0] == expected
+    assert call[3] == repo
+    assert store.read(session.id).conversations[0].folder == repo
+    if expected == "codex-a":
+        assert "starting a new conversation in the current folder" in capsys.readouterr().err
+
+
+def test_continue_warns_about_an_unreadable_conversation(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    store = SessionStore(home)
+    session = seed_session(home, repo, "codex-a", THREAD)
+    codex_transcript(home, THREAD)
+    broken = store.create_conversation(session.id, "claude", "claude-a", repo)
+    (store.sessions_folder() / session.id / "conversations" / f"{broken.id}.json").write_text("{", encoding="utf-8")
+    calls = fake_account(monkeypatch, 0)
+    assert run(["--home", str(home), "--session", session.id, "--no-channel"]) == 0
+    assert calls[0][1][:2] == ["resume", THREAD]
+    assert f"session {session.id} conversation record is unreadable" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("missing_account", [False, True])
@@ -1767,7 +1801,7 @@ def test_console_continues_the_session_on_another_account(home: Path, repo: Path
     SessionStore(home).save_conversation_thread(source.id, source.conversations[0].id, THREAD)
     SessionStore(home).save_handoff(source.id, "## Now\nReview the release.\n", tags=SessionStore(home).read_handoff(source.id).tags)
     calls = fake_account(monkeypatch, 0)
-    monkeypatch.chdir(repo)
+    monkeypatch.chdir(repo.parent)
     monkeypatch.setattr(limits, "limits", lambda *_args, **_kwargs: [])
     keys = "\x1b[B\r\r" if missing_account else "\x1b[Ba\r"
     with terminal_keys(monkeypatch, keys, rows=30) as screen:
@@ -1776,6 +1810,7 @@ def test_console_continues_the_session_on_another_account(home: Path, repo: Path
     assert source.id in screen.getvalue()
     assert ("is unavailable" in screen.getvalue()) == missing_account
     assert calls[0][0] == "claude-a"
+    assert calls[0][3] == repo
     assert calls[0][1][-1] == "start overseer"
     assert "--resume" not in calls[0][1]
     [continued] = SessionStore(home).list_sessions(pytest.fail)
@@ -1952,11 +1987,29 @@ def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path,
     output = capsys.readouterr().err
     assert f"Session {latest.id} is opening a new conversation" in output
     assert "approve the legion hooks once with /hooks" in output
-    assert SessionStore(home).read(latest.id).conversations[0].thread == "fresh-thread"
+    [conversation] = SessionStore(home).read(latest.id).conversations
+    assert conversation.id == latest.conversations[0].id
+    assert conversation.thread == "fresh-thread"
     assert SessionStore(home).read_handoff(latest.id).text == handoff
     sessions = SessionStore(home).list_sessions(pytest.fail)
     assert len(sessions) == 2
     assert next(item for item in sessions if item.id == latest.id).title == "Review"
+
+
+def test_restarting_claude_updates_the_same_conversation_after_start(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = SessionStore(home)
+    session = seed_session(home, repo, "claude-a", THREAD)
+    args = ["--home", str(home), "--session", session.id, "--no-channel"]
+    fake_account(monkeypatch, 0, fails=True)
+    assert run(args) == 1
+    assert store.read(session.id).conversations == session.conversations
+    calls = fake_account(monkeypatch, 0)
+    assert run(args) == 0
+    [conversation] = store.read(session.id).conversations
+    assert conversation.id == session.conversations[0].id
+    assert calls[0][1][:2] == ["--session-id", conversation.thread]
+    assert conversation.thread
+    assert conversation.thread != THREAD
 
 
 def test_no_channel_starts_a_new_session(home: Path, repo: Path, launched: list, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2323,7 +2376,7 @@ def test_failed_first_start_keeps_a_session_used_by_another_launch(home: Path, r
 
 
 @pytest.mark.integration
-def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> None:
+def test_continuation_uses_current_folder_when_repository_is_replaced(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session = seed_session(home, repo, "codex-a", THREAD)
     destination = repo.with_name("moved")
     repo.rename(destination)
@@ -2334,8 +2387,9 @@ def test_continuation_refuses_a_replaced_repository(home: Path, repo: Path) -> N
     else:
         repo.symlink_to(destination, target_is_directory=True)
 
-    with pytest.raises(_overseer.OverseerError, match="restore its original folder"):
-        _overseer.continue_session(Stores(home), session.id)
+    calls = fake_account(monkeypatch, 0)
+    assert _overseer.continue_session(Stores(home), session.id, folder=repo.parent, no_channel=True) == 0
+    assert calls[0][3] == repo.parent
 
 
 def test_continuation_refusal_explains_a_missing_guardian(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -326,7 +326,7 @@ All sessions ──────────────────────�
 ↑/↓ Move · [Enter] Continue · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
 ```
 
-- One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits.
+- One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits. The compact list leaves out the account details.
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
 

@@ -100,13 +100,7 @@ def add_overseer_tool(server: FastMCP) -> None:
         if start_requested and (title is not None or handoff is not None or (session and not short_id)):
             raise ValueError("Start a session, or use its call ID on its own to attach, rename or save a handoff.")
 
-        def find_launch() -> GuardianLaunch | None:
-            launch = GuardianCaller(stores.sessions, os.environ).find(None if short_id else session)
-            if launch is not None:
-                _overseer_requests.check_overseer_launch(launch, sessions=stores.sessions)
-            return launch
-
-        launch = await finish_in_thread(find_launch)
+        launch = await finish_in_thread(lambda: GuardianCaller(stores.sessions, os.environ).find(None if short_id else session))
         if launch and (short_id or start_requested):
             raise ValueError(_launch_record.REATTACH)
         if launch is None and (short_id or start_requested):

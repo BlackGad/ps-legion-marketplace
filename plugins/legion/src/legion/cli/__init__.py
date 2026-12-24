@@ -262,7 +262,7 @@ def _report_overseer(
 
 def _launch_command() -> click.Command:
     @click.command("", help=_LAUNCH_HELP)
-    @click.option("--session", "session_id", help="Open the conversation with this short session ID.")
+    @click.option("--session", "session_id", help="Continue this short session ID. Use --account to choose the account.")
     @click.option("--account")
     @click.option("--guardian", help="Choose an existing Guardian for the session.")
     @click.option("--tool")
@@ -286,8 +286,8 @@ def _launch_command() -> click.Command:
         pair: str | None = None,
         kind: str | None = None,
     ) -> None:
-        if session_id is not None and any(value is not None for value in (account, guardian, tool, repo, pair, kind)):
-            raise click.UsageError("--session uses the session's saved Guardian, account and folder and cannot be combined with pairing")
+        if session_id is not None and any(value is not None for value in (guardian, tool, repo, pair, kind)):
+            raise click.UsageError("--session cannot be combined with --guardian, --tool, --repo, --pair or --kind")
         _report_overseer(
             context,
             repo=repo or Path.cwd(),
