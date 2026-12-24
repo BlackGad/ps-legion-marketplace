@@ -51,12 +51,8 @@ class Message(BaseModel):
     at: str
 
 
-class InboxMessage(Message):
-    repo: str | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
 class InboxBatch(BaseModel):
-    messages: list[InboxMessage]
+    messages: list[Message]
     more: bool
 
 
@@ -155,7 +151,7 @@ def take[M: BaseModel](
 def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) -> InboxBatch:
     folder = _inbox_path(calling_guardian(home).guardian, home)
     try:
-        messages, more = take(folder, InboxMessage, max_tokens, warn=warn)
+        messages, more = take(folder, Message, max_tokens, warn=warn)
     except Timeout:
         raise RepositoryError("inbox is busy; try again") from None
     return InboxBatch(messages=messages, more=more)
@@ -193,7 +189,7 @@ def send(
     warn: Callable[[str], None] = logging.warning,
 ) -> str:
     identifier = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
-    message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
+    message = Message(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
         raise AssertionError("duplicate message ID")
     pointer = f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool."
