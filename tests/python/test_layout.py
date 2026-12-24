@@ -28,6 +28,11 @@ def test_services_are_grouped_by_area() -> None:
         assert (services / area / "__init__.py").is_file()
 
 
+def _imported_names(tree: ast.AST) -> list[str]:
+    names = [f"{node.module}.{alias.name}" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module for alias in node.names]
+    return names + [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
+
+
 def test_core_services_and_console_import_only_lower_layers() -> None:
     entry_points = ("legion.cli", "legion.hook", "legion.host", "legion.mcp")
     below_console = ("legion.services", *entry_points)
@@ -38,8 +43,7 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
     ):
         for source in (PACKAGE / layer).rglob("*.py"):
             tree = ast.parse(source.read_text(encoding="utf-8"))
-            imported = [f"{node.module}.{alias.name}" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module for alias in node.names]
-            imported += [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
+            imported = _imported_names(tree)
             imported += [
                 node.args[0].value
                 for node in ast.walk(tree)
@@ -56,6 +60,7 @@ def test_core_services_and_console_import_only_lower_layers() -> None:
 def test_mcp_takes_nothing_from_the_command_line_entry_point() -> None:
     for source in (PACKAGE / "mcp").rglob("*.py"):
         tree = ast.parse(source.read_text(encoding="utf-8"))
+        assert "legion.cli" not in _imported_names(tree), source
         assert not any(isinstance(node, ast.ImportFrom) and node.module == "legion.cli" for node in ast.walk(tree)), source
 
 

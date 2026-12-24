@@ -475,6 +475,8 @@ def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Pa
     real = getattr(module, step)
 
     def slow(*args: Any, **kwargs: Any) -> Any:
+        if step == "resolve_directory" and args[0] != shared_repo:
+            return real(*args, **kwargs)
         reading.set()
         waited.append(other_answered.wait(10))
         return real(*args, **kwargs)

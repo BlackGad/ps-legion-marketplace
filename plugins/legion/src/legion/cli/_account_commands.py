@@ -203,7 +203,7 @@ def account_add(
         apply,
     )
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._lifecycle import ERRORS, _notes_step
+    from legion.services.lifecycle._lifecycle import ERRORS, add_notes_step
 
     home = context.meta["session_home"]
 
@@ -218,7 +218,7 @@ def account_add(
 
         step = Step(f"Add {name} ({tool}, Foundry)", name, _accounts.new_folder(home, name), save, stop_on_failure=True)
         changes = Plan("add", [step])
-        _notes_step(changes, home)
+        add_notes_step(changes, home)
         return context.exit(apply(changes, yes=yes, errors=ERRORS).exit_code)
 
     _report_account(context, foundry)
