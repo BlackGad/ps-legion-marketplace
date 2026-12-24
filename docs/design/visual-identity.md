@@ -263,6 +263,44 @@ River · Character ────────────────────�
 - **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
+### New session
+
+The questions are **built**. This look of them is **not built**.
+
+```text
+New session / Which Guardian? ─────────────────────────────────────────
+
+❯ River      • developer of the shop: pages, payment…   active just now
+             • release news
+
+  Stone      • reviewer                                active 2 min ago
+
+  Fern       • developing random stuff                 active yesterday
+
+  + New Guardian
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Choose · [Esc] Back
+```
+
+```text
+New session / Which account should River use? ─────────────────────────
+
+❯ ● codex-a       used last
+  ● claude-a
+  ● claude-b
+  ● copilot-a
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Start · [Esc] Back
+```
+
+- The title names the step, so each page asks one question.
+- The Guardians look as on [their page](#guardians). The whole Guardian with all its duties is one choice.
+- The Guardian active last and the account used last are chosen at first. If only one account fits, the second question is left out.
+
 ### Actions
 
 What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
