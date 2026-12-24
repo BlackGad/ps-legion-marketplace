@@ -467,9 +467,9 @@ def test_cli_default_cwd_and_case_insensitive_mode(repo: Path, monkeypatch: pyte
 def test_git_calls_use_literal_status(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def record(command: str, arguments: list[str]) -> RunResult:
+    def record(command: str, arguments: list[str], timeout: float | None = None) -> RunResult:
         calls.append(arguments)
-        return run_command(command, arguments)
+        return run_command(command, arguments, timeout)
 
     monkeypatch.setattr(_repository, "run_command", record)
     setup(repo)

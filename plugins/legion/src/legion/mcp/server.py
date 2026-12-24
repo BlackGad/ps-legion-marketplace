@@ -36,7 +36,6 @@ from legion.cli._answer import Answer, failure
 from legion.cli.reports._backlog import BacklogReport
 from legion.cli.reports._goals import GoalsReport
 from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._status import StatusReport as StatusReader
 from legion.core import _stop_event
 from legion.core._guardian_caller import GuardianCaller
 from legion.core._place import existing_folder, find_place
@@ -80,7 +79,8 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import DispatchId
 from legion.services.limits import AccountLimits
 from legion.services.repository._repository import require_launch
-from legion.services.status import StatusReport, repository_handoff
+from legion.services.status import StatusReport
+from legion.services.status import status as read_status
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
     TakeoverBrief,
@@ -279,8 +279,8 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
     _close_tool_schemas(server, "inbox", "inbox_write")
 
 
-def _folder_key(folder: Path) -> str:
-    return os.path.normcase(str(resolve_directory(folder)))
+async def _folder_key(folder: Path) -> str:
+    return await finish_in_thread(lambda: os.path.normcase(str(resolve_directory(folder))))
 
 
 async def _read_strategy(
@@ -299,14 +299,14 @@ async def _read_strategy(
     if (action == "show") != (identifier is not None):
         raise ValueError("id is required for show and not allowed for list")
     folder = Path(repo) if repo is not None else _chat_folder(launch)
+    selected_home = await finish_in_thread(lambda: _resolve_home(home))
 
     async def produce() -> dict[str, object]:
-        reading = await finish_in_thread(report(folder, all_items, identifier, home=_resolve_home(home)).read)
+        reading = await finish_in_thread(lambda: report(folder, all_items, identifier, home=selected_home).read())
         return reading.data.model_dump(mode="json", by_alias=True)
 
-    return await paged(
-        group, produce, home=legion_home(_resolve_home(home)), scope=[action, identifier, all_items, _folder_key(folder), _page_launch(launch)], page=page, tag=tag, max_tokens=max_tokens
-    )
+    scope = [action, identifier, all_items, await _folder_key(folder), _page_launch(launch)]
+    return await paged(group, produce, home=legion_home(selected_home), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
 
 def _add_status_tool(server: FastMCP, home: Path | None) -> None:
@@ -328,28 +328,22 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         max_tokens: PageBudget = None,
     ) -> StatusReport | TakeoverBrief | Page:
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        selected_home = _resolve_home(home)
-        paging_home = resolve_directory(legion_home(selected_home))
+        selected_home = await finish_in_thread(lambda: _resolve_home(home))
+        owner_home = legion_home(selected_home)
         launch_id = _page_launch(ctx.launch)
         if view == "takeover":
-            place = await finish_in_thread(lambda: find_place(folder, paging_home))
+            place = await finish_in_thread(lambda: find_place(folder, owner_home))
             launch_id = require_launch(ctx.caller, place.main).launch_id
-        folder_key = _folder_key(folder)
+        folder_key = await _folder_key(folder)
 
         progress = _progress_sender(ctx, limit_check=True)
 
         async def produce() -> StatusReport | TakeoverBrief:
             if view == "overview":
-                launch = ctx.launch
-                open_chat = launch is not None and launch.open_chat
-                report = (await finish_in_thread(StatusReader(existing_folder(folder), selected_home).read)).data
-                if launch and open_chat:
-                    handoff = await finish_in_thread(lambda: repository_handoff(paging_home, launch.session_id, report.warnings))
-                    return report.model_copy(update={"repository": report.repository.model_copy(update={"handoff": handoff})})
-                return report
+                return await finish_in_thread(lambda: read_status(existing_folder(folder), selected_home, caller=ctx.launch))
             return await finish_in_thread(lambda: read_takeover_brief(folder, selected_home, ctx.caller, progress=progress))
 
-        return await paged("status", produce, home=paging_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
+        return await paged("status", produce, home=owner_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
 
 
 _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Required and optional keys by tool and action.
@@ -438,7 +432,7 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
         owner_home = None
         if tool != "overseer":
             try:
-                caller_home = legion_home(_resolve_home(home))
+                caller_home = await finish_in_thread(lambda: legion_home(_resolve_home(home)))
                 ctx.launch = await finish_in_thread(lambda: GuardianCaller(caller_home, os.environ).find(session))
                 owner_home = caller_home
             except (ClickException, ValueError) as error:
@@ -492,8 +486,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     async def limits(accounts: list[str]) -> list[AccountLimits]:
         if not accounts:
             raise ValueError("name at least one account")
-        report = LimitsReport(_resolve_home(home), accounts, all_accounts=False)
-        return (await finish_in_thread(report.read)).data
+        return (await finish_in_thread(lambda: LimitsReport(_resolve_home(home), accounts, all_accounts=False).read())).data
 
     _add_dispatch_tool(server, home)
     _add_channel_tools(server, home)
@@ -544,14 +537,14 @@ def build(home: Optional[Path] = None) -> FastMCP:
         max_tokens: PageBudget = None,
     ) -> ActivityLog | Page:
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        owner_home = legion_home(_resolve_home(home))
+        owner_home = await finish_in_thread(lambda: legion_home(_resolve_home(home)))
 
         async def produce() -> ActivityLog:
             return await finish_in_thread(lambda: read_activity(folder, since))
 
-        return await paged("activity", produce, home=owner_home, scope=[since, _folder_key(folder), _page_launch(ctx.launch)], page=page, tag=tag, max_tokens=max_tokens)
+        scope = [since, await _folder_key(folder), _page_launch(ctx.launch)]
+        return await paged("activity", produce, home=owner_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
-    # The lock and Git calls of a write have their own limits inside the 25 s budget.
     async def change_strategy(group: Group, arguments: dict[str, object], caller: GuardianLaunch | None) -> CallToolResult:
         try:
             result = await finish_in_thread(lambda: write_request(group, arguments, _resolve_home(home), caller))
