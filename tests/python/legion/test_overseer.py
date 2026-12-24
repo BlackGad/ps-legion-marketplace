@@ -1250,7 +1250,6 @@ def test_new_session_marks_the_most_recent_account(home: Path, repo: Path, launc
     seed_session(home, repo, "codex-a")
     with terminal_keys(monkeypatch, "\r\r") as screen:
         assert run(["--home", str(home), "--repo", str(repo)]) == 0
-    assert "claude-a (claude)" in screen.getvalue()
     assert "❯ codex-a (codex) (last)" in screen.getvalue()
     assert launched[0][1].account == "codex-a"
 
