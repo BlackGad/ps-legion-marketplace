@@ -747,7 +747,7 @@ What is it for? ─────────────────────�
 
 ### Inbox
 
-**Not built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+**Built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
 
 ```text
 Inbox ─────────────────────────────────────────────────────────────────
@@ -755,7 +755,7 @@ Inbox ────────────────────────�
 Needs you ─────────────────────────────────────────────────────────────
   From          For           Letter                               Age
 ❯ Site forms    blog          The search shows old results       1 day
-                              Nobody took it
+                              Waiting since yesterday
   My test bot   nobody yet    Plan the week                    3 hours
                               Choose a Guardian
   River         Moss          Look at the pictures              2 days
@@ -780,7 +780,7 @@ Letter ────────────────────────�
   What comes in   problems that visitors report
   Arrived         yesterday 14:20
   Files           search.png  48 KB
-  Needs you       Nobody took it for a day
+  Needs you       Waiting since yesterday
 
   The search page shows old results since Monday. New articles are
   missing, also after a restart.
@@ -820,7 +820,8 @@ Actions ────────────────────────
 - For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
 - A finished letter shows who finished it and the note, muted.
 - Enter on a line of Show changes that filter.
-- "Delete all finished letters" deletes all of them, also those that the filters hide. Its number counts them all.
+- "Delete all finished letters" includes the letters hidden by the filters. Its number counts the letters when the page was read.
+- The file summary shows the count and total size. Each file has its own action. Opening it asks for confirmation with its full name.
 
 ## Where the look lives
 

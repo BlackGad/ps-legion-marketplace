@@ -54,7 +54,7 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     assert "❯ + New session" in output
     assert "◆ L E G I O N" in output
     assert "No sessions yet." in output
-    for label in ("Guardians", "Limits", "Status", "Leave Legion?", "Exit"):
+    for label in ("Guardians", "Limits", "Status", "Inbox", "Leave Legion?", "Exit"):
         assert label in output
     assert not home.exists()
 
@@ -290,7 +290,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(limits, "configured_accounts", accounts)
     try:
-        with terminal(monkeypatch, "\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\r") as screen:
+        with terminal(monkeypatch, "\x1b[B\x1b[B\r\x1b\x1b[B\x1b[B\x1b[B\r") as screen:
             assert run(["--home", str(tmp_path)]) == 0
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()

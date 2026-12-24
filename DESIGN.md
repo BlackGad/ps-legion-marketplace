@@ -68,7 +68,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
-| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
+| `services/post/` | Private letter packs on disk. Mailboxes, topics and outgoing entries share one SQLite index, and one place decides which letters need the owner. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
 
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 
@@ -113,6 +113,8 @@ The text from `legion goals list` is the canonical roadmap view, with closing pr
 Owner commands share the aligned list format and send progress and warnings to stderr. Results, approval plans and prompts go to stdout. Automatic finish plans and their diagnostics go to stderr. The CLI uses one answer model for `--json` commands. MCP tools call the same services as these commands, in the server process. A blocking call runs in a worker thread through `finish_in_thread` in `mcp/_threading.py`. A cancelled call's thread runs on until its work ends. Standard output is the MCP connection, so nothing on these paths prints to it. [CLI answer contract](AI.md#cli)
 
 Status uses separate readers for Legion, accounts and workers. The CLI, MCP overview and terminal page share a health report with typed issues. It reads recorded worker settings and checks local login file presence without opening an SSH connection or launching a coding CLI. The page offers an action beside each issue. The Start preview counts the same issues. [Status report](docs/design/commands.md#status-shows-problems)
+
+Inbox, its Start preview, the list command, the context summary and the Guardian tool use the attention reasons from Post. The context adds up to five Inbox IDs when the attention check finishes within its time budget. The owner and verified Guardian sessions use separate service routes. A revision derived from the letter's state, time taken and receiver makes edits conditional on the state the caller read. [Post](docs/design/post.md#letters-that-need-the-owner)
 
 `legion mcp <tool>` is the shell route to the same tools. `call` in `mcp/server.py` opens an in-memory session with `build()` and shares MCP validation and request context. Dispatch progress goes to stderr. `mcp/_bridge.py` parses `-p` paths and types each value from the published schema. Either member marker blocks the shell bridge before home selection and blocks tool calls on a connected MCP server before validation. [Commands and answers](docs/design/commands.md). The approved design for one drawing of pages and command text is in [Console output](docs/design/console.md)
 

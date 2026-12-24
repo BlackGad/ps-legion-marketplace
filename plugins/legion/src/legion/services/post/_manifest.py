@@ -9,7 +9,6 @@ from pydantic import (
 
 from legion.services.post._part import Part
 
-
 METADATA_LIMIT = 64 * 1024**2
 
 
@@ -31,4 +30,8 @@ class Manifest(BaseModel):
         if not self.text.strip():
             return "(files only)"
         first = self.text[:120].splitlines()
-        return "".join(char if char.isprintable() else " " for char in first[0]).strip()
+        return "".join(char if char.isprintable() or char == "\u200d" else " " for char in first[0]).strip()
+
+    @property
+    def size(self) -> int:
+        return len(self.text.encode()) + sum(part.size for part in self.parts)

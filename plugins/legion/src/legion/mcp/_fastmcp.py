@@ -70,7 +70,7 @@ def replace_tool_calls(server: FastMCP, handle: Callable[[CallToolRequest, Forwa
 
     async def forward(request: CallToolRequest, arguments: JsonObject, context: ToolContext, *, validate: bool) -> ServerResult:
         params = request.params.model_copy(update={"arguments": _CallArguments(arguments, context)})
-        if validate and request.params.name in {"inbox", "inbox_write"}:
+        if validate and request.params.name in {"inbox", "inbox_write", "inbox_owner"}:
             tool = server._tool_manager.get_tool(request.params.name)
             assert tool is not None
             try:

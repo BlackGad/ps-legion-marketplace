@@ -1,9 +1,9 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
-from hashlib import file_digest
-from pathlib import Path
 import re
 import stat
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
+from hashlib import file_digest
+from pathlib import Path
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext
 from typing import IO
 from uuid import uuid4
@@ -16,19 +16,24 @@ from legion.core._launch_record import GuardianLaunch
 from legion.core._service_contract import register_hint
 from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.host._service_folder import ServiceFolder
-from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.post import (
     Envelope,
     Filters,
     Letter,
     Mailbox,
-    Manifest,
     MailView,
+    Manifest,
     Part,
     PostError,
     SendReceipt,
 )
-
+from legion.services.post._inbox_models import (
+    InboxChanged,
+    InboxLetter,
+    InboxListing,
+    InboxRequest,
+)
+from legion.services.sessions._session import CALL_ID_PATTERN
 
 LETTERS = "/post/letters"
 PART = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -51,7 +56,7 @@ def post_start_hint(home: Path) -> str:
 
 
 class PostClient:
-    def __init__(self, http: httpx.Client, home: Path, launch: GuardianLaunch) -> None:
+    def __init__(self, http: httpx.Client, home: Path, launch: GuardianLaunch | None = None) -> None:
         self.http = http
         self.home = home
         self.launch = launch
@@ -66,6 +71,10 @@ class PostClient:
             detail = response.read()
             message = response.json().get("detail") if len(detail) < 4096 else None
             if isinstance(message, str):
+                if response.status_code == 404:
+                    raise PostError(message, code="missing")
+                if response.status_code == 409:
+                    raise PostError(message, code="conflict")
                 raise PostError(message)
         raise PostError("Post is unavailable")
 
@@ -81,7 +90,7 @@ class PostClient:
         json: dict[str, str | float | None] | None = None,
         retry: str = "",
     ) -> Iterator[httpx.Response]:
-        if not self.launch.call_id or not self.launch.conversation_id:
+        if self.launch is not None and (not self.launch.call_id or not self.launch.conversation_id):
             raise PostError("Post needs a verified Guardian session")
         service = ServiceFolder(self.home)
         try:
@@ -90,15 +99,17 @@ class PostClient:
                 raise FileNotFoundError
             state = service.read()
         except FileNotFoundError:
-            raise PostError(post_start_hint(self.home)) from None
+            raise PostError(post_start_hint(self.home), code="unavailable") from None
         except (OSError, ValueError):
             raise PostError("Post service state is unavailable") from None
-        headers = {"Authorization": state.authorization, "Legion-Call-Id": self.launch.call_id}
+        headers = {"Authorization": state.authorization}
+        if self.launch is not None and self.launch.call_id is not None:
+            headers["Legion-Call-Id"] = self.launch.call_id
         try:
             with self.http.stream(method, f"http://{state.address}{path}", headers=headers | (extra_headers or {}), content=content, params=params, json=json) as response:
                 yield self.checked_response(response)
         except httpx.ConnectError:
-            raise PostError(post_start_hint(self.home)) from None
+            raise PostError(post_start_hint(self.home), code="unavailable") from None
         except (OSError, httpx.HTTPError, ValidationError):
             raise PostError(f"Post did not answer.{retry}") from None
 
@@ -172,18 +183,35 @@ class PostClient:
     def save(self, letter_id: str, part_id: str, path: Path) -> None:
         if not PART.fullmatch(part_id) or CALL_ID_PATTERN.fullmatch(part_id):
             raise PostError("Use a part ID from the letter")
-        if path.is_dir() and not path.is_symlink():
-            raise PostError("Post could not save the attachment: path is a folder")
-        with self.request("GET", self.letter_path(letter_id) + f"/files/{part_id}") as response:
+        save_file(self.request("GET", self.letter_path(letter_id) + f"/files/{part_id}"), path)
 
-            def write(stream: IO[bytes]) -> None:
-                for chunk in response.iter_bytes(BLOCK_BYTES):
-                    stream.write(chunk)
+    @property
+    def inbox_path(self) -> str:
+        return "/post/owner/inbox" if self.launch is None else "/post/guardian/inbox"
 
-            try:
-                atomic_write(path, write, keep_mode=False)
-            except OSError:
-                raise PostError("Post could not save the attachment") from None
+    def inbox[T: InboxChanged | InboxLetter | InboxListing](self, query: InboxRequest, result: type[T]) -> T:
+        with self.request("POST", self.inbox_path, content=query.model_dump_json().encode()) as response:
+            return result.model_validate_json(response.read())
+
+    def inbox_save(self, letter_id: str, part_id: str, path: Path) -> None:
+        query = InboxRequest(action="file", letter_id=letter_id, part_id=part_id)
+        save_file(self.request("POST", self.inbox_path, content=query.model_dump_json().encode()), path)
+
+
+def save_file(request: AbstractContextManager[httpx.Response], path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        raise PostError("Post could not save the attachment: path is a folder")
+
+    with request as response:
+
+        def write(stream: IO[bytes]) -> None:
+            for chunk in response.iter_bytes(BLOCK_BYTES):
+                stream.write(chunk)
+
+        try:
+            atomic_write(path, write, keep_mode=False)
+        except OSError:
+            raise PostError("Post could not save the attachment") from None
 
 
 def attachment_part(path: Path, part_id: str) -> Part:

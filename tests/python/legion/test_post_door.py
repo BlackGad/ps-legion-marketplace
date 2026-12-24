@@ -3,8 +3,8 @@ import hashlib
 import json
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
-from datetime import UTC, datetime
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -23,9 +23,11 @@ from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._post_notices import PostNotices
 from legion.host._service_state import ServiceState
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post import (
     Capabilities,
     Channel,
+    Mailbox,
     MailStore,
     Manifest,
     OutsideMessage,
@@ -551,6 +553,128 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         eventually(lambda: len(tried) == 2, "the second wake attempt")
         assert set(tried) == {first.conversation_id, second.conversation_id}
         assert caplog.messages.count("Letter saved; wake failed.") == 1
+
+
+def test_owner_inbox_shows_a_deleted_recipient(tmp_path: Path, client: TestClient) -> None:
+    source = mailbox(tmp_path, "source", "sender")
+    target = mailbox(tmp_path, "target")
+    launch = caller(tmp_path, source, guardian="sender")
+    assert launch.call_id
+    headers = {CALL_HEADER: launch.call_id}
+    sent = client.post(LETTERS, data=pack(target), files=PARTS, headers=headers)
+    assert sent.status_code == 200
+    letter_id = sent.json()["letter_id"]
+    GuardianStore(tmp_path).guardian_profile("keeper").unlink()
+    response = client.post("/post/owner/inbox", json={"action": "list"})
+    assert response.status_code == 200
+    assert response.json()["letters"][0]["reason"] == "keeper is deleted"
+    assert response.json()["letters"][0]["letter_id"] == letter_id
+    assert f"1 letter in the Inbox needs you. IDs: {letter_id}" in client.post("/post/summary", content="null", headers=headers).json()
+    assert client.post("/post/owner/inbox", json={"action": "list"}, headers=headers).status_code == 403
+
+
+def test_guardian_inbox_can_open_finished_mail_and_cannot_delete_it_in_bulk(tmp_path: Path, client: TestClient) -> None:
+    source = mailbox(tmp_path, "source", "sender")
+    target = mailbox(tmp_path, "target")
+    sender = proof(caller(tmp_path, source, guardian="sender"))
+    keeper = proof(caller(tmp_path, target))
+    sent = client.post(LETTERS, data=pack(target), files=PARTS, headers=sender)
+    letter_id = sent.json()["letter_id"]
+    assert client.post(f"{LETTERS}/{letter_id}/take", headers=keeper).is_success
+    before = client.post("/post/owner/inbox", json={"action": "open", "letter_id": letter_id}).json()["row"]
+    assert client.post(f"{LETTERS}/{letter_id}/done", json={"note": "Read"}, headers=keeper).is_success
+
+    route = "/post/guardian/inbox"
+    assert client.post(route, json={"action": "finished"}).status_code == 403
+    rows = client.post(route, json={"action": "finished", "guardian": "keeper"}, headers=sender).json()["letters"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["note"] == "Read"
+    assert row["letter_id"] == letter_id
+    assert "message_id" not in row
+    assert "taken_session" not in row
+    assert client.post(route, json={"action": "delete_finished", "read_at": datetime.now(UTC).timestamp()}, headers=sender).status_code == 400
+
+    stale = {"letter_id": letter_id, "revision": before["revision"]}
+    changed = client.post(route, json={"action": "put_back", "selection": stale}, headers=sender).json()
+    assert changed == {"changed": False, "current": row, "reason": None}
+
+    details = client.post(route, json={"action": "open", "letter_id": letter_id}, headers=sender).json()
+    assert details["manifest"]["parts"][0]["display_name"] == "note.bin"
+    file = client.post("/post/owner/inbox", json={"action": "file", "letter_id": letter_id, "part_id": "note"})
+    assert file.content == PARTS["note"]
+    select = {"letter_id": letter_id, "revision": row["revision"]}
+    assert client.post(route, json={"action": "delete", "selection": select}, headers=sender).json()["changed"]
+
+
+def test_context_bounds_inbox_ids_and_keeps_the_guardians_mail(tmp_path: Path, client: TestClient, app: FastAPI) -> None:
+    home = mailbox(tmp_path, "repo")
+    launch = caller(tmp_path, home)
+    post: MailStore = app.state.mail
+    sender = Reader("sender", "send-session", "send-chat")
+    ids = []
+    for number in range(8):
+        guardian = "keeper" if number == 0 else "gone"
+        with post.upload(sender, Mailbox(guardian=guardian), str(number), Manifest(text=f"Fixture {number}")) as saved:
+            pass
+        assert saved.letter_id
+        ids.append(saved.letter_id)
+    summary = client.post("/post/summary", headers=proof(launch), content="null").json()
+    assert "7 letters in the Inbox need you." in summary
+    assert "2 more" in summary
+    assert summary.splitlines()[0].endswith(", ".join(reversed(ids[3:])) + " · 2 more")
+    assert ids[0] in summary
+    assert "Fixture 0" in summary
+    assert ids[1] not in summary
+    assert ids[2] not in summary
+
+
+def test_slow_attention_check_does_not_hide_own_mail(tmp_path: Path, client: TestClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    post: MailStore = app.state.mail
+    sender = Reader("sender", "send-session", "send-chat")
+    with post.upload(sender, Mailbox(guardian="keeper"), "own", Manifest(text="One new letter")):
+        pass
+    with post.upload(sender, Mailbox(guardian="gone"), "other", Manifest(text="Needs attention")):
+        pass
+    release = Event()
+    started = Event()
+    profile = GuardianStore.guardian_profile
+
+    def slow(guardians: GuardianStore, guardian: str) -> Path:
+        if guardian == "gone":
+            started.set()
+            release.wait()
+        return profile(guardians, guardian)
+
+    monkeypatch.setattr(GuardianStore, "guardian_profile", slow)
+    try:
+        summary = client.post("/post/summary", headers=proof(launch), content="null").json()
+        assert started.is_set()
+        assert "One new letter" in summary
+        assert "Inbox needs" not in summary
+    finally:
+        release.set()
+
+
+def test_owner_put_back_wakes_the_recipient_and_give_explains_same_guardian(
+    tmp_path: Path,
+    client: TestClient,
+    notices: list[GuardianLaunch],
+) -> None:
+    repo = mailbox(tmp_path, "repo")
+    receiver = caller(tmp_path, repo)
+    sender = caller(tmp_path, mailbox(tmp_path, "source", "sender"), guardian="sender")
+    letter_id = client.post(LETTERS, headers=proof(sender), data=pack(repo), files=PARTS).json()["letter_id"]
+    eventually(lambda: notices == [receiver], "first wake")
+    client.post(f"{LETTERS}/{letter_id}/take", headers=proof(receiver)).raise_for_status()
+    route = "/post/owner/inbox"
+    row = client.post(route, json={"action": "open", "letter_id": letter_id}).json()["row"]
+    selection = {"letter_id": letter_id, "revision": row["revision"]}
+    same = client.post(route, json={"action": "give", "guardian": "keeper", "selection": selection}).json()
+    assert same == {"changed": False, "current": row, "reason": "This Guardian already has the letter."}
+    assert client.post(route, json={"action": "put_back", "selection": selection}).json()["changed"]
+    eventually(lambda: notices == [receiver, receiver], "wake after putting the letter back")
 
 
 def test_topic_letters_show_sender_and_wake_the_session_that_asked(

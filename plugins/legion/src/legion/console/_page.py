@@ -1,15 +1,16 @@
-import os
 import ctypes
+import os
 import sys
-from contextlib import suppress
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
+from contextlib import suppress
 from functools import lru_cache
 from io import StringIO
 from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyPressEvent
@@ -37,7 +38,6 @@ from legion.console._page_keys import PageKeys, caption, page_renderer
 from legion.console._section import Section
 from legion.console._view import View
 
-
 if sys.platform == "win32":
     import msvcrt
 else:
@@ -57,6 +57,7 @@ class Page[T]:
         selected: str = "",
         previews: Mapping[str, Cell] | None = None,
         refresh: Callable[[Callable[[], None]], None] | None = None,
+        scroll_view: bool = False,
     ) -> Callable[[], T | None] | None:
         # Exit and Back close the page directly, as does Escape on a child page.
         def close() -> None:
@@ -116,8 +117,10 @@ class Page[T]:
             # A small window needs these rows for the list.
             return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
 
-        heading = [self._view_window(lambda: self.view), Window(height=space)] if self.view.pieces or self.view.note else []
-        layout = Layout(HSplit([*heading, body, keys.window(self.color)]), focused_element=body)
+        footer = keys.window(self.color)
+        heading = self._scroll_view(keys) if scroll_view else self._view_window(lambda: self.view)
+        intro = [heading, Window(height=space)] if self.view.pieces or self.view.note else []
+        layout = Layout(HSplit([*intro, body, footer]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
             nonlocal observing
@@ -148,7 +151,7 @@ class Page[T]:
                     row.append(detail)
                 rows.append(row)
                 rows.extend(action.detail_rows)
-            labels = iter(page_renderer(width - 2, self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns))
+            labels = iter(page_renderer(width - (3 if group.right_state else 2), self.color).choice_rows(ListPiece(group.columns, rows, right_state=group.right_state), group.compact_columns))
             result = [next(labels)] if group.columns and rows else []
             for action in group.actions:
                 result.append("\n".join(filter(None, (next(labels) for _ in range(1 + len(action.detail_rows))))))
@@ -188,9 +191,10 @@ class Page[T]:
             labels = render_group(index, width) if group.actions else []
             if group.columns and labels:
                 columns, *labels = labels
-                fragments.append(("", "  "))
-                fragments.extend(ANSI(columns).__pt_formatted_text__())
-                fragments.append(("", "\n"))
+                if columns:
+                    fragments.append(("", "  "))
+                    fragments.extend(ANSI(columns).__pt_formatted_text__())
+                    fragments.append(("", "\n"))
             for action, label in zip(group.actions, labels, strict=True):
                 if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))
@@ -329,9 +333,34 @@ class Page[T]:
         page_renderer(width, self.color).write(view, output, screen=True)
         return output.getvalue().removesuffix("\n")
 
-    def _view_window(self, view: Callable[[], View]) -> Window:
-        control = FormattedTextControl(lambda: ANSI(self._render(view(), get_app().output.get_size().columns)))
-        return Window(control, dont_extend_height=True, always_hide_cursor=True)
+    def _view_window(self, view: Callable[[], View], *, scroll: Callable[[], int] | None = None) -> Window:
+        def render(width: int) -> str:
+            return self._render(view(), width)
+
+        render_width = lru_cache(maxsize=1)(render) if scroll else render
+
+        def text() -> str:
+            return render_width(get_app().output.get_size().columns)
+
+        cursor = (lambda: Point(x=0, y=min(scroll(), text().count("\n")))) if scroll is not None else None
+        control = FormattedTextControl(lambda: ANSI(text()), get_cursor_position=cursor)
+        return Window(control, dont_extend_height=True, always_hide_cursor=True, get_vertical_scroll=(lambda _window: scroll()) if scroll is not None else None)
+
+    def _scroll_view(self, keys: PageKeys) -> Window:
+        line = 0
+        window = self._view_window(lambda: self.view, scroll=lambda: line)
+        # Leave room for the action list and the key hints.
+        window.height = lambda: Dimension(max=max(1, get_app().output.get_size().rows - 8))
+
+        def scroll(event: KeyPressEvent) -> None:
+            nonlocal line
+            if info := window.render_info:
+                step = max(1, info.window_height - 1)
+                last = max(0, info.content_height - info.window_height)
+                line = min(last, max(0, line + (step if event.key_sequence[0].key == "pagedown" else -step)))
+
+        keys.bind(["pageup", "pagedown"], "Read letter", scroll)
+        return window
 
     def _run[R](self, layout: Layout, keys: PageKeys, *, after_render: Callable[[Application[R]], None] | None = None) -> R:
         depth = None if self.color else ColorDepth.DEPTH_1_BIT
