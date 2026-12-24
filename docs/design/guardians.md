@@ -212,7 +212,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
-| Own mail | **Not built.** The number of this Guardian's open letters and one line for each of the first five. The counts of messages that failed and those that may have arrived |
+| Own mail | **Not built.** In full, the letters that this session [took and did not finish](post.md#finishing-it), one line each. The number of this Guardian's new letters and one line for each of the first five. Letters taken by its other sessions, with the last activity. The counts of messages that failed and those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
 | What to send | **Not built.** One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
@@ -223,7 +223,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Personal overrides and notes for this repository | In full |
 | Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. |
 | What to send | **Not built.** The list for this Guardian in this repository. It takes the place of the base list for work here |
-| Repository mailbox | **Not built.** The number of waiting letters and one line for each of the first five |
+| Repository mailbox | **Not built.** The number of new letters and one line for each of the first five, with [what comes in](post.md#what-a-topic-is-for) |
 | Goals and backlog | A pointer to the tools that read them |
 
 When two texts disagree, the higher one wins:
@@ -309,16 +309,16 @@ sequenceDiagram
     O->>A: Yes
     A->>P: letter to stone, about shop
     P-->>A: accepted
-    B->>P: read the letter
-    P-->>B: letter from river, about shop, with its tag
+    B->>P: take the letter
+    P-->>B: letter from river, about shop
     B->>B: context with the path of shop
     Note over B: Reviews in shop
-    B->>P: answer with the tag read
-    P-->>A: notice of the result
+    B->>P: reply with the result, then done
+    P-->>A: notice of the reply
     A->>O: result, to where the request came from
 ```
 
-If the request came as a letter, any session at its current address can use the linked result to [answer and settle it](post.md#answering-a-letter).
+If the request came as a letter, river has taken that letter and keeps it until the result is back. Then river replies if the sender needs to know, and [finishes it](post.md#finishing-it).
 
 The letter to stone is [information](post.md#messages-from-outside). stone can start ordinary work from it, but it approves nothing.
 
@@ -387,7 +387,7 @@ Open Guardians from Start to create a Guardian or change its name, character, no
 - Deletion removes the links first, clears the Guardian's readable sessions, then clears its folder with `profile.md` last. A failed cleanup leaves the Guardian listed so deletion can be repeated. The empty folder reserves the ID.
 - The next base context read or `overseer` call from a deleted session reports that the session was removed. Saving a Guardian note requires the profile.
 - **Not built.** Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
-- **Not built.** Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
+- **Not built.** Its unfinished letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or deletes them. Letters for a repository that it had taken are new again. Repositories are not touched.
 
 ## What the Guardian must do
 

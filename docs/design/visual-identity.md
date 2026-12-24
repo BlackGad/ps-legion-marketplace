@@ -134,7 +134,7 @@ Legion views ──────────────────────�
   Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
-  Inbox       2 open letters
+  Inbox       2 letters need you
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ Legion views ──────────────────────�
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
-| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, open letters in amber |
+| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, letters that need the owner in amber |
 | Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. A line separates Back or Exit from the group above |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
