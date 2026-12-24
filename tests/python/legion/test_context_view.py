@@ -4,7 +4,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from cli_runner import run
@@ -19,6 +19,7 @@ from legion.core._place import Place, find_place
 from legion.core._reads import Reads
 from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import MemoryScope, remember
+from waiting import eventually
 
 if sys.platform == "win32":
     import _winapi
@@ -107,9 +108,101 @@ def test_parallel_context_reads_keep_every_entry(tmp_path: Path) -> None:
     assert all(reads.current(key, key) for key in keys)
     generation = reads.generation
     reads.reset()
-    with pytest.raises(ValueError, match="The session restarted during this read"):
-        reads.record("", "", generation)
+    reads.record("", "", generation)
     assert not any(reads.current(key, key) for key in keys)
+    assert reads.places() == []
+    reads.reset()
+    assert not (reads.path / generation).exists()
+
+
+def test_parallel_note_saves_recheck_after_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path.resolve()
+    create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir()
+    notes.write_text("Owner text.\n", encoding="utf-8")
+    launches = [register_launch(home, repo=home, session=True) for _ in range(2)]
+    for launch in launches:
+        read_contexts(home, launch)
+
+    second_verified = Event()
+    first_replaced = Event()
+    second_replaced = Event()
+    replace = Path.replace
+
+    def interleave(path: Path, target: Path) -> Path:
+        if target != notes or second_replaced.is_set():
+            return replace(path, target)
+        # Both writers have passed their compare before either replaces the file.
+        if "First note" in path.read_text(encoding="utf-8"):
+            assert second_verified.wait(timeout=10)
+            result = replace(path, target)
+            first_replaced.set()
+            assert second_replaced.wait(timeout=10)
+            return result
+        second_verified.set()
+        assert first_replaced.wait(timeout=10)
+        result = replace(path, target)
+        second_replaced.set()
+        return result
+
+    monkeypatch.setattr(Path, "replace", interleave)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(remember, home, home, "First note", "global", read_guardian_launch(home, launches[0]))
+        second = pool.submit(remember, home, home, "Second note", "global", read_guardian_launch(home, launches[1]))
+        assert first.result().status == second.result().status == "saved"
+    saved = notes.read_text(encoding="utf-8")
+    assert saved.count("Owner text.") == saved.count("First note") == saved.count("Second note") == 1
+
+
+@pytest.mark.integration
+def test_parallel_note_saves_merge_after_a_file_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    create_guardian(home, Guardian("fixture-guardian", "River", ["developer"]), "Guardian profile")
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir()
+    notes.touch()
+    launches = [register_launch(home, repo=home, session=True) for _ in range(2)]
+
+    worker = """
+import os
+import sys
+from pathlib import Path
+from legion.core._context import overseer_pack
+from legion.core._launch_record import read_guardian_launch
+from legion.core._reads import Reads
+from legion.services.status._remember import remember
+
+home, ready = map(Path, sys.argv[1:3])
+launch_id, note = sys.argv[3:]
+launch = read_guardian_launch(home, launch_id)
+reads = Reads(home, launch)
+reads.record("", overseer_pack(home, launch).read_tag, reads.generation)
+if note == "First note":
+    sync = os.fsync
+    def pause_at_first_write(fd):
+        sync(fd)
+        os.fsync = sync
+        ready.touch()
+        sys.stdin.read(1)
+    os.fsync = pause_at_first_write
+print(remember(home, home, note, "global", launch).status)
+"""
+    ready = tmp_path / "note-staged"
+    command = [sys.executable, "-c", worker, str(home), str(ready)]
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.delenv("LEGION_LAUNCH_ID", raising=False)
+    with subprocess.Popen([*command, launches[0], "First note"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+        try:
+            eventually(ready.exists, "first note staged")
+            second = subprocess.run([*command, launches[1], "Second note"], check=False, capture_output=True, text=True, timeout=15)
+        finally:
+            output, errors = first.communicate(input="x", timeout=15)
+    assert second.returncode == 0, second.stderr
+    assert first.returncode == 0, errors
+    assert second.stdout == output == "saved\n"
+    saved = notes.read_text(encoding="utf-8")
+    assert saved.count("First note") == saved.count("Second note") == 1
 
 
 @pytest.mark.parametrize("scope", ["global", "guardian", "knowledge"])

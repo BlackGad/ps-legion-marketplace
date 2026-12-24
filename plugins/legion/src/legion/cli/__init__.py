@@ -674,15 +674,16 @@ def _limit_check_progress(account: str) -> None:
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
     from legion.core._guardian_caller import GuardianCaller
-    from legion.core._launch_record import LAUNCH_ID
     from legion.services.repository import _dismiss
     from legion.services.repository._repository import RepositoryError
 
     try:
         home = _home.legion_home(context.meta["session_home"])
-        caller = GuardianCaller(home, os.environ).find()
-        context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller, launched=LAUNCH_ID in os.environ))
-    except (RepositoryError, ValueError, OSError, _home.LinkedGuardiansLockError) as error:
+        caller = None
+        with suppress(ValueError):
+            caller = GuardianCaller(home, os.environ).find()
+        context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller))
+    except (RepositoryError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 
@@ -697,8 +698,7 @@ def repair(context: click.Context, repo: Path | None) -> None:
 
     try:
         home = _home.legion_home(context.meta["session_home"])
-        caller = GuardianCaller(home, os.environ).find()
-        click.echo(repair_activity(repo or Path.cwd(), home, caller))
+        click.echo(repair_activity(repo or Path.cwd(), home, GuardianCaller(home, os.environ).find))
     except (StrategyError, ValueError) as error:
         click.echo(str(error), err=True)
         context.exit(1)

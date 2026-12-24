@@ -215,7 +215,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert call_id not in answer(await client.call_tool("context"))
             current_launch = read_guardian_launch(home, current)
             assert current_launch is not None
-            assert Reads(home, current_launch).path.is_file()
+            assert Reads(home, current_launch).path.is_dir()
 
             same = await client.call_tool("overseer", {"session": call_id})
             assert not same.isError
@@ -514,7 +514,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
     repair = f"`{note}` is not UTF-8. Save it as UTF-8."
     launch = read_guardian_launch(home, identifier)
     assert launch is not None
-    reads = Reads(home, launch).path
+    reads = Reads(home, launch)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
@@ -522,7 +522,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
             assert not result.isError
             assert repair in answer(result)
             assert "Connected channel: bot." in answer(result)
-            assert not reads.exists()
+            assert not reads.path.exists()
             write = await client.call_tool("context_write", {"action": "add", "scope": "global", "text": "Keep the checks short."})
             assert write.isError
             assert repair in answer(write)
@@ -542,7 +542,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
             assert repair in answer(dispatch)
             note.write_text("Keep owner notes.", encoding="utf-8")
             assert not (await client.call_tool("context")).isError
-            assert "" in json.loads(reads.read_bytes())["texts"]
+            assert reads.current("", overseer_pack(home, launch).read_tag)
 
     anyio.run(exercise)
 
@@ -559,13 +559,13 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
     guardian_notes(home, "river").write_text("Owner note.\n" * 4300, encoding="utf-8")
     launch = read_guardian_launch(home, identifier)
     assert launch is not None
-    reads = Reads(home, launch).path
+    reads = Reads(home, launch)
 
     async def exercise() -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
             first = await client.call_tool("overseer", {"max_tokens": 8000})
             assert not first.isError
-            assert not reads.exists()
+            assert not reads.path.exists()
             text = answer(first)
             call_id = text.splitlines()[0].split("`")[1]
             page = json.loads(text.split("`context(", 1)[1].split(")`", 1)[0])
@@ -585,12 +585,12 @@ def test_overseer_pages_finish_through_context(tmp_path: Path, monkeypatch: pyte
                 assert data is not None
                 next_page = data["result"]["next"]
                 if next_page:
-                    assert not reads.exists()
+                    assert not reads.path.exists()
                     page["page"] += 1
                 else:
                     assert "Legion context is " in answer(result)
                     break
-            assert "" in json.loads(reads.read_bytes())["texts"]
+            assert reads.current("", overseer_pack(home, launch).read_tag)
             assert "Earlier peer work." in text
             assert "Later peer work." not in text
             assert "A new optional Guardian." not in text

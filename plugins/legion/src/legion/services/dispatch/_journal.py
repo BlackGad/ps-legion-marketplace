@@ -18,6 +18,7 @@ from legion.core._settings_models import parse_worker
 from legion.services.dispatch import _attachments
 from legion.services.dispatch._contained_engine import Owner
 from legion.services.dispatch._security import SecurityError
+from legion.services.dispatch._wait_mark import WaitMark
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
@@ -659,6 +660,8 @@ def close_dispatch(home: Path, id: str) -> str:
         if launch.get("container_pending"):
             hint = FORGET_CONTAINER_HINT.format(id=id)
             raise DispatchError(f"dispatch {id} is waiting for Docker to confirm container removal. Retry after startup or recovery of the same engine. Otherwise, {hint}.")
+        # A killed or paused wait can leave its file behind, also after an earlier close.
+        WaitMark(home, id).remove()
         if row["closed_at"] is not None:
             return f"skip: dispatch {id} (already closed)"
         if (directory := launch.get("attachment_directory")) is not None:

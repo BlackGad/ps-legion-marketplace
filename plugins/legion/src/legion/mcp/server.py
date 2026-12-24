@@ -342,9 +342,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
             if view == "overview":
                 launch = ctx.launch
                 open_chat = launch is not None and launch.open_chat
-                # An open chat has its own session, not the one the server's environment names.
-                reader = StatusReader(existing_folder(folder), selected_home, environment={} if open_chat else os.environ)
-                report = (await finish_in_thread(reader.read)).data
+                report = (await finish_in_thread(StatusReader(existing_folder(folder), selected_home).read)).data
                 if launch and open_chat:
                     handoff = await finish_in_thread(lambda: repository_handoff(paging_home, launch.session_id, report.warnings))
                     return report.model_copy(update={"repository": report.repository.model_copy(update={"handoff": handoff})})
@@ -400,16 +398,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
-def _needs_caller(tool: str, arguments: JsonObject) -> bool:
-    return (
-        tool in _CHAT_MAIL_TOOLS
-        or tool in _ROADMAP_WRITES
-        or tool in {"context", "context_write"}
-        or (tool == "dispatch" and arguments.get("action") in ("start", "collect", "close"))
-        or (tool == "status" and arguments.get("view") == "takeover")
-    )
-
-
 class _CallArguments(JsonObject):
     # The SDK passes the argument mapping through validation to its callback.
     def __init__(self, arguments: JsonObject, context: ToolContext) -> None:
@@ -447,12 +435,12 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
         arguments = dict(request.params.arguments or {})
         session = arguments.pop("session", None) if tool != "overseer" else None
         ctx = ToolContext(server)
-        owner_home = legion_home(_resolve_home(home)) if session else None
-        if owner_home is not None or _needs_caller(tool, arguments):
+        owner_home = None
+        if tool != "overseer":
             try:
-                if owner_home is None:
-                    owner_home = legion_home(_resolve_home(home))
-                ctx.launch = await finish_in_thread(lambda: GuardianCaller(owner_home, os.environ).find(session))
+                caller_home = legion_home(_resolve_home(home))
+                ctx.launch = await finish_in_thread(lambda: GuardianCaller(caller_home, os.environ).find(session))
+                owner_home = caller_home
             except (ClickException, ValueError) as error:
                 if session:
                     return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))

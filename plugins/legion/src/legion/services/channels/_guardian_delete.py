@@ -27,6 +27,7 @@ def delete_guardian(home: Path, guardian: str) -> str:
     sessions = [session for session in list_sessions(home, lambda _: None) if session.guardian == guardian]
     for session in sessions:
         delete_session(home, session.id)
+
     if not owner_path_safe(folder, home):
         raise ValueError(f"{guardian} needs a regular folder without links.")
     try:

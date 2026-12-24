@@ -64,6 +64,7 @@ from legion.services.channels import (
     _telegram,
 )
 from legion.services.channels._guardian_choice import GuardianChoice
+from legion.services.channels._guardian_delete import delete_guardian
 from legion.services.dispatch import _admit, _journal
 from legion.services.repository import _repository
 from legion.services.status import status
@@ -1079,7 +1080,7 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp
             loser, winner = (first, second) if first.poll() is not None else (second, first)
             output, errors = loser.communicate(timeout=1)
             assert (loser.returncode, output) == (1, "")
-            assert errors.splitlines() == ["shared already exists; run legion again"]
+            assert errors.strip() == "shared already exists; run legion again"
         finally:
             release.touch()
             first.communicate(timeout=20)
@@ -1091,6 +1092,103 @@ def test_simultaneous_creations_of_one_guardian_leave_one_folder(repo: Path, tmp
     assert list(guardians.iterdir()) == [folder]
     assert {entry.name for entry in folder.iterdir()} == {"profile.md", "guardian.json", "notes.md"}
     assert profile.read_text(encoding="utf-8") == ("# First\n" if winner is first else "# Second\n")
+
+
+@pytest.mark.integration
+def test_parallel_starts_share_only_one_listener(repo: Path, home: Path) -> None:
+    folder = home / ".legion/channels/telegram/main"
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TELEGRAM_BOT_TOKEN=123:fixture\n", encoding="utf-8")
+    (folder / "access.json").write_text('{"allowFrom":["123"]}', encoding="utf-8")
+    worker = """
+import json
+import sys
+from pathlib import Path
+from legion.core._launch_record import LAUNCH_ID
+from legion.services.channels import _listener, _overseer, _receivers, _telegram
+
+repo = Path(sys.argv[1])
+launch = _overseer.Launch(**json.loads(sys.argv[2]))
+home = Path(launch.home)
+ready = home / launch.launch_id
+
+def poll(*args):
+    sys.stdin.read(1)
+    raise KeyboardInterrupt
+
+def account(*args, **options):
+    options["before_start"]({LAUNCH_ID: launch.launch_id})
+    options["after_start"]()
+    ready.touch()
+    sys.stdin.read(1)
+    return _listener.run("main", repo, launch.launch_id, home=home, post=poll)
+
+_telegram.call_bot = lambda _token, method, *_args: [] if method == "getMyCommands" else True
+_receivers.start_listener = lambda *args: None
+_overseer.run_account = account
+raise SystemExit(_overseer.start_launch(repo, launch))
+"""
+    launches = [_overseer.Launch(account="codex-a", tool="codex", home=str(home), arguments=[], guardian="fixture", channels={"telegram": "main"}) for _ in range(2)]
+    commands = [[sys.executable, "-c", worker, str(repo), launch_payload(launch)] for launch in launches]
+    with (
+        subprocess.Popen(commands[0], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first,
+        subprocess.Popen(commands[1], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as second,
+    ):
+        try:
+            eventually(lambda: all((home / launch.launch_id).exists() for launch in launches), "both launch receipts")
+            assert first.stdin is not None
+            first.stdin.write("x")
+            first.stdin.flush()
+            pid_file = folder / "listener.pid"
+            eventually(pid_file.is_file, "first listener claim")
+            claimed = pid_file.read_bytes()
+            _, errors = second.communicate(input="x", timeout=15)
+            assert second.returncode == _receivers.CONFLICT, errors
+            assert "another receiver is polling this channel" in errors
+            assert pid_file.read_bytes() == claimed
+        finally:
+            if second.poll() is None:
+                second.communicate(timeout=15)
+            _, errors = first.communicate(input="x", timeout=15)
+    assert first.returncode == 0, errors
+    assert not pid_file.exists()
+    assert len(list_sessions(home, pytest.fail)) == 2
+
+
+def test_start_drops_unstarted_session_when_guardian_is_deleted(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="fixture")
+    sync = os.fsync
+
+    def delete_while_staging(fd: int) -> None:
+        sync(fd)
+        monkeypatch.setattr(os, "fsync", sync)
+        assert delete_guardian(home, "fixture") == "deleted: Guardian fixture"
+
+    monkeypatch.setattr(os, "fsync", delete_while_staging)
+    calls = fake_account(monkeypatch, 0)
+    with pytest.raises(_overseer.OverseerError, match="Guardian fixture does not exist"):
+        _overseer.start_launch(repo, launch)
+    assert not calls
+    assert not list_sessions(home, pytest.fail)
+    assert not _launch_record.launch_path(home, launch.launch_id).exists()
+
+
+def test_start_can_see_a_new_guardian_after_its_details_are_ready(repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    creator = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="new", profile="# New", identity=Guardian("new", "New", ["developer"]))
+    peer = _overseer.Launch(account="copilot-a", home=str(home), arguments=[], guardian="new")
+    sync = os.fsync
+
+    def start_while_staging(fd: int) -> None:
+        sync(fd)
+        monkeypatch.setattr(os, "fsync", sync)
+        with pytest.raises(_overseer.OverseerError, match="Guardian new does not exist"):
+            _overseer.start_launch(repo, peer)
+
+    monkeypatch.setattr(os, "fsync", start_while_staging)
+    calls = fake_account(monkeypatch, 0)
+    assert _overseer.start_launch(repo, creator) == 0
+    assert _overseer.start_launch(repo, peer) == 0
+    assert len(calls) == 2
 
 
 @pytest.mark.integration

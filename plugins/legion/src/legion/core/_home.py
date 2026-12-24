@@ -199,17 +199,6 @@ def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"
 
 
-class LinkedGuardiansLockError(ValueError):
-    pass
-
-
-def guardians_lock(home: Path) -> Path:
-    lock = run_folder(home) / "guardians.lock"
-    if not owner_path_safe(lock, home):
-        raise LinkedGuardiansLockError("guardians.lock is linked; use a real file and folder")
-    return lock
-
-
 def dispatch_journal(home: Path) -> Path:
     journal = home / ".legion" / "dispatch.sqlite3"
     if not owner_path_safe(journal, home):

@@ -8,10 +8,8 @@ from pathlib import Path
 import pytest
 from app_fakes import make_link
 from cli_runner import run
-from filelock import FileLock
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian, save_guardian
-from legion.core._home import guardians_lock
 from legion.core._output import error_line
 from legion.core._session_store import read_session, save_thread, sessions_folder
 from legion.services import status as status_service
@@ -313,14 +311,6 @@ def test_session_rename_saves_the_owners_title_without_touching_the_thread(tmp_p
     assert title in capsys.readouterr().out
     assert run([*root, "rename", "a100", title]) == 0
     assert capsys.readouterr().out == "skip: session title (already done)\n"
-
-
-def test_session_rename_succeeds_while_launch_admission_holds_the_guard(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    write_session(tmp_path, "a100", tmp_path, datetime.now(UTC))
-    with FileLock(guardians_lock(tmp_path)):
-        assert run(["--home", str(tmp_path), "session", "rename", "a100", "New title"]) == 0
-    assert capsys.readouterr().out == "Renamed session a100.\n"
-    assert read_session(tmp_path, "a100").title == "New title"
 
 
 def test_session_list_warns_about_an_unreadable_record_beside_the_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
