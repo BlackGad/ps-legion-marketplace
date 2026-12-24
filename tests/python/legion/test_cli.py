@@ -682,7 +682,26 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     assert result.exit_code == 0, result.output
     assert "--home" in result.output
     assert "--version" in result.output
-    expected = ["legion", "run", "status", "limits", "guardian", "session", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"]
+    expected = [
+        "legion",
+        "run",
+        "status",
+        "limits",
+        "inbox",
+        "guardian",
+        "session",
+        "goals",
+        "backlog",
+        "install",
+        "update",
+        "uninstall",
+        "service",
+        "account",
+        "remote",
+        "container",
+        "channel",
+        "mcp",
+    ]
     section = result.output.partition("Start work:\n")[2]
     rows = [line for line in section.splitlines() if line.startswith("  ")]
     assert [row.split()[0] for row in rows] == expected

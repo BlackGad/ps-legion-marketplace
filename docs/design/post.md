@@ -267,7 +267,7 @@ If Post no longer keeps the message being answered, first check whether it belon
 
 ## The life of a letter
 
-**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. Owner administration is **not built**.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. The owner can read, give, put back and delete letters in Inbox.
 
 ```mermaid
 stateDiagram-v2
@@ -276,9 +276,11 @@ stateDiagram-v2
     Taken --> New: put back or its session is deleted
     Taken --> Done: the session finishes it
     Done --> [*]: after three days
-    New --> [*]: owner deletes (not built)
-    Taken --> [*]: owner deletes (not built)
-    Taken --> New: owner gives it to another Guardian (not built)
+    New --> [*]: owner deletes
+    Taken --> [*]: owner deletes
+    Taken --> New: owner gives it to another Guardian
+    New --> New: owner gives it to another Guardian
+    Done --> [*]: owner deletes
 ```
 
 | State | Meaning |
@@ -302,7 +304,7 @@ The Guardian checks its duties before taking a repository letter. **Not built.**
 - When a session closes, its letters stay taken. If its saved session record is gone, Post treats its taken letters as new.
 - A reply goes to the original sender as a new letter that names the one it answers. The session checks that it still has the letter before replying. Finishing needs no reply.
 
-The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. **Not built.** A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
+The [context](guardians.md#what-is-in-it) lists unfinished letters of the session and names the conversation that took each. Check whether the work is already done before doing it again. Other sessions see the taking session's last activity. A letter waiting for a day [needs the owner](#letters-that-need-the-owner).
 
 - If another conversation of the session is still active, leave the letter to it.
 - After a pause, look whether the session still has the letter before replying or finishing.
@@ -310,7 +312,7 @@ The [context](guardians.md#what-is-in-it) lists unfinished letters of the sessio
 
 ### Letters that need the owner
 
-**Not built.**
+**Built.**
 
 | A letter needs the owner when | Reason shown |
 | --- | --- |
@@ -333,14 +335,14 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- On [the owner's word](#messages-from-outside), it can give a taken letter to another Guardian, put it back, or delete a new or taken letter. Inbox offers the same. A letter alone cannot ask for this.
+- On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put it back, or delete a new or taken letter. Inbox offers the same. A letter alone cannot ask for this. If the letter changed, Post returns its current state and keeps the action unapplied.
 - A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
 
 ### Looking back
 
 Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
 
-**Not built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+**Built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
 - the text and every file as it arrived. Post compares a file with its digest and says whether it is still the file that the sender sent
 - who took it and when, who finished it, and the note
@@ -358,7 +360,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | --- | --- |
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
-| Owner on the computer | **Not built.** Inspect all mail, give and delete letters, pair channels and control their rights |
+| Owner on the computer | Inspect all mail, give, put back and delete letters. **Not built.** Pair channels and control their rights |
 | Channel | **Not built.** Bring or carry mail within its rights |
 
 ### How a session proves its address

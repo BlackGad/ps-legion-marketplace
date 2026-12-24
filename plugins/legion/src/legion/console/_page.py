@@ -1,9 +1,9 @@
-import os
 import ctypes
+import os
 import sys
-from contextlib import suppress
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
+from contextlib import suppress
 from functools import lru_cache
 from io import StringIO
 from threading import Thread
@@ -36,7 +36,6 @@ from legion.console._list_piece import ListPiece
 from legion.console._page_keys import PageKeys, caption, page_renderer
 from legion.console._section import Section
 from legion.console._view import View
-
 
 if sys.platform == "win32":
     import msvcrt
@@ -148,7 +147,7 @@ class Page[T]:
                     row.append(detail)
                 rows.append(row)
                 rows.extend(action.detail_rows)
-            labels = iter(page_renderer(width - 2, self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns))
+            labels = iter(page_renderer(width - 2, self.color).choice_rows(ListPiece(group.columns, rows), group.compact_columns, stack_when_narrow=group.stack_when_narrow))
             result = [next(labels)] if group.columns and rows else []
             for action in group.actions:
                 result.append("\n".join(filter(None, (next(labels) for _ in range(1 + len(action.detail_rows))))))
@@ -188,9 +187,10 @@ class Page[T]:
             labels = render_group(index, width) if group.actions else []
             if group.columns and labels:
                 columns, *labels = labels
-                fragments.append(("", "  "))
-                fragments.extend(ANSI(columns).__pt_formatted_text__())
-                fragments.append(("", "\n"))
+                if columns:
+                    fragments.append(("", "  "))
+                    fragments.extend(ANSI(columns).__pt_formatted_text__())
+                    fragments.append(("", "\n"))
             for action, label in zip(group.actions, labels, strict=True):
                 if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))

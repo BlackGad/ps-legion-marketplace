@@ -12,7 +12,6 @@ from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
 from waiting import eventually
 
-
 pytestmark = pytest.mark.integration
 
 
@@ -293,6 +292,12 @@ async def exercise():
     assert done["state"] == "done"
     assert done["note"] == "Complete"
     os.environ[LAUNCH_ID] = proof["source"]
+    finished = await tool("inbox_owner", action="finished", guardian="keeper")
+    [completed] = finished["letters"]
+    assert completed["letter_id"] == letter_id
+    opened = await tool("inbox_owner", action="open", letter_id=letter_id)
+    assert opened["manifest"]["text"] == "First line"
+    assert opened["replies"][0]["first_line"] == "Received"
     reply = await tool("inbox")
     [row] = reply["letters"]
     assert row["reply_to"] == letter_id
@@ -302,6 +307,13 @@ async def exercise():
     place = await tool("context", path=str(home / "recipient"), **recipient)
     assert pending["letter_id"] in place
     assert "First place letter" in place
+
+    (home / "recipient" / ".legion" / "configuration" / "project.json").unlink()
+    rows = await tool("inbox_owner", action="list", **recipient)
+    assert [row["letter_id"] for row in rows["letters"]] == [pending["letter_id"]]
+    base = await tool("context", **recipient)
+    assert f"1 letter in the Inbox needs you. IDs: {pending['letter_id']}" in base
+    assert "First place letter" not in base
 
 asyncio.run(exercise())
 """
@@ -316,6 +328,18 @@ def test_mcp_sessions_exchange_letters_and_files(service_env: dict[str, str], tm
         proof = json.dumps({"source": source.launch_id, "recipient": recipient.call_id})
         result = subprocess.run([python_executable(), "-c", _MCP_POST_PROBE], env=service_env, input=proof, text=True, capture_output=True, timeout=30, check=False)
         assert result.returncode == 0, result.stderr.replace(recipient.call_id, "[call ID]")
+        owner_env = {name: value for name, value in service_env.items() if name != "LEGION_HOME"}
+        listed = subprocess.run(
+            [python_executable(), "-m", "legion.cli", "--home", str(tmp_path), "inbox", "list", "--json"],
+            env=owner_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert listed.returncode == 0, listed.stderr
+        [attention] = json.loads(listed.stdout)["data"]["letters"]
+        assert attention["reason"] == "recipient is deleted"
     assert (tmp_path / "inbound.bin").read_bytes() == payload
 
 

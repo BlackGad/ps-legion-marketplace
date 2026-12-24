@@ -40,7 +40,7 @@ def limits(context: click.Context, accounts: tuple[str, ...], details: bool, as_
     show_report(context, report, as_json, no_color, width)
 
 
-def run_status_command(home: Path, args: list[str]) -> None:
+def run_page_command(home: Path, args: list[str], page: str) -> None:
     from legion.cli import main
 
     try:
@@ -51,4 +51,4 @@ def run_status_command(home: Path, args: list[str]) -> None:
         error.show()
     except click.Abort:
         click.echo("Cancelled.", err=True)
-    click.pause("Press any key to return to Status.")
+    click.pause(f"Press any key to return to {page}.")

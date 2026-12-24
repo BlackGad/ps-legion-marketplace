@@ -26,7 +26,6 @@ from legion.mcp._tool_context import ToolContext
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions._session import CALL_ID_PATTERN
 
-
 _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Required and optional keys by tool and action.
     "dispatch": {
         "start": ({"request"}, set()),
@@ -47,6 +46,14 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "take": ({"letter_id"}, set()),
         "done": ({"letter_id"}, {"note"}),
         "put_back": ({"letter_id", "taken_at"}, set()),
+    },
+    "inbox_owner": {
+        "list": (set(), set()),
+        "finished": (set(), {"days", "guardian", "repo"}),
+        "open": ({"letter_id"}, set()),
+        "give": ({"letter_id", "revision", "guardian"}, set()),
+        "put_back": ({"letter_id", "revision"}, set()),
+        "delete": ({"letter_id", "revision"}, set()),
     },
     "channel_write": {
         "send": (set(), {"text", "format", "reply_to", "files"}),

@@ -13,3 +13,16 @@
 A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Leave an answer for the session named in the context. Answer while you hold the letter, then mark it done. If a receipt is lost, retry with the same `message_id` and content. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
 Open chats pass their call ID as `session`. If Post is down, continue other work. The tool shows the owner command that starts the service.
+
+## Owner Inbox actions
+
+| `inbox_owner` action | What to pass |
+| --- | --- |
+| `list` | Lists letters that need the owner across Guardians |
+| `finished` | Lists finished letters. Filter with `days` (1, 2 or 3), `guardian` or `repo` |
+| `open` | `letter_id` |
+| `give` | `letter_id`, its `revision`, and the receiving `guardian` |
+| `put_back` | `letter_id` and its `revision` |
+| `delete` | `letter_id` and its `revision` |
+
+When a change returns `changed: false`, show the owner the current state before doing anything else with that letter.

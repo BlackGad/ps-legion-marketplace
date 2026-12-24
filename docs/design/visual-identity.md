@@ -747,7 +747,7 @@ What is it for? ─────────────────────�
 
 ### Inbox
 
-**Not built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+**Built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
 
 ```text
 Inbox ─────────────────────────────────────────────────────────────────

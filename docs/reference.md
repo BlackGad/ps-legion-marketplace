@@ -230,6 +230,8 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
+On Start, open Inbox to see letters that need you. Read their files, give letters to another Guardian, put them back or delete them. Finished letters can be filtered by date, Guardian and repository. Delete all finished letters applies to the full list.
+
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
 Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
@@ -329,6 +331,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading the base and place context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
 | `legion status [--json]` | Show Legion health, accounts, workers and issues with fixes. JSON puts the status report in `data`. |
+| `legion inbox list [--json]` | List letters that need the owner with their reasons. JSON puts the letters in `data.letters`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 

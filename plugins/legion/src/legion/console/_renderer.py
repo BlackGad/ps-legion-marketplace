@@ -196,12 +196,19 @@ class Renderer:
     def rule(self) -> str:
         return self.inline([Cell(_style.RULE * (self.width or 0), role="line")])
 
-    def choice_rows(self, piece: ListPiece, compact_columns: list[int]) -> list[str]:
+    def choice_rows(self, piece: ListPiece, compact_columns: list[int], *, stack_when_narrow: bool = False) -> list[str]:
         output = StringIO()
         console = self._console(output, screen=True)
         lines = self._aligned_rows(piece, console)
         if lines is None:
-            lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
+            if stack_when_narrow:
+                assert self.width is not None
+                labels = [_text(header, _style.HEADER) for header in piece.headers]
+                lines = [[Text()], *(_stacked(labels, [[row]], self.width, console, tight=False) for row in piece.rows)]
+            else:
+                lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
+        if stack_when_narrow and self.width is not None and not piece.headers and any(line.cell_len > self.width for row in lines for line in row):
+            lines = [_stacked([Text()] * len(row), [[row]], self.width, console, tight=False) for row in piece.rows]
         if self.width is not None and self.width > 2 and not piece.headers:
             for index, row in enumerate(piece.rows):
                 if len(row) == 1 and row[0].mark == "bullet" and (indent := cell_len(_style.MARKS["bullet"]) + 1) < self.width:

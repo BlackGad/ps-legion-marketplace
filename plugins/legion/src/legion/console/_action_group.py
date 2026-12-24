@@ -13,3 +13,4 @@ class ActionGroup[T]:
     compact_columns: list[int] = field(default_factory=list)
     rule: bool = False
     separate_rows: bool = False
+    stack_when_narrow: bool = False

@@ -13,7 +13,7 @@ from cli_runner import terminal
 from click.testing import CliRunner
 from filelock import FileLock
 from legion.cli import main
-from legion.cli._status_commands import run_status_command
+from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
 from legion.cli.reports._status import StatusReport
 from legion.host import _container
@@ -324,7 +324,7 @@ def test_status_command_reports_failure_or_cancel_and_pauses(
     pause = Mock()
     monkeypatch.setattr(main, "main", invoke)
     monkeypatch.setattr(click, "pause", pause)
-    run_status_command(tmp_path, ["service", "register"])
+    run_page_command(tmp_path, ["service", "register"], "Status")
     invoke.assert_called_once_with(["--home", str(tmp_path), "service", "register"], standalone_mode=False)
     assert message in capsys.readouterr().err
     pause.assert_called_once_with("Press any key to return to Status.")
