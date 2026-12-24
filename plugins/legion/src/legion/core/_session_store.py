@@ -1,5 +1,6 @@
 import json
 import re
+import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
@@ -10,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
-from legion.core._home import owner_path_safe, resolve_directory
+from legion.core._home import is_reparse_stat, owner_path_safe, resolve_directory
 from legion.core._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
@@ -35,7 +36,7 @@ def _record_path(home: Path, session_id: str, file: str) -> Path:
     return path
 
 
-def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: str | None = None) -> Session:
+def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: bytes | None = None) -> Session:
     root = sessions_folder(home)
     if not owner_path_safe(root, home):
         raise ValueError("sessions folder is linked or unreadable")
@@ -50,33 +51,30 @@ def create_session(home: Path, guardian: str, tool: str, account: str, folder: P
         now = datetime.now(UTC)
         session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now)
         if source is not None:
-            session = replace(session, title=source.title, title_by_owner=source.title_by_owner, copied_from=source.id, copy_root=source.copy_root or source.id)
+            session = replace(session, title=source.title, title_by_owner=source.title_by_owner, copy_root=source.copy_root or source.id)
         try:
             if handoff is not None:
-                atomic_write_bytes(_record_path(home, session_id, "handoff.md"), handoff.encode("utf-8"), keep_mode=False)
+                atomic_write_bytes(_record_path(home, session_id, "handoff.md"), handoff, keep_mode=False)
             _write_session(home, session, verify=None)
+            return read_session(home, session_id)
         except (OSError, ValueError):
-            if source is not None:
-                delete_session(home, session_id)
+            delete_session(home, session_id)
             raise
-        return read_session(home, session_id)
     raise ValueError("no short session IDs available")
 
 
-def save_session(home: Path, session: Session, *, previous: bytes | None = None) -> None:
+def save_session(home: Path, session: Session, *, previous: bytes, keep_activity: bool = False) -> None:
     path = _record_path(home, session.id, "session.json")
 
     def unchanged() -> bool:
-        if previous is None:
-            return path.is_file()
         with suppress(FileNotFoundError):
             return path.read_bytes() == previous
         return False
 
-    _write_session(home, session, verify=unchanged)
+    _write_session(home, session, verify=unchanged, keep_activity=keep_activity)
 
 
-def _write_session(home: Path, session: Session, *, verify: Callable[[], bool] | None) -> None:
+def _write_session(home: Path, session: Session, *, verify: Callable[[], bool] | None, keep_activity: bool = False) -> None:
     path = _record_path(home, session.id, "session.json")
     if not path.parent.is_dir():
         raise ValueError(f"session {session.id} is missing")
@@ -84,28 +82,26 @@ def _write_session(home: Path, session: Session, *, verify: Callable[[], bool] |
     del data["last_activity"]
     if not session.pinned:
         del data["pinned"]
-    if session.copied_from is None:
-        del data["copied_from"]
     if session.copy_root is None:
         del data["copy_root"]
-    atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
+    atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify, keep_mtime=keep_activity)
 
 
-def edit_session(home: Path, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
+def edit_session(home: Path, session_id: str, edit: Callable[[Session], Session], *, keep_activity: bool = False) -> Session | None:
     while True:
         snapshot = read_session_snapshot(home, session_id)
         updated = edit(snapshot.session)
         if updated == snapshot.session:
             return None
         try:
-            retry_busy(partial(save_session, home, updated, previous=snapshot.data), lambda error: error)
+            retry_busy(partial(save_session, home, updated, previous=snapshot.data, keep_activity=keep_activity), lambda error: error)
         except FileChangedError:
             continue
         return updated
 
 
 def pin_session(home: Path, session_id: str, pinned: bool) -> None:
-    edit_session(home, session_id, lambda session: replace(session, pinned=pinned))
+    edit_session(home, session_id, lambda session: replace(session, pinned=pinned), keep_activity=True)
 
 
 def session_removed(home: Path, session_id: str) -> bool:
@@ -115,10 +111,31 @@ def session_removed(home: Path, session_id: str) -> bool:
     return False
 
 
+def _delete_entry(path: Path) -> None:
+    def remove() -> None:
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            if not is_reparse_stat(info):
+                for child in path.iterdir():
+                    _delete_entry(child)
+            path.rmdir()
+        else:
+            path.unlink()
+
+    with suppress(FileNotFoundError):
+        retry_busy(remove, lambda error: OSError(f"Close {path.name} and try deleting again.") if isinstance(error, PermissionError) else error)
+
+
 def delete_session(home: Path, session_id: str) -> None:
-    paths = [_record_path(home, session_id, name) for name in ("session.json", "handoff.md", "thread.json")]
-    for path in paths:
-        retry_busy(partial(path.unlink, missing_ok=True), lambda error: error)
+    record = _record_path(home, session_id, "session.json")
+    try:
+        entries = list(record.parent.iterdir())
+    except FileNotFoundError:
+        return
+    for entry in entries:
+        if entry != record:
+            _delete_entry(entry)
+    _delete_entry(record)
 
 
 def remove_unstarted_session(home: Path, session_id: str) -> None:
@@ -165,11 +182,10 @@ def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
         pinned = data.get("pinned", False)
         if not isinstance(pinned, bool) or not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
             raise ValueError
-        copied_from = data.get("copied_from")
         copy_root = data.get("copy_root")
-        if any(value is not None and (not isinstance(value, str) or not SHORT_ID.fullmatch(value)) for value in (copied_from, copy_root)):
+        if copy_root is not None and (not isinstance(copy_root, str) or not SHORT_ID.fullmatch(copy_root)):
             raise ValueError
-        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned, copied_from, copy_root)
+        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned, copy_root)
         return SessionSnapshot(session, raw)
     except (ValueError, OSError, OverflowError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None

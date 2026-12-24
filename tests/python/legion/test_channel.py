@@ -16,8 +16,8 @@ from launch_fakes import seed_guardian
 from launcher_fakes import only_on_path
 from legion.core import _validate
 from legion.core._home import REQUIRED_FILES, settings_path
-from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session
+from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._session_store import create_session, delete_session
 from legion.services.channels import _channel
 from waiting import eventually
 
@@ -69,6 +69,16 @@ def add_words(target: str = "123", guardian: str = "keeper", *, channel_id: str 
 
 def saved_channels(home: Path) -> list[dict[str, Any]]:
     return json.loads(settings_path(home).read_text(encoding="utf-8"))["channels"]
+
+
+def test_channel_tool_reports_a_deleted_session(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = "a" * 32
+    session = create_session(home, "keeper", "claude", "claude1", home)
+    publish_launch(launch_path(home, identifier), "claude", "claude1", guardian="keeper", repo=home, channel="", session_id=session.id)
+    monkeypatch.setenv(LAUNCH_ID, identifier)
+    delete_session(home, session.id)
+    with pytest.raises(_channel.ChannelError, match=f"Session {session.id} was removed"):
+        _channel.owned_channel(home, "channel tool")
 
 
 def test_add_binds_a_guardian_and_a_repeat_skips(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

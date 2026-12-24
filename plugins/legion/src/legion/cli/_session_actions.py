@@ -29,14 +29,6 @@ from legion.services.channels._overseer import copy_accounts, guardian_name
 COPY = "Continue existing session on another account…"
 
 
-def session_list_view(*, show_all: bool, message: str, warnings: list[str], command: str) -> View:
-    notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
-    notes.extend(warnings[:1])
-    if len(warnings) > 1:
-        notes.append(f"{len(warnings) - 1} more: {command} session list")
-    return View([Section("All sessions"), Lines(notes)] if show_all else [Lines(notes)], header=not show_all)
-
-
 class SessionActions:
     def __init__(self, home: Path, *, color: bool) -> None:
         self.home = home
@@ -45,22 +37,25 @@ class SessionActions:
     def group(
         self,
         sessions: list[SessionRow],
-        open_session: Callable[[str], None],
+        open_session: Callable[[str], str | None],
         *,
-        apply: Callable[[str, Callable[[], None]], None] | None = None,
+        apply: Callable[[str, Callable[[], str | None]], None] | None = None,
         show_empty: bool = False,
-    ) -> ActionGroup[None]:
+    ) -> ActionGroup[str | None]:
         now = datetime.now(UTC)
         tools = account_tools(session.tool for session in sessions)
         actions = []
-        for session in sessions:
+        for index, session in enumerate(sessions):
             short_id, *details = session_cells(session, now, tools.get(session.tool))
             shortcuts = []
             if apply is not None:
+                next_id = sessions[min(index + 1, len(sessions) - 1)].id
+                if next_id == session.id:
+                    next_id = sessions[index - 1].id if index else ""
                 shortcuts = [
                     Action("rename", Cell("Rename", role="hint"), partial(apply, session.id, partial(self.rename, session.id)), key="r"),
                     Action("pin", Cell("Unpin" if session.pinned else "Pin", role="hint"), partial(apply, session.id, partial(pin_session, self.home, session.id, not session.pinned)), key="p"),
-                    Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session)), key="x"),
+                    Action("delete", Cell("Delete", role="danger"), partial(apply, session.id, partial(self.delete, session, next_id)), key="x"),
                 ]
             actions.append(Action(session.id, short_id, partial(open_session, session.id), details, enter="Continue" if apply else "Select", shortcuts=shortcuts))
         return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
@@ -72,7 +67,7 @@ class SessionActions:
         if answer is not None:
             rename_session(self.home, session_id, answer)
 
-    def delete(self, row: SessionRow) -> None:
+    def delete(self, row: SessionRow, next_id: str) -> str | None:
         box = DangerBox(
             "Delete this session?",
             {"Title": row.title or "no work yet", "ID": row.id, "Guardian": row.guardian_name, "Last activity": activity_text(row.last_activity)},
@@ -81,53 +76,64 @@ class SessionActions:
         )
         if confirm_danger(box, color=self.color):
             delete_session(self.home, row.id)
+            return next_id
+        return None
 
-    def choose_copy(self, sessions: list[SessionRow]) -> str | None:
+    def choose_copy(self, sessions: list[SessionRow], launch: Callable[[str, Agent], None]) -> None:
         selected = ""
-
-        def select(identity: str) -> None:
-            nonlocal selected
-            selected = identity
-
         view = View([Section(COPY), Lines(["Which session do you want to continue?"])])
-        action = Page(view, [self.group(sessions, select)], color=self.color).choose(first=False)
-        if action is not None:
-            action()
-        return self.copy(selected) if selected else None
+        page = Page(view, [self.group(sessions, str)], color=self.color)
+        while (action := page.choose(first=False, selected=selected)) is not None:
+            identity = action()
+            if identity is None:
+                return
+            selected = identity
+            if (account := self.choose_account(selected)) is not None:
+                launch(selected, account)
+                return
 
     def navigation(
         self,
         sessions: list[SessionRow],
         *,
         show_all: Callable[[], None] | None,
-        launch: Callable[[str], None],
-        apply: Callable[[str, Callable[[], None]], None],
-    ) -> list[ActionGroup[None]]:
-        def choose_copy() -> None:
-            if (copied := self.choose_copy(sessions)) is not None:
-                launch(copied)
-
+        launch: Callable[[str, Agent], None],
+        apply: Callable[[str, Callable[[], str | None]], None],
+    ) -> list[ActionGroup[str | None]]:
         groups = []
         if show_all is not None:
             groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), show_all, enter="Open")]))
         if sessions:
-            groups.append(ActionGroup([Action("copy", Cell(COPY, role="side"), partial(apply, "copy", choose_copy), enter="Open")]))
+            groups.append(ActionGroup([Action("copy", Cell(COPY, role="side"), partial(apply, "copy", partial(self.choose_copy, sessions, launch)), enter="Open")]))
         return groups
 
-    def launch(self, session_id: str | None, run: Callable[[str | None], int | None]) -> int | None:
+    def launch(self, session_id: str | None, run: Callable[[str | None], int | None], *, copy_to: Agent | None = None) -> int | None:
+        if session_id is not None and copy_to is not None:
+            return self.launch_copy(session_id, copy_to, run)
         discard_terminal_input()
         try:
             return run(session_id)
         except LaunchRefused as error:
             if session_id is None or error.accounts is None:
                 raise
-            copied = self.copy(session_id, accounts=error.accounts, note=error.format_message())
-        if copied is None:
+            account = self.choose_account(session_id, accounts=error.accounts, note=error.format_message())
+        if account is None:
             return None
-        discard_terminal_input()
-        return run(copied)
+        return self.launch_copy(session_id, account, run)
 
-    def copy(self, session_id: str, *, accounts: Sequence[Agent] | None = None, note: str = "") -> str | None:
+    def launch_copy(self, session_id: str, account: Agent, run: Callable[[str | None], int | None]) -> int | None:
+        copied = copy_session(self.home, session_id, account.tool, account.id)
+        discard_terminal_input()
+        try:
+            result = run(copied.id)
+        except LaunchRefused:
+            delete_session(self.home, copied.id)
+            raise
+        if result is None:
+            delete_session(self.home, copied.id)
+        return result
+
+    def choose_account(self, session_id: str, *, accounts: Sequence[Agent] | None = None, note: str = "") -> Agent | None:
         source = read_session(self.home, session_id)
         if accounts is None:
             accounts = copy_accounts(load_or_empty(self.home), source.account)
@@ -140,4 +146,4 @@ class SessionActions:
         if selected is None:
             return None
         account = next(agent for agent in accounts if agent.id == selected)
-        return copy_session(self.home, source.id, account.tool, account.id).id
+        return account

@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 from legion.core._guardian_store import read_guardian
 from legion.core._home import guardian_profile
-from legion.core._session import Session
 from legion.core._session_store import list_sessions
 
 
@@ -26,12 +25,9 @@ class SessionRow(BaseModel):
 
 def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
     sessions = list_sessions(home, warn)
-    newest: dict[str, Session] = {}
+    most_recent: dict[str, str] = {}
     for session in sessions:
-        root = session.copy_root or session.id
-        current = newest.get(root)
-        if current is None or (session.created, session.id) > (current.created, current.id):
-            newest[root] = session
+        most_recent.setdefault(session.copy_root or session.id, session.id)
     names: dict[str, str] = {}
     for identifier in {session.guardian for session in sessions}:
         names[identifier] = identifier
@@ -49,7 +45,7 @@ def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
             folder=session.folder,
             last_activity=session.last_activity,
             pinned=session.pinned,
-            latest_copy=newest[session.copy_root or session.id].id == session.id,
+            latest_copy=most_recent[session.copy_root or session.id] == session.id,
         )
         for session in sorted(sessions, key=lambda session: not session.pinned)
     ]

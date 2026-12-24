@@ -44,9 +44,9 @@ from legion.core._session import Session
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
     create_session,
+    edit_session,
     list_sessions,
     read_thread,
-    save_session,
     save_thread,
     sessions_folder,
 )
@@ -1785,7 +1785,7 @@ def test_console_copies_to_another_account_and_starts_a_new_conversation(home: P
     assert "--resume" not in calls[0][1]
     copied, original = list_sessions(home, pytest.fail)
     assert original == source
-    assert copied.copied_from == source.id
+    assert copied.copy_root == source.id
     assert read_thread(home, copied.id) != THREAD
     assert read_handoff(home, copied.id).text == read_handoff(home, source.id).text
 
@@ -1878,7 +1878,7 @@ def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path,
     seed_session(home, repo, "codex-a", THREAD)
     codex_transcript(home, THREAD)
     latest = seed_session(home, repo, "codex-a")
-    save_session(home, replace(latest, title="Review"))
+    edit_session(home, latest.id, lambda session: replace(session, title="Review"))
     handoff = "## Now\nCarry this work forward."
     save_handoff(home, latest.id, handoff)
     if record == "damaged":

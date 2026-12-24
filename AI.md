@@ -151,6 +151,8 @@ Every placement checks the selected account live in the runner before staging in
 
 Start with `overseer` on the owner's request or the start prompt. If the hook supplied a call ID, pass it as `session`. If the hook gave no ID or the answer says the ID is for a different launch, call `overseer({})` from the launch. If it returns a list, open a session through `legion`. If the tool is missing or still fails, tell the owner and stop Guardian work. If the base names an unreadable file, follow the repair it gives and reread the base before writes or dispatch. Keep the call ID in the calling chat. The shell form `legion mcp overseer` prints successful answers as text and refusals with the JSON error envelope.
 
+The `overseer` list shows the last active session in each line of copies, plus pinned sessions. `legion session list` shows every session. After a session is deleted, its Guardian calls, including channel calls and Post, report that the session was removed. The turn-end hook skips context reread prompts for that session.
+
 Use the shared [paged read instructions](plugins/legion/skills/legion-overseer/references/read-tools.md#paged-reads). Each continuation requires the same Guardian launch and a valid receipt.
 
 Follow the [takeover workflow](plugins/legion/skills/legion-overseer/references/takeover.md) for when to read `context` and `status` with `view=takeover`, and how to recover on refusal. Context requires the caller's Guardian session. Takeover requires its launch receipt for the repository. Either member marker blocks both reads. A launch refusal is an MCP error or bridge exit 1 with the reason in `error.message`.

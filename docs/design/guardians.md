@@ -137,12 +137,13 @@ A tool started from a Guardian's own shell has the same rights as that Guardian.
 | Continue in the same chat | The same session with a new call ID. The context, and the whole conversation, which the tool keeps itself |
 | Continue on the same account when the conversation is unavailable | **Built.** A fresh conversation in the same session, with its title and handoff |
 | Continue on another account | **Built** in the console. A new session with the same title, the Guardian's context and a copy of the selected session's handoff |
+| Continue in another chat or app | **Not built.** A new session with a copy of the selected session's handoff |
 
 It is the same chat when the console reopens it or the app sends a matching chat ID. In a reopened desktop chat, the conversation is still there. The console opens a fresh conversation when it cannot reopen the original. **Built.** When the saved account is unavailable, the console offers to copy the session to another account.
 
-A conversation cannot move between chats. When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers both: open it there, or continue here from the handoff.
+A conversation cannot move between chats. **Not built.** When the owner picks a session whose conversation is in another chat, the Guardian names that chat and offers to open it there or continue here from the handoff.
 
-A copy remembers its source and starts with its own handoff part. The source keeps working. Start shows the latest-created session in each line of copies, plus pinned sessions. "Show all" shows every session.
+A copy records the first session ID in its line and starts with its own copy of the handoff. The source keeps working. If the copy cannot start, Legion deletes it and selects the source again. Start and the `overseer` list show the last active session in each line of copies, plus pinned sessions. All sessions and `legion session list` show every session.
 
 The console also does what must happen before a tool runs: it picks the account, sets the folder and permissions, and reopens the conversation. An open chat uses the account that its app is signed in to.
 
@@ -155,12 +156,12 @@ A new session has no title and shows as "no work yet". **Built** for `legion ses
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
 | Rename | **Built.** `R` opens the selected session's title for editing | **Built.** `legion session rename <id> <title>` | **Built.** Only the calling session, when its title is Guardian-owned or empty |
-| Pin | **Built.** `P` pins or unpins the selected session. Pinned rows sort first | No | No |
+| Pin | **Built.** `P` pins or unpins the selected session and preserves its last activity. Pinned rows sort first | No | No |
 | Delete | **Built.** `X` asks before deleting the selected session | No | No |
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
-- **Built.** Typing `yes` deletes the session and its handoff. Its tool keeps running with its conversation. The next Guardian call says the session was removed. Its [letters stay open](post.md#answering-a-letter) for other sessions. The empty folder reserves the ID.
+- **Built.** Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. Its [letters stay open](post.md#answering-a-letter) for other sessions.
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 

@@ -15,7 +15,8 @@ from legion.cli.reports._limits import LimitsReport
 from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
-from legion.cli._session_actions import SessionActions, session_list_view
+from legion.cli._session_actions import SessionActions
+from legion.cli._session_view import session_list_view
 from legion.console import (
     Action,
     Cell,
@@ -27,6 +28,7 @@ from legion.console._page import Page
 from legion.core._output import error_line
 from legion.core._session_row import recent_sessions
 from legion.core._settings_io import SettingsError
+from legion.core._settings_models import Agent
 
 RECENT = 5
 
@@ -79,16 +81,17 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     code = None
     session_actions = SessionActions(home, color=color)
 
-    def run_session(identity: str | None) -> None:
+    def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
         nonlocal code, selected
         selected = identity or "new"
-        code = session_actions.launch(identity, launch)
+        code = session_actions.launch(identity, launch, copy_to=copy_to)
 
-    def apply(identity: str, action: Callable[[], None]) -> None:
+    def apply(identity: str, action: Callable[[], str | None]) -> None:
         nonlocal selected, message
         selected = identity
         try:
-            action()
+            if (next_id := action()) is not None:
+                selected = next_id
         except (LaunchRefused, SettingsError, OSError, ValueError) as error:
             message = error_line(str(error)).removeprefix("Error: ")
 
@@ -105,7 +108,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         page = Page(View([Section(name)]), color=color)
         pending[name] = page.show(partial(_report_view, name, report), pending=existing if existing is not None and not existing.done() else None)
 
-    def report_action(name: str, report: Report) -> Action[None]:
+    def report_action(name: str, report: Report) -> Action[str | None]:
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
     guardians = GuardiansReport(home, command)

@@ -56,6 +56,17 @@ def _check_file(path: Path, home: Path) -> None:
         raise ValueError("Use a regular handoff file and remove any link in its path.")
 
 
+def read_handoff_bytes(home: Path, session_id: str, *, limit: int = -1) -> bytes:
+    path = _path(home, session_id)
+
+    def read() -> bytes:
+        _check_file(path, home)
+        with path.open("rb") as stream:
+            return stream.read(limit)
+
+    return retry_busy(read, lambda error: error)
+
+
 def _check_size(data: bytes) -> None:
     if len(data) > _MAX_BYTES:
         raise ValueError("Shorten the whole handoff to at most 1 MiB (1,048,576 UTF-8 bytes). Remove completed detail or move it to the repository's history.")
@@ -80,14 +91,9 @@ def _now(text: str) -> str:
 def read_handoff(home: Path, session_id: str) -> SessionHandoff:
     path = _path(home, session_id)
 
-    def read() -> bytes:
-        _check_file(path, home)
-        with path.open("rb") as stream:
-            return stream.read(_MAX_BYTES + 1)
-
     text = None
     try:
-        data = retry_busy(read, lambda error: error)
+        data = read_handoff_bytes(home, session_id, limit=_MAX_BYTES + 1)
         text = data.decode("utf-8")
         _check_size(data)
         if not text:

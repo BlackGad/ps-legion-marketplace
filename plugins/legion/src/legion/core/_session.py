@@ -41,5 +41,4 @@ class Session:
     title: str | None = None
     title_by_owner: bool = False
     pinned: bool = False
-    copied_from: str | None = None
     copy_root: str | None = None

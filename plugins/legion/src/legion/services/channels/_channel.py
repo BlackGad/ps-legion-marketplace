@@ -125,7 +125,9 @@ def remove(home: Path, channel_id: str) -> str:
 def owned_channel(home: Path, tool: str) -> tuple[GuardianLaunch, Channel]:
     try:
         launch = calling_guardian(home)
-    except RepositoryError:
+    except RepositoryError as error:
+        if error.removed_session:
+            raise ChannelError(str(error)) from None
         raise ChannelError(f"{tool} needs a Guardian launch; open this repository through Legion") from None
     if not launch.channel:
         raise ChannelError("this launch has no channel; relaunch with --channel <id>")

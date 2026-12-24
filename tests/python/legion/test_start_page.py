@@ -1,16 +1,21 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from threading import Event
 from typing import cast
 
 import pytest
 from cli_runner import run, terminal
+from legion.cli._launch_refused import LaunchRefused
 from legion.cli._start_page import start_page
 from legion.console import (
     Action,
     Cell,
+    DangerBox,
     Lines,
+    Renderer,
     Section,
     View,
 )
@@ -18,6 +23,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
+from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     launch_path,
@@ -27,8 +33,8 @@ from legion.core._launch_record import (
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
     create_session,
+    edit_session,
     read_session,
-    save_session,
     save_thread,
     sessions_folder,
 )
@@ -81,7 +87,7 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
     ids = []
     for index in range(6):
         entry = create_session(tmp_path, "river", "fixture", "sample", tmp_path / f"repo-{index}")
-        save_session(tmp_path, replace(entry, title=f"Sample work {index}", pinned=index == 0))
+        edit_session(tmp_path, entry.id, lambda session, number=index: replace(session, title=f"Sample work {number}", pinned=number == 0))
         ids.append(entry.id)
     argv = ["--home", str(tmp_path)]
     with terminal(monkeypatch, "\x1b[A\r", columns=width, rows=60) as recent:
@@ -138,11 +144,73 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
     assert selected == [session.id]
 
 
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("missing_account", [False, True])
+def test_failed_copy_returns_to_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, refused: bool, missing_account: bool) -> None:
+    source = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    saved = read_session(tmp_path, source.id)
+    account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
+    settings = settings_path(tmp_path)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
+    launches = []
+
+    def launch(session_id: str | None) -> int | None:
+        launches.append(session_id)
+        if missing_account and len(launches) == 1:
+            assert session_id == source.id
+            raise LaunchRefused("Account is gone.", accounts=[Agent.model_validate(account)])
+        if len(launches) == (2 if missing_account else 1):
+            assert session_id is not None
+            assert session_id != source.id
+            if refused:
+                raise LaunchRefused("Could not start Claude.")
+            return None
+        return 0
+
+    keys = "\x1b[B\r\r\r" if missing_account else "\x1b[B\x1b[B\r\r\x1b\r\r\r"
+    with terminal(monkeypatch, keys, rows=30) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch) == 0
+    assert len(launches) == (3 if missing_account else 2)
+    assert launches[-1] == source.id
+    assert read_session(tmp_path, source.id) == saved
+    assert launches[-2] is not None
+    assert list((sessions_folder(tmp_path) / launches[-2]).iterdir()) == []
+    if refused:
+        assert "Could not start Claude." in screen.getvalue()
+
+
+@pytest.mark.parametrize("width", [24, 80])
+def test_danger_box_lists_each_link_on_its_own_line(width: int) -> None:
+    box = DangerBox("Delete this Guardian?", {"Guardian": "River"}, "This cannot be undone.", "delete", "Will also be deleted", {"Links": "One / outside\nTwo / reviews"})
+    output = StringIO()
+    Renderer(width=width).write(View([box]), output)
+    rows = output.getvalue().splitlines()
+    [first] = [row for row in rows if "One / outside" in row]
+    [second] = [row for row in rows if "Two / reviews" in row]
+    assert rows.index(first) < rows.index(second)
+    assert output.getvalue().count("Links") == 1
+
+
+def test_delete_selects_the_next_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    next_row = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    deleted = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+
+    def launch(session_id: str | None) -> int:
+        assert session_id == next_row.id
+        return 0
+
+    with terminal(monkeypatch, "\x1b[B\x1b[Bxyes\r\r", rows=30):
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch) == 0
+    assert list((sessions_folder(tmp_path) / deleted.id).iterdir()) == []
+
+
 @pytest.mark.parametrize(("keys", "pinned"), [("p", True), ("pp", False)])
 def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, pinned: bool) -> None:
     first = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
     other = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
-    save_session(tmp_path, replace(other, pinned=True))
+    edit_session(tmp_path, other.id, lambda session: replace(session, pinned=True))
     selected = []
 
     def launch(session_id: str | None) -> int:
@@ -159,7 +227,7 @@ def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_pat
 @pytest.mark.parametrize(("keys", "expected"), [("r\x1b", "Old title"), ("r updated\r", "Old title updated")])
 def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, expected: str) -> None:
     entry = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
-    save_session(tmp_path, replace(entry, title="Old title"))
+    edit_session(tmp_path, entry.id, lambda session: replace(session, title="Old title"))
     with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
         assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
     assert "Rename session" in screen.getvalue()
@@ -170,7 +238,7 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
 @pytest.mark.parametrize("answer", ["\x1b", "no\r", "YES\r", " yes\r", "yes\r"])
 def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str) -> None:
     entry = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
-    save_session(tmp_path, replace(entry, title="A long session title with several words to wrap"))
+    edit_session(tmp_path, entry.id, lambda session: replace(session, title="A long session title with several words to wrap"))
     save_handoff(tmp_path, entry.id, "## Now\nSome work.\n")
     save_thread(tmp_path, entry.id, "example-conversation")
     launch_id = "1" * 32

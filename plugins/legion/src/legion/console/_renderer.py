@@ -289,7 +289,11 @@ class Renderer:
     def _draw_facts(self, facts: Mapping[str, str], width: int | None, console: Console) -> list[Text]:
         labels = [_text(label, _style.HEADER) for label in facts]
         label_width = max((cell_len(label.plain) for label in labels), default=0)
-        return [line for label, value in zip(labels, facts.values(), strict=True) for line in _field_lines(label, _text(value), label_width, "", width, console)]
+        lines = []
+        for label, value in zip(labels, facts.values(), strict=True):
+            for index, part in enumerate(value.splitlines() or [""]):
+                lines.extend(_field_lines(label if index == 0 else Text(), _text(part), label_width, "", width, console))
+        return lines
 
     def _draw_danger(self, box: DangerBox, console: Console) -> list[Text]:
         width = self.width or 80
