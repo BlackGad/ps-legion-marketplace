@@ -17,6 +17,7 @@ from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
 _VERSION = 8
+BUSY_SECONDS = 5.0
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
@@ -159,12 +160,12 @@ class MailIndex:
             db.execute(f"PRAGMA user_version = {_VERSION}")
 
     @contextmanager
-    def connection(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
+    def connection(self, *, create: bool = False, wait: float = BUSY_SECONDS) -> Iterator[sqlite3.Connection]:
         if not self.available:
             raise PostError("Post storage is unavailable", code="unavailable")
         try:
             uri = f"{self.uri}c" if create else self.uri
-            with closing(sqlite3.connect(uri, uri=True)) as db, db:
+            with closing(sqlite3.connect(uri, uri=True, timeout=wait)) as db, db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA secure_delete = ON")
                 db.create_function("inbox_revision", 3, inbox_revision, deterministic=True)
@@ -176,8 +177,8 @@ class MailIndex:
             raise storage_error(error) from None
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
-        with self.connection() as db:
+    def transaction(self, *, wait: float = BUSY_SECONDS) -> Iterator[sqlite3.Connection]:
+        with self.connection(wait=wait) as db:
             db.execute("BEGIN IMMEDIATE")
             yield db
 

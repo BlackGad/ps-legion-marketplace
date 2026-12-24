@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -7,6 +8,12 @@ from pydantic import BaseModel, Field
 
 from legion.host._post_client import PostClient, PostReceipt, post_http
 from legion.mcp._fastmcp import close_tool_schemas
+from legion.mcp._paging import (
+    Page,
+    PageBudget,
+    PageNumber,
+    paged,
+)
 from legion.mcp._progress import progress_sender
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder
@@ -16,6 +23,7 @@ from legion.services.post import (
     Letter,
     Mailbox,
     PostError,
+    ReceiptFields,
     SendReceipt,
 )
 from legion.services.post._inbox_models import (
@@ -38,10 +46,38 @@ class SavedAttachment(BaseModel):
     path: str
 
 
+class PagedReceipt(ReceiptFields):
+    current: Page
+
+
 def with_post[T](ctx: ToolContext, operation: Callable[[PostClient], T]) -> T:
     launch = require_launch(ctx.caller)
     with post_http(30) as http:
         return operation(PostClient(http, ctx.stores.home, launch))
+
+
+async def paged_topics(
+    ctx: ToolContext,
+    place: Path | None,
+    produce: Callable[[], Awaitable[Filters]],
+    page: int = 1,
+    tag: str | None = None,
+    max_tokens: int | None = None,
+) -> Filters | Page:
+    launch = require_launch(ctx.caller)
+    scope = [launch.launch_id, "topics", None if place is None else str(place)]
+    return await paged("inbox", produce, home=ctx.stores.home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
+
+
+async def first_page(ctx: ToolContext, place: Path | None, receipt: SendReceipt, current: Filters) -> SendReceipt | PagedReceipt:
+    async def produce() -> Filters:
+        return current
+
+    shown = await paged_topics(ctx, place, produce)
+    if isinstance(shown, Filters):
+        return receipt
+    answer = f"{receipt.answer} Read the other pages with action topics and the same repo."
+    return PagedReceipt(**receipt.model_dump(exclude={"current", "answer"}), current=shown, answer=answer)
 
 
 async def inbox(
@@ -53,16 +89,25 @@ async def inbox(
     repo: str | None = None,
     after: Annotated[int, Field(ge=0, lt=2**63)] = 0,
     limit: Annotated[int, Field(ge=1, le=100)] = 100,
-) -> InboxPage | Letter | SavedAttachment | Filters:
-    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment | Filters:
+    page: PageNumber = 1,
+    tag: str | None = None,
+    max_tokens: PageBudget = None,
+) -> InboxPage | Letter | SavedAttachment | Filters | Page:
+    if action == "topics":
+        place = chat_folder(ctx.launch) / repo if repo is not None else None
+
+        async def produce() -> Filters:
+            return await finish_in_thread(lambda: with_post(ctx, lambda post: post.filters(place)))
+
+        return await paged_topics(ctx, place, produce, page, tag, max_tokens)
+
+    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment:
         if action == "read" and letter_id:
             return post.read(letter_id)
         if action == "save" and letter_id and part_id and path:
             target = chat_folder(ctx.launch) / path
             post.save(letter_id, part_id, target)
             return SavedAttachment(path=str(target))
-        if action == "topics":
-            return post.filters(chat_folder(ctx.launch) / repo if repo is not None else None)
         if action in ("waiting", "taken", "others"):
             letters = post.list_letters(action, after, limit)
             return InboxPage(letters=letters, next=letters[-1].sequence if len(letters) == limit else None)
@@ -84,8 +129,9 @@ async def inbox_write(
     version: str | None = None,
     text_ids: list[str] | None = None,
     taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
-) -> PostReceipt | SendReceipt | Letter | Envelope:
+) -> PostReceipt | SendReceipt | PagedReceipt | Letter | Envelope:
     progress = progress_sender(ctx)
+    place = chat_folder(ctx.launch) / repo if repo is not None else None
 
     def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope:
         folder = chat_folder(ctx.launch)
@@ -97,8 +143,7 @@ async def inbox_write(
                 progress("Sending files...")
             if action == "tell_topics":
                 assert version is not None  # Required by action validation.
-                repository = folder / repo if repo is not None else None
-                return post.send_topics(version, text, paths, message_id, repository=repository, text_ids=frozenset(text_ids or ()))
+                return post.send_topics(version, text, paths, message_id, repository=place, text_ids=frozenset(text_ids or ()))
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
@@ -109,7 +154,7 @@ async def inbox_write(
             else:
                 if guardian is None and repo is None:
                     raise PostError("Choose a Guardian or repository for the letter")
-                destination = Mailbox(guardian=guardian, repository=folder / repo if repo is not None else None)
+                destination = Mailbox(guardian=guardian, repository=place)
             return post.send(destination, text, paths, message_id, letter_id if action == "answer" else None)
         if not letter_id:
             raise PostError("Use the letter ID from inbox")
@@ -121,7 +166,10 @@ async def inbox_write(
             raise PostError("Put back needs the letter's taken_at")
         return post.change(letter_id, "put-back", {"taken_at": taken_at})
 
-    return await finish_in_thread(lambda: with_post(ctx, write))
+    result = await finish_in_thread(lambda: with_post(ctx, write))
+    if isinstance(result, SendReceipt) and result.current is not None:
+        return await first_page(ctx, place, result, result.current)
+    return result
 
 
 async def inbox_owner(
@@ -162,7 +210,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         inbox_write,
         description=(
             "Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at. "
-            "tell_topics sends news to the owner's topics, not a letter to a Guardian: pass the list version, every ID that fits and the repo it is about."
+            "tell_topics sends news to the owner's topics, not a letter to a Guardian: pass the list version, every ID that fits and the repo it is about. Do not also use it for a reply."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )

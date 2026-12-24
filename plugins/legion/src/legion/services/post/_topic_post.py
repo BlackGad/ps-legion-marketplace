@@ -9,7 +9,7 @@ from typing import TypedDict
 
 from legion.core._home import resolve_directory
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex, held_letter
+from legion.services.post._mail_index import BUSY_SECONDS, MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
     KEEP_SECONDS,
@@ -49,10 +49,10 @@ class TopicPost:
         self.clock = clock
         self.outgoing = outgoing
 
-    def filters(self, reader: Reader, place: Path | None) -> Filters:
+    def filters(self, reader: Reader, place: Path | None, wait: float = BUSY_SECONDS) -> Filters:
         repository = self.catalog.repository(place)
         addresses = self.catalog.addresses()
-        with self.index.transaction() as db:
+        with self.index.transaction(wait=wait) as db:
             topics = self.catalog.refresh(db, addresses)
             return self.current(db, reader, repository, self.reachable(topics, addresses, reader, repository))
 
@@ -100,7 +100,10 @@ class TopicPost:
             current = self.current(db, reader, repository, reachable)
             counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                answer = "The list changed. Look at the new texts, choose the IDs again and send with this version."
+                if message.reply_to is None:
+                    answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
+                else:
+                    answer = "Nothing sent. Retry answer with the same letter_id, message_id and content."
                 return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
             route = None
             if message.reply_to is not None:

@@ -27,7 +27,7 @@ from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_notices import PostNotices, Wake
 from legion.host._post_submission import PostSubmission, TopicSubmission
-from legion.host._post_summary import mail_summary, topic_summary
+from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
@@ -58,6 +58,8 @@ from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
+# A sound topic lookup ends a moment after the letters. A slow one costs them no more than this.
+_TOPIC_GRACE_SECONDS = 0.02
 
 
 async def read_metadata(request: Request) -> bytearray:
@@ -218,18 +220,22 @@ class PostDoor:
         except (ValueError, TypeError, RecursionError):
             raise PostError("Post needs a repository path") from None
 
-        def read() -> tuple[Reader, str]:
-            reader = self.reader(self.verify(request), include_repositories=False)
-            post = self.require_post()
-            return reader, mail_summary(post, self.stores.sessions, reader, repository)
+        def identify() -> Reader:
+            return self.reader(self.verify(request), include_repositories=False)
 
-        reader, summary = await self.work(read)
-        # Extra lines join only if they are ready in time, so the letters never wait for them.
-        topics, attention = await asyncio.gather(
-            before(deadline, lambda: topic_summary(self.require_post(), reader, repository)),
-            before(deadline, lambda: self.require_post().inbox_ids(self.known_inbox_address) if repository is None else None),
-        )
-        if topics:
+        reader = await self.work(identify)
+        post = self.require_post()
+        # Topic lines are read beside the letters.
+        wait = deadline - loop.time()
+        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, wait)))
+        summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
+        attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
+        await asyncio.wait([lookup], timeout=max(min(_TOPIC_GRACE_SECONDS, deadline - loop.time()), 0))
+        topics = lookup.result() if lookup.done() else None
+        lookup.cancel()
+        if topics is None:
+            summary = f"{summary}\n{TOPICS_LATE}"
+        elif topics:
             summary = f"{summary}\n{topics}"
         if attention is not None and attention.count:
             words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"

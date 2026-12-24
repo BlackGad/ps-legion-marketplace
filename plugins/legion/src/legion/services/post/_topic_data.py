@@ -67,10 +67,11 @@ class FilterText(PostData):
 
 
 class Filters(PostData):
-    version: str
     texts: list[FilterText]
     failed: int = 0
     unconfirmed: int = 0
+    # Last, so a list read in pages gives its version at the end.
+    version: str
 
 
 class Message(PostData):
@@ -81,15 +82,18 @@ class Message(PostData):
     reply_to: str | None = None
 
 
-class SendReceipt(PostData):
+class ReceiptFields(PostData):
     message_id: str
     status: Literal["accepted", "nobody", "current", "no_way_back"]
     topics: list[TopicRef] = Field(default_factory=list)
-    current: Filters | None = None
     skipped: list[SkippedTopic] = Field(default_factory=list)
     answer: str | None = None
     failed: int = 0
     unconfirmed: int = 0
+
+
+class SendReceipt(ReceiptFields):
+    current: Filters | None = None
 
 
 class OutsideMessage(PostData):

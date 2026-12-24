@@ -39,7 +39,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "others": (set(), {"after", "limit"}),
         "read": ({"letter_id"}, set()),
         "save": ({"letter_id", "part_id", "path"}, set()),
-        "topics": (set(), {"repo"}),
+        "topics": (set(), {"repo", "page", "tag"}),
     },
     "inbox_write": {
         "send": (set(), {"guardian", "repo", "text", "files", "message_id"}),
@@ -85,10 +85,11 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     action = arguments.get("action", "waiting" if tool == "inbox" else None)
     if isinstance(action, str) and action in _ACTION_ARGUMENTS[tool]:
         # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.
+        # The shell passes its page budget with every action.
         required, optional = _ACTION_ARGUMENTS[tool][action]
         if missing := sorted(key for key in required if arguments.get(key) is None):
             return f"Input validation error: {tool} {action} requires {', '.join(missing)}"
-        if unexpected := sorted(arguments.keys() - required - optional - {"action", "session"}):
+        if unexpected := sorted(arguments.keys() - required - optional - {"action", "session", "max_tokens"}):
             fields = set().union(*(required | optional for required, optional in _ACTION_ARGUMENTS[tool].values()))
             names = ", ".join(key for key in unexpected if key in fields)
             return f"Input validation error: {tool} {action} does not accept {names or 'unknown arguments'}"
