@@ -1,7 +1,7 @@
 # Add an account on this machine, in a container or on an SSH worker.
 
 import re
-from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import click
@@ -21,36 +21,28 @@ from legion.services.lifecycle._saved_path import saved_path
 from legion.services.workers import WorkerError, _deploy
 
 
-# The command that adds this account again, for retry and approval lines.
-@dataclass(frozen=True)
-class AddCommand:
-    legion: str
-    tool_id: str
-    worker: str
-    source: str | None
-
-    def line(self, account_id: str | None) -> str:
-        destination, alias = parse_worker(self.worker)
-        flags = ""
-        if alias is not None:
-            flags = f" --remote {_operand(alias)}"
-        elif destination == "container":
-            flags = f" --container {container_name(self.worker) or 'default'}"
-        if self.source is not None:
-            flags += f" --source {_generated.owner_shell_literal(self.source)}"
-        selected_id = f" {_operand(account_id)}" if account_id is not None else ""
-        return f"{self.legion} account add {_operand(self.tool_id)}{selected_id}{flags}"
-
-
 def _operand(value: str) -> str:
     return value if re.fullmatch(NAME_PATTERN, value) else _generated.owner_shell_literal(value)
 
 
+# The command that adds this account again, for retry and approval lines.
+def _add_command(legion: str, tool_id: str, flags: str, account_id: str | None) -> str:
+    selected_id = f" {_operand(account_id)}" if account_id is not None else ""
+    return f"{legion} account add {_operand(tool_id)}{selected_id}{flags}"
+
+
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
     errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
-    command = AddCommand(legion, tool_id, worker, source)
     destination, alias = parse_worker(worker)
-    retry = command.line(account)
+    flags = ""
+    if alias is not None:
+        flags = f" --remote {_operand(alias)}"
+    elif destination == "container":
+        flags = f" --container {container_name(worker) or 'default'}"
+    if source is not None:
+        flags += f" --source {_generated.owner_shell_literal(source)}"
+    add_command = partial(_add_command, legion, tool_id, flags)
+    retry = add_command(account)
     changes = Plan("add")
     binding: list[str] = []
     try:
@@ -68,7 +60,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
                 if changes.steps:
                     changes.summary = "\n".join(sign_in_lines(legion, account))
-                retry = command.line(account)
+                retry = add_command(account)
                 return apply_approved(changes, retry, binding, yes=yes, approval=approval, errors=errors, remote=True)
             account = account or _accounts.next_id(home, settings, tool_id)
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
@@ -76,9 +68,9 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             AccountProfilePlanner(changes, home, settings, tool, agent).add_steps(source)
             changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             add_notes_step(changes, home)
-            code = apply_approved(changes, command.line(account), binding, yes=yes, approval=approval, errors=errors)
+            code = apply_approved(changes, add_command(account), binding, yes=yes, approval=approval, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:
-        click.echo(f"{error_line(str(error))} Retry: {command.line(None)}", err=True)
+        click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
         return 1
     except _accounts.RemoteProvisionError as error:
         click.echo(f"{error_line(str(error))} Retry: {retry}", err=True)
