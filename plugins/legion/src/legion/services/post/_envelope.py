@@ -11,6 +11,7 @@ class Envelope(BaseModel):
     letter_id: str
     sequence: int
     source: Mailbox
+    source_session: str
     destination: Mailbox
     message_id: str
     reply_to: str | None

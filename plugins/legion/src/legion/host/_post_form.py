@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from legion.host._post_submission import PostSubmission
 from legion.services.post import PostError, Upload
+from legion.services.post._manifest import METADATA_LIMIT
 
 
 _BOUNDARY = re.compile(rb"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")
@@ -31,9 +32,7 @@ class PostForm:
         self.headers: dict[bytes, bytes] = {}
         self.field = bytearray()
         self.value = bytearray()
-        self.header_bytes = 0
         self.ended = False
-        self.received = 0
 
     async def parse(
         self,
@@ -41,11 +40,10 @@ class PostForm:
         verify: Callable[[], None],
     ) -> str:
         boundary = self.boundary()
-        length = self.length()
         parser = MultipartParser(
             boundary,
             {
-                "on_part_begin": self.part_begin,
+                "on_part_begin": self.headers.clear,
                 "on_header_field": self.header_field,
                 "on_header_value": self.header_value,
                 "on_header_end": self.header_end,
@@ -54,6 +52,8 @@ class PostForm:
                 "on_part_end": self.part_end,
                 "on_end": self.end,
             },
+            max_header_count=16,
+            max_header_size=_PART_HEADERS_BYTES,
         )
         parser.logger = _PARSER_LOG
 
@@ -63,10 +63,9 @@ class PostForm:
 
         try:
             async for chunk in self.request.stream():
-                self.received += len(chunk)
                 for offset in range(0, len(chunk), _BLOCK_BYTES):
                     await work(partial(parser.write, chunk[offset : offset + _BLOCK_BYTES]))
-            if not self.ended or self.upload is None or (length is not None and length != self.received):
+            if not self.ended or self.upload is None:
                 raise PostError("Incomplete Post multipart form")
             await work(accept)
         except BaseException as error:
@@ -86,29 +85,11 @@ class PostForm:
                 return boundary
         raise PostError("Post needs a multipart form with a valid boundary")
 
-    def length(self) -> int | None:
-        lengths = self.request.headers.getlist("content-length")
-        if not lengths:
-            return None
-        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,20}", lengths[0]) or "transfer-encoding" in self.request.headers:
-            raise PostError("Post needs a valid Content-Length")
-        return int(lengths[0])
-
-    def part_begin(self) -> None:
-        self.headers.clear()
-        self.header_bytes = 0
-
-    def add_header_bytes(self, target: bytearray, data: bytes, start: int, end: int) -> None:
-        self.header_bytes += end - start
-        if self.header_bytes > _PART_HEADERS_BYTES:
-            raise PostError("Post multipart headers are too large")
-        target.extend(data[start:end])
-
     def header_field(self, data: bytes, start: int, end: int) -> None:
-        self.add_header_bytes(self.field, data, start, end)
+        self.field.extend(data[start:end])
 
     def header_value(self, data: bytes, start: int, end: int) -> None:
-        self.add_header_bytes(self.value, data, start, end)
+        self.value.extend(data[start:end])
 
     def header_end(self) -> None:
         field = bytes(self.field).lower()
@@ -133,6 +114,8 @@ class PostForm:
 
     def part_data(self, data: bytes, start: int, end: int) -> None:
         if self.upload is None:
+            if len(self.metadata) + end - start > METADATA_LIMIT:
+                raise PostError("Post metadata exceeds 64 MiB")
             self.metadata.extend(data[start:end])
         else:
             self.upload.write(data[start:end])

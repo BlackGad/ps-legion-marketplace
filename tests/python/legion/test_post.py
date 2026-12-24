@@ -126,14 +126,19 @@ def test_put_back_and_deleted_session_release_without_wait(tmp_path: Path) -> No
     repository = tmp_path.resolve()
     first = Reader(_FIRST.guardian, _FIRST.session, _FIRST.conversation, frozenset({repository}))
     second = Reader("other", _SECOND.session, _SECOND.conversation, frozenset({repository}))
-    with MailStore(tmp_path, session_exists=present.__contains__) as post:
+    clock = Clock()
+    with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         letter = send(post, destination=Mailbox(repository=repository))
         post.take(first, letter)
         assert post.waiting(_SECOND) == []
         with pytest.raises(PostError, match=first.session):
-            post.put_back(second, letter)
-        post.put_back(_SECOND, letter)
-        assert post.take(second, letter).envelope.taken_guardian == second.guardian
+            post.put_back(second, letter, clock.now)
+        before = clock.now
+        assert post.put_back(_SECOND, letter, before).state == "new"
+        clock.now += 1
+        taken = post.take(second, letter).envelope
+        assert post.put_back(first, letter, before) == taken
+        assert taken.taken_guardian == second.guardian
         present.remove(second.session)
         assert post.fetch(first, letter).envelope.state == "new"
         assert post.take(first, letter).envelope.taken_session == first.session
@@ -164,7 +169,9 @@ def test_repeat_checks_content_and_reuses_receipt_across_sender_sessions(tmp_pat
             send(post, manifest=original, chunks=[b"xyz"])
         with pytest.raises(PostError, match="different letter"):
             send(post, destination=Mailbox(guardian="other"), manifest=original, chunks=[b"abc"])
-        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
+        (envelope,) = post.waiting(_FIRST)
+        assert envelope.letter_id == letter
+        assert envelope.source_session == _SENDER.session
 
 
 def test_simultaneous_sends_publish_one_receipt(tmp_path: Path) -> None:
@@ -188,13 +195,14 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
         sender = Mailbox(guardian=_SENDER.guardian)
         with pytest.raises(PostError, match="Letter is new"):
             send(post, sender=_FIRST, destination=sender, reply_to=letter)
-        post.take(_FIRST, letter)
+        taken_at = post.take(_FIRST, letter).envelope.taken_at
+        assert taken_at is not None
         with pytest.raises(PostError, match=_FIRST.session):
             send(post, sender=_SECOND, destination=sender, reply_to=letter)
         with pytest.raises(PostError, match="original sender"):
             send(post, sender=_FIRST, reply_to=letter)
         with pytest.raises(PostError, match="no longer holds"), post.upload(_FIRST, sender, "released", Manifest(text="Reply"), reply_to=letter):
-            post.put_back(_SECOND, letter)
+            post.put_back(_SECOND, letter, taken_at)
         post.take(_FIRST, letter)
         answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
         assert post.fetch(_SENDER, answer).envelope.reply_to == letter
@@ -214,31 +222,37 @@ def test_files_stay_out_of_sql_and_damage_is_reported(tmp_path: Path) -> None:
     data = b"private attachment"
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post, manifest=Manifest(text="See cid:file", parts=[part(data)]), chunks=[data])
-        with post.attachment(_FIRST, letter, "file") as stream:
+        with post.attachment(_FIRST, letter, "file").stream as stream:
             assert stream.read() == data
         assert data not in (storage(tmp_path) / "index.sqlite3").read_bytes()
-        (storage(tmp_path) / f"pack-{letter}/part-0").write_bytes(b"x" * len(data))
+        (storage(tmp_path) / f"pack-{letter}/part-0").write_bytes(b"x")
         with pytest.raises(PostError, match="damaged attachment"):
             post.attachment(_FIRST, letter, "file")
 
 
 @pytest.mark.parametrize("published", [False, True])
-def test_restart_cleans_registered_unaccepted_packs(tmp_path: Path, published: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_restart_cleans_unaccepted_packs(tmp_path: Path, published: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     snapshot = tmp_path / "snapshot"
     target = storage(snapshot)
     target.mkdir(parents=True, mode=0o700)
     root = storage(tmp_path)
     rename = Path.rename
+    attempts = 0
 
     def capture(folder: Path) -> None:
         shutil.copy2(root / "index.sqlite3", target / "index.sqlite3")
         shutil.copytree(folder, target / folder.name)
 
     def publish(path: Path, out: Path) -> Path:
-        result = rename(path, out)
+        nonlocal attempts
         if published and path.parent == root and path.name.startswith("stage-"):
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError("fixture scanner still has the stage open")
+            result = rename(path, out)
             capture(result)
-        return result
+            return result
+        return rename(path, out)
 
     def chunks() -> Iterable[bytes]:
         yield b"a"
@@ -253,7 +267,7 @@ def test_restart_cleans_registered_unaccepted_packs(tmp_path: Path, published: b
     unrelated.mkdir()
     with MailStore(snapshot, session_exists=lambda _: True) as post:
         assert post.waiting(_FIRST) == []
-        assert list(target.glob("*-*")) == [unrelated]
+        assert not list(target.glob("*-*"))
         assert send(post)
 
 
@@ -300,8 +314,16 @@ def test_expiry_releases_message_id_before_a_blocked_file_can_be_removed(tmp_pat
         assert not manifest.parent.exists()
 
 
-@pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible", "incompatible empty"])
-def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str) -> None:
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("missing", "Post index is missing beside stored packs"),
+        ("damaged", "Post index is damaged or incompatible"),
+        ("incompatible", "Post index is damaged or incompatible"),
+        ("no tables", "Post index is damaged or incompatible"),
+    ],
+)
+def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str, message: str) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
     root = storage(tmp_path)
@@ -312,10 +334,11 @@ def test_bad_index_preserves_storage_and_refuses_post(tmp_path: Path, fault: str
         index.write_bytes(b"broken")
     else:
         with closing(sqlite3.connect(index)) as db, db:
-            db.execute("PRAGMA user_version = 2")
-            if fault == "incompatible empty":
-                db.execute("DELETE FROM letters")
-    with pytest.raises(PostError, match=r"Post (storage|index)"):
+            if fault == "no tables":
+                db.execute("DROP TABLE letters")
+            else:
+                db.execute("PRAGMA user_version = 2")
+    with pytest.raises(PostError, match=message):
         MailStore(tmp_path, session_exists=lambda _: True)
     assert (root / f"pack-{letter}/manifest.json").is_file()
 
@@ -325,7 +348,9 @@ def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> Non
         register_post(container, tmp_path, lambda _: True)
         assert not storage(tmp_path).exists()
         storage(tmp_path).mkdir(parents=True, mode=0o700)
-        (storage(tmp_path) / "index.sqlite3").touch()
+        with closing(sqlite3.connect(storage(tmp_path) / "index.sqlite3")) as db, db:
+            db.execute("CREATE TABLE older (id INTEGER)")
+            db.execute("PRAGMA user_version = 2")
         post = container.require(Post)
         assert container.require(Post) is post
         assert send(post)
@@ -333,7 +358,18 @@ def test_empty_index_initializes_and_registration_is_lazy(tmp_path: Path) -> Non
         post.waiting(_FIRST)
 
 
-def test_unsafe_paths_and_part_references_are_refused(tmp_path: Path) -> None:
+def test_post_recovers_when_index_becomes_readable_again(tmp_path: Path) -> None:
+    with MailStore(tmp_path, session_exists=lambda _: True) as post:
+        letter = send(post)
+        index = storage(tmp_path) / "index.sqlite3"
+        moved = index.rename(index.with_suffix(".away"))
+        with pytest.raises(PostError, match="Post storage is unavailable"):
+            post.waiting(_FIRST)
+        moved.rename(index)
+        assert [item.letter_id for item in post.waiting(_FIRST)] == [letter]
+
+
+def test_unsafe_index_is_refused_and_names_and_text_are_display_only(tmp_path: Path) -> None:
     with MailStore(tmp_path, session_exists=lambda _: True):
         pass
     outside = tmp_path / "outside"
@@ -342,11 +378,9 @@ def test_unsafe_paths_and_part_references_are_refused(tmp_path: Path) -> None:
     with pytest.raises(PostError, match="unsafe file"):
         MailStore(tmp_path, session_exists=lambda _: True)
     assert outside.read_bytes() == b"keep"
-    with pytest.raises(ValidationError, match="display name"):
-        Part(part_id="file", display_name="../name", size=0, digest=part(b"").digest)
+    attachment = Part(part_id="file", display_name="../folder\\file:\x7f" + "x" * 256, size=0, digest=part(b"").digest)
+    assert attachment.display_name == ".._folder_file__" + "x" * 256
     with pytest.raises(ValidationError, match="Duplicate part"):
         Manifest(text="", parts=[part(b""), part(b"")])
     for text in ("file:///local", "cid:missing"):
-        with pytest.raises(ValidationError):
-            Manifest(text=text)
-    assert Manifest(text="Changed file: script.py").text == "Changed file: script.py"
+        assert Manifest(text=text).text == text

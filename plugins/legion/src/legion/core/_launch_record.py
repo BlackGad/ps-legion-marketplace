@@ -45,7 +45,7 @@ class GuardianLaunch:
 
     @property
     def call_id(self) -> str:
-        # Use a separate value so the model never receives the internal launch ID used by Post.
+        # Keep the Guardian call ID separate from the internal launch ID.
         if not self.session_id or self.pairing is not None:
             return ""
         suffix = sha256(f"overseer\0{self.launch_id}".encode()).hexdigest()[:32]

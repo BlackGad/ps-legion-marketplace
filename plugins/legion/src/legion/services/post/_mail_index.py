@@ -6,21 +6,22 @@ from pathlib import Path
 from legion.services.post._envelope import Envelope
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._mailbox import Mailbox
+from legion.services.post._reader import Reader
 
 
-_VERSION = 3
+_VERSION = 4
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
     source TEXT NOT NULL,
+    source_session TEXT NOT NULL,
     destination TEXT NOT NULL,
     destination_key TEXT NOT NULL,
     message_id TEXT NOT NULL,
     reply_to TEXT,
-    state TEXT NOT NULL CHECK(state IN ('incoming', 'new', 'taken', 'done', 'expired')),
-    saved_at REAL CHECK((state = 'incoming') = (saved_at IS NULL)),
+    state TEXT NOT NULL CHECK(state IN ('new', 'taken', 'done', 'expired')),
+    saved_at REAL NOT NULL,
     manifest_digest TEXT NOT NULL,
-    part_count INTEGER NOT NULL CHECK(part_count >= 0),
     taken_guardian TEXT,
     taken_session TEXT,
     taken_conversation TEXT,
@@ -36,6 +37,8 @@ _STATEMENTS = (
 )
 _RESET = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
     taken_conversation = NULL, taken_at = NULL"""
+_REPEAT = """SELECT * FROM letters WHERE state IN ('new', 'taken', 'done') AND source = ? AND message_id = ?
+    AND (done_at IS NULL OR done_at > ?)"""
 
 
 def envelope(row: sqlite3.Row) -> Envelope:
@@ -46,18 +49,25 @@ def envelope(row: sqlite3.Row) -> Envelope:
 
 
 class MailIndex:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, has_packs: bool) -> None:
         self.uri = f"{path.as_uri()}?mode=rw"
         self.available = True
-        with self.connection(create=not path.exists()) as db:
-            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        if path.exists():
+            try:
+                with self.connection() as db:
+                    schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE name IN ('letters', 'waiting', 'done', 'repeats')")}
+                    version = db.execute("PRAGMA user_version").fetchone()[0]
+                    if db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and version == _VERSION and schema == set(_STATEMENTS):
+                        return
+            except PostError:
+                if self.available:
+                    raise
+            if has_packs:
                 raise PostError("Post index is damaged or incompatible", code="unavailable")
-            schema = {row[0] for row in db.execute("SELECT sql FROM sqlite_schema WHERE name IN ('letters', 'waiting', 'done', 'repeats')")}
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == _VERSION and schema == set(_STATEMENTS):
-                return
-            if db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1").fetchone() is not None:
-                raise PostError("Post index is damaged or incompatible", code="unavailable")
+            for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
+                file.unlink(missing_ok=True)
+            self.available = True
+        with self.connection(create=True) as db:
             db.execute("BEGIN")
             for statement in _STATEMENTS:
                 db.execute(statement)
@@ -74,62 +84,48 @@ class MailIndex:
                 yield db
         except sqlite3.Error as error:
             code = getattr(error, "sqlite_errorcode", 0) & 0xFF
-            if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_NOTADB}:
+            if code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
                 self.available = False
             raise storage_error(error) from None
 
-    def register(self, letter_id: str, source: str, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, part_count: int) -> None:
+    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, digest: str, at: float, cutoff: float) -> str:
         with self.connection() as db:
-            db.execute(
-                """INSERT INTO letters (letter_id, source, destination, destination_key, message_id, reply_to, state, manifest_digest, part_count)
-                   VALUES (?, ?, ?, ?, ?, ?, 'incoming', ?, ?)""",
-                [letter_id, source, destination.model_dump_json(), destination.key, message_id, reply_to, digest, part_count],
+            db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
+            inserted = db.execute(
+                """INSERT INTO letters (letter_id, source, source_session, destination, destination_key, message_id, reply_to, state, saved_at, manifest_digest)
+                   SELECT ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?
+                   WHERE ? IS NULL OR EXISTS (SELECT 1 FROM letters WHERE letter_id = ? AND state = 'taken' AND taken_session = ? AND taken_guardian = ?)
+                   ON CONFLICT(source, message_id) WHERE state IN ('new', 'taken', 'done') DO NOTHING""",
+                [letter_id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message_id, reply_to, at, digest, reply_to, reply_to, reader.session, reader.guardian],
             )
-
-    def accept(self, letter_id: str, at: float, session: str) -> str:
-        with self.connection() as db:
-            # Assign a fresh sequence in acceptance order. The unique sender entry arbitrates simultaneous retries.
-            with closing(
-                db.execute(
-                    """INSERT OR IGNORE INTO letters (letter_id, source, destination, destination_key, message_id, reply_to, state, saved_at, manifest_digest, part_count)
-                   SELECT letter_id, source, destination, destination_key, message_id, reply_to, 'new', ?, manifest_digest, part_count
-                   FROM letters incoming WHERE letter_id = ? AND state = 'incoming'
-                   AND NOT EXISTS (SELECT 1 FROM letters accepted WHERE accepted.state IN ('new', 'taken', 'done')
-                       AND accepted.source = incoming.source AND accepted.message_id = incoming.message_id)
-                   AND (incoming.reply_to IS NULL OR EXISTS (SELECT 1 FROM letters original WHERE original.letter_id = incoming.reply_to
-                       AND original.state = 'taken' AND original.taken_session = ? AND original.taken_guardian = incoming.source))
-                   ON CONFLICT(letter_id) DO UPDATE SET state = 'new', sequence = excluded.sequence, saved_at = excluded.saved_at
-                   RETURNING letter_id""",
-                    [at, letter_id, session],
-                )
-            ) as cursor:
-                accepted = cursor.fetchone()
-            if accepted is not None:
+            if inserted.rowcount:
                 return letter_id
-            row = db.execute(
-                """SELECT accepted.letter_id, accepted.destination = incoming.destination
-                       AND accepted.manifest_digest = incoming.manifest_digest AND accepted.reply_to IS incoming.reply_to AS matches
-                   FROM letters incoming JOIN letters accepted USING (source, message_id)
-                   WHERE incoming.letter_id = ? AND accepted.state IN ('new', 'taken', 'done')""",
-                [letter_id],
-            ).fetchone()
-            if row is None:
+            repeat = db.execute(_REPEAT, [reader.guardian, message_id, cutoff]).fetchone()
+            if repeat is None:
                 raise PostError("The session no longer holds the letter it is answering", code="conflict")
-            if not row["matches"]:
-                raise PostError("This message ID already names a different letter", code="conflict")
-            return row["letter_id"]
+            return self.receipt(repeat, destination, reply_to, digest)
 
-    def repeat(self, source: str, message_id: str) -> sqlite3.Row | None:
+    @staticmethod
+    def receipt(row: sqlite3.Row, destination: Mailbox, reply_to: str | None, digest: str) -> str:
+        if row["destination"] != destination.model_dump_json() or row["reply_to"] != reply_to or row["manifest_digest"] != digest:
+            raise PostError("This message ID already names a different letter", code="conflict")
+        return row["letter_id"]
+
+    def repeat(self, source: str, message_id: str, cutoff: float) -> sqlite3.Row | None:
         with self.connection() as db:
-            return db.execute("SELECT * FROM letters WHERE state IN ('new', 'taken', 'done') AND source = ? AND message_id = ?", [source, message_id]).fetchone()
+            return db.execute(_REPEAT, [source, message_id, cutoff]).fetchone()
 
-    def waiting(self, mailboxes: str, after: int, limit: int) -> list[sqlite3.Row]:
+    def waiting(self, session: str, mailboxes: str, after: int, limit: int) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
                 """SELECT * FROM letters WHERE state IN ('new', 'taken') AND sequence > ?
-                   AND destination_key IN (SELECT value FROM json_each(?)) ORDER BY sequence LIMIT ?""",
-                [after, mailboxes, limit],
+                   AND (taken_session = ? OR destination_key IN (SELECT value FROM json_each(?))) ORDER BY sequence LIMIT ?""",
+                [after, session, mailboxes, limit],
             ).fetchall()
+
+    def letter_ids(self) -> set[str]:
+        with self.connection() as db:
+            return {row[0] for row in db.execute("SELECT letter_id FROM letters")}
 
     def lookup(self, letter_id: str) -> sqlite3.Row | None:
         with self.connection() as db:
@@ -148,9 +144,12 @@ class MailIndex:
         ):
             return cursor.fetchone()
 
-    def put_back(self, letter_id: str, guardian: str) -> bool:
-        with self.connection() as db:
-            return db.execute(f"{_RESET} WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ?", [letter_id, guardian]).rowcount == 1
+    def put_back(self, letter_id: str, guardian: str, taken_at: float) -> sqlite3.Row | None:
+        with (
+            self.connection() as db,
+            closing(db.execute(f"{_RESET} WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *", [letter_id, guardian, taken_at])) as cursor,
+        ):
+            return cursor.fetchone()
 
     def release_missing(self, letter_id: str, session: str) -> None:
         with self.connection() as db:
@@ -169,25 +168,15 @@ class MailIndex:
         ):
             return cursor.fetchone()
 
-    def incoming(self) -> list[sqlite3.Row]:
+    def expire(self, cutoff: float) -> str | None:
         with self.connection() as db:
-            return db.execute("SELECT letter_id, part_count FROM letters WHERE state = 'incoming'").fetchall()
-
-    def is_incoming(self, letter_id: str) -> bool:
-        with self.connection() as db:
-            return db.execute("SELECT 1 FROM letters WHERE letter_id = ? AND state = 'incoming'", [letter_id]).fetchone() is not None
-
-    def expire(self, cutoff: float, *, letter_id: str | None = None) -> list[sqlite3.Row]:
-        with self.connection() as db:
-            rows = db.execute(
-                """SELECT letter_id, part_count FROM letters WHERE done_at <= :cutoff
-                   AND (:letter_id IS NULL OR letter_id = :letter_id) ORDER BY state = 'expired', done_at LIMIT 64""",
-                {"cutoff": cutoff, "letter_id": letter_id},
-            ).fetchall()
-            if rows:
-                db.executemany("UPDATE letters SET state = 'expired' WHERE letter_id = ? AND state = 'done'", [(row["letter_id"],) for row in rows])
-            return rows
+            row = db.execute("SELECT letter_id, state FROM letters WHERE done_at <= ? ORDER BY state = 'expired', done_at LIMIT 1", [cutoff]).fetchone()
+            if row is None:
+                return None
+            if row["state"] == "done":
+                db.execute("UPDATE letters SET state = 'expired' WHERE letter_id = ? AND state = 'done'", [row["letter_id"]])
+            return row["letter_id"]
 
     def forget(self, letter_id: str) -> None:
         with self.connection() as db:
-            db.execute("DELETE FROM letters WHERE letter_id = ? AND state IN ('incoming', 'expired')", [letter_id])
+            db.execute("DELETE FROM letters WHERE letter_id = ? AND state = 'expired'", [letter_id])

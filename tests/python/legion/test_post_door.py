@@ -5,14 +5,16 @@ import tracemalloc
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from typing import Any
+from unittest.mock import Mock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_record import GuardianLaunch, launch_path, publish_launch
 from legion.core._place import find_place
 from legion.host._door import make_app
 from legion.host._health import Health
@@ -59,9 +61,10 @@ def proof(launch: GuardianLaunch) -> dict[str, str]:
 
 def test_open_chat_takes_guardian_mail_with_a_repository_label(tmp_path: Path, client: TestClient) -> None:
     source = mailbox(tmp_path, "source", "sender")
-    target = mailbox(tmp_path, "target")
+    target = tmp_path / "folder-without-setup"
+    target.mkdir()
     sender = proof(caller(tmp_path, source, guardian="sender"))
-    recipient = caller(tmp_path, source, open_chat=True)
+    recipient = caller(tmp_path, mailbox(tmp_path, "keeper-repo"), open_chat=True)
     headers = proof(recipient)
     sent = client.post(LETTERS, data=pack(target), files=PARTS, headers=sender)
     assert sent.status_code == 200, sent.json()
@@ -74,6 +77,7 @@ def test_open_chat_takes_guardian_mail_with_a_repository_label(tmp_path: Path, c
     taken = client.post(f"{letter}/take", headers=headers)
     assert taken.status_code == 200
     assert taken.json()["envelope"]["taken_session"] == recipient.session_id
+    assert taken.json()["envelope"]["destination"]["repository"] == str(target.resolve())
     assert taken.json()["envelope"]["taken_conversation"] == recipient.conversation_id
     assert client.post(f"{letter}/take", headers=headers).json() == taken.json()
     file = f"{letter}/files/note"
@@ -90,6 +94,10 @@ def test_open_chat_takes_guardian_mail_with_a_repository_label(tmp_path: Path, c
     assert done.json()["note"] == "Complete"
     assert done.json()["state"] == "done"
     assert client.get(LETTERS, headers=headers).json() == []
+    (tmp_path / ".legion/service/post" / f"pack-{sent.json()['letter_id']}" / "part-0").write_bytes(b"bad")
+    assert client.get(file, headers={**headers, "Range": "bytes=0-0"}).content == b"b"
+    with pytest.raises(RuntimeError, match="response already started"):
+        client.get(file, headers=headers)
 
 
 def test_repository_mail_requires_a_completed_read_and_deleted_session_releases_it(tmp_path: Path, client: TestClient) -> None:
@@ -108,46 +116,54 @@ def test_repository_mail_requires_a_completed_read_and_deleted_session_releases_
 
     sessions = SessionStore(tmp_path)
     reads = Reads(sessions, first)
-    key = find_place(repo, tmp_path).key
-    reads.record(key, "read-tag", reads.generation)
-    assert client.post(f"{letter}/take", headers=headers).json()["envelope"]["state"] == "taken"
+    place = find_place(repo, tmp_path)
+    reads.record(place.key, "read-tag", reads.generation, repository=place.main)
+    taken = client.post(f"{letter}/take", headers=headers).json()
+    assert taken["envelope"]["state"] == "taken"
+    reads.reset()
+    assert client.get(LETTERS, headers=headers).json() == [taken["envelope"]]
+    assert client.get(letter, headers=headers).json() == taken
+    assert client.get(f"{letter}/files/note", headers=headers).content == PARTS["note"]
+    assert client.post(f"{letter}/take", headers=headers).json() == taken
+    replied = client.post(LETTERS, data=pack(repo, message_id="reply", reply_to=identifier), files=PARTS, headers=headers)
+    assert replied.status_code == 200, replied.json()
     launch_path(tmp_path, first.launch_id).unlink()
     assert client.get(LETTERS, headers=headers).status_code == 403
 
     reads = Reads(sessions, second)
-    reads.record(key, "read-tag", reads.generation)
+    reads.record(place.key, "read-tag", reads.generation, repository=place.main)
     assert client.get(letter, headers=proof(second)).json()["envelope"]["state"] == "taken"
     assert client.post(f"{letter}/take", headers=proof(second)).status_code == 409
-    assert client.post(f"{letter}/put-back", headers=proof(second)).status_code == 204
+    stale = client.post(f"{letter}/put-back", headers=proof(second), json={"taken_at": taken["envelope"]["taken_at"] - 1})
+    assert stale.json() == taken["envelope"]
+    release = client.post(f"{letter}/put-back", headers=proof(second), json={"taken_at": taken["envelope"]["taken_at"]})
+    assert release.json()["state"] == "new"
     assert client.post(f"{letter}/take", headers=proof(second)).json()["envelope"]["taken_session"] == second.session_id
     sessions.delete(second.session_id)
     assert client.get(LETTERS, headers=proof(second)).status_code == 403
     resumed = caller(tmp_path, repo, session=sessions.read(first.session_id))
     reads = Reads(sessions, resumed)
-    reads.record(key, "read-tag", reads.generation)
+    reads.record(place.key, "read-tag", reads.generation, repository=place.main)
     assert client.get(LETTERS, headers=proof(resumed)).json()[0]["state"] == "new"
 
 
-def test_rejects_unauthenticated_members_bad_headers_and_forged_authority(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rejects_calls_without_a_guardian_id_and_bad_headers_and_forged_authority(tmp_path: Path, client: TestClient) -> None:
     repo = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, repo)
     headers = proof(launch)
+    # A member has no Guardian call ID, even if it reaches the authenticated host door.
     assert client.get(LETTERS).status_code == 403
     assert client.get(LETTERS, headers=[(CALL_HEADER, launch.call_id)] * 2).status_code == 403
     assert client.get(LETTERS, headers={**headers, "Authorization": "Bearer wrong"}).status_code == 403
     assert client.get(LETTERS, headers={**headers, "Origin": ""}).status_code == 403
     assert client.get(LETTERS, headers={**headers, "Host": "localhost:9090"}).status_code == 403
-    with monkeypatch.context() as env:
-        env.setenv("LEGION_ROLE", "member")
-        assert client.get(LETTERS, headers=headers).status_code == 403
     assert client.post(LETTERS, data=pack(repo, authority="owner command"), files=PARTS, headers=headers).status_code == 400
-    assert client.post(LETTERS, data=pack(tmp_path / "unknown"), files=PARTS, headers=headers).status_code == 400
+    assert client.post(LETTERS, data=pack(tmp_path / "unknown", guardian=None), files=PARTS, headers=headers).status_code == 400
     assert client.post(LETTERS, headers={**headers, "Content-Type": "multipart/form-data"}).status_code == 400
-    assert client.post(LETTERS, headers={**headers, "Content-Type": "multipart/form-data; boundary=b", "Content-Length": "bad"}).status_code == 400
 
 
-@pytest.mark.parametrize("failure", ["truncated", "disconnected", "revoked"])
-def test_broken_upload_leaves_nothing(tmp_path: Path, app: FastAPI, state: ServiceState, failure: str) -> None:
+@pytest.mark.parametrize("failure", ["truncated", "disconnected", "revoked", "thread-changed"])
+def test_upload_interrupted_or_caller_changed(tmp_path: Path, app: FastAPI, state: ServiceState, failure: str) -> None:
     repo = mailbox(tmp_path, "repo")
     launch = caller(tmp_path, repo)
     request = httpx.Request("POST", f"http://{state.address}{LETTERS}", data=pack(repo), files=PARTS)
@@ -163,6 +179,19 @@ def test_broken_upload_leaves_nothing(tmp_path: Path, app: FastAPI, state: Servi
             yield payload[start:]
         elif failure == "disconnected":
             raise httpx.ReadError("fixture connection closed")
+        elif failure == "thread-changed":
+            publish_launch(
+                launch_path(tmp_path, launch.launch_id),
+                launch.tool,
+                launch.account,
+                guardian=launch.guardian,
+                repo=repo,
+                channel="",
+                session_id=launch.session_id,
+                conversation_id=launch.conversation_id,
+                thread="new-conversation-thread",
+            )
+            yield payload[start:]
 
     async def check() -> None:
         if failure == "disconnected":
@@ -178,10 +207,13 @@ def test_broken_upload_leaves_nothing(tmp_path: Path, app: FastAPI, state: Servi
         else:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=f"http://{state.address}") as door:
                 response = await door.post(LETTERS, headers=headers, content=body())
-                assert response.status_code == (403 if failure == "revoked" else 400), response.json()
+                expected = {"revoked": 403, "truncated": 400, "thread-changed": 200}
+                assert response.status_code == expected[failure], response.json()
 
     asyncio.run(check())
-    assert not list((tmp_path / ".legion/service/post").glob("*-*"))
+    root = tmp_path / ".legion/service/post"
+    assert not list(root.glob("stage-*"))
+    assert len(list(root.glob("pack-*"))) == (1 if failure == "thread-changed" else 0)
 
 
 async def exchange(
@@ -196,10 +228,12 @@ async def exchange(
     digest: Any = None,
 ) -> bytearray:
     result = bytearray()
+    status = None
 
     async def send(message: Message) -> None:
+        nonlocal status
         if message["type"] == "http.response.start":
-            assert message["status"] == expect
+            status = message["status"]
         elif message["type"] == "http.response.body":
             chunk = message.get("body", b"")
             if digest is None:
@@ -221,6 +255,7 @@ async def exchange(
         receive,
         send,
     )
+    assert status == expect
     return result
 
 
@@ -282,13 +317,86 @@ def test_streams_a_file_larger_than_the_memory_budget(tmp_path: Path, app: FastA
     assert measurements["download_peak"] < 8 * 1024**2
 
 
+def test_large_downloads_leave_workers_free_for_another_session(tmp_path: Path, app: FastAPI, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    measure_transfer(app, state, tmp_path, 16 * 1024**2)
+    repo = tmp_path / "repo"
+    owner = {"Authorization": state.authorization}
+    reader = {**owner, **proof(caller(tmp_path, repo))}
+    other = {**owner, **proof(caller(tmp_path, repo))}
+    opened = Path.open
+    release = Event()
+
+    async def read() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def check() -> None:
+        (letter,) = json.loads(await exchange(app, state, "GET", LETTERS, reader, read))
+        path = f"{LETTERS}/{letter['letter_id']}/files/note"
+        loop = asyncio.get_running_loop()
+        reached = asyncio.Queue[None]()
+
+        def slow_open(file: Path, *args: Any, **kwargs: Any) -> Any:
+            stream = opened(file, *args, **kwargs)
+            if not file.name.startswith("part-"):
+                return stream
+
+            def slow_read(size: int) -> bytes:
+                loop.call_soon_threadsafe(reached.put_nowait, None)
+                assert release.wait(15)
+                return stream.read(size)
+
+            return Mock(wraps=stream, read=slow_read)
+
+        monkeypatch.setattr(Path, "open", slow_open)
+        downloads = asyncio.gather(*(exchange(app, state, "GET", path, {**reader, "Range": "bytes=0-0"}, read, expect=206) for _ in range(4)))
+        try:
+            for _ in range(4):
+                await asyncio.wait_for(reached.get(), 10)
+            listed = await asyncio.wait_for(exchange(app, state, "GET", LETTERS, other, read), 5)
+            assert json.loads(listed) == [letter]
+        finally:
+            release.set()
+            assert await downloads == [b"p"] * 4
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("finish", [False, True])
+def test_streamed_metadata_stops_at_the_budget(tmp_path: Path, app: FastAPI, state: ServiceState, finish: bool) -> None:
+    repo = mailbox(tmp_path, "repo")
+    headers = {"Authorization": state.authorization, **proof(caller(tmp_path, repo))}
+    path = LETTERS
+    if not finish:
+        headers["Content-Type"] = "multipart/form-data; boundary=b"
+    else:
+        path += "/letter/done"
+
+    async def body() -> AsyncIterator[bytes]:
+        if not finish:
+            yield b'--b\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'
+        block = b"x" * 1024**2
+        for _ in range(65):
+            yield block
+        pytest.fail("Post kept reading after exceeding the metadata budget")
+
+    async def check() -> None:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=f"http://{state.address}") as door:
+            response = await door.post(path, headers=headers, content=body())
+            assert response.status_code == 400
+            assert response.json() == {"detail": "Post metadata exceeds 64 MiB"}
+
+    asyncio.run(check())
+
+
 def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceState) -> None:
     repo = mailbox(tmp_path, "repo")
     stores = Stores(tmp_path)
     stopped = []
     with MailStore(tmp_path, session_exists=stores.sessions.session_exists):
         pass
-    (tmp_path / ".legion/service/post/index.sqlite3").write_bytes(b"damaged index")
+    root = tmp_path / ".legion/service/post"
+    (root / f"pack-{'a' * 32}").mkdir()
+    (root / "index.sqlite3").write_bytes(b"damaged index")
     with (
         PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post), base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client,

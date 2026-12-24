@@ -1,10 +1,12 @@
 import hashlib
 import os
+import re
 import stat
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO
 
+from legion.core._atomic_write import retry_busy
 from legion.core._home import (
     full_path,
     is_reparse,
@@ -13,13 +15,14 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._service_contract import SERVICE_FOLDER
+from legion.services.post._attachment import Attachment
 from legion.services.post._error import PostError
 from legion.services.post._manifest import Manifest
 
 
 _INDEX_NAME = "index.sqlite3"
 _MANIFEST = "manifest.json"
-_BLOCK_BYTES = 128 * 1024
+_PACK_FOLDER = re.compile(r"(?:stage|pack)-[0-9a-f]{32}")
 
 
 def _sync_directory(path: Path) -> None:
@@ -48,6 +51,15 @@ class PackFiles:
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise PostError("Post storage must be private to its owner", code="unavailable")
 
+    def has_packs(self) -> bool:
+        return any(entry.name.startswith("pack-") for entry in self.root.iterdir())
+
+    def recover(self, indexed: set[str]) -> None:
+        for folder in self.root.iterdir():
+            if _PACK_FOLDER.fullmatch(folder.name) and (folder.name.startswith("stage-") or folder.name[5:] not in indexed):
+                with suppress(OSError):
+                    self._remove(folder)
+
     def index(self) -> Path:
         database = self.root / _INDEX_NAME
         for name in (_INDEX_NAME, f"{_INDEX_NAME}-journal", f"{_INDEX_NAME}-wal", f"{_INDEX_NAME}-shm"):
@@ -57,26 +69,27 @@ class PackFiles:
                     raise PostError("Post index has an unsafe file", code="unavailable")
                 if file != database and not database.exists():
                     raise PostError("Post index is missing beside its side files", code="unavailable")
-        if not database.exists() and any(entry.name.startswith("pack-") for entry in self.root.iterdir()):
+        if not database.exists() and self.has_packs():
             raise PostError("Post index is missing beside stored packs", code="unavailable")
         return database
 
-    def staging_path(self, letter_id: str) -> Path:
+    @contextmanager
+    def stage(self, letter_id: str, manifest: bytes) -> Iterator[Path]:
         folder = self.root / f"stage-{letter_id}"
-        if folder.exists(follow_symlinks=False) or (self.root / f"pack-{letter_id}").exists(follow_symlinks=False):
-            raise PostError("Post could not allocate a letter folder", code="unavailable")
-        return folder
-
-    def stage(self, folder: Path, manifest: bytes) -> None:
         folder.mkdir(mode=0o700)
-        with (folder / _MANIFEST).open("xb") as output:
-            output.write(manifest)
-            output.flush()
-            os.fsync(output.fileno())
+        try:
+            with (folder / _MANIFEST).open("xb") as output:
+                output.write(manifest)
+                output.flush()
+                os.fsync(output.fileno())
+            yield folder
+        finally:
+            with suppress(OSError):
+                self._remove(folder)
 
     def publish(self, stage: Path, letter_id: str) -> None:
         _sync_directory(stage)
-        stage.rename(self.root / f"pack-{letter_id}")
+        retry_busy(lambda: stage.rename(self.root / f"pack-{letter_id}"))
         _sync_directory(self.root)
 
     def manifest(self, letter_id: str, digest: str) -> Manifest:
@@ -92,7 +105,7 @@ class PackFiles:
         except (OSError, ValueError):
             raise PostError("Letter pack has a missing or damaged manifest", code="unavailable") from None
 
-    def attachment(self, letter_id: str, manifest: Manifest, part_id: str) -> BinaryIO:
+    def attachment(self, letter_id: str, manifest: Manifest, part_id: str) -> Attachment:
         folder = self.root / f"pack-{letter_id}"
         for index, part in enumerate(manifest.parts):
             if part.part_id == part_id:
@@ -104,32 +117,21 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError
-            stream = path.open("rb")
-            try:
-                for _ in part.checked_chunks(iter(lambda: stream.read(_BLOCK_BYTES), b"")):
-                    pass
-                stream.seek(0)
-                return stream
-            except BaseException:
-                stream.close()
-                raise
-        except (OSError, PostError):
+            return Attachment(part, path.open("rb"))
+        except OSError:
             raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
 
-    def discard(self, letter_id: str, part_count: int, *, incoming: bool = False) -> None:
-        if incoming:
-            self._remove(self.root / f"stage-{letter_id}", part_count)
-        self._remove(self.root / f"pack-{letter_id}", part_count)
+    def discard(self, letter_id: str) -> None:
+        self._remove(self.root / f"pack-{letter_id}")
 
-    def _remove(self, folder: Path, part_count: int) -> None:
+    def _remove(self, folder: Path) -> None:
         with suppress(FileNotFoundError):
             info = folder.lstat()
             if is_reparse_stat(info) or not stat.S_ISDIR(info.st_mode):
                 return
-            expected = {_MANIFEST, *(f"part-{index}" for index in range(part_count))}
             files = list(folder.iterdir())
             for path in files:
-                if path.name not in expected:
+                if path.name != _MANIFEST and not re.fullmatch(r"part-[0-9]+", path.name):
                     return
                 with suppress(FileNotFoundError):
                     if not _regular(path):

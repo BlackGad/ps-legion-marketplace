@@ -1,4 +1,3 @@
-import re
 from typing import Self
 
 from pydantic import (
@@ -11,7 +10,7 @@ from pydantic import (
 from legion.services.post._part import Part
 
 
-_EXPLICIT = re.compile(r"""(?i)(?<![\w:/])(?:file:[/\\]|cid:(?P<target>[^\s<>()\[\]"'`]+))""")
+METADATA_LIMIT = 64 * 1024**2
 
 
 class Manifest(BaseModel):
@@ -21,19 +20,8 @@ class Manifest(BaseModel):
     parts: list[Part] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def check_references(self) -> Self:
+    def check_parts(self) -> Self:
         ids = {part.part_id for part in self.parts}
         if len(ids) != len(self.parts):
             raise ValueError("Duplicate part ID in the manifest")
-        for match in _EXPLICIT.finditer(self.text):
-            target = match["target"]
-            if target is None:
-                raise ValueError("Use a web link or a cid reference to a part in the letter")
-            if (part_id := target.rstrip(".,;!?")) and part_id not in ids:
-                raise ValueError("Text refers to a missing or invalid part ID")
         return self
-
-    def ordered(self) -> Self:
-        copy = type(self)(text=self.text, parts=self.parts)
-        copy.parts.sort(key=lambda part: part.part_id)
-        return copy

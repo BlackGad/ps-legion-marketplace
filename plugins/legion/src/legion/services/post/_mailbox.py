@@ -40,10 +40,11 @@ class Mailbox(BaseModel):
 
     def known(self, guardians: GuardianStore) -> Self:
         try:
-            if self.guardian is not None and not guardians.guardian_profile(self.guardian).is_file():
+            if self.guardian is not None:
+                if guardians.guardian_profile(self.guardian).is_file():
+                    return self
                 raise ValueError
-            if self.repository is None:
-                return self
+            assert self.repository is not None
             root = resolve_directory(find_place(self.repository, guardians.home).main)
             project = root / PROJECT_FILE
             if owner_path_safe(project, root) and not project_issues(project):
