@@ -77,9 +77,10 @@ class DutyEditor:
         def remove(current: Guardian) -> Guardian:
             nonlocal index
             duties = list(current.duties)
-            if duty in duties:
-                index = duties.index(duty)
-                del duties[index]
+            if duty not in duties:
+                raise ValueError("This duty was changed or deleted meanwhile. The list shows the current duties.")
+            index = duties.index(duty)
+            del duties[index]
             return replace(current, duties=duties)
 
         updated = edit_guardian(self.home, self.guardian, remove)

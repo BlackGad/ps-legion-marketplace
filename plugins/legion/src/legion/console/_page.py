@@ -111,13 +111,13 @@ class Page[T]:
             always_hide_cursor=True,
             wrap_lines=False,
         )
-        heading = self._view_window(lambda: self.view)
 
         def space() -> Dimension:
             # A small window needs these rows for the list.
             return Dimension.exact(1 if get_app().output.get_size().rows >= 12 else 0)
 
-        layout = Layout(HSplit([heading, Window(height=space), body, keys.window(self.color)]), focused_element=body)
+        heading = [self._view_window(lambda: self.view), Window(height=space)] if self.view.pieces or self.view.note else []
+        layout = Layout(HSplit([*heading, body, keys.window(self.color)]), focused_element=body)
 
         def after_render(app: Application[Callable[[], T | None] | None]) -> None:
             nonlocal observing
