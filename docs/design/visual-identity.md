@@ -127,18 +127,16 @@ Sessions ───────────────────────�
 
   Show all
 
-  Continue existing session on another account…
-
 Legion views ──────────────────────────────────────────────────────────
   Guardians   River, Stone
   Channels    3 connected · 1 message failed
   Limits
   Status      1 problem
-  Inbox       2 open letters
+  Inbox       2 letters need you
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+↑/↓ Move · [Enter] Open · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
 ```
 
 | Part | How it looks |
@@ -155,7 +153,7 @@ Legion views ──────────────────────�
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, yellow or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
-| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, open letters in amber |
+| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, letters that need the owner in amber |
 | Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. A line separates Back or Exit from the group above |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
@@ -188,6 +186,43 @@ left, and when it resets · ! below 25%
 - Number, unit, day and time stand in fixed columns, so all rows line up.
 - Times have 24 hours. `5 hours` shows only the time. The other columns add the day of the week, and a reset more than a week away shows its date in place of the time.
 - The page shows limits only. How many members run on an account belongs to status.
+
+### Status
+
+**Not built.** Status shows whether Legion itself is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+
+```text
+Status / 2 problems ───────────────────────────────────────────────────
+
+Legion ────────────────────────────────────────────────────────────────
+  Version         0.55.0  up to date
+  Service         Running  since yesterday 08:12
+  Post            Ready  3 channels connected
+  Knowledge       on
+  Folder          ~/.legion
+
+Accounts ──────────────────────────────────────────────────────────────
+  Account           Runs on         Plugin   State
+❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
+  ● codex-a         this computer   0.55.0   Ready
+  ● codex-box       container       0.55.0   Ready
+  ● claude-remote   build-box       0.54.0   Ready
+
+Workers ───────────────────────────────────────────────────────────────
+  Worker            System          Legion   State
+  build-box         Windows         0.54.0   Older version   Update
+  mac-box           macOS           0.55.0   Ready
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Sign in · [Esc] Back
+```
+
+- An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
+- A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
+- The title counts the problems. Without any, it is just "Status".
+- Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
+- [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
 
 ### Guardians
 
@@ -263,6 +298,99 @@ River · Character ────────────────────�
 - **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
+### Sessions
+
+**Not built** are the Pinned group and the earlier accounts of a session. Start shows a session in the same way.
+
+```text
+Sessions ──────────────────────────────────────────────────────────────
+
+Pinned ────────────────────────────────────────────────────────────────
+  ID    Guardian  Title                       Account      Last activity
+  51bd  River     Look at the slow tests      ● claude-b   active 3 hours ago
+
+All sessions ──────────────────────────────────────────────────────────
+  ID    Guardian  Title                       Account      Last activity
+❯ 7c1e  River     Fix the login page          ● claude-b   active just now
+                                              ↳ codex-a         2 hours ago
+                                              ↳ claude-a        yesterday
+  a2f0  Stone     Write the release notes     ● claude-a   active 2 min ago
+  b20d  Stone     Review of the payment page  ● codex-b    active 4 days ago
+                                              ↳ claude-a        5 days ago
+  44c8  Fern      no work yet                 ● codex-b    active 9 days ago
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Continue · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
+```
+
+- One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits.
+- The session with all its accounts is one choice.
+- Without pinned sessions the group is left out.
+
+`A` on a session opens this page. It is **not built**.
+
+```text
+7c1e / Continue on another account ────────────────────────────────────
+
+Session ───────────────────────────────────────────────────────────────
+  Title       Fix the login page
+  Guardian    River
+  Now on      ● claude-b
+
+Continue on ───────────────────────────────────────────────────────────
+❯ ● codex-a       was here 2 hours ago                         88% left
+  ● claude-a      was here yesterday                            0% left
+  ● codex-b                                                    32% left
+  ● copilot-a                                                 not known
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Continue · [Esc] Back
+```
+
+- The accounts where the session was before stand first, with the time.
+- The number is the smaller of the 5-hour and the week value, in the colours of the [limits](#limits). An account with a month shows that one. The page opens at once, and the numbers appear when they are read.
+- The owner can choose any account, also one with 0%.
+
+### New session
+
+The questions are **built**. This look of them is **not built**.
+
+```text
+New session / Which Guardian? ─────────────────────────────────────────
+
+❯ River      • developer of the shop: pages, payment…   active just now
+             • release news
+
+  Stone      • reviewer                                active 2 min ago
+
+  Fern       • developing random stuff                 active yesterday
+
+  + New Guardian
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Choose · [Esc] Back
+```
+
+```text
+New session / Which account should River use? ─────────────────────────
+
+❯ ● codex-a       used last
+  ● claude-a
+  ● claude-b
+  ● copilot-a
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Start · [Esc] Back
+```
+
+- The title names the step, so each page asks one question.
+- The Guardians look as on [their page](#guardians). The whole Guardian with all its duties is one choice.
+- The Guardian active last and the account used last are chosen at first. If only one account fits, the second question is left out.
+
 ### Actions
 
 What a person can do with the whole thing that a page shows stands in the section Actions. It is the last section of the page. Dangerous actions stand last in it, in red.
@@ -273,6 +401,8 @@ What a person can do with the whole thing that a page shows stands in the sectio
 | Channel | Send a test message, change the key, delete |
 | Topic | Send a test message, delete |
 | Menu item | Delete |
+| Letter | Give it to a Guardian, put it back if it was taken, delete |
+| Finished letters | Delete all finished letters |
 
 "+ Add" stays with its list, because it adds a row there.
 
@@ -319,7 +449,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 ❯ Type yes to allow orders:
 ```
 
-- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item or a duty, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
+- One box asks before everything dangerous: every deletion, such as a Guardian, a session, a channel, a topic, a menu item, a duty, a letter or all finished letters, [a new key](post.md#changing-a-key) and [the right to give orders](post.md#orders). The frame, its title and the last line are red.
 - The box names the thing. For a deletion, a muted line follows and below it the links that go with it: the topics of a Guardian, or the topics of a channel with their Guardians. Without links this part is left out.
 - It does not list what belongs to the thing itself, such as the duties, notes and sessions of a Guardian.
 - The person types `yes`. The question is ordinary text with an amber `❯`. Anything else, or Esc, changes nothing.
@@ -426,6 +556,7 @@ Used for ───────────────────────�
 Used for ─────────────────────────────────────────────────────────────
   Purpose         ←  Leave messages for a repository
   Repository      C:\Projects\blog
+  What comes in   problems that visitors report
 ```
 
 - The part outside the topics has the same page without the section Topic and without Delete.
@@ -609,6 +740,83 @@ What is it for? ─────────────────────�
 
 - A key is amber, because it is something that only the owner gets.
 - While Legion waits for the other side, the line is yellow and the page goes on by itself.
+
+### Inbox
+
+**Not built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+
+```text
+Inbox ─────────────────────────────────────────────────────────────────
+
+Needs you ─────────────────────────────────────────────────────────────
+  From          For           Letter                               Age
+❯ Site forms    blog          The search shows old results       1 day
+                              Nobody took it
+  My test bot   nobody yet    Plan the week                    3 hours
+                              Choose a Guardian
+  River         Moss          Look at the pictures              2 days
+                              Moss is deleted
+  Stone         River · shop  Check the payment change          3 days
+                              Taken by River, last active 2 days ago
+
+  Show all letters    2 more are waiting or in work
+  Finished letters    last 3 days
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back
+```
+
+```text
+Inbox / The search shows old results ──────────────────────────────────
+
+Letter ────────────────────────────────────────────────────────────────
+  From            Site forms  own program
+  For             blog  C:\Projects\blog
+  What comes in   problems that visitors report
+  Arrived         yesterday 14:20
+  Files           search.png  48 KB
+  Needs you       Nobody took it for a day
+
+  The search page shows old results since Monday. New articles are
+  missing, also after a restart.
+
+Actions ───────────────────────────────────────────────────────────────
+❯ Give it to a Guardian
+  Delete this letter
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Choose · [Esc] Back
+```
+
+```text
+Inbox / Finished letters ──────────────────────────────────────────────
+
+Show ──────────────────────────────────────────────────────────────────
+  Days            last 3 days
+  Guardian        River
+  Repository      any
+
+Finished ──────────────────────────────────────────────────────────────
+  From          For           Letter                          Finished
+❯ Site forms    shop          The invoice picture is empty  today 10:12
+                              River: file was broken, asked again
+  Stone         River · shop  The payment change is ready     yesterday
+                              River: nothing to do
+
+Actions ───────────────────────────────────────────────────────────────
+  Delete all finished letters    3 letters, 48 MB
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back
+```
+
+- For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
+- A finished letter shows who finished it and the note, muted.
+- Enter on a line of Show changes that filter.
+- "Delete all finished letters" deletes all of them, also those that the filters hide. Its number counts them all.
 
 ## Where the look lives
 

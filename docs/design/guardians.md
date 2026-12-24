@@ -6,7 +6,7 @@ A Guardian is an assistant with a name. The owner can start a Guardian in an ope
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
-The pages can be tried in a [playable demo](demo/README.md) with invented data.
+The pages can be tried in a [playable demo](demo/README.md) with invented data. The demo still shows an earlier Inbox, copies of sessions and an earlier Status.
 
 ## Who owns what
 
@@ -32,7 +32,8 @@ flowchart LR
 | --- | --- |
 | Guardian | A name, a character, notes, one or more duties and one handoff. It has a permanent ID, so a new name changes nothing else |
 | Duty | One line in the owner's words, such as "developer" or "developing random stuff". A Guardian can have several, and two Guardians can have the same one. A duty has no notes, folder or state of its own |
-| Session | One conversation of a Guardian on one account. A Guardian can have several open at once |
+| Session | One piece of work of a Guardian, with an ID, a title and a handoff. A Guardian can have several open at once |
+| Conversation | One chat in a tool. A session can have [several, on different accounts](#one-session-several-accounts). **Not built.** Today a session has one |
 | Handoff | What the Guardian needs to continue after a session ends. One part per session |
 | Sealed repository | A repository with a `.legion` folder. It holds the rules, notes, goals and backlog of that project |
 
@@ -137,6 +138,32 @@ When the saved account is unknown or unavailable, the console offers to copy the
 
 New and continued sessions can start in any existing folder. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Open chats use the app's account and leave the saved account blank. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Launch creates no project files. Run status to see project file problems.
 
+### One session, several accounts
+
+**Not built.** This takes the place of the copies described above.
+
+The owner often cares about the work and not about the account. When an account has no quota left, the work goes on elsewhere and stays the same session.
+
+```mermaid
+flowchart LR
+    S["Session 7c1e: Fix the login page"] --> A["Conversation on claude-a, yesterday"]
+    S --> B["Conversation on codex-a, 2 hours ago"]
+    S --> C["Conversation on claude-b, now"]
+```
+
+| Belongs to the session | Belongs to one conversation |
+| --- | --- |
+| Short ID, Guardian, title, pin, handoff, the [letters it took](post.md#finishing-it) | Account, tool, folder, the tool's own chat history, last activity |
+
+- **Continue** opens the conversation used last. **Continue on another account** adds a conversation to the session. If the session was on that account before, its old conversation goes on.
+- A conversation that starts or goes on reads the handoff first, because it does not know what happened in the others.
+- Nothing is copied. There is one handoff, so two conversations cannot drift apart.
+- Two conversations of one session can run at the same time. The tag of the handoff shows when the other one saved first, and the later one reads it again and adds its part. Nothing is locked.
+- An open chat that picks a session becomes one more conversation of it. Its account is blank.
+- If a new conversation cannot start, Legion removes it and the session stays as it was.
+- Each conversation keeps an ID of its own inside Legion. The lists show the ID of the session, and under it the [accounts it was on](visual-identity.md#sessions).
+- Deleting a session deletes its record with all its conversations in Legion. The chats stay in their tools.
+
 ### Naming, pinning and deleting
 
 A new session has no title and shows as "no work yet". The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
@@ -149,7 +176,7 @@ A new session has no title and shows as "no work yet". The owner can use a full 
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
-- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. Its [letters stay open](post.md#answering-a-letter) for other sessions.
+- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. **Not built.** Its unfinished letters [become new again](post.md#finishing-it).
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 
@@ -212,7 +239,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
-| Own mail | **Not built.** The number of this Guardian's open letters and one line for each of the first five. The counts of messages that failed and those that may have arrived |
+| Own mail | **Not built.** One line for every letter that this session [took and did not finish](post.md#finishing-it). The number of this Guardian's new letters and one line for each of the first five. Letters taken by its other sessions, with the last activity. How many letters [need the owner](post.md#letters-that-need-the-owner) and their IDs, without their contents. The counts of messages that failed and those that may have arrived |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
 | What to send | **Not built.** One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
@@ -223,7 +250,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Personal overrides and notes for this repository | In full |
 | Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. |
 | What to send | **Not built.** The list for this Guardian in this repository. It takes the place of the base list for work here |
-| Repository mailbox | **Not built.** The number of waiting letters and one line for each of the first five |
+| Repository mailbox | **Not built.** The number of new letters and one line for each of the first five, with [what comes in](post.md#what-a-topic-is-for) |
 | Goals and backlog | A pointer to the tools that read them |
 
 When two texts disagree, the higher one wins:
@@ -244,7 +271,7 @@ The narrower note wins over the wider one. Tone and message format follow the Gu
 A long context costs quota on every read and hides what matters. Each line must pass one test: **does this Guardian need it, in this place, before it starts?** If not, the context holds a hint and the way to open the rest.
 
 - Text that Legion writes stays under 4 KiB per answer. A list that would pass it ends with the number of lines left out and the way to read them.
-- Limits apply when text is entered: 120 characters for a duty and 200 for "What to send" (**Not built**). Nothing is cut later without the owner seeing it.
+- Limits apply when text is entered: 120 characters for a duty and 200 for "What to send" and "What comes in" (**Not built**). Nothing is cut later without the owner seeing it.
 - Legion never shortens the owner's own text. Above 48 KiB it warns and names the owner's parts with their sizes.
 
 ### When it is read again
@@ -309,16 +336,17 @@ sequenceDiagram
     O->>A: Yes
     A->>P: letter to stone, about shop
     P-->>A: accepted
-    B->>P: read the letter
-    P-->>B: letter from river, about shop, with its tag
+    B->>P: take the letter
+    P-->>B: letter from river, about shop
     B->>B: context with the path of shop
     Note over B: Reviews in shop
-    B->>P: answer with the tag read
-    P-->>A: notice of the result
+    B->>P: reply with the result, then done
+    P-->>A: notice of the reply
+    A->>P: take the reply, then done
     A->>O: result, to where the request came from
 ```
 
-If the request came as a letter, any session at its current address can use the linked result to [answer and settle it](post.md#answering-a-letter).
+If the request came as a letter, river has taken that letter and keeps it until the result is back. Then river replies if the sender needs to know, and [finishes it](post.md#finishing-it).
 
 The letter to stone is [information](post.md#messages-from-outside). stone can start ordinary work from it, but it approves nothing.
 
@@ -387,7 +415,7 @@ Open Guardians from Start to create a Guardian or change its name, character, no
 - Deletion removes the links first, clears the Guardian's readable sessions, then clears its folder with `profile.md` last. A failed cleanup leaves the Guardian listed so deletion can be repeated. The empty folder reserves the ID.
 - The next base context read or `overseer` call from a deleted session reports that the session was removed. Saving a Guardian note requires the profile.
 - **Not built.** Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".
-- **Not built.** Its open letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or removes them. Repositories are not touched.
+- **Not built.** Its unfinished letters stay, and [Inbox](console.md#interactive-pages) marks them. The owner gives them to another Guardian or deletes them. Letters for a repository that it had taken are new again. Repositories are not touched.
 
 ## What the Guardian must do
 
