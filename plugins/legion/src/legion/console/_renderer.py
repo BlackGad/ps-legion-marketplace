@@ -208,9 +208,8 @@ class Renderer:
             else:
                 lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
         if self.width is not None and self.width > 2 and not piece.headers:
+            self._stack_wide_rows(piece, lines, console)
             for index, row in enumerate(piece.rows):
-                if len(row) > 1 and lines[index][0].cell_len > self.width:
-                    lines[index] = _stacked([Text()] * len(row), [[row]], self.width, console, tight=False)
                 if len(row) == 1 and row[0].mark == "bullet" and (indent := cell_len(_style.MARKS["bullet"]) + 1) < self.width:
                     text = lines[index][0]
                     wrapped = text.wrap(console, self.width, overflow="fold")
@@ -385,6 +384,9 @@ class Renderer:
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
         if (aligned := self._aligned_rows(piece, console)) is not None:
+            if not piece.headers:
+                self._stack_wide_rows(piece, aligned, console)
+                return [line for row in aligned for line in row]
             lines = aligned[0]
             for index, row in enumerate(aligned[1:]):
                 if piece.separate_rows and index:
@@ -393,6 +395,13 @@ class Renderer:
             return lines
         assert self.width is not None
         return _stacked([_text(header, _style.HEADER) for header in piece.headers], [[row] for row in piece.rows], self.width, console, tight=False)
+
+    def _stack_wide_rows(self, piece: ListPiece, lines: list[list[Text]], console: Console) -> None:
+        if self.width is None:
+            return
+        for index, row in enumerate(piece.rows):
+            if len(row) > 1 and any(line.cell_len > self.width for line in lines[index]):
+                lines[index] = _stacked([Text()] * len(row), [[row]], self.width, console, tight=False)
 
     def _aligned_rows(self, piece: ListPiece, console: Console) -> list[list[Text]] | None:
         headers = [_text(header, _style.HEADER) for header in piece.headers]
@@ -404,15 +413,15 @@ class Renderer:
                 cells.extend([] for _ in range(columns - len(row)))
                 rows.append(cells)
             widths = _widths(headers, [_physical_rows(row) for row in rows])
-            if self.width is None or not headers:
+            if self.width is None:
                 break
-            for index, column in enumerate(zip(*piece.rows, strict=True)):
-                if any(cell.word_limit for cell in column):
+            for index in range(columns):
+                if any(row[index].word_limit for row in piece.rows if index < len(row)):
                     available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
-                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain), available))
+                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain) if headers else 0, available))
                     for row in rows:
                         row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
-            if sum(widths) + 2 * (len(widths) - 1) <= self.width:
+            if not headers or sum(widths) + 2 * (len(widths) - 1) <= self.width:
                 break
         else:
             return None

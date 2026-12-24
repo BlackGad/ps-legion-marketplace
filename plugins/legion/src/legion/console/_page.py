@@ -1,3 +1,4 @@
+import asyncio
 import ctypes
 import os
 import sys
@@ -10,10 +11,12 @@ from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.completion import PathCompleter
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyPressEvent
+from prompt_toolkit.key_binding.bindings.completion import generate_completions
 from prompt_toolkit.layout import (
     BufferControl,
     FormattedTextControl,
@@ -58,13 +61,15 @@ class Page[T]:
         previews: Mapping[str, Cell] | None = None,
         refresh: Callable[[Callable[[], None]], None] | None = None,
         scroll_view: bool = False,
+        back: str = "",
     ) -> Callable[[], T | None] | None:
         # Exit and Back close the page directly, as does Escape on a child page.
         def close() -> None:
             return None
 
-        leave = "Leave" if first else "Back"
-        groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell("Exit" if first else "Back", role="side"), close, enter=leave)], rule=True)]
+        leave = back or ("Leave" if first else "Back")
+        last = back or ("Exit" if first else "Back")
+        groups: list[ActionGroup[T | None]] = [*self.groups, ActionGroup([Action("", Cell(last, role="side"), close, enter=leave)], rule=True)]
         actions = {action.id: action for group in groups for action in group.actions if action.run is not None}
         order = list(actions)
         at = selected if selected and selected in actions else order[0]
@@ -274,9 +279,41 @@ class Page[T]:
             result.result()
         return result
 
-    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None, prefill: bool = False, prompt: str = "") -> str | None:
-        buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None)
+    # Shows the view until `done` answers yes or the owner goes back.
+    def watch(self, done: Callable[[], bool], *, interval: float = 1.0) -> None:
         keys = PageKeys()
+
+        def back(event: KeyPressEvent) -> None:
+            event.app.exit()
+
+        keys.bind("enter", "", back, hint=False)
+        keys.bind("escape", "Back", back, eager=True)
+        keys.cancel()
+        groups = [ActionGroup([Action("", Cell("Back", role="side"), lambda: None)], rule=True)]
+        render_group = self._group_renderer(groups)
+        back_line = Window(FormattedTextControl(lambda: self._rows(groups, "", render_group), focusable=True), dont_extend_height=True, always_hide_cursor=True)
+        layout = Layout(HSplit([self._view_window(lambda: self.view), back_line, Window(), keys.window(self.color)]), focused_element=back_line)
+
+        async def wait() -> None:
+            app = get_app()
+            # The answer comes from another process, so ask again and again.
+            while True:
+                if await asyncio.to_thread(done):
+                    break
+                await asyncio.sleep(interval)
+            if not app.is_done:
+                app.exit()
+
+        def start() -> None:
+            get_app().create_background_task(wait())
+
+        self._run(layout, keys, start=start)
+
+    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None, prefill: bool = False, prompt: str = "", folders: bool = False) -> str | None:
+        buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None, completer=PathCompleter(only_directories=True) if folders else None)
+        keys = PageKeys()
+        if folders:
+            keys.bind("tab", "Complete folder", generate_completions)
 
         def enter(event: KeyPressEvent) -> None:
             value = buffer.text if prefill or prompt else (buffer.text.strip() if buffer.text else default)
@@ -362,7 +399,14 @@ class Page[T]:
         keys.bind(["pageup", "pagedown"], "Read letter", scroll)
         return window
 
-    def _run[R](self, layout: Layout, keys: PageKeys, *, after_render: Callable[[Application[R]], None] | None = None) -> R:
+    def _run[R](
+        self,
+        layout: Layout,
+        keys: PageKeys,
+        *,
+        after_render: Callable[[Application[R]], None] | None = None,
+        start: Callable[[], None] | None = None,
+    ) -> R:
         depth = None if self.color else ColorDepth.DEPTH_1_BIT
         app: Application[R] = Application(
             layout=layout,
@@ -373,7 +417,7 @@ class Page[T]:
             after_render=after_render,
         )
         app.ttimeoutlen = 0.1
-        return app.run()
+        return app.run(pre_run=start)
 
 
 def confirm_danger(box: DangerBox, *, color: bool) -> bool:
