@@ -309,7 +309,7 @@ class Page[T]:
 
         self._run(layout, keys, start=start)
 
-    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None, prefill: bool = False, prompt: str = "", folders: bool = False) -> str | None:
+    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], object] | None = None, prefill: bool = False, prompt: str = "", folders: bool = False) -> str | None:
         buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None, completer=PathCompleter(only_directories=True) if folders else None)
         keys = PageKeys()
         if folders:

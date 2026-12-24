@@ -40,7 +40,7 @@ from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
 if TYPE_CHECKING:
-    from legion.services.strategy._write import Change, Snapshot
+    from legion.services.strategy._write_models import Change, Snapshot
 
 LOG_SIZE = 1000
 LOST = "Legion's tag record is missing or unreadable; run legion repair"
@@ -270,10 +270,9 @@ class StrategySession:
             if digest != (row.hash if row else None):
                 raise StrategyError(f"{name} changed between scan and write; try again")
             if change.move and path in removed and digest is not None:
-                source, destination = change.move
                 absolute = self.state / path
-                if absolute.is_relative_to(source):
-                    moved = (destination / absolute.relative_to(source)).relative_to(self.state).as_posix()
+                if absolute.is_relative_to(change.move.source):
+                    moved = (change.move.destination / absolute.relative_to(change.move.source)).relative_to(self.state).as_posix()
                     hashes.setdefault(moved, digest)
         files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()

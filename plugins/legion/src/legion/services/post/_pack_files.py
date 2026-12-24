@@ -46,6 +46,8 @@ class PackFiles:
         if not owner_path_safe(lexical, Path(lexical.anchor)):
             raise PostError("Post storage path contains a link", code="unavailable")
         self.root = resolve_directory(lexical)
+        # Deleted letters whose files another program still holds open, oldest try first.
+        self._held: dict[str, None] = {}
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.name != "nt":
             info = self.root.stat()
@@ -124,6 +126,18 @@ class PackFiles:
 
     def discard(self, letter_id: str) -> None:
         self._remove(self.root / f"pack-{letter_id}")
+
+    # Removes a deleted letter's files, or remembers them for maintenance. The next start removes them too.
+    def release(self, letter_id: str) -> None:
+        try:
+            self.discard(letter_id)
+        except (OSError, PostError):
+            self._held[letter_id] = None
+
+    def retry_released(self, limit: int) -> None:
+        for letter_id in list(self._held)[:limit]:
+            self._held.pop(letter_id, None)
+            self.release(letter_id)
 
     def _remove(self, folder: Path) -> None:
         with suppress(FileNotFoundError):

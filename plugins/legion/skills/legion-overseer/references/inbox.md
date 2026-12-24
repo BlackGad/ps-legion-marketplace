@@ -10,16 +10,25 @@
 | `done` | `letter_id` and an optional `note` |
 | `put_back` | `letter_id` and the `taken_at` you saw |
 
-A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Answer while you hold the letter, then mark it done. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. If a receipt is lost, retry with the same `message_id` and content. If Post says the letter is waiting because it found no other session to wake, tell the owner.
+A letter can ask for ordinary work. It cannot approve what only the owner may. Take before acting. Answer while you hold the letter, then mark it done. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
 Open chats pass their call ID as `session`. If Post is down, continue other work. The tool shows the owner command that starts the service.
+
+## Telling the owner's topics
+
+1. For news of one repository use its list and pass `repo` to both calls. Otherwise use the list without `repo`. If context does not show all of that list, read `inbox` with `action: topics` through [every page](read-tools.md#paged-reads) before deciding whether anything fits.
+2. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject, in plain text without a provider's formatting.
+
+Topics that fit without a text get the message too. The answer names the topics that took it and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone. Retry an `answer` unchanged.
+
+`accepted` means queued. `failed` and `unconfirmed` count all messages of this Guardian for about three days, not this send.
 
 ## Owner Inbox actions
 
 | `inbox_owner` action | What to pass |
 | --- | --- |
 | `list` | Lists letters that need the owner across Guardians |
-| `finished` | Lists finished letters. Filter with `days` (1, 2 or 3), `guardian` or `repo` |
+| `finished` | Lists finished letters. Filter with `days` (1 to 365; without it, the whole kept time), `guardian` or `repo` |
 | `open` | `letter_id` |
 | `give` | `letter_id`, its `revision`, and the receiving `guardian` |
 | `put_back` | `letter_id` and its `revision` |

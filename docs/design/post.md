@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing and the outgoing queue. Own programs connect through the local HTTP door. A test channel uses Post's Python interface. Owner messages through [channels](channels.md) use their existing path.
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing, sending to topics from a session and the outgoing queue. Own programs connect through the local HTTP door. A test channel uses Post's Python interface. Owner messages through [channels](channels.md) use their existing path.
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -65,7 +65,7 @@ If a capability goes away later, a purpose that needs it stops and `legion` show
 
 ## Who gets a message
 
-**Built** in Post. Guardian tools and context are **not built**.
+**Built.**
 
 A Guardian sends one message and does not name topics. Post finds them. Three checks decide, and all three must pass:
 
@@ -102,6 +102,8 @@ sequenceDiagram
     P-->>G: accepted for main, shop and releases
     P->>T: deliver
 ```
+
+The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
 
 The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
 
@@ -267,7 +269,7 @@ If Post cannot find the message being answered, it delivers the letter as anothe
 
 ## The life of a letter
 
-**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for three days. The owner can read, give, put back and delete letters in Inbox.
+**Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for [the time the owner chose](#looking-back). The owner can read, give, put back and delete letters in Inbox.
 
 ```mermaid
 stateDiagram-v2
@@ -275,7 +277,7 @@ stateDiagram-v2
     New --> Taken: a session takes it
     Taken --> New: put back or its session is deleted
     Taken --> Done: the session finishes it
-    Done --> [*]: after three days
+    Done --> [*]: after the chosen time
     New --> [*]: owner deletes
     Taken --> [*]: owner deletes
     Taken --> New: owner gives it to another Guardian
@@ -287,7 +289,7 @@ stateDiagram-v2
 | --- | --- |
 | New | It waits without expiring. Nobody has to be running |
 | Taken | One session has it. Post records its Guardian, session, conversation and time. There is no time limit or renewal |
-| Done | The session finished it and may leave a note. The letter and its files stay for [three days](#looking-back) |
+| Done | The session finished it and may leave a note. The letter and its files stay for [the chosen time](#looking-back) |
 
 ### Who takes a letter
 
@@ -336,20 +338,26 @@ You:    Give the first one to Stone and delete the other
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
 - On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one. Inbox offers the same. A letter alone cannot ask for this. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
-- Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. Post keeps the original sender and address for repeat checks.
+- Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
 ### Looking back
 
-Three days after a letter is done, Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
+A finished letter can be read for the number of days that the owner chose on the [Options page](console.md#interactive-pages), 3 by default and at most 365. Then Post deletes it with its text, files and record. There is no longer history, so storage does not grow with every letter. Letters that are not done stay as long as they need.
 
-**Built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
+The number counts at once, also while the Legion service runs: a letter whose time is over is hidden from the next call. Lists and context only read. Maintenance deletes the letters and their files in small parts, and reads the number again for each part. While the settings file is missing or cannot be read, nothing is deleted. Before fewer days delete letters, the page shows how many and asks.
+
+The number changes only how long a finished letter can be read. Post tries to send and keeps the results of sending for three days, whatever the number is.
+
+Every accepted letter, from a Guardian or a channel, leaves a receipt: the sender, the message ID, the letter ID, a fingerprint of the destination, reply and content, and the time. It has no text and no name. For three days from the arrival, the same content gets the first answer and other content is a conflict, whatever happened to the letter. After that the same message ID is a new message. The letter keeps its message ID.
+
+**Built.** Within this time the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
 - the text and file details. Post checks a file's digest when it sends the full file
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
+Looking back changes nothing. The owner can delete a finished letter before its time is over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. The [receipt](#looking-back) stays. To have the work done again, the owner asks for a new letter.
 
 ## Addresses and access
 
@@ -407,7 +415,7 @@ sequenceDiagram
     P-->>S: Accepted with letter ID
 ```
 
-A unique sender Guardian and message ID decide concurrent repeats. The same destination, reply and logical manifest return the first receipt after Post checks the attachments. A change gives a conflict. Database writes finish independently of the connection.
+The receipt of a sender Guardian and message ID decides concurrent repeats. The same destination, reply and logical manifest return the first letter ID after Post checks the attachments. A change gives a conflict. Database writes finish independently of the connection.
 
 | Interruption | Recovery |
 | --- | --- |
@@ -418,13 +426,13 @@ A unique sender Guardian and message ID decide concurrent repeats. The same dest
 | Packs exist and the index is missing, empty, unreadable or incompatible at startup | Preserve the files and refuse Post calls. Status reports that Post is unavailable. Host management stays available |
 | The index cannot be opened during a call because of a passing storage error | Report the error for the call and try the index again on the next call |
 
-Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove a finished pack because a file is open, it keeps the row for a later attempt.
+Post needs a local filesystem. It opens under the existing host lock and checks index integrity before recovery. It flushes the files before publishing their folder. On POSIX it also syncs the directories. Cleanup preserves folders with unexpected or linked entries. If Post cannot remove the pack of a deleted letter because a file is open, maintenance tries again, and so does the next start.
 
 **Not built.** An update stops before replacing an incompatible store with waiting mail or outgoing entries. An update that stops names the waiting letters. A message written before such an update is not an order. After the owner finishes that work, an update can delete the finished packs and receipts.
 
 ## Reading and handling
 
-**Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. Three days after a letter is done it is no longer readable and its message ID can be used again. Post prunes one expired pack at a time on startup and during use. New and taken letters stay.
+**Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. A done letter can be read for [the chosen time](#looking-back). New and taken letters stay.
 
 ### Internal HTTP operations
 
@@ -643,7 +651,7 @@ The owner is told on the computer when a right changes.
 
 ## Carrying messages out
 
-**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries, delete letters whose time is over and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
 
 **Built** for own-program HTTP and the channel pages. Menu actions and emojis are **not built**.
 

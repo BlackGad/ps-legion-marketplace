@@ -1,9 +1,7 @@
-import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
 
@@ -12,13 +10,13 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
-    KEEP_SECONDS,
     Outgoing,
     carries,
     queue_message,
 )
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
+from legion.services.post._receipts import RECEIPT_SECONDS, fingerprint
 from legion.services.post._staged_pack import PackManifest, StagedPack, stage_pack
 from legion.services.post._submission import Submission
 from legion.services.post._topic_catalog import Addresses, TopicCatalog
@@ -30,10 +28,6 @@ from legion.services.post._topic_data import (
     SendReceipt,
     SkippedTopic,
 )
-
-
-def fingerprint(*values: str | None) -> str:
-    return sha256(json.dumps(values, ensure_ascii=True).encode()).hexdigest()
 
 
 class ReceiptCounts(TypedDict):
@@ -48,6 +42,13 @@ class TopicPost:
         self.catalog = catalog
         self.clock = clock
         self.outgoing = outgoing
+
+    # Only reads, so a session's context never holds up a writer.
+    def preview(self, reader: Reader, place: Path | None, wait: float) -> Filters:
+        repository = self.catalog.repository(place)
+        addresses = self.catalog.addresses()
+        with self.index.connection(wait=wait) as db:
+            return self.current(db, reader, repository, self.reachable(self.catalog.topics(db), addresses, reader, repository))
 
     def filters(self, reader: Reader, place: Path | None) -> Filters:
         repository = self.catalog.repository(place)
@@ -86,7 +87,7 @@ class TopicPost:
             with suppress(OSError, RuntimeError, ValueError):
                 path = resolve_directory(path) if path.is_absolute() else path
         digest = fingerprint(os.path.normcase(str(path)) if path is not None else None, message.reply_to, pack.digest)
-        cutoff = self.clock() - KEEP_SECONDS
+        cutoff = self.clock() - RECEIPT_SECONDS
         with self.index.connection() as db:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior
@@ -100,7 +101,11 @@ class TopicPost:
             current = self.current(db, reader, repository, reachable)
             counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                return SendReceipt(message_id=message.id, status="current", current=current, **counts)
+                if message.reply_to is None:
+                    answer = "Nothing sent. Judge again by this list and send with its version, or stop if your reason to send is gone."
+                else:
+                    answer = "Nothing sent. Retry answer with the same letter_id, message_id and content."
+                return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
             route = None
             if message.reply_to is not None:
                 route = self.way_back(db, reader, message.reply_to, addresses)

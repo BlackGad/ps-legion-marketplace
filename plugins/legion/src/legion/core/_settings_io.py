@@ -68,6 +68,14 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
     return _load(home, references=references)
 
 
+# None while the settings are missing or unreadable, so nothing is deleted on a guess.
+def finished_letter_days(home: Path) -> int | None:
+    try:
+        return load_unchecked(home).finished_letter_days
+    except (SettingsError, OSError):
+        return None
+
+
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.
 def save_locked(home: Path, settings: PersonalisationSettings, *, verify: Callable[[], bool] | None = None) -> None:
     if settings.schema_uri is not None:

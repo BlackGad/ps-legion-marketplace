@@ -27,7 +27,7 @@ from legion.host._post_form import PostForm
 from legion.host._post_metadata import read_metadata
 from legion.host._post_notices import PostNotices, Wake
 from legion.host._post_submission import PostSubmission, TopicSubmission
-from legion.host._post_summary import mail_summary
+from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
@@ -44,6 +44,7 @@ from legion.services.post import (
 )
 from legion.services.post._inbox import Inbox
 from legion.services.post._inbox_models import (
+    ExpiringLetters,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -57,6 +58,17 @@ from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 _LETTERS = "/post/letters"
+# A sound topic lookup ends a moment after the letters. A slow one costs them no more than this.
+_TOPIC_GRACE_SECONDS = 0.02
+
+
+async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
+    if asyncio.get_running_loop().time() < deadline:
+        # These lines are optional. No failure of theirs may cost the letters.
+        with suppress(Exception):
+            async with asyncio.timeout_at(deadline):
+                return await asyncio.to_thread(operation)
+    return None
 
 
 class PostDoor:
@@ -197,20 +209,29 @@ class PostDoor:
         except (ValueError, TypeError, RecursionError):
             raise PostError("Post needs a repository path") from None
 
-        def read() -> str:
-            reader = self.reader(self.verify(request), include_repositories=False)
-            post = self.require_post()
-            return mail_summary(post, self.stores.sessions, reader, repository)
+        def identify() -> Reader:
+            return self.reader(self.verify(request), include_repositories=False)
 
-        summary = await self.work(read)
-        if repository is None and loop.time() < deadline:
-            with suppress(TimeoutError, OSError, ValueError):
-                async with asyncio.timeout_at(deadline):
-                    attention = await asyncio.to_thread(self.require_post().inbox_ids, self.known_inbox_address)
-                if attention.count:
-                    words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"
-                    more = f" · {attention.count - len(attention.ids)} more" if attention.count > len(attention.ids) else ""
-                    return f"{attention.count} {words} you. IDs: {', '.join(attention.ids)}{more}\n{summary}"
+        reader = await self.work(identify)
+        post = self.require_post()
+        # Topic lines are read beside the letters.
+        wait = deadline - loop.time()
+        lookup = asyncio.create_task(before(deadline, lambda: topic_summary(post, reader, repository, wait)))
+        try:
+            summary = await self.work(partial(mail_summary, post, self.stores.sessions, reader, repository))
+            attention = await before(deadline, lambda: post.inbox_ids(self.known_inbox_address)) if repository is None else None
+            await asyncio.wait([lookup], timeout=max(min(_TOPIC_GRACE_SECONDS, deadline - loop.time()), 0))
+            topics = lookup.result() if lookup.done() else None
+        finally:
+            lookup.cancel()
+        if topics is None:
+            summary = f"{summary}\n{TOPICS_LATE}"
+        elif topics:
+            summary = f"{summary}\n{topics}"
+        if attention is not None and attention.count:
+            words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"
+            more = f" · {attention.count - len(attention.ids)} more" if attention.count > len(attention.ids) else ""
+            return f"{attention.count} {words} you. IDs: {', '.join(attention.ids)}{more}\n{summary}"
         return summary
 
     def read_as(self, request: Request) -> Reader:
@@ -303,14 +324,14 @@ class PostDoor:
 
         return Inbox(post, self.known_inbox_address, activity)
 
-    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         return await self.inbox_request(request, owner=True)
 
-    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         await self.work(partial(self.verify, request))
         return await self.inbox_request(request, owner=False)
 
-    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         body = await read_metadata(request)
         try:
             query = InboxRequest.model_validate_json(body)
@@ -319,14 +340,16 @@ class PostDoor:
         post = self.require_post()
         inbox = self.inbox(post)
 
-        def perform() -> InboxListing | InboxLetter | InboxChanged:
+        def perform() -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters:
             action = query.action
             if owner and action == "count":
                 return InboxListing(letters=[], total=post.inbox_ids(self.known_inbox_address).count)
             if action in ("list", "finished") or (owner and action == "all"):
                 return inbox.list(query, owner=owner)
-            if owner and action == "delete_finished" and query.read_at is not None:
-                return InboxChanged(changed=post.inbox_delete_finished(query.read_at))
+            if owner and action == "expiring" and query.days is not None:
+                return post.inbox_expiring(query.days)
+            if owner and action == "delete_finished" and query.oldest is not None and query.read_at is not None:
+                return InboxChanged(changed=post.inbox_delete_finished(query.oldest, query.read_at))
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:

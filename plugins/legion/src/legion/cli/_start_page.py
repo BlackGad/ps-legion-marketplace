@@ -148,6 +148,15 @@ def _open_inbox(stores: Stores, color: bool) -> None:
         ).show()
 
 
+def _open_options(home: Path, color: bool) -> None:
+    from legion.cli._finished_letters_option import FinishedLettersOption
+    from legion.cli._options_page import OptionsPage
+    from legion.host._post_client import PostClient, post_http
+
+    with post_http(30) as http:
+        OptionsPage([FinishedLettersOption(home, PostClient(http, home), color=color)], color=color).show()
+
+
 def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None, Agent | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
@@ -212,6 +221,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
             report_action("Limits", LimitsReport(stores.home, command=command)),
             Action("Status", Cell("Status", role="hint"), partial(actions.run, "Status", open_status), enter="Open"),
             Action("Inbox", Cell("Inbox", role="hint"), partial(actions.run, "Inbox", partial(_open_inbox, stores, color)), enter="Open"),
+            Action("Options", Cell("Options", role="hint"), partial(actions.run, "Options", partial(_open_options, stores.home, color)), enter="Open"),
         ],
         "Legion views",
     )

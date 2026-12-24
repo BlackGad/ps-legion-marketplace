@@ -9,6 +9,7 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `$schema` | The Python settings writer normalizes the stable editor URL; runtime uses the bundled schema. |
 | `schemaVersion` | Status checks the bundled runtime format. |
 | `reread_hours` | Turn-end hook interval for overseers. Use a nonnegative integer. The default is 2 hours. Zero disables periodic rereads and still allows rereads for owner edits. |
+| `finished_letter_days` | Days that finished letters can be read. A whole number from 1 to 365, default 3. Only the owner changes it, on the Options page of `legion`. |
 | `agents[].id` | Account operations, `legion --account <id>` and member runs select the account by id. |
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. |
 | `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. |

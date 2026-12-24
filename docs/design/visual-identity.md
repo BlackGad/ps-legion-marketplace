@@ -135,6 +135,7 @@ Legion views ──────────────────────�
   Limits
   Status      1 problem
   Inbox       2 letters need you
+  Options
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
@@ -823,9 +824,25 @@ Actions ────────────────────────
 
 - For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
 - A finished letter shows who finished it and the note, muted.
-- Enter on a line of Show changes that filter.
+- Enter on a line of Show changes that filter. Days starts with the whole kept time and offers shorter ones.
 - "Delete all finished letters" includes the letters hidden by the filters. Its number counts the letters when the page was read.
 - The file summary shows the count and total size. Each file has its own action. Opening it asks for confirmation with its full name.
+
+### Options
+
+**Built.**
+
+```text
+Options ───────────────────────────────────────────────────────────────
+❯ Keep finished letters     3 days
+  How long you can read them in the Inbox.
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Change · [Esc] Back
+```
+
+Enter asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 
 ## Where the look lives
 

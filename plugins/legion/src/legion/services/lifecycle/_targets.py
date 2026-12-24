@@ -3,9 +3,14 @@
 import hashlib
 import os
 import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from legion.core._apply import Say
+import click
+
+from legion.core._apply import Failure, Plan, Say
 from legion.core._home import (
     full_path,
     home_path,
@@ -22,9 +27,10 @@ from legion.core._settings_models import (
     PluginManifest,
     PluginPin,
     ToolDescriptor,
+    ToolsCatalog,
     placement,
 )
-from legion.core._skill_limits import load_skill
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import local_bin_command, registered_command
 from legion.services.dispatch._security import SecurityError
@@ -100,6 +106,52 @@ def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *,
         if key not in targets or targets[key][1] is None:
             targets[key] = folder, command
     return list(targets.values())
+
+
+@dataclass(frozen=True)
+class RemovalTarget:
+    tool: CatalogTool
+    folder: Path
+    command: str | None
+    wiki_account: str | None
+
+
+@dataclass(frozen=True)
+class UpdateTarget:
+    tool: str
+    name: str
+    say: Say
+
+    @property
+    def label(self) -> str:
+        return f"{self.tool} for {self.name}"
+
+    @classmethod
+    def for_folder(cls, home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> "UpdateTarget":
+        account = next(
+            (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(account_folder(home, agent), folder)),
+            None,
+        )
+        name = f"{account} ({folder})" if account else str(folder)
+        return cls(tool_label(entry.id), name, partial(click.echo, err=True))
+
+    def record_failure(self, changes: Plan, error: Exception) -> None:
+        reason = " ".join(str(error).split())
+        self.say(f"{self.label} check failed. {reason.rstrip('.')}.")
+        changes.failures.append(Failure(self.label, reason))
+
+
+def removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[RemovalTarget]:
+    wiki_accounts: dict[tuple[str, str], str] = {}
+    if settings.knowledge_enabled:
+        for agent in settings.agents:
+            if placement(agent) == "local":
+                wiki_accounts.setdefault((agent.tool, folder_key(account_folder(home, agent))), agent.id)
+    for entry in catalog.tools:
+        for folder, command in folders(home, entry, settings):
+            account = wiki_accounts.get((entry.id, folder_key(folder)))
+            wiki_account = account if account is not None and not is_default_folder(home, entry, folder) else None
+            yield RemovalTarget(entry, folder, command, wiki_account)
 
 
 def plugin_names(pin: PluginPin) -> dict[str, str]:
