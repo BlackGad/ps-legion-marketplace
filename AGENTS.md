@@ -50,7 +50,7 @@ A settings field exists only if a script reads it, so every field has a runtime 
 
 ## Release
 
-Versions and the changelog are made by the release workflow. Task branches and pull requests never change `version` in the three `plugin.json` files and never edit `CHANGELOG.md`. The release workflow keeps one release pull request open; the owner merges it to tag `vX.Y.Z` and publish the GitHub Release. The overseer adds a short "What is new" summary and any one-time upgrade steps to the GitHub Release notes once the tag is published, without being asked, and never edits the release pull request body.
+Versions and the changelog are made by the release workflow. Task branches and pull requests never change `version` in the three `plugin.json` files and never edit `CHANGELOG.md`. The release workflow keeps one release pull request open; the owner merges it to tag `vX.Y.Z` and publish the GitHub Release. The `stable` branch follows once main's unit and integration tests pass on that commit. The overseer adds a short "What is new" summary and any one-time upgrade steps to the GitHub Release notes once the tag is published, without being asked, and never edits the release pull request body.
 
 ## Tests
 
