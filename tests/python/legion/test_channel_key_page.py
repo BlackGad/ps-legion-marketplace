@@ -1,6 +1,7 @@
 # The page that shows a new key: every way off it, and small windows.
 
 import io
+import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -46,8 +47,9 @@ _LEFT_SCREEN = "\x1b[?1049l"
 
 @pytest.mark.parametrize("ending", ["connected", "escape", "interrupt", "expired", "stopped", "rotated"])
 def test_the_key_leaves_the_screen_with_its_page(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore, service: Callable[[], None], ending: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: TestClient, channels: ChannelClient, store: MailStore, service: Callable[[], None], caplog: pytest.LogCaptureFixture, ending: str
 ) -> None:
+    caplog.set_level(logging.DEBUG)
     add(channels, client)
     keys: list[str] = []
     says = {
@@ -101,6 +103,8 @@ def test_the_key_leaves_the_screen_with_its_page(
     if ending == "rotated":
         claimed = "Connected" in everything[everything.index(says[ending]) - 200 : everything.index(says[ending])]
         assert not claimed
+    if keys[0] in caplog.text + client.get("/post/owner/channels").text:
+        pytest.fail("the key is in a log or in the list of channels")
     for path in tmp_path.rglob("*"):
         if path.is_file() and path.name != "service.lock" and keys[0].encode() in path.read_bytes():
             pytest.fail(f"the key is in {path.name}")

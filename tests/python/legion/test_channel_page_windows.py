@@ -100,22 +100,25 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "Capabilities")
+        screen.step(ENTER, "Channel name")
+        switch_on("emojis")
+        screen.step("-two" + ENTER, "Fern-two")
         # The other window switches files on while this one still shows them off: the owner asked for on.
         switch_on("files")
         screen.step(UP * 7 + ENTER, "✓ files")
         screen.press(ESC)
         screen.see("Connect a channel")
         # Name, outside topics, then shop.
-        screen.step(DOWN * 2 + ENTER, "Fern / shop")
+        screen.step(DOWN * 2 + ENTER, "Fern-two / shop")
         screen.step(ENTER, "Topic name")
         elsewhere(what_to_send="only releases")
-        screen.step("-news" + ENTER, "Fern / shop-news")
+        screen.step("-news" + ENTER, "Fern-two / shop-news")
         screen.step(DOWN * 2 + ENTER, "Which repositories?")
         elsewhere(repositories=frozenset({blog}))
         screen.step(DOWN + ENTER, "Tab completes it")
         screen.step(str(shop) + ENTER, "Use this repository")
         screen.step(ENTER, "Which repositories?")
-        screen.step(ESC, "Fern / shop-news")
+        screen.step(ESC, "Fern-two / shop-news")
         screen.step(DOWN + ENTER, "Which Guardians?")
         elsewhere(guardians=frozenset({"river"}))
         # Any Guardian, River, Stone.
@@ -127,7 +130,8 @@ def test_two_windows_keep_each_others_changes(monkeypatch: pytest.MonkeyPatch, t
     assert (topic.name, topic.what_to_send) == ("shop-news", "only releases")
     assert topic.repositories == frozenset({shop.resolve(), blog.resolve()})
     assert topic.guardians == frozenset({"river", "stone"})
-    assert "files" in config(store).capabilities.outgoing
+    assert config(store).name == "Fern-two"
+    assert {"files", "emojis"} <= config(store).capabilities.outgoing
 
 
 @pytest.mark.parametrize(
@@ -309,7 +313,11 @@ def test_the_mode_row_and_failed_changes(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "delete topic shop")
+        # Name, outside topics, add, then the failed change.
+        screen.step(DOWN * 3 + ENTER, "Sent again")
         screen.press(ESC + ESC)
 
     output = drive(monkeypatch, tmp_path, act)
     assert re.search(r"Mode\b", output) is None
+    [retry] = client.get("/channel/entries", headers=program(key)).json()
+    assert retry["id"] != command["id"]
