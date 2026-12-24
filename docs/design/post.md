@@ -673,7 +673,7 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
-In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` is the owner's word.** `sender` names anybody else who wrote it, and `forwarded: true` marks text that the owner only passed on. Both make the message information. So a program that several people write to names everyone except the owner. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` and without `forwarded: true` is the owner's word.** `sender` names anybody else who wrote it. `forwarded: true` marks text that was passed on, or a writer that the program does not know. Both make the message information, and so does a blank name. A program leaves `sender` out only when the owner wrote the message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
@@ -726,7 +726,7 @@ A program gets the owner's changes as entries too:
 | `menu_update` | The whole [menu](#the-menu) |
 
 - A channel gets topic commands with topics mode and `mode_update` with both modes. Menu commands are **not built**.
-- A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
+- A command names the wanted state, so a repeat does no harm. When Post refuses the result of a `topic_add`, the topic exists already. Read the entry again: it is now a `topic_update`. A newer change of the same thing replaces a command that still waits.
 - The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
 - A channel carries out one command for a topic, records the result and then asks for the next one.

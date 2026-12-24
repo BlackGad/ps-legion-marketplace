@@ -229,6 +229,15 @@ def test_late_and_repeated_topic_results_and_resending_failed_commands(door: tup
     assert owner.post(f"{entries}/{resent['id']}/result", headers=access, json={"status": "done", "reason": "unavailable"}).status_code == 204
     assert owner.post(f"{_OWNER}/bridge/entries/{resent['id']}/resend").status_code == 409
     assert owner.get(entries, headers=access).json() == []
+    assert owner.put(topics, json={"id": "swapped", "name": "Before"}).status_code == 204
+    first = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
+    assert owner.put(topics, json={"id": "swapped", "name": "After"}).status_code == 204
+    second = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
+    assert owner.post(f"{entries}/{second}/result", headers=access, json={"status": "failed"}).status_code == 204
+    assert owner.post(f"{entries}/{first}/result", headers=access, json={"status": "done", "topic_id": "swapped-remote"}).status_code == 204
+    assert owner.post(f"{_OWNER}/bridge/entries/{second}/resend").status_code == 204
+    repeated = next(item for item in owner.get(entries, headers=access).json() if item["topic"] == "swapped")
+    assert (repeated["command"], repeated["name"], repeated["provider_topic"]) == ("topic_update", "After", "swapped-remote")
     assert owner.put(topics, json={"id": "gone", "name": "Gone"}).status_code == 204
     removed = next(item["id"] for item in owner.get(entries, headers=access).json() if item["topic"] == "gone")
     assert owner.delete(topics, params={"id": "gone"}).status_code == 204
@@ -353,6 +362,9 @@ def test_waiting_letters_count_per_topic_until_finished(door: tuple[TestClient, 
     assert bring("message-2", "first").status_code == 429
     store.finish(reader, first["letter_id"])
     assert bring("message-2", "first").json()["status"] == "accepted"
+    assert owner.put(f"{_OWNER}/bridge/topics", json={"name": "General", "purpose": "talk", "guardians": ["keeper"]}).status_code == 204
+    assert bring("message-4", "").json()["status"] == "accepted"
+    assert bring("message-5", "").status_code == 429
 
 
 @pytest.mark.parametrize("download", ["events", "file", "zip"])
@@ -466,8 +478,10 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
 @pytest.mark.parametrize(
     ("sender", "forwarded", "preview", "authority"),
     [
-        ("", False, "Bridge", "owner_word"),
-        ("", True, "Bridge", "information"),
+        (None, False, "Bridge", "owner_word"),
+        (None, True, "Bridge", "information"),
+        ("", False, "Bridge", "information"),
+        (" \u00a0\t", False, "Bridge", "information"),
         ("A" * 1000, False, "A" * 120, "information"),
         ("Reader\x1b[2J\u202e\nsecond line", True, "Reader [2J", "information"),
     ],
@@ -475,7 +489,7 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
 def test_a_named_sender_is_cleaned_and_never_the_owner(
     door: tuple[TestClient, FastAPI, MailStore],
     tmp_path: Path,
-    sender: str,
+    sender: str | None,
     forwarded: bool,
     preview: str,
     authority: str,

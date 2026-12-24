@@ -54,14 +54,12 @@ class LocalGuard:
 
     async def program_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         started = False
-        events = False
 
         async def send_program(message: Message) -> None:
-            nonlocal started, events
+            nonlocal started
             if message["type"] == "http.response.start":
                 log_refusal(message["status"])
                 started = True
-                events = Headers(raw=message.get("headers", [])).get("content-type", "").startswith("text/event-stream")
             await send(message)
 
         try:
@@ -88,7 +86,7 @@ class LocalGuard:
                     raise
                 if not started:
                     await JSONResponse({"detail": "Use the current program key"}, status_code=401)(scope, receive, send_program)
-                elif events:
+                elif scope["path"] == "/channel/events":
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                 else:
                     raise

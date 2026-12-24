@@ -604,3 +604,8 @@ def test_maintenance_signals_only_queue_changes_and_due_retries(tmp_path: Path) 
         post.maintain()
         post.maintain()
         assert signals == ["example"]
+        post.outgoing.record("example", entry.id, Result(status="retry", retry_at=clock.now + 2))
+        signals.clear()
+        clock.now += 5
+        post.maintain()
+        assert signals == ["example"]

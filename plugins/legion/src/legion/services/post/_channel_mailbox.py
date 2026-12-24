@@ -128,7 +128,7 @@ class ChannelMailbox:
         if item is not None and self.catalog.active(item) and item.topic.purpose != "follow":
             waiting = db.execute(
                 "SELECT count(*) FROM letters WHERE source_channel = ? AND source_topic IS ? AND state IN ('new', 'taken')",
-                [config.id, message.topic],
+                [config.id, item.topic.id],
             ).fetchone()[0]
             if waiting >= self.waiting_per_topic:
                 raise PostError("Wait for existing messages to be handled", code="rate")
@@ -157,8 +157,8 @@ class ChannelMailbox:
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None
         destination = Mailbox(guardian=guardian, repository=repository)
         self.files.publish(pack.folder, pack.id)
-        # Only the owner writes without a sender name.
-        own_text = not message.forwarded and not (message.sender or "").strip()
+        # Only the owner writes without a sender. A blank name is somebody whose name is unknown.
+        own_text = not message.forwarded and message.sender is None
         owner_word = talk and own_text and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
         insert_letter(
             db,
@@ -173,7 +173,7 @@ class ChannelMailbox:
             at=at,
             reply_to=answer["message_id"] if answer is not None else None,
             reply_session=(answer["session"] if answer is not None else item.last_session) if talk else None,
-            source_name=first_line_preview(message.sender or item.channel.name) or channel,
+            source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
             answer_missing=message.answers is not None and answer is None,

@@ -134,6 +134,12 @@ class Entry(PostData):
 
 
 @dataclass(frozen=True)
+class ReadyEntry:
+    id: str
+    due: float
+
+
+@dataclass(frozen=True)
 class SavedTopic:
     channel: Channel
     topic: Topic

@@ -26,6 +26,7 @@ from legion.services.post._topic_data import (
     Channel,
     Command,
     Entry,
+    ReadyEntry,
     Result,
     SavedTopic,
 )
@@ -93,7 +94,8 @@ class Outgoing:
         self.files = files
         self.catalog = catalog
         self.clock = clock
-        self.ready_ids: dict[str, set[str]] = {}
+        # Entry ID and due time, so a short retry counts as a change.
+        self.ready_entries: dict[str, set[ReadyEntry]] = {}
 
     @staticmethod
     def counts(db: sqlite3.Connection, guardian: str) -> dict[str, int]:
@@ -306,9 +308,14 @@ class Outgoing:
             ):
                 raise PostError("Choose the latest failed command", code="conflict")
             command = Command.model_validate_json(row["command"])
-            if not self.command_allowed(self.catalog.channel(db, channel), command, self.catalog.topic(db, channel, command.topic)):
+            topic = self.catalog.topic(db, channel, command.topic)
+            if not self.command_allowed(self.catalog.channel(db, channel), command, topic):
                 raise PostError("The channel cannot carry this command")
-            queue_command(db, channel, command, self.clock(), provider_id=row["provider_id"])
+            provider_id = row["provider_id"]
+            if command.kind == "topic_add" and topic is not None and topic.established:
+                command = command.model_copy(update={"kind": "topic_update"})
+                provider_id = topic.provider_id
+            queue_command(db, channel, command, self.clock(), provider_id=provider_id)
         self.catalog.signal(channel)
 
     def pending(self, channel: str) -> list[Entry]:
@@ -319,14 +326,14 @@ class Outgoing:
         at = self.clock()
         cutoff = at - KEEP_SECONDS
         addresses = self.catalog.addresses()
-        ready: dict[str, set[str]] = {}
+        ready: dict[str, set[ReadyEntry]] = {}
         with self.index.transaction() as db:
             topics = {(item.channel.id, item.topic.id or ""): item for item in self.catalog.refresh(db, addresses)}
             channels = {row["id"]: read_channel(row["data"]) for row in db.execute("SELECT id, data FROM channels WHERE removed = 0")}
             for row in db.execute("SELECT * FROM entries WHERE settled IS NULL").fetchall():
                 channel = row["channel"]
                 if self.check(db, row, at, topics.get((channel, row["topic"])), addresses, channels.get(channel)) and row["due"] <= at:
-                    ready.setdefault(channel, set()).add(row["id"])
+                    ready.setdefault(channel, set()).add(ReadyEntry(row["id"], row["due"]))
             db.execute("DELETE FROM message_ids WHERE entry IN (SELECT id FROM entries WHERE settled <= ?)", [cutoff])
             db.execute("DELETE FROM sends WHERE saved_at <= ?", [cutoff])
             db.execute("DELETE FROM entries WHERE settled <= ?", [cutoff])
@@ -342,8 +349,8 @@ class Outgoing:
                 with suppress(OSError, PostError):
                     self.files.discard(pack)
                     db.execute("DELETE FROM outgoing_packs WHERE id = ?", [pack])
-        previous = self.ready_ids
-        self.ready_ids = ready
+        previous = self.ready_entries
+        self.ready_entries = ready
         for channel in ready.keys() | previous.keys():
             if ready.get(channel) != previous.get(channel):
                 self.catalog.signal(channel)

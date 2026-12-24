@@ -11,7 +11,7 @@ from legion.services.post import (
 class ProgramMessage(PostData):
     id: str = Field(min_length=1, max_length=256)
     topic: str | None = None
-    sender: str | None = None  # Anyone but the owner. The message is then information.
+    sender: str | None = None  # Anyone but the owner, also with a blank name. The message is then information.
     forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
