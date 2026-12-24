@@ -12,6 +12,7 @@ from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder
 from legion.services.post import (
     Envelope,
+    Filters,
     Letter,
     Mailbox,
     PostError,
@@ -45,20 +46,23 @@ def with_post[T](ctx: ToolContext, operation: Callable[[PostClient], T]) -> T:
 
 async def inbox(
     ctx: ToolContext,
-    action: Literal["waiting", "read", "taken", "others", "save"] = "waiting",
+    action: Literal["waiting", "read", "taken", "others", "save", "topics"] = "waiting",
     letter_id: str | None = None,
     part_id: str | None = None,
     path: str | None = None,
+    repo: str | None = None,
     after: Annotated[int, Field(ge=0, lt=2**63)] = 0,
     limit: Annotated[int, Field(ge=1, le=100)] = 100,
-) -> InboxPage | Letter | SavedAttachment:
-    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment:
+) -> InboxPage | Letter | SavedAttachment | Filters:
+    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment | Filters:
         if action == "read" and letter_id:
             return post.read(letter_id)
         if action == "save" and letter_id and part_id and path:
             target = chat_folder(ctx.launch) / path
             post.save(letter_id, part_id, target)
             return SavedAttachment(path=str(target))
+        if action == "topics":
+            return post.filters(chat_folder(ctx.launch) / repo if repo is not None else None)
         if action in ("waiting", "taken", "others"):
             letters = post.list_letters(action, after, limit)
             return InboxPage(letters=letters, next=letters[-1].sequence if len(letters) == limit else None)
@@ -69,7 +73,7 @@ async def inbox(
 
 async def inbox_write(
     ctx: ToolContext,
-    action: Literal["send", "answer", "take", "done", "put_back"],
+    action: Literal["send", "answer", "tell_topics", "take", "done", "put_back"],
     letter_id: str | None = None,
     guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
     repo: str | None = None,
@@ -77,24 +81,30 @@ async def inbox_write(
     files: list[str] | None = None,
     message_id: str | None = None,
     note: str | None = None,
+    version: str | None = None,
+    text_ids: list[str] | None = None,
     taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
 ) -> PostReceipt | SendReceipt | Letter | Envelope:
     progress = progress_sender(ctx)
 
     def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope:
         folder = chat_folder(ctx.launch)
-        if action in ("send", "answer"):
+        if action in ("send", "answer", "tell_topics"):
             if not text.strip() and not files:
-                raise PostError("A letter needs text or files")
+                raise PostError("Post needs text or files")
             paths = [folder / path for path in files or []]
             if progress is not None and paths:
-                progress("Sending letter files...")
+                progress("Sending files...")
+            if action == "tell_topics":
+                assert version is not None  # Required by action validation.
+                repository = folder / repo if repo is not None else None
+                return post.send_topics(version, text, paths, message_id, repository=repository, text_ids=frozenset(text_ids or ()))
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
                 source = post.read(letter_id).envelope.source
                 if source is None:
-                    return post.answer_topic(letter_id, text, paths, message_id)
+                    return post.send_topics(post.filters(None).version, text, paths, message_id, reply_to=letter_id)
                 destination = source
             else:
                 if guardian is None and repo is None:
@@ -142,12 +152,18 @@ async def inbox_owner(
 def add_inbox_tools(server: FastMCP) -> None:
     server.add_tool(
         inbox,
-        description="List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced.",
+        description=(
+            "List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced. "
+            "topics: the list version and each text the owner's topics want for repo, with its ID."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )
     server.add_tool(
         inbox_write,
-        description="Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at.",
+        description=(
+            "Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at. "
+            "tell_topics sends news to the owner's topics, not a letter to a Guardian: pass the list version, every ID that fits and the repo it is about."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     server.add_tool(

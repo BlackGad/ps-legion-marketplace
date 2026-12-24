@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -11,6 +12,7 @@ from pydantic import (
 
 
 from legion.core._home import same_path
+from legion.services.post._clean_text import one_line, short_name
 
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
@@ -52,7 +54,7 @@ class Topic(PostData):
 class TopicRef(PostData):
     channel: str
     id: str | None
-    name: str
+    name: Annotated[str, AfterValidator(short_name)]
 
 
 class SkippedTopic(TopicRef):
@@ -61,7 +63,7 @@ class SkippedTopic(TopicRef):
 
 class FilterText(PostData):
     id: str
-    text: str
+    text: Annotated[str, AfterValidator(one_line)]
 
 
 class Filters(PostData):

@@ -7,6 +7,7 @@ from pydantic import (
     model_validator,
 )
 
+from legion.services.post._clean_text import printable
 from legion.services.post._part import Part
 
 METADATA_LIMIT = 64 * 1024**2
@@ -30,7 +31,7 @@ class Manifest(BaseModel):
         if not self.text.strip():
             return "(files only)"
         first = self.text[:120].splitlines()
-        return "".join(char if char.isprintable() or char == "\u200d" else " " for char in first[0]).strip()
+        return printable(first[0]).strip()
 
     @property
     def size(self) -> int:

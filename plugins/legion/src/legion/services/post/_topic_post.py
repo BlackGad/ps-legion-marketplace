@@ -100,7 +100,8 @@ class TopicPost:
             current = self.current(db, reader, repository, reachable)
             counts: ReceiptCounts = {"failed": current.failed, "unconfirmed": current.unconfirmed}
             if message.version != current.version or not message.text_ids.issubset({text.id for text in current.texts}):
-                return SendReceipt(message_id=message.id, status="current", current=current, **counts)
+                answer = "The list changed. Look at the new texts, choose the IDs again and send with this version."
+                return SendReceipt(message_id=message.id, status="current", current=current, answer=answer, **counts)
             route = None
             if message.reply_to is not None:
                 route = self.way_back(db, reader, message.reply_to, addresses)

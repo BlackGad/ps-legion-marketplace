@@ -114,9 +114,7 @@ class PostClient:
             raise PostError(f"Post did not answer.{retry}") from None
 
     def summary(self, repository: Path | None) -> str:
-        # Use an explicit JSON null for the base context.
-        content = b"null" if repository is None else TypeAdapter(Path).dump_json(repository)
-        with self.request("POST", "/post/summary", content=content) as response:
+        with self.request("POST", "/post/summary", content=place_body(repository)) as response:
             return TypeAdapter(str).validate_json(response.read())
 
     def list_letters(self, view: MailView, after: int, limit: int) -> list[Envelope]:
@@ -153,18 +151,31 @@ class PostClient:
         retry = f" To retry, send the same letter with {retry_id}."
         return self.submit(LETTERS, submission, files, PostReceipt, retry)
 
-    def answer_topic(self, letter_id: str, text: str, files: list[Path], message_id: str | None) -> SendReceipt:
-        with self.request("POST", "/post/filters", content=b"null") as response:
-            current = Filters.model_validate_json(response.read())
-        identifier = message_id or uuid4().hex
+    def filters(self, repository: Path | None) -> Filters:
+        with self.request("POST", "/post/filters", content=place_body(repository)) as response:
+            return Filters.model_validate_json(response.read())
+
+    def send_topics(
+        self,
+        version: str,
+        text: str,
+        files: list[Path],
+        message_id: str | None,
+        *,
+        repository: Path | None = None,
+        text_ids: frozenset[str] = frozenset(),
+        reply_to: str | None = None,
+    ) -> SendReceipt:
         submission = TopicSubmission(
-            id=identifier,
-            version=current.version,
-            reply_to=letter_id,
+            id=message_id or uuid4().hex,
+            version=version,
+            repository=repository,
+            text_ids=text_ids,
+            reply_to=reply_to,
             manifest=Manifest(text=text, parts=[attachment_part(path, str(index)) for index, path in enumerate(files)]),
         )
-        retry_id = f"message_id `{identifier}`" if message_id is None else "the same message_id"
-        retry = f" To retry, answer with {retry_id}."
+        retry_id = f"message_id `{submission.id}`" if message_id is None else "the same message_id"
+        retry = f" To retry, send the same message with {retry_id}."
         return self.submit("/post/messages", submission, files, SendReceipt, retry)
 
     def submit[T: BaseModel](
@@ -196,6 +207,11 @@ class PostClient:
     def inbox_save(self, letter_id: str, part_id: str, path: Path) -> None:
         query = InboxRequest(action="file", letter_id=letter_id, part_id=part_id)
         save_file(self.request("POST", self.inbox_path, content=query.model_dump_json().encode()), path)
+
+
+def place_body(repository: Path | None) -> bytes:
+    # No repository is an explicit JSON null.
+    return b"null" if repository is None else TypeAdapter(Path).dump_json(repository)
 
 
 def save_file(request: AbstractContextManager[httpx.Response], path: Path) -> None:

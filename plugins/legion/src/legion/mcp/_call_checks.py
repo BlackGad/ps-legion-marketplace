@@ -39,10 +39,12 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "others": (set(), {"after", "limit"}),
         "read": ({"letter_id"}, set()),
         "save": ({"letter_id", "part_id", "path"}, set()),
+        "topics": (set(), {"repo"}),
     },
     "inbox_write": {
         "send": (set(), {"guardian", "repo", "text", "files", "message_id"}),
         "answer": ({"letter_id"}, {"text", "files", "message_id"}),
+        "tell_topics": ({"version"}, {"repo", "text_ids", "text", "files", "message_id"}),
         "take": ({"letter_id"}, set()),
         "done": ({"letter_id"}, {"note"}),
         "put_back": ({"letter_id", "taken_at"}, set()),

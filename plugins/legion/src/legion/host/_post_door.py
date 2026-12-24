@@ -27,7 +27,7 @@ from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_notices import PostNotices, Wake
 from legion.host._post_submission import PostSubmission, TopicSubmission
-from legion.host._post_summary import mail_summary
+from legion.host._post_summary import mail_summary, topic_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
@@ -70,6 +70,14 @@ async def read_metadata(request: Request) -> bytearray:
     except ClientDisconnect:
         raise PostError("Incomplete Post metadata") from None
     return body
+
+
+async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
+    if asyncio.get_running_loop().time() < deadline:
+        with suppress(TimeoutError, OSError, ValueError):
+            async with asyncio.timeout_at(deadline):
+                return await asyncio.to_thread(operation)
+    return None
 
 
 class PostDoor:
@@ -210,20 +218,23 @@ class PostDoor:
         except (ValueError, TypeError, RecursionError):
             raise PostError("Post needs a repository path") from None
 
-        def read() -> str:
+        def read() -> tuple[Reader, str]:
             reader = self.reader(self.verify(request), include_repositories=False)
             post = self.require_post()
-            return mail_summary(post, self.stores.sessions, reader, repository)
+            return reader, mail_summary(post, self.stores.sessions, reader, repository)
 
-        summary = await self.work(read)
-        if repository is None and loop.time() < deadline:
-            with suppress(TimeoutError, OSError, ValueError):
-                async with asyncio.timeout_at(deadline):
-                    attention = await asyncio.to_thread(self.require_post().inbox_ids, self.known_inbox_address)
-                if attention.count:
-                    words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"
-                    more = f" · {attention.count - len(attention.ids)} more" if attention.count > len(attention.ids) else ""
-                    return f"{attention.count} {words} you. IDs: {', '.join(attention.ids)}{more}\n{summary}"
+        reader, summary = await self.work(read)
+        # Extra lines join only if they are ready in time, so the letters never wait for them.
+        topics, attention = await asyncio.gather(
+            before(deadline, lambda: topic_summary(self.require_post(), reader, repository)),
+            before(deadline, lambda: self.require_post().inbox_ids(self.known_inbox_address) if repository is None else None),
+        )
+        if topics:
+            summary = f"{summary}\n{topics}"
+        if attention is not None and attention.count:
+            words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"
+            more = f" · {attention.count - len(attention.ids)} more" if attention.count > len(attention.ids) else ""
+            return f"{attention.count} {words} you. IDs: {', '.join(attention.ids)}{more}\n{summary}"
         return summary
 
     def read_as(self, request: Request) -> Reader:
