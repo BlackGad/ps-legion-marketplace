@@ -213,13 +213,13 @@ def test_menu_access_scopes_and_linked_folder_refusal(menu_folder: Path, tmp_pat
     outside = tmp_path / "outside"
     linked = menu_folder if item == "folder" else menu_folder / "access.json"
     linked.rename(outside)
-    try:
-        if item == "folder":
-            make_link(linked, outside)
-        else:
+    if item == "folder":
+        make_link(linked, outside)
+    else:
+        try:
             linked.symlink_to(outside)
-    except OSError as error:
-        pytest.skip(f"symlinks unavailable: {error}")
+        except OSError as error:
+            pytest.skip(f"symlinks unavailable: {error}")
     use_transport(monkeypatch, lambda _request: pytest.fail("linked menu state must not be used"))
     with pytest.raises(TelegramError, match="link"):
         _telegram.menu("main", tmp_path)

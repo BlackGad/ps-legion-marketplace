@@ -1,14 +1,11 @@
 import json
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
 from legion.services.repository import _footprints
-
-if sys.platform == "win32":
-    import _winapi
+from app_fakes import make_link
 
 
 def test_add_records_home_relative_path_and_merges_owners(tmp_path: Path) -> None:
@@ -37,10 +34,7 @@ def test_linked_index_parent_refuses_before_write(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     link = tmp_path / ".legion"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(link))
-    else:
-        link.symlink_to(outside, target_is_directory=True)
+    make_link(link, outside)
     with pytest.raises(_footprints.FootprintError, match="Footprint index contains a link"):
         _footprints.add(tmp_path, "file", link / "bin" / "tool", "account:a")
     assert list(outside.iterdir()) == []

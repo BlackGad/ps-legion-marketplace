@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import fake_cli
 import pytest
 from click.testing import CliRunner, Result
+from app_fakes import make_link
 from launcher_fakes import only_on_path, write_executable
 from ssh_fake import (
     SYSTEM,
@@ -36,9 +37,6 @@ from legion.services.installation import _user_path
 from legion.services.lifecycle import _plugins
 from legion.services.runs._named_run import NamedRun, RunRefusalError
 from legion.services.workers import _remote, run
-
-if sys.platform == "win32":
-    import _winapi
 
 PROTOCOL = str(EXCHANGE_PROTOCOL)
 TOKEN = "a" * 32
@@ -396,10 +394,7 @@ def test_run_path_refuses_a_link_before_reading_or_discarding(worker_home: Path,
     target.mkdir()
     link = worker_home / ".legion/run/remote" / TOKEN
     named_run = NamedRun(link, within=worker_home)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
+    make_link(link, target)
     try:
         with pytest.raises(RunRefusalError, match="contains a link"):
             named_run.discard()

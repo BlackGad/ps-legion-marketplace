@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from cli_runner import terminal as terminal_keys
+from app_fakes import make_link
 from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
 from legion.core import _validate
@@ -162,12 +163,7 @@ def test_pair_refuses_before_any_mutation(
         link.parent.mkdir()
         target = home / "elsewhere"
         target.mkdir()
-        if sys.platform == "win32":
-            cmd = shutil.which("cmd.exe")
-            assert cmd
-            subprocess.run([cmd, "/d", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
-        else:
-            link.symlink_to(target, target_is_directory=True)
+        make_link(link, target)
     elif case == "unattended":
         input_text(monkeypatch, terminal=False)
     elif case == "codex-tool":

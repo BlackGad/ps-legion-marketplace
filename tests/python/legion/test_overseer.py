@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app_fakes import make_link
 import io
 import json
 import os
@@ -20,7 +21,6 @@ from uuid import UUID
 import dispatch_fakes
 import psutil
 import pytest
-from app_fakes import make_link
 from cli_runner import run
 from cli_runner import terminal as terminal_keys
 from launch_fakes import (
@@ -69,9 +69,6 @@ from pydantic import JsonValue
 from settings_fakes import save_settings
 from strategy_fixtures import write_strategy
 from waiting import eventually
-
-if sys.platform == "win32":
-    import _winapi
 
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
@@ -2029,10 +2026,7 @@ def test_codex_reopens_conversation_from_linked_folder(home: Path, repo: Path, l
     transcript.touch()
     link = home / "codex" / name
     link.parent.mkdir(exist_ok=True)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(folder), str(link))
-    else:
-        link.symlink_to(folder, target_is_directory=True)
+    make_link(link, folder)
     session = seed_session(home, repo, "codex-a", THREAD)
     assert run(["--home", str(home), "--session", session.id]) == 0
     assert launched[0][1].session_id == session.id
@@ -2380,12 +2374,7 @@ def test_continuation_uses_current_folder_when_repository_is_replaced(home: Path
     session = seed_session(home, repo, "codex-a", THREAD)
     destination = repo.with_name("moved")
     repo.rename(destination)
-    if sys.platform == "win32":
-        cmd = shutil.which("cmd.exe")
-        assert cmd is not None
-        subprocess.run([cmd, "/d", "/c", "mklink", "/J", str(repo), str(destination)], check=True, capture_output=True)
-    else:
-        repo.symlink_to(destination, target_is_directory=True)
+    make_link(repo, destination)
 
     calls = fake_account(monkeypatch, 0)
     assert _overseer.continue_session(Stores(home), session.id, folder=repo.parent, no_channel=True) == 0
