@@ -219,7 +219,8 @@ Post gives each letter one of three levels:
 | Owner's word | The paired person's own text in a talk topic | Yes | Yes | No |
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
-- **Ordinary work** includes delegating, replying to a letter, giving, putting back or deleting a letter in the Inbox, adding a duty or creating `.legion`.
+- **Ordinary work** includes delegating, replying to a letter, adding a duty or creating `.legion`.
+- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes the owner's word or an order. Information cannot start it.
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
@@ -256,7 +257,7 @@ A Guardian can have several sessions. Post records the sending session with each
 | A reply from the owner or a Guardian | The one that sent the message it answers |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
-| A letter for a repository | Any open session that [works there](#who-takes-a-letter) |
+| A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. A notice only shows the letter. The session still [takes it](#who-takes-a-letter), so a lost notice loses nothing.
 
@@ -272,7 +273,7 @@ Letters are for Guardians. The owner rarely needs to look at them.
 stateDiagram-v2
     [*] --> New
     New --> Taken: a session takes it
-    Taken --> New: put back, or its session is deleted
+    Taken --> New: put back, given away, or its session is deleted
     Taken --> Done: the work is finished
     New --> Done: the owner deletes it
     Taken --> Done: the owner deletes it
@@ -282,7 +283,7 @@ stateDiagram-v2
 | State | Meaning |
 | --- | --- |
 | New | It waits for a Guardian. Nobody has to be running, and it does not expire |
-| Taken | One session works on it. Post keeps the session and the time. The mark has no time limit and needs no renewal |
+| Taken | One session works on it. Post keeps the session, its conversation and the time. The mark has no time limit and needs no renewal |
 | Done | The work is finished, or the owner deleted the letter. A short note can say how, such as "nothing to do". Post keeps the whole letter with its files for [three days](#looking-back) |
 
 ### Who takes a letter
@@ -318,7 +319,9 @@ The [context](guardians.md#what-is-in-it) of a session lists the letters it took
 
 - **Done is separate from a reply.** Most letters need no reply. A reply is a new letter that names the one it answers. It is marked as a reply, and nobody has to answer it.
 - **A session that nobody opens again** leaves its letters taken. The other sessions of this Guardian see them with that session and its last activity. Each of them can put a letter back, and so can the owner. Then it is new, and anyone who sees it can take it.
-- **Deleting a session** puts its unfinished letters back.
+- **Deleting a session** puts its unfinished letters back: a taken letter whose session no longer exists is new.
+- **Only the session that has a letter can finish it.** Another one is told who has it. After a pause, a session looks whether it still has the letter before it replies or finishes. The letter may have been put back or given to someone else.
+- **A session can have [several conversations](guardians.md#one-session-several-accounts).** The list names the one that took each letter and its last activity. If another conversation is still active, leave the letter to it.
 - **A letter that is not taken, or not done, for a day** [needs the owner](#letters-that-need-the-owner).
 
 ### Letters that need the owner
@@ -330,7 +333,7 @@ The [context](guardians.md#what-is-in-it) of a session lists the letters it took
 | It has no receiver | Choose a Guardian |
 | Its Guardian or folder is gone | moss is deleted |
 
-`legion` shows their number beside [Inbox](console.md#interactive-pages). The [context](guardians.md#what-is-in-it) of every Guardian says how many there are and nothing about their contents. The Guardian mentions it once, in the place where it talks with the owner, and again only when there are more. If no session is open, the letters wait.
+`legion` shows their number beside [Inbox](console.md#interactive-pages). The [context](guardians.md#what-is-in-it) of every Guardian says how many there are, with their IDs and nothing about their contents. The Guardian mentions it once, in the place where it talks with the owner, and again when an ID is there that it has not mentioned. If no session is open, the letters wait.
 
 The owner can then ask any Guardian, in any session:
 
@@ -375,7 +378,7 @@ Any number of sessions can work as one Guardian, including in the same repositor
 | Caller | Allowed work |
 | --- | --- |
 | Owner on the computer | Inspect all mail, pair channels and control their rights |
-| Local Guardian session | List and fetch letters of its own mailbox, confirm their delivery and handling, send information to a named mailbox and reply through permitted channels. **Not built.** List the [letters that need the owner](#letters-that-need-the-owner), and change them on the owner's word |
+| Local Guardian session | List and fetch letters of its own mailbox, confirm their delivery and handling, send information to a named mailbox and reply through permitted channels. **Not built.** List the [letters that need the owner](#letters-that-need-the-owner) and [finished letters](#looking-back), and change the first on the owner's word |
 | Channel | Bring mail from its paired source or carry mail to its paired destination, within its rights |
 | Member, unverified session, container or SSH worker | No Post access |
 
@@ -389,7 +392,7 @@ The [local door](service.md#the-local-door) checks the host key. That check alon
 
 Use `require_registered_guardian` with an explicit launch ID. Reject an absent ID before calling it. Keep the ID out of URLs, logs and letter contents. The ID identifies the caller. `require_registered_guardian` also applies the member refusal to the service's own environment. Require a Guardian registration at the service. Refuse stale, mismatched, ordinary account and pairing launches. Recheck before accepting a long upload. A session without this proof has no fallback.
 
-Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. **Not built.** The [letters that need the owner](#letters-that-need-the-owner) are the exception. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
+Apply the address check to every operation, including lookups by letter ID, replies and acknowledgements. A guess about another mailbox reveals nothing. **Not built.** The [letters that need the owner](#letters-that-need-the-owner) and [finished letters](#looking-back) are the exceptions. Owner administration has a separate local entry and cannot be requested by setting a field in a letter.
 
 ## What travels
 
@@ -452,7 +455,7 @@ A unique stored entry for the sending mailbox and its message ID decides concurr
 
 **Not built.** Letters that are done stay for [three days](#looking-back). The store uses seven today.
 
-Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
+**Built.** Keep all unhandled mail. Keep handled letters for seven days from handling. Addressed lookups and repeat checks apply the cutoff even while cleanup has batches left. Cleanup deletes expired rows before their pack folders. If removing an expired pack fails, leave its remaining files and keep Post available. Run cleanup on start and in small batches during use. A repeat beyond retention clears the expired sender entry and can arrive as new mail. Count both stored mail and temporary uploads against capacity. Allow up to 16 files and 64 MiB per pack, 256 MiB or 1,000 letters per source, and 1 GiB or 10,000 letters per home. Provider limits may be lower. Refuse new work at the limit and explain why. Never make space by discarding pending mail. Ordinary updates and uninstall preserve mail. An approved home purge includes it.
 
 The store assumes a local filesystem and one writer process under the host lock. Within that process, uploads reserve their declared pack bytes and one letter slot until publication or cleanup. Fetch verifies and returns the complete pack in memory, within the pack limit. A page holds at most 100 envelopes.
 
@@ -481,7 +484,7 @@ If a session exits after delivery, another session at that address sees the lett
 
 Test two sessions taking the same letter at once: one gets it and the other is told who has it. Test a session that ends with an unfinished letter and finds it in its context, a letter that is put back and taken by another session, and a deleted session whose letters become new.
 
-On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
+**Built.** On a connection break the local client rereads the service address and authorization from fresh host state, retries briefly with the same message ID and lists unsettled mail again. If the service stays down the client reports that mail is unavailable. Other session work continues.
 
 ### Internal HTTP operations
 
@@ -674,13 +677,13 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 3. Ask for a typed `yes`. Anything else leaves it off.
 4. The right ends when [the topic changes](#when-a-topic-changes), and when a capability that it needs goes away. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
-Each right has its own ID, and Post records it with each order that arrives. When a right ends, its open orders become information. A new right does not revive them.
+Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them.
 
 A message is not an order if it was [written](#when-a-topic-changes) before the right was given or more than three days before it arrives. After that time Post no longer recognises a repeat.
 
 **Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. Post allows the action when all of these are true:
 
-- The letter is open and this session can read it.
+- This session has [taken the letter](#the-life-of-a-letter) and it is not done.
 - The letter is still an order. Its original right is still alive and belongs to this session's Guardian.
 - The topic allows that repository. A topic for shop cannot approve a merge in blog, or an action outside any repository. A topic for any repository can.
 
