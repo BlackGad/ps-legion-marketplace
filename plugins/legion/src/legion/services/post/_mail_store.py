@@ -13,7 +13,7 @@ from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
 from legion.services.post._attachment import Attachment
-from legion.services.post._envelope import Envelope
+from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._letter import Letter
 from legion.services.post._mail_index import MailIndex, envelope
@@ -33,7 +33,8 @@ def _conflict(row: sqlite3.Row) -> PostError:
     if row["state"] == "taken":
         holder = f"{row['taken_guardian']}, session {row['taken_session']}"
         return PostError(f"Letter is taken by {holder}", code="conflict")
-    return PostError(f"Letter is {row['state']}", code="conflict")
+    message = "Take this letter first." if row["state"] == "new" else "This letter is done. Send a new letter instead."
+    return PostError(message, code="conflict")
 
 
 class MailStore:
@@ -103,12 +104,14 @@ class MailStore:
             upload.letter_id = receipt
             return
 
+        reply_session = None
         if reply_to is not None:
             original = self._addressed(reader, reply_to, cutoff)
             if original["state"] != "taken" or original["taken_session"] != reader.session:
                 raise _conflict(original)
             if original["source_channel"] is not None or destination.guardian != original["source"]:
                 raise PostError("A reply goes to the original sender")
+            reply_session = original["source_session"]
 
         with stage_pack(self._files, prepared) as pack:
             upload = pack.upload
@@ -116,23 +119,44 @@ class MailStore:
             upload.complete()
             self._files.publish(pack.folder, pack.id)
             try:
-                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, pack.digest, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, self._clock(), cutoff)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
                     with suppress(OSError):
                         self._files.discard(pack.id)
                 raise
-            if upload.letter_id != pack.id:
+            upload.accepted = upload.letter_id == pack.id
+            upload.reply_session = reply_session
+            if not upload.accepted:
                 with suppress(OSError):
                     self._files.discard(pack.id)
 
-    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100) -> list[Envelope]:
+    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]:
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise PostError("Post needs a valid cursor and a page size from 1 to 100")
         self._cleanup()
-        rows = self._index.waiting(reader.session, json.dumps(reader.mailboxes), after, limit)
-        return [envelope(current) for row in rows if (current := self._current(row)) is not None and current["state"] != "done" and self._visible(reader, current)]
+        result: list[Envelope] = []
+        mailboxes = json.dumps(reader.mailboxes)
+        while len(result) < limit:
+            rows = self._index.waiting(reader, mailboxes, after, limit, view)
+            for row in rows:
+                after = row["sequence"]
+                current = self._current(row)
+                if current is None or current["state"] == "done":
+                    continue
+                if view == "waiting" and current["state"] != "new":
+                    continue
+                if view in ("taken", "others") and current["state"] != "taken":
+                    continue
+                if not self._visible(reader, current, release=view in ("all", "others")):
+                    continue
+                result.append(envelope(current))
+                if len(result) == limit:
+                    break
+            if len(rows) < limit:
+                break
+        return result
 
     def _current(self, row: sqlite3.Row) -> sqlite3.Row | None:
         try:
@@ -152,7 +176,11 @@ class MailStore:
 
     def _addressed(self, reader: Reader, letter_id: str, cutoff: float, *, release: bool = False) -> sqlite3.Row:
         row = self._index.lookup(letter_id)
-        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff) or not self._visible(reader, row, release=release):
+        if row is None or (row["done_at"] is not None and row["done_at"] <= cutoff):
+            raise _missing()
+        if not self._visible(reader, row, release=release):
+            if row["taken_guardian"] == reader.guardian:
+                raise PostError("Read the place for this letter first.", code="missing")
             raise _missing()
         row = self._current(row)
         if row is None or not self._visible(reader, row, release=release):

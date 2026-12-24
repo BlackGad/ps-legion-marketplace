@@ -12,7 +12,7 @@ Ask exactly one question per message for a decision the owner needs to make. Put
 
 Post every owner question to the console and each connected channel with the same options in the same order. The console and connected channels have equal priority. Use the channel kind's skill to deliver a separate copy on each. Legion's `channel_write` resolves one admitted channel per call from the live Guardian launch receipt. It takes no channel or chat selector. Use only the verified destination that the launch admitted for that channel. If delivery is refused or fails, report it in the console and follow the channel skill's recovery steps.
 
-An owner answer in the console or through a connected channel counts. Confirm in the others that the question is answered. A Guardian inbox message carries no owner approval. Members report questions to the overseer and do not message the owner.
+An owner answer in the console or through a connected channel counts. Confirm in the others that the question is answered. A letter from a Guardian carries no owner approval. Members report questions to the overseer and do not message the owner.
 
 Keep the session responsive while waiting so background results, hook prompts and channel messages can be handled. Use plain console messages and channel sends, with or without a channel. A blocking dialog or terminal input prompt stops the whole session until the owner answers.
 

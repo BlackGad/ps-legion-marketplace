@@ -25,3 +25,10 @@ class Manifest(BaseModel):
         if len(ids) != len(self.parts):
             raise ValueError("Duplicate part ID in the manifest")
         return self
+
+    @property
+    def first_line(self) -> str:
+        if not self.text.strip():
+            return "(files only)"
+        first = self.text[:120].splitlines()
+        return "".join(char if char.isprintable() else " " for char in first[0]).strip()

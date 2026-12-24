@@ -1,41 +1,118 @@
-from pathlib import Path
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from legion.core._home import checked_home, legion_home
+from legion.host._post_client import PostClient, PostReceipt, post_http
 from legion.mcp._fastmcp import close_tool_schemas
-from legion.mcp._paging import PageBudget
 from legion.mcp._progress import progress_sender
 from legion.mcp._threading import finish_in_thread
-from legion.mcp._tool_context import ToolContext
-from legion.services.channels import _inbox
+from legion.mcp._tool_context import ToolContext, chat_folder
+from legion.services.post import (
+    Envelope,
+    Letter,
+    Mailbox,
+    PostError,
+)
+from legion.services.repository._repository import require_launch
 
 
-def add_inbox_tools(server: FastMCP, home: Path | None) -> None:
-    @server.tool(
-        description="Read this Guardian's unread messages and mark the returned batch read. Read again while more is true.",
-        annotations=ToolAnnotations(readOnlyHint=True),
+class InboxPage(BaseModel):
+    letters: list[Envelope]
+    next: int | None
+
+
+class SavedAttachment(BaseModel):
+    path: str
+
+
+def with_post[T](ctx: ToolContext, operation: Callable[[PostClient], T]) -> T:
+    launch = require_launch(ctx.caller)
+    with post_http(30) as http:
+        return operation(PostClient(http, ctx.stores.home, launch))
+
+
+async def inbox(
+    ctx: ToolContext,
+    action: Literal["waiting", "read", "taken", "others", "save"] = "waiting",
+    letter_id: str | None = None,
+    part_id: str | None = None,
+    path: str | None = None,
+    after: Annotated[int, Field(ge=0, lt=2**63)] = 0,
+    limit: Annotated[int, Field(ge=1, le=100)] = 100,
+) -> InboxPage | Letter | SavedAttachment:
+    def read(post: PostClient) -> InboxPage | Letter | SavedAttachment:
+        if action == "read" and letter_id:
+            return post.read(letter_id)
+        if action == "save" and letter_id and part_id and path:
+            target = chat_folder(ctx.launch) / path
+            post.save(letter_id, part_id, target)
+            return SavedAttachment(path=str(target))
+        if action in ("waiting", "taken", "others"):
+            letters = post.list_letters(action, after, limit)
+            return InboxPage(letters=letters, next=letters[-1].sequence if len(letters) == limit else None)
+        raise PostError("Read needs a letter ID. Save also needs a part ID and a path.")
+
+    return await finish_in_thread(lambda: with_post(ctx, read))
+
+
+async def inbox_write(
+    ctx: ToolContext,
+    action: Literal["send", "answer", "take", "done", "put_back"],
+    letter_id: str | None = None,
+    guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
+    repo: str | None = None,
+    text: str = "",
+    files: list[str] | None = None,
+    message_id: str | None = None,
+    note: str | None = None,
+    taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
+) -> PostReceipt | Letter | Envelope:
+    progress = progress_sender(ctx)
+
+    def write(post: PostClient) -> PostReceipt | Letter | Envelope:
+        folder = chat_folder(ctx.launch)
+        if action in ("send", "answer"):
+            if not text.strip() and not files:
+                raise PostError("A letter needs text or files")
+            if action == "answer":
+                if not letter_id:
+                    raise PostError("Answer needs the letter ID")
+                source = post.read(letter_id).envelope.source
+                if source is None:
+                    raise PostError("Answers to a topic are not connected yet")
+                destination = source
+            else:
+                if guardian is None and repo is None:
+                    raise PostError("Choose a Guardian or repository for the letter")
+                destination = Mailbox(guardian=guardian, repository=folder / repo if repo is not None else None)
+            if progress is not None and files:
+                progress("Sending letter files...")
+            return post.send(destination, text, [folder / path for path in files or []], message_id, letter_id if action == "answer" else None)
+        if not letter_id:
+            raise PostError("Use the letter ID from inbox")
+        if action == "take":
+            return post.take(letter_id)
+        if action == "done":
+            return post.change(letter_id, "done", {"note": note})
+        if taken_at is None:
+            raise PostError("Put back needs the letter's taken_at")
+        return post.change(letter_id, "put-back", {"taken_at": taken_at})
+
+    return await finish_in_thread(lambda: with_post(ctx, write))
+
+
+def add_inbox_tools(server: FastMCP) -> None:
+    server.add_tool(
+        inbox,
+        description="List waiting letters, letters you took or letters held by other sessions. Read one by ID, or save a file by part ID and path. An existing file is replaced.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True),
     )
-    async def inbox(ctx: ToolContext, max_tokens: PageBudget = None) -> _inbox.InboxBatch:
-        selected_home = legion_home(checked_home(home))
-        return await finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, ctx.warnings.append, ctx.caller))
-
-    @server.tool(
-        description="Send a message as this Guardian to the Guardian named by guardian.",
+    server.add_tool(
+        inbox_write,
+        description="Send a letter, or take one before working on it. Answer while you hold it, then mark it done, or put it back with its taken_at.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
-    async def inbox_write(
-        ctx: ToolContext,
-        action: Literal["send"],
-        text: Annotated[str, Field(min_length=1)],
-        guardian: str,
-    ) -> _inbox.InboxReceipt:
-        del action
-        stores = ctx.stores
-        progress = progress_sender(ctx)
-        return await finish_in_thread(lambda: _inbox.send_to_guardian(stores, text, guardian, ctx.warnings.append, progress, ctx.caller))
-
     close_tool_schemas(server, "inbox", "inbox_write")

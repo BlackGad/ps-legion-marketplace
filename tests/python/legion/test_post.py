@@ -130,7 +130,9 @@ def test_put_back_and_deleted_session_release_without_wait(tmp_path: Path) -> No
     with MailStore(tmp_path, session_exists=present.__contains__, clock=clock) as post:
         letter = send(post, destination=Mailbox(repository=repository))
         post.take(first, letter)
-        assert post.waiting(_SECOND) == []
+        assert [item.letter_id for item in post.waiting(_SECOND)] == [letter]
+        with pytest.raises(PostError, match="Read the place for this letter first"):
+            post.fetch(_SECOND, letter)
         with pytest.raises(PostError, match=first.session):
             post.put_back(second, letter, clock.now)
         before = clock.now
@@ -193,7 +195,7 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
     with MailStore(tmp_path, session_exists=lambda _: True) as post:
         letter = send(post)
         sender = Mailbox(guardian=_SENDER.guardian)
-        with pytest.raises(PostError, match="Letter is new"):
+        with pytest.raises(PostError, match="Take this letter first"):
             send(post, sender=_FIRST, destination=sender, reply_to=letter)
         taken_at = post.take(_FIRST, letter).envelope.taken_at
         assert taken_at is not None
@@ -205,7 +207,12 @@ def test_replies_require_the_holder_and_return_to_the_original_guardian(tmp_path
             post.put_back(_SECOND, letter, taken_at)
         post.take(_FIRST, letter)
         answer = send(post, sender=_FIRST, destination=sender, reply_to=letter)
-        assert post.fetch(_SENDER, answer).envelope.reply_to == letter
+        reply = post.fetch(_SENDER, answer).envelope
+        assert reply.reply_to == letter
+        assert reply.reply_session == _SENDER.session
+        post.finish(_FIRST, letter)
+        with pytest.raises(PostError, match=r"This letter is done\. Send a new letter instead\."):
+            send(post, "another-answer", sender=_FIRST, destination=sender, reply_to=letter)
 
 
 @pytest.mark.parametrize("data", [b"a", b"abd", b"abcd"])

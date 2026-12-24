@@ -27,7 +27,6 @@ At the first takeover of a repository, ask the owner once whether any code must 
 Read only the follow-ups the takeover needs:
 
 - When `channel_pending` is true, follow the [channel adapter](communication.md#read-owner-messages) for the owner's messages.
-- When `inbox_pending` is true, follow the [Guardian inbox](inbox.md) for peer messages.
 - Check code Git status and recent commits. In Private mode, check the inner Git status and log too.
 - Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. Follow [roadmap.md](roadmap.md#takeover-status) for the work position and [communication.md](communication.md) to verify a channel before sending.
 - Read the limits lines in this brief. Watch `low` windows and prefer `expiring unused` quota when the owner's routing allows it. Use [Account limits](read-tools.md#account-limits) for live checks and [Overseer account warnings](read-tools.md#overseer-account-warnings) for thresholds and repeat warnings.

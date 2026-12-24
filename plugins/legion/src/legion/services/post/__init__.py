@@ -19,7 +19,7 @@ from legion.services.post._topic_data import (
     Topic,
 )
 from legion.services.post._submission import Submission
-from legion.services.post._envelope import Envelope
+from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError
 from legion.services.post._letter import Letter
 from legion.services.post._mail_store import MailStore
@@ -42,6 +42,7 @@ __all__ = [
     "Filters",
     "Letter",
     "MailStore",
+    "MailView",
     "Mailbox",
     "Manifest",
     "Message",

@@ -177,7 +177,7 @@ def test_test_channel_routes_letters_and_replies_by_topic_and_message_id(tmp_pat
         assert envelope.authority == "owner_word"
         assert envelope.destination.repository == shop
         assert envelope.reply_to is not None
-        assert envelope.notice_session == _RIVER.session
+        assert envelope.reply_session == _RIVER.session
         assert [t.id for t in submit(post, _RIVER, "reply", blog, reply_to=incoming.letter_id).topics] == ["talk"]
         clock.now += 1
         post.catalog.save_topic("example", talk.model_copy(update={"guardians": frozenset({"stone"})}))
@@ -336,7 +336,7 @@ def test_guardian_reply_shares_its_pack_with_topics_named_by_text_id(tmp_path: P
         assert letter is not None
         assert [topic.id for topic in replied.receipt.topics] == ["named"]
         assert post.fetch(_STONE, letter).envelope.message_id == message.id
-        assert post.fetch(_STONE, letter).envelope.notice_session == _STONE.session
+        assert post.fetch(_STONE, letter).envelope.reply_session == _STONE.session
         with (
             pytest.raises(PostError, match="already names a routed message"),
             post.upload(_RIVER, Mailbox(guardian="stone"), message.id, Manifest(text="The build passed"), reply_to=sent.letter_id),

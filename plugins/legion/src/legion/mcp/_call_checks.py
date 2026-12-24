@@ -34,6 +34,20 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "collect": ({"id"}, {"abandon"}),
         "close": ({"id"}, set()),
     },
+    "inbox": {
+        "waiting": (set(), {"after", "limit"}),
+        "taken": (set(), {"after", "limit"}),
+        "others": (set(), {"after", "limit"}),
+        "read": ({"letter_id"}, set()),
+        "save": ({"letter_id", "part_id", "path"}, set()),
+    },
+    "inbox_write": {
+        "send": (set(), {"guardian", "repo", "text", "files", "message_id"}),
+        "answer": ({"letter_id"}, {"text", "files", "message_id"}),
+        "take": ({"letter_id"}, set()),
+        "done": ({"letter_id"}, {"note"}),
+        "put_back": ({"letter_id", "taken_at"}, set()),
+    },
     "channel_write": {
         "send": (set(), {"text", "format", "reply_to", "files"}),
         "react": ({"message", "emoji"}, set()),
@@ -41,7 +55,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
 }
 
 
-_CHAT_MAIL_TOOLS = {"channel", "channel_write", "inbox", "inbox_write"}
+_CHAT_MAIL_TOOLS = {"channel", "channel_write"}
 
 
 def _tool_call_error(request: CallToolRequest) -> str | None:
@@ -49,8 +63,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return MEMBER
     tool = request.params.name
     arguments = request.params.arguments or {}
-    if tool == "inbox_write" and "repo" in arguments:
-        return "Input validation error: inbox_write takes a guardian address. Send with guardian set to the recipient's ID."
     if (session := arguments.get("session")) is not None and not isinstance(session, str):
         return "Input validation error: pass session as text."
     if isinstance(session, str) and CALL_ID_PATTERN.fullmatch(session) and session in json.dumps({key: value for key, value in arguments.items() if key != "session"}):
@@ -61,14 +73,16 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return overseer_input_error(arguments)
     if tool not in _ACTION_ARGUMENTS:
         return None
-    action = arguments.get("action")
+    action = arguments.get("action", "waiting" if tool == "inbox" else None)
     if isinstance(action, str) and action in _ACTION_ARGUMENTS[tool]:
         # Check supplied keys before FastMCP fills defaults. The generated schema checks types and the action enum.
         required, optional = _ACTION_ARGUMENTS[tool][action]
         if missing := sorted(key for key in required if arguments.get(key) is None):
             return f"Input validation error: {tool} {action} requires {', '.join(missing)}"
         if unexpected := sorted(arguments.keys() - required - optional - {"action", "session"}):
-            return f"Input validation error: {tool} {action} does not accept {', '.join(unexpected)}"
+            fields = set().union(*(required | optional for required, optional in _ACTION_ARGUMENTS[tool].values()))
+            names = ", ".join(key for key in unexpected if key in fields)
+            return f"Input validation error: {tool} {action} does not accept {names or 'unknown arguments'}"
         if (tool, action) == ("channel_write", "send") and not (arguments.get("text") or arguments.get("files")):
             return "Input validation error: channel_write send needs text or files"
     return None

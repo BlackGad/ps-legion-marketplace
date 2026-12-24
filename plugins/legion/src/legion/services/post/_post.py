@@ -2,7 +2,7 @@ from contextlib import AbstractContextManager
 from typing import Protocol
 
 from legion.services.post._attachment import Attachment
-from legion.services.post._envelope import Envelope
+from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._letter import Letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
@@ -22,7 +22,7 @@ class Post(Protocol):
 
     def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> AbstractContextManager[Upload]: ...
 
-    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100) -> list[Envelope]: ...
+    def waiting(self, reader: Reader, *, after: int = 0, limit: int = 100, view: MailView = "all") -> list[Envelope]: ...
 
     def fetch(self, reader: Reader, letter_id: str) -> Letter: ...
 

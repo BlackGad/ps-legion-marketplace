@@ -19,6 +19,7 @@ from legion.core._home import (
 )
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._output import list_lines
+from legion.services.channels._queue_files import folder_has_pending
 from legion.core._settings_models import (
     NAME_PATTERN,
     Channel,
@@ -27,7 +28,6 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import load_descriptors
 from legion.services.accounts._accounts import require_agent
-from legion.services.channels._inbox import folder_has_pending
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._launch_session import session_activity_labels
 from legion.services.sessions._session_store import SessionStore

@@ -59,11 +59,11 @@ class ChannelMailbox:
                 if digest != prior["fingerprint"]:
                     raise PostError("This message ID already names a different message", code="conflict")
                 return OutsideReceipt.model_validate_json(prior["receipt"])
-            receipt = self.deliver(db, channel, message, pack, at)
+            receipt = self.deliver(db, channel, message, manifest, pack, at)
             db.execute("INSERT INTO outside_receipts VALUES (?, ?, ?, ?, ?)", [channel, message.id, digest, receipt.model_dump_json(), at])
             return receipt
 
-    def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, pack: StagedPack, at: float) -> OutsideReceipt:
+    def deliver(self, db: sqlite3.Connection, channel: str, message: OutsideMessage, manifest: Manifest, pack: StagedPack, at: float) -> OutsideReceipt:
         self.catalog.refresh(db)
         item = self.catalog.topic(db, channel, message.topic)
         if item is None:
@@ -99,8 +99,8 @@ class ChannelMailbox:
         db.execute(
             """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
                    reply_to, state, saved_at, manifest_digest, authority, source_channel, source_topic, source_epoch,
-                   what_comes_in, notice_session, answer_missing)
-               VALUES (?, ?, '', ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   what_comes_in, reply_session, first_line, answer_missing)
+               VALUES (?, ?, '', ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [
                 pack.id,
                 f"channel:{channel}",
@@ -116,6 +116,7 @@ class ChannelMailbox:
                 item.epoch,
                 item.topic.what_comes_in,
                 notice,
+                manifest.first_line,
                 missing_answer,
             ],
         )

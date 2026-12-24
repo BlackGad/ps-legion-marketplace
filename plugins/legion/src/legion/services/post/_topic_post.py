@@ -122,7 +122,7 @@ class TopicPost:
                     queue_message(db, item, pack, reader, repository, at, manifest=manifest, way_back=item == route.topic)
             if route.guardian is not None:
                 expire_repeat(db, reader.guardian, message.id, cutoff)
-                self.reply_letter(db, reader, message, pack, repository, route.guardian, at)
+                self.reply_letter(db, reader, message, pack, repository, route.guardian, manifest.first_line, at)
             receipt = SendReceipt(
                 status="accepted" if targets or route.guardian is not None else "nobody",
                 topics=[item.ref for item in targets],
@@ -151,12 +151,12 @@ class TopicPost:
         return Route(topic=item)
 
     @staticmethod
-    def reply_letter(db: sqlite3.Connection, reader: Reader, message: Message, pack: StagedPack, repository: Path | None, guardian: str, at: float) -> None:
+    def reply_letter(db: sqlite3.Connection, reader: Reader, message: Message, pack: StagedPack, repository: Path | None, guardian: str, first_line: str, at: float) -> None:
         destination = Mailbox(guardian=guardian, repository=repository)
         original = db.execute("SELECT source_session FROM letters WHERE letter_id = ?", [message.reply_to]).fetchone()
         db.execute(
             """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
-                   reply_to, state, saved_at, manifest_digest, notice_session)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)""",
-            [pack.id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message.id, message.reply_to, at, pack.digest, original["source_session"]],
+                   reply_to, state, saved_at, manifest_digest, reply_session, first_line)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)""",
+            [pack.id, reader.guardian, reader.session, destination.model_dump_json(), destination.key, message.id, message.reply_to, at, pack.digest, original["source_session"], first_line],
         )
