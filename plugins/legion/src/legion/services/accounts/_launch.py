@@ -17,6 +17,7 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
+from legion.core._conversation_id import valid_session_id
 from legion.core._launch_record import (
     LAUNCH_ID,
     is_member,
@@ -28,7 +29,6 @@ from legion.core._run import (
     _cmd_line,
 )
 from legion.core._settings_models import Agent
-from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError

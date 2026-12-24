@@ -26,8 +26,8 @@ from dispatch_fakes import reserve
 from fake_cli import sample_listing
 from foundry_fakes import add_foundry
 from launch_fakes import (
-    fixture_caller,
     authorize,
+    fixture_caller,
     read_contexts,
     register_launch,
     seed_guardian,
@@ -41,8 +41,8 @@ from legion.core import (
     _settings_io,
     _validate,
 )
-from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._context import context_call, read_prompt
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._home import (
     REQUIRED_FILES,
     run_folder,
@@ -51,7 +51,6 @@ from legion.core._home import (
 from legion.core._pack import build_base_pack, build_member_pack
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
-from legion.core._session_store import create_session, save_thread
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
@@ -64,13 +63,14 @@ from legion.services.channels import _overseer
 from legion.services.dispatch import (
     DispatchError,
     Request,
+    _admit,
     _contained,
+    _exchange,
     _journal,
     _tool_version,
     start,
     wait,
 )
-from legion.services.dispatch import _admit, _exchange
 from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
@@ -91,6 +91,7 @@ from legion.services.limits.limit_probes import (
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.runs._named_run import MemberCommand, NamedRun
+from legion.services.sessions._session_store import create_session, save_thread
 from legion.services.status import status
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity

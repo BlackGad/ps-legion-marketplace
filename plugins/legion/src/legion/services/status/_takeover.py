@@ -15,7 +15,6 @@ from legion.core._home import (
 )
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._place import find_place
-from legion.core._session_handoff import HandoffState, read_handoff
 from legion.core._settings_models import placement, resolve_worker
 from legion.services.channels import _channel, _queue
 from legion.services.channels._inbox import has_pending
@@ -24,9 +23,10 @@ from legion.services.repository._repository import (
     PROJECT_FILE,
     RepositoryError,
     RepositoryMode,
-    require_launch,
     repository_mode,
+    require_launch,
 )
+from legion.services.sessions._session_handoff import HandoffState, read_handoff
 from legion.services.status import (
     DispatchStatus,
     SettingsState,

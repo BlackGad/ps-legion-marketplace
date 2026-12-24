@@ -7,7 +7,7 @@ from legion.cli.reports._report import Reading
 
 if TYPE_CHECKING:
     from legion.console import View
-    from legion.core._session_row import SessionRow
+    from legion.services.sessions._session_row import SessionRow
 
 
 class SessionsReport:
@@ -16,7 +16,7 @@ class SessionsReport:
         self.command = command
 
     def read(self) -> Reading[list[SessionRow]]:
-        from legion.core._session_row import session_rows
+        from legion.services.sessions._session_row import session_rows
 
         warnings: list[str] = []
         return Reading(session_rows(self.home, warnings.append), warnings=warnings)

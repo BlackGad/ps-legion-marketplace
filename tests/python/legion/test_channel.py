@@ -17,8 +17,8 @@ from launcher_fakes import only_on_path
 from legion.core import _validate
 from legion.core._home import REQUIRED_FILES, settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
-from legion.core._session_store import create_session, delete_session
 from legion.services.channels import _channel
+from legion.services.sessions._session_store import create_session, delete_session
 from waiting import eventually
 
 if sys.platform == "win32":

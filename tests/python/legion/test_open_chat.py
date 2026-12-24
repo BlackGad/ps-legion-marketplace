@@ -6,7 +6,6 @@ import anyio
 import pytest
 from dispatch_fakes import reserve
 from launch_fakes import seed_guardian
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -15,16 +14,17 @@ from legion.core._launch_record import (
     launch_path,
     publish_launch,
 )
-from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_rename import rename_session
-from legion.core._session_store import (
+from legion.mcp import server
+from legion.mcp.server import build
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.sessions._session_handoff import read_handoff, save_handoff
+from legion.services.sessions._session_rename import rename_session
+from legion.services.sessions._session_store import (
     create_session,
     delete_session,
     list_sessions,
     read_session,
 )
-from legion.mcp import server
-from legion.mcp.server import build
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, Implementation, TextContent
 

@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
-from legion.core._guardian import Guardian
-from legion.core._guardian_text import GuardianText, GuardianTextField
 from legion.core._home import (
     check_guardian_id,
     guardian_profile,
@@ -18,6 +16,8 @@ from legion.core._home import (
 )
 from legion.core._text import TextFormat, encode_text, text_tag
 from legion.core._validate import Problem, finding
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_text import GuardianText, GuardianTextField
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
 GUARDIAN_FOLDER_FIX = "Use a readable .legion/guardians folder without links"

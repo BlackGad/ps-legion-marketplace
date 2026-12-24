@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._clear_folder import clear_folder
 from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._session import Session, validate_title
+from legion.services.sessions._session import Session, validate_title
 
 SHORT_ID = re.compile(r"[0-9a-f]{4}")
 

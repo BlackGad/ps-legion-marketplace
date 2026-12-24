@@ -8,12 +8,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, delete_session
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._service_state import ServiceState
 from legion.services.post import MailStore
+from legion.services.sessions._session_store import create_session, delete_session
 from post_fixtures import (
     LAUNCH_HEADER,
     LETTERS,

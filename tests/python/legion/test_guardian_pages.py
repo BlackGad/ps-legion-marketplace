@@ -7,22 +7,21 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
-from prompt_toolkit.application import get_app_session
-from prompt_toolkit.input import PipeInput
-from waiting import eventually
-
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.cli.reports._guardians import GuardiansReport
-from legion.core._guardian import Guardian
-from legion.core._guardian_row import guardian_rows
-from legion.core._guardian_store import create_guardian, edit_guardian, read_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_handoff import save_handoff
-from legion.core._session_store import create_session, session_removed, sessions_folder
-from legion.services.channels._guardian_delete import delete_guardian
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_delete import delete_guardian
+from legion.services.guardians._guardian_row import guardian_rows
+from legion.services.guardians._guardian_store import create_guardian, edit_guardian, read_guardian
+from legion.services.sessions._session_handoff import save_handoff
+from legion.services.sessions._session_store import create_session, session_removed, sessions_folder
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from waiting import eventually
 
 DOWN = "\x1b[B"
 UP = "\x1b[A"

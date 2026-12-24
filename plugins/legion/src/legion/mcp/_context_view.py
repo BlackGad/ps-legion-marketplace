@@ -5,10 +5,10 @@ from legion.core._context import context_call, overseer_pack
 from legion.core._launch_record import GuardianLaunch
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_handoff import read_handoff
-from legion.core._session_store import SHORT_ID, read_session
 from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
+from legion.services.sessions._session_handoff import read_handoff
+from legion.services.sessions._session_store import SHORT_ID, read_session
 
 
 async def read_context(home: Path, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:

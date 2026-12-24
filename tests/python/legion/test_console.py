@@ -1,14 +1,11 @@
-from io import StringIO
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from typing import Literal
 
 import pytest
-from rich import console as rich_console
-from rich.cells import cell_len
-
-from legion.cli._name_cells import account_cell, account_tools
 from legion.cli._guardian_view import guardian_view
 from legion.cli._limits_view import limits_view
+from legion.cli._name_cells import account_cell, account_tools
 from legion.console import (
     Cell,
     Facts,
@@ -19,11 +16,13 @@ from legion.console import (
     Table,
     View,
 )
-from legion.core._guardian_row import GuardianRow
 from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import load_descriptors, load_tool_descriptor
+from legion.services.guardians._guardian_row import GuardianRow
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
+from rich import console as rich_console
+from rich.cells import cell_len
 
 
 @pytest.mark.parametrize("width", [40, 80])

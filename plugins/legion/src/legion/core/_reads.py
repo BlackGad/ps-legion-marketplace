@@ -9,7 +9,7 @@ from uuid import uuid4
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, run_folder
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
-from legion.core._session_store import SHORT_ID, sessions_folder
+from legion.services.sessions._session_store import SHORT_ID, sessions_folder
 
 
 class Reads:

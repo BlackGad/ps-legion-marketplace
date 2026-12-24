@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from legion.core._guardian import Guardian
+from legion.services.guardians._guardian import Guardian
 
 GuardianSelection = Literal["explicit", "first"]
 

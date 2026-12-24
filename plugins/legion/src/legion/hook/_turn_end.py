@@ -28,7 +28,6 @@ from legion.core._launch_record import (
 )
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
-from legion.core._session_store import session_removed, touch_session
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -36,6 +35,7 @@ from legion.services.channels import _channel
 from legion.services.channels._telegram import finish_pairing
 from legion.services.dispatch import attention, attention_reason
 from legion.services.installation._update import stale_skills
+from legion.services.sessions._session_store import session_removed, touch_session
 
 BUDGET_SECONDS = 3.0
 

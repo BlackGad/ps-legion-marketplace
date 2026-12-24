@@ -16,9 +16,9 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core._guardian_row import GuardianRow
-from legion.core._guardian_store import create_guardian
-from legion.services.channels._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_row import GuardianRow
+from legion.services.guardians._guardian_store import create_guardian
 
 
 class GuardiansPage:

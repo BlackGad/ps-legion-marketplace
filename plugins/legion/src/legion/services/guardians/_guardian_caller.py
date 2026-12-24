@@ -11,9 +11,9 @@ from legion.core._launch_record import (
     is_member,
     read_guardian_launch,
 )
-from legion.core._session import CALL_ID_PATTERN
-from legion.core._session_removed import SessionRemovedError
-from legion.core._session_store import read_session, session_removed, touch_session
+from legion.services.sessions._session import CALL_ID_PATTERN
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_store import read_session, session_removed, touch_session
 
 
 class GuardianCaller:

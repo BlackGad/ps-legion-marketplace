@@ -37,8 +37,6 @@ from legion.cli.reports._backlog import BacklogReport
 from legion.cli.reports._goals import GoalsReport
 from legion.cli.reports._limits import LimitsReport
 from legion.core import _stop_event
-from legion.core._guardian_caller import GuardianCaller
-from legion.core._place import existing_folder, find_place
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -47,7 +45,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
 )
-from legion.core._session import CALL_ID_PATTERN
+from legion.core._place import existing_folder, find_place
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._context_view import read_context, read_session_handoff
@@ -73,17 +71,23 @@ from legion.services.dispatch import (
     Request,
     close_dispatch,
     collect,
-    progress as dispatch_progress,
     start,
 )
+from legion.services.dispatch import (
+    progress as dispatch_progress,
+)
 from legion.services.dispatch._admit import DispatchId
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.limits import AccountLimits
 from legion.services.repository._repository import require_launch
+from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.status import StatusReport
 from legion.services.status import status as read_status
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
     TakeoverBrief,
+)
+from legion.services.status._takeover import (
     takeover_brief as read_takeover_brief,
 )
 from legion.services.strategy import StrategyError

@@ -8,13 +8,6 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import (
-    GUARDIAN_FOLDER_FIX,
-    GUARDIAN_RECORD_FIX,
-    GuardianListing,
-    list_guardians,
-)
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -33,6 +26,13 @@ from legion.core._text import (
     text_tag,
 )
 from legion.core._validate import finding, problem_line
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import (
+    GUARDIAN_FOLDER_FIX,
+    GUARDIAN_RECORD_FIX,
+    GuardianListing,
+    list_guardians,
+)
 
 _FIXED_HEADER = (
     "Fixed boundaries no override can lift: no secrets in files or output; credentials and other accounts stay off-limits; "

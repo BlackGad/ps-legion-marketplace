@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from legion.cli._name_cells import account_cell, account_tools, activity_cell
 from legion.console import (
     Cell,
     Lines,
@@ -7,9 +8,8 @@ from legion.console import (
     Section,
     View,
 )
-from legion.cli._name_cells import account_cell, account_tools, activity_cell
-from legion.core._session_row import SessionRow
 from legion.core._settings_models import ToolDescriptor
+from legion.services.sessions._session_row import SessionRow
 
 SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 

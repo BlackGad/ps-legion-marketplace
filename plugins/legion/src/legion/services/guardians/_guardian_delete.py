@@ -3,8 +3,8 @@ from pathlib import Path
 from legion.core import _settings_io
 from legion.core._clear_folder import FolderEntryBusyError, clear_folder
 from legion.core._home import check_guardian_id, guardians_folder, owner_path_safe
-from legion.core._session_store import delete_session, list_sessions
 from legion.services.channels import _channel
+from legion.services.sessions._session_store import delete_session, list_sessions
 
 
 def guardian_channel_links(home: Path, guardian: str) -> list[str]:

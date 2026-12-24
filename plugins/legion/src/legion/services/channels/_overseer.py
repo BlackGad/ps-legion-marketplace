@@ -22,13 +22,6 @@ from legion.core import (
     _validate,
 )
 from legion.core._context import overseer_pack
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import (
-    GUARDIAN_RECORD_FIX,
-    create_guardian,
-    read_guardian,
-    save_guardian,
-)
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
@@ -39,17 +32,6 @@ from legion.core._launch_record import (
 )
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._reads import Reads
-from legion.core._session_store import (
-    SHORT_ID,
-    create_session,
-    list_sessions,
-    read_session,
-    read_thread,
-    remove_unstarted_session,
-    save_thread,
-    session_removed,
-    touch_session,
-)
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -67,7 +49,25 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
-from legion.services.channels._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_store import (
+    GUARDIAN_RECORD_FIX,
+    create_guardian,
+    read_guardian,
+    save_guardian,
+)
+from legion.services.sessions._session_store import (
+    SHORT_ID,
+    create_session,
+    list_sessions,
+    read_session,
+    read_thread,
+    remove_unstarted_session,
+    save_thread,
+    session_removed,
+    touch_session,
+)
 
 LAUNCH_OPTIONS = "legion --guardian <id> --account <id>"
 PARENT_VARIABLES = {"NO_COLOR", "LEGION_ROLE", "LEGION_TASK"}

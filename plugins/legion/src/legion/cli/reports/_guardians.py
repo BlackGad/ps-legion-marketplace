@@ -7,7 +7,7 @@ from legion.cli.reports._report import Reading, report_errors
 
 if TYPE_CHECKING:
     from legion.console import View
-    from legion.core._guardian_row import GuardianRow
+    from legion.services.guardians._guardian_row import GuardianRow
 
 
 class GuardiansReport:
@@ -16,7 +16,7 @@ class GuardiansReport:
         self.command = command
 
     def read(self) -> Reading[list[GuardianRow]]:
-        from legion.core._guardian_row import guardian_rows
+        from legion.services.guardians._guardian_row import guardian_rows
 
         with report_errors(ValueError):
             return Reading(guardian_rows(self.home))

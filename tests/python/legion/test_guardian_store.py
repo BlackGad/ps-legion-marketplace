@@ -6,8 +6,11 @@ from pathlib import Path
 import pytest
 from legion.core import _settings_io
 from legion.core._atomic_write import FileChangedError
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import (
+from legion.core._home import settings_path
+from legion.services.channels._overseer import new_guardian_id
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_store import (
     create_guardian,
     edit_guardian,
     list_guardians,
@@ -15,17 +18,14 @@ from legion.core._guardian_store import (
     read_guardian_text,
     save_guardian_text,
 )
-from legion.core._guardian_text import GuardianTextField
-from legion.core._home import settings_path
-from legion.core._session_handoff import save_handoff
-from legion.core._session_store import (
+from legion.services.guardians._guardian_text import GuardianTextField
+from legion.services.sessions._session_handoff import save_handoff
+from legion.services.sessions._session_store import (
     create_session,
     read_session,
     save_thread,
     sessions_folder,
 )
-from legion.services.channels._guardian_delete import delete_guardian, guardian_channel_links
-from legion.services.channels._overseer import new_guardian_id
 
 
 def test_edit_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:

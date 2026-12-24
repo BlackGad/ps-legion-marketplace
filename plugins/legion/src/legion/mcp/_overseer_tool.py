@@ -8,18 +8,18 @@ from mcp.types import ToolAnnotations
 from legion.cli import _resolve_home
 from legion.core import _launch_record
 from legion.core._atomic_write import FileChangedError
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import find_repo_root, legion_home, resolve_directory
 from legion.core._launch_record import GuardianLaunch
-from legion.core._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
-from legion.core._session_store import SHORT_ID
 from legion.core._text import text_tag
 from legion.mcp._bridge import JsonObject
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import DEFAULT_PAGE_TOKENS, Page, PageBudget
 from legion.mcp._threading import finish_in_thread
 from legion.services.dispatch import attention, attention_reason
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions import _overseer_requests
+from legion.services.sessions._session_handoff import HANDOFF_FILE, read_handoff, save_handoff
+from legion.services.sessions._session_store import SHORT_ID
 
 
 def _save_session_handoff(home: Path, launch: GuardianLaunch, handoff: str, tags: dict[str, str]) -> str:

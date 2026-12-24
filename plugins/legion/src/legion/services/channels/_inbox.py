@@ -29,13 +29,13 @@ from legion.core._home import (
 )
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._run import run_command
-from legion.core._session_store import list_sessions, read_thread
 from legion.core._skill_limits import tool_label
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository._repository import RepositoryError, require_launch
+from legion.services.sessions._session_store import list_sessions, read_thread
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.

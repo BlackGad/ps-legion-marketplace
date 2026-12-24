@@ -13,10 +13,10 @@ from cli_runner import terminal as terminal_keys
 from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
 from legion.core import _validate
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import save_guardian
 from legion.core._home import REQUIRED_FILES
-from legion.core._session_store import create_session
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import save_guardian
+from legion.services.sessions._session_store import create_session
 from waiting import eventually
 
 PROFILE = ".legion/guardians/first/profile.md"

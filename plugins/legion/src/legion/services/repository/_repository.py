@@ -16,8 +16,6 @@ from legion.core._launch_record import GuardianLaunch, current_guardian_launch
 from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._session_store import session_removed
-from legion.core._session_removed import SessionRemovedError
 from legion.core._settings_models import ToolDescriptor
 from legion.core._text import (
     OVERRIDES_HEADING,
@@ -26,6 +24,8 @@ from legion.core._text import (
     encode_text,
     imports_rules,
 )
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_store import session_removed
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
 REV_PARSE_SECONDS = 5

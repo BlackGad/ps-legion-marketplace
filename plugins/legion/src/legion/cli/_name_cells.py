@@ -4,8 +4,8 @@ from datetime import datetime, timedelta
 
 from legion.console import Cell
 from legion.core import _validate
-from legion.core._session import activity_text
 from legion.core._settings_models import ToolDescriptor
+from legion.services.sessions._session import activity_text
 
 
 def account_tools(tools: Iterable[str]) -> dict[str, ToolDescriptor | None]:

@@ -7,8 +7,8 @@ from threading import Event, Lock
 from typing import cast
 
 import pytest
-from click import Abort
 from cli_runner import run, terminal
+from click import Abort
 from legion.cli._launch_refused import LaunchRefused
 from legion.cli._start_page import start_page
 from legion.console import (
@@ -22,9 +22,6 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -32,8 +29,14 @@ from legion.core._launch_record import (
     publish_launch,
     read_guardian_launch,
 )
-from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_store import (
+from legion.core._settings_models import Agent
+from legion.services import limits, status
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.guardians._guardian_store import create_guardian
+from legion.services.repository._repository import RepositoryError
+from legion.services.sessions._session_handoff import read_handoff, save_handoff
+from legion.services.sessions._session_store import (
     create_session,
     edit_session,
     list_sessions,
@@ -41,9 +44,6 @@ from legion.core._session_store import (
     save_thread,
     sessions_folder,
 )
-from legion.core._settings_models import Agent
-from legion.services.repository._repository import RepositoryError
-from legion.services import limits, status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually

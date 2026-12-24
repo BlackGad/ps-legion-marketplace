@@ -10,10 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-
 from legion.core._context import overseer_pack
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian
 from legion.core._home import repo_key, run_folder
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -24,8 +21,9 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import create_session
-
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import create_guardian
+from legion.services.sessions._session_store import create_session
 
 if TYPE_CHECKING:
     from legion.services.channels._overseer import Launch

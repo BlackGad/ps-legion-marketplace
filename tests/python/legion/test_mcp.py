@@ -17,13 +17,24 @@ import test_dispatch
 import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
-from launcher_fakes import only_on_path, write_executable
 from launch_fakes import register_launch, seed_guardian
+from launcher_fakes import only_on_path, write_executable
+from legion.core._launch_record import GuardianLaunch
+from legion.core._process import process_started_at
+from legion.core._run import RunResult, run_command
+from legion.core._strategy_models import TITLE_LIMIT
+from legion.mcp import _paging, server
+from legion.mcp.server import build
+from legion.services.dispatch import _attachments
+from legion.services.installation import _uv_tool
+from legion.services.repository import _guard, _repository
+from legion.services.sessions._session_store import create_session
+from legion.services.status import status
+from legion.services.strategy import backlog_list, goals_list
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
-from legion.services.repository import _guard, _repository
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -32,8 +43,8 @@ from strategy_fixtures import (
     track_scaffold,
     write_scaffold,
 )
+from test_activity import pend
 from test_dispatch import SESSION, DispatchBench
-from test_open_chat import attached
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -41,20 +52,8 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
-from test_activity import pend
+from test_open_chat import attached
 from test_strategy_writes import call, make_repo
-
-from legion.core._process import process_started_at
-from legion.core._launch_record import GuardianLaunch
-from legion.core._run import RunResult, run_command
-from legion.core._session_store import create_session
-from legion.core._strategy_models import TITLE_LIMIT
-from legion.mcp import _paging, server
-from legion.mcp.server import build
-from legion.services.dispatch import _attachments
-from legion.services.installation import _uv_tool
-from legion.services.status import status
-from legion.services.strategy import backlog_list, goals_list
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]

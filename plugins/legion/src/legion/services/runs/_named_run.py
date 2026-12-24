@@ -21,12 +21,12 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
-from legion.core._attachment_inbox import INBOX
 from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._attachment_inbox import INBOX
+from legion.core._conversation_id import valid_session_id
 from legion.core._limit_hit import Hit
 from legion.core._line_stream import LineStream
 from legion.core._plugin import PackagedToolsError
-from legion.core._session_id import valid_session_id
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import load_limits, load_output_stream, load_skill
 from legion.core._validate import load_tool_descriptor

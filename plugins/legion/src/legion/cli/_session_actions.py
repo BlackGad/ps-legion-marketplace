@@ -19,14 +19,14 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger, discard_terminal_input
-from legion.core._session import activity_text, validate_title
-from legion.core._session_copy import copy_session
-from legion.core._session_rename import rename_session
-from legion.core._session_row import SessionRow
-from legion.core._session_store import delete_session, pin_session, read_session
 from legion.core._settings_io import load_or_empty
 from legion.core._settings_models import Agent
 from legion.services.channels._overseer import copy_accounts, guardian_name
+from legion.services.sessions._session import activity_text, validate_title
+from legion.services.sessions._session_copy import copy_session
+from legion.services.sessions._session_rename import rename_session
+from legion.services.sessions._session_row import SessionRow
+from legion.services.sessions._session_store import delete_session, pin_session, read_session
 
 COPY = "Continue existing session on another account…"
 

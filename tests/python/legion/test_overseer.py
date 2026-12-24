@@ -39,19 +39,7 @@ from legion.core import (
     _validate,
 )
 from legion.core._context import required_reads
-from legion.core._guardian import Guardian
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._place import find_place
-from legion.core._session import Session
-from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_store import (
-    create_session,
-    edit_session,
-    list_sessions,
-    read_thread,
-    save_thread,
-    sessions_folder,
-)
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.hook._hook import mode_text
 from legion.services.accounts import _launch
@@ -63,10 +51,22 @@ from legion.services.channels import (
     _receivers,
     _telegram,
 )
-from legion.services.channels._guardian_choice import GuardianChoice
-from legion.services.channels._guardian_delete import delete_guardian
 from legion.services.dispatch import _admit, _journal
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.repository import _repository
+from legion.services.sessions._session import Session
+from legion.services.sessions._session_handoff import read_handoff, save_handoff
+from legion.services.sessions._session_store import (
+    create_session,
+    edit_session,
+    list_sessions,
+    read_thread,
+    save_thread,
+    sessions_folder,
+)
 from legion.services.status import status
 from legion.services.strategy import StrategyError, backlog_list
 from pydantic import JsonValue

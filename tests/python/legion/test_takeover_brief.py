@@ -19,11 +19,11 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._pack import build_place_pack
 from legion.core._place import find_place
-from legion.core._session_store import sessions_folder
 from legion.mcp.server import build
 from legion.services.channels import _channel
 from legion.services.repository import _guard
 from legion.services.repository._repository import RepositoryError
+from legion.services.sessions._session_store import sessions_folder
 from legion.services.status._remember import remember
 from legion.services.status._takeover import takeover_brief
 from legion.services.strategy import backlog_list, goals_list

@@ -16,9 +16,9 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session import Session, activity_text
-from legion.core._session_removed import SessionRemovedError
-from legion.core._session_store import (
+from legion.services.sessions._session import Session, activity_text
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_store import (
     SHORT_ID,
     read_session,
     save_thread,

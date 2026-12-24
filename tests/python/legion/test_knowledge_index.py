@@ -3,13 +3,12 @@ from pathlib import Path
 
 import pytest
 from launch_fakes import register_launch, seed_guardian
-
 from legion.core import _knowledge_index
 from legion.core._context import overseer_pack, required_reads
-from legion.core._guardian_store import guardian_notes
 from legion.core._knowledge_index import baseline_notice, knowledge_hub
 from legion.core._launch_record import read_guardian_launch
 from legion.core._reads import Reads
+from legion.services.guardians._guardian_store import guardian_notes
 
 
 def make_hub(home: Path) -> Path:

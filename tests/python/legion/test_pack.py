@@ -3,8 +3,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian
 from legion.core._home import repository_notes_path
 from legion.core._pack import (
     ContextPack,
@@ -13,6 +11,8 @@ from legion.core._pack import (
     build_place_pack,
 )
 from legion.core._place import Place
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import create_guardian
 
 if sys.platform == "win32":
     import _winapi

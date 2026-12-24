@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._context import overseer_pack
-from legion.core._guardian_store import guardian_notes
 from legion.core._home import (
     guardian_profile,
     is_under,
@@ -27,8 +26,8 @@ from legion.core._home import (
 from legion.core._knowledge_index import knowledge_hub
 from legion.core._launch_record import (
     GuardianLaunch,
-    is_member,
     current_guardian_launch,
+    is_member,
 )
 from legion.core._pack import KNOWLEDGE_CANDIDATES, ContextPack
 from legion.core._place import Place, find_place
@@ -38,13 +37,14 @@ from legion.core._text import (
     markdown_headings,
     outside_fences,
 )
+from legion.services.guardians._guardian_store import guardian_notes
 from legion.services.repository import _guard
 from legion.services.repository._repository import (
     MISSING_REPOSITORY_SETUP,
     RepositoryError,
-    require_launch,
     repository_mode,
     require_context,
+    require_launch,
 )
 from legion.services.status._takeover import WORKFLOW
 from legion.services.strategy import _activity

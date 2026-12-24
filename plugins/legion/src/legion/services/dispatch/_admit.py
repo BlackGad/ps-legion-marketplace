@@ -34,12 +34,12 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._conversation_id import valid_session_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
 from legion.core._pack import container_member_skill_dirs
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, launch_environment
-from legion.core._session_id import valid_session_id
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,

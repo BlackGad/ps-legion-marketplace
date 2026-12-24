@@ -10,10 +10,7 @@ import anyio
 import pytest
 from app_fakes import make_link
 from launch_fakes import seed_guardian
-from legion.core import _session_store
 from legion.core._context import overseer_pack, required_reads
-from legion.core._guardian_store import guardian_notes
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -24,19 +21,22 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session import activity_text
-from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_rename import rename_session
-from legion.core._session_store import (
+from legion.core._text import text_tag
+from legion.hook._hook import mode_text
+from legion.mcp.server import build
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.guardians._guardian_delete import delete_guardian
+from legion.services.guardians._guardian_store import guardian_notes
+from legion.services.repository._repository import RepositoryError
+from legion.services.sessions import _session_store
+from legion.services.sessions._session import activity_text
+from legion.services.sessions._session_handoff import read_handoff, save_handoff
+from legion.services.sessions._session_rename import rename_session
+from legion.services.sessions._session_store import (
     create_session,
     read_session,
     sessions_folder,
 )
-from legion.core._text import text_tag
-from legion.hook._hook import mode_text
-from legion.mcp.server import build
-from legion.services.channels._guardian_delete import delete_guardian
-from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import remember
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent

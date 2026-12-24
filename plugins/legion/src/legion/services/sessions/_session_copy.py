@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from legion.core._session import Session
-from legion.core._session_handoff import HANDOFF_FILE, read_handoff_bytes
-from legion.core._session_store import create_session, read_session
+from legion.services.sessions._session import Session
+from legion.services.sessions._session_handoff import HANDOFF_FILE, read_handoff_bytes
+from legion.services.sessions._session_store import create_session, read_session
 
 
 def copy_session(home: Path, session_id: str, tool: str, account: str, *, folder: Path | None = None, open_chat: bool = False) -> Session:

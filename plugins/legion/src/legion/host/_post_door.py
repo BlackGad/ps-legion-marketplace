@@ -16,11 +16,10 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import JSONResponse, StreamingResponse
 
-from legion.core._guardian_caller import GuardianCaller
-from legion.core._session_removed import SessionRemovedError
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch, current_guardian_launch
 from legion.host._post_form import PostForm
 from legion.host._post_submission import PostSubmission
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
     Letter,
@@ -29,6 +28,7 @@ from legion.services.post import (
     Post,
     PostError,
 )
+from legion.services.sessions._session_removed import SessionRemovedError
 
 _LETTERS = "/post/letters"
 _CHUNK_BYTES = 64 * 1024

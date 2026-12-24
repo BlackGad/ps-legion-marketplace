@@ -4,8 +4,8 @@ from pathlib import Path
 from legion.console import DangerBox
 from legion.console._page import confirm_danger
 from legion.console._text_page import TextPage
-from legion.core._guardian import DUTY_LIMIT, Guardian
-from legion.core._guardian_store import edit_guardian, read_guardian
+from legion.services.guardians._guardian import DUTY_LIMIT, Guardian
+from legion.services.guardians._guardian_store import edit_guardian, read_guardian
 
 TEXT_CHANGED = "Your draft is still here and Save will replace the newer text."
 ADD_DRAFT = "Your draft is still here and Save will add it to the current duties."

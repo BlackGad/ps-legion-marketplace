@@ -33,11 +33,11 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import create_session, delete_session, sessions_folder
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
+from legion.services.sessions._session_store import create_session, delete_session, sessions_folder
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32

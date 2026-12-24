@@ -10,13 +10,13 @@ import pytest
 from cli_runner import run
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._context import context_call, overseer_pack, required_reads
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
 from legion.core._pack import build_place_pack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import create_guardian
 from legion.services.repository._repository import RepositoryError
 from legion.services.status._remember import MemoryScope, remember
 from waiting import eventually

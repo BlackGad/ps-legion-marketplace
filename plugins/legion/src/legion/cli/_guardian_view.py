@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from legion.cli._name_cells import activity_cell
 from legion.console import (
     Cell,
     Lines,
@@ -9,8 +10,7 @@ from legion.console import (
     Section,
     View,
 )
-from legion.core._guardian_row import GuardianRow
-from legion.cli._name_cells import activity_cell
+from legion.services.guardians._guardian_row import GuardianRow
 
 GUARDIAN_COLUMNS = ["ID", "Name", "Duties", "Last activity"]
 

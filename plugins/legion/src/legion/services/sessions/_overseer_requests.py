@@ -1,19 +1,19 @@
 from pathlib import Path
 
-from legion.core._guardian import Guardian
-from legion.core._guardian_row import guardian_rows
-from legion.core._guardian_store import create_guardian, list_guardians
 from legion.core._home import check_guardian_id, resolve_directory, same_path
 from legion.core._launch_record import REFUSAL, GuardianLaunch
 from legion.core._plugin import packaged_skills
-from legion.core._session import CALL_ID_PATTERN, activity_text
-from legion.core._session_copy import copy_session
-from legion.core._session_removed import SessionRemovedError
-from legion.core._session_rename import rename_session
-from legion.core._session_row import recent_sessions, session_rows
-from legion.core._session_store import create_session, read_session, session_removed
 from legion.core._validate import problem_line
 from legion.services.channels._overseer import new_guardian_id, require_identity
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_row import guardian_rows
+from legion.services.guardians._guardian_store import create_guardian, list_guardians
+from legion.services.sessions._session import CALL_ID_PATTERN, activity_text
+from legion.services.sessions._session_copy import copy_session
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_rename import rename_session
+from legion.services.sessions._session_row import recent_sessions, session_rows
+from legion.services.sessions._session_store import create_session, read_session, session_removed
 
 OPEN = "Ask the owner which Guardian or short session ID to start here. Run `legion` to open it from the console."
 FIRST = "Ask the owner for a name and one duty. Start the first Guardian with `overseer` using name and duty from their answer."

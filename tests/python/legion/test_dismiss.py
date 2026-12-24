@@ -22,9 +22,9 @@ from legion.cli import main
 from legion.core._context import context_call
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
-from legion.core._session_store import delete_session
 from legion.hook._turn_end import turn_end
 from legion.services.repository._guard import guard
+from legion.services.sessions._session_store import delete_session
 from legion.services.strategy import StrategyError
 from legion.services.strategy._activity import session
 

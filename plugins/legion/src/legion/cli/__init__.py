@@ -8,10 +8,10 @@ from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
     Literal,
     Optional,
-    TYPE_CHECKING,
 )
 
 import click
@@ -452,7 +452,8 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
     calling = tool is not None and not show_help
     _select_home(context, as_json=calling)
     try:
-        from legion.mcp.server import call, main as serve
+        from legion.mcp.server import call
+        from legion.mcp.server import main as serve
     except ModuleNotFoundError as error:
         if error.name != "mcp":
             raise
@@ -587,7 +588,7 @@ def session_list(context: click.Context, as_json: bool, no_color: bool, width: i
 @click.argument("title")
 @click.pass_context
 def session_rename(context: click.Context, short_id: str, title: str) -> None:
-    from legion.core._session_rename import rename_session
+    from legion.services.sessions._session_rename import rename_session
 
     _select_home(context)
     home = context.meta["session_home"]
@@ -676,7 +677,7 @@ def _limit_check_progress(account: str) -> None:
 @click.option("--yes", is_flag=True, help="Apply without asking.")
 @click.pass_context
 def dismiss(context: click.Context, yes: bool) -> None:
-    from legion.core._guardian_caller import GuardianCaller
+    from legion.services.guardians._guardian_caller import GuardianCaller
     from legion.services.repository import _dismiss
     from legion.services.repository._repository import RepositoryError
 
@@ -695,7 +696,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
 @_repo_option
 @click.pass_context
 def repair(context: click.Context, repo: Path | None) -> None:
-    from legion.core._guardian_caller import GuardianCaller
+    from legion.services.guardians._guardian_caller import GuardianCaller
     from legion.services.strategy._activity import repair as repair_activity
     from legion.services.strategy._read import StrategyError
 
@@ -754,8 +755,8 @@ def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: 
 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
-    from legion.services.channels._channel import ChannelError
     from legion.core._settings_io import SettingsError
+    from legion.services.channels._channel import ChannelError
 
     _select_home(context, as_json=as_json)
     _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
@@ -805,10 +806,10 @@ def account(context: click.Context) -> None:
 
 
 def _report_account(context: click.Context, change: Callable[[], list[str]]) -> None:
-    from legion.services.accounts._accounts import AccountError
-    from legion.services.repository._footprints import FootprintError
-    from legion.services.accounts._launchers import LauncherError
     from legion.core._settings_io import SettingsError
+    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._launchers import LauncherError
+    from legion.services.repository._footprints import FootprintError
 
     _report_lines(context, change, (AccountError, FootprintError, LauncherError, SettingsError, ValueError, OSError))
 
@@ -1068,6 +1069,7 @@ def account_add(
         raise click.UsageError("--endpoint is required for Foundry")
     if approval is not None:
         raise click.UsageError("--approval belongs to the add preview that printed it")
+    from legion.core import _settings_io
     from legion.core._apply import (
         Plan,
         Step,
@@ -1075,7 +1077,6 @@ def account_add(
         apply,
     )
     from legion.services.accounts import _accounts
-    from legion.core import _settings_io
     from legion.services.lifecycle._lifecycle import ERRORS, _notes_step
 
     home = context.meta["session_home"]
@@ -1159,10 +1160,10 @@ def forget_container_command(context: click.Context, dispatch_id: str) -> None:
 @click.argument("arguments", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
 def run_command(context: click.Context, account: str, arguments: tuple[str, ...]) -> None:
+    from legion.core._settings_io import SettingsError
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launch import run_account
     from legion.services.accounts._launchers import LauncherError
-    from legion.core._settings_io import SettingsError
 
     try:
         context.exit(run_account(account, list(arguments), context.meta["session_home"]))

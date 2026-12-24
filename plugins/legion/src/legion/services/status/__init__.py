@@ -9,36 +9,14 @@ from pydantic import (
     Field,
 )
 
-from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
-from legion.services.repository._repository import (
-    PROJECT_FILE,
-    RepositoryError,
-    RepositoryMode,
-    code_root,
-    repository_mode,
-)
-from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
-from legion.services.strategy import (
-    StrategyError,
-    StrategySummary,
-    newest_tag,
-    summary,
-)
-from legion.services.lifecycle import _targets
-from legion.core._plugin import DEFAULT_SOURCE
-from legion.core._stop_event import running_members
-from legion.services.lifecycle._catalog import load_catalog
-from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
-from legion.core._launch_record import GuardianLaunch
 from legion.core._home import (
     guardian_profile,
     legion_home,
     owner_path_safe,
     settings_path,
 )
-from legion.core._session_handoff import HandoffState, read_handoff
-from legion.core._session_store import list_sessions
-from legion.services.status._status_session import StatusSession
+from legion.core._launch_record import GuardianLaunch
+from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._settings_models import (
     Agent,
     ChannelDescriptor,
@@ -48,18 +26,40 @@ from legion.core._settings_models import (
     placement,
     ssh_alias,
 )
-from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
-from legion.services.workers._ssh import WorkerNeedsDeployError, require_system
+from legion.core._stop_event import running_members
 from legion.core._validate import (
     DESCRIPTOR_PROBLEM,
     Problem,
     check_text,
     finding,
-    read_text,
     project_problems,
+    read_text,
     settings_reference_problems,
     validation_descriptors,
 )
+from legion.services.dispatch import DispatchError, read_dispatches, read_recent_dispatches
+from legion.services.dispatch._security import SecurityError, container_folder, login_file_present
+from legion.services.guardians._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
+from legion.services.installation import _knowledge_hub, _tool_install, _uv_tool
+from legion.services.lifecycle import _targets
+from legion.services.lifecycle._catalog import load_catalog
+from legion.services.repository._repository import (
+    PROJECT_FILE,
+    RepositoryError,
+    RepositoryMode,
+    code_root,
+    repository_mode,
+)
+from legion.services.sessions._session_handoff import HandoffState, read_handoff
+from legion.services.sessions._session_store import list_sessions
+from legion.services.status._status_session import StatusSession
+from legion.services.strategy import (
+    StrategyError,
+    StrategySummary,
+    newest_tag,
+    summary,
+)
+from legion.services.workers._ssh import WorkerNeedsDeployError, require_system
 
 
 class SettingsState(BaseModel):

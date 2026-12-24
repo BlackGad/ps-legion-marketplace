@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.cli.reports._report import Reading, report_errors
-from legion.core._guardian_caller import GuardianCaller
 from legion.core._home import legion_home
+from legion.services.guardians._guardian_caller import GuardianCaller
 
 if TYPE_CHECKING:
     from legion.console import View

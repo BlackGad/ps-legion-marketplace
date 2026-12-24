@@ -4,8 +4,8 @@ from os.path import lexists
 from pathlib import Path
 
 from legion.core._home import owner_path_safe
-from legion.core._session import Session, validate_title
-from legion.core._session_store import (
+from legion.services.sessions._session import Session, validate_title
+from legion.services.sessions._session_store import (
     edit_session,
     list_sessions,
     sessions_folder,

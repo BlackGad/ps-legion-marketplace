@@ -15,17 +15,17 @@ from legion.console import (
     Lines,
     Section,
     View,
+    _style,
 )
-from legion.console import _style
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, discard_terminal_input
 from legion.core import _settings_io, _stop_event, _validate
-from legion.core._guardian import Guardian, validate_duty, validate_name
-from legion.core._guardian_store import list_guardians
 from legion.core._output import NO_ACCOUNTS, error_line
 from legion.core._settings_models import Agent
 from legion.services.channels import _overseer
-from legion.services.channels._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian import Guardian, validate_duty, validate_name
+from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_store import list_guardians
 from legion.services.lifecycle._lifecycle import first_run
 
 

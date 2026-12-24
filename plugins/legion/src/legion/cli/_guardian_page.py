@@ -18,8 +18,9 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
-from legion.core._guardian import validate_name
-from legion.core._guardian_store import (
+from legion.services.guardians._guardian import validate_name
+from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_store import (
     GuardianDetails,
     edit_guardian,
     read_guardian,
@@ -27,8 +28,7 @@ from legion.core._guardian_store import (
     read_guardian_text,
     save_guardian_text,
 )
-from legion.core._guardian_text import GuardianTextField
-from legion.services.channels._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_text import GuardianTextField
 
 TEXT_FIELDS: dict[GuardianTextField, str] = {
     "profile.md": "Character",

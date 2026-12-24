@@ -26,12 +26,12 @@ from legion.core._home import (
 )
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._run import RunResult, _cmd_line
-from legion.core._session_store import create_session, save_thread, sessions_folder
 from legion.hook._hook import mode_text
 from legion.services.channels import _inbox
 from legion.services.channels._inbox import Message
 from legion.services.foundry import _az
 from legion.services.foundry._az import AzAccessToken
+from legion.services.sessions._session_store import create_session, save_thread, sessions_folder
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="account programs are .cmd files on Windows only")
 RECIPIENT = "fixture-guardian"

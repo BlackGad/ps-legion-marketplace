@@ -6,14 +6,14 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from legion.core import _session_store
 from legion.core._atomic_write import FileChangedError
-from legion.core._session import Session
-from legion.core._session_copy import copy_session
-from legion.core._session_handoff import read_handoff, save_handoff
-from legion.core._session_rename import rename_session
-from legion.core._session_row import recent_sessions, session_rows
-from legion.core._session_store import (
+from legion.services.sessions import _session_store
+from legion.services.sessions._session import Session
+from legion.services.sessions._session_copy import copy_session
+from legion.services.sessions._session_handoff import read_handoff, save_handoff
+from legion.services.sessions._session_rename import rename_session
+from legion.services.sessions._session_row import recent_sessions, session_rows
+from legion.services.sessions._session_store import (
     create_session,
     delete_session,
     edit_session,

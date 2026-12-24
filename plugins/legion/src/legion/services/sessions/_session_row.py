@@ -3,11 +3,10 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import BaseModel, Field
-
-from legion.core._guardian_store import read_guardian
 from legion.core._home import guardian_profile
-from legion.core._session_store import list_sessions
+from legion.services.guardians._guardian_store import read_guardian
+from legion.services.sessions._session_store import list_sessions
+from pydantic import BaseModel, Field
 
 
 class SessionRow(BaseModel):

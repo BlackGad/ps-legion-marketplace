@@ -10,9 +10,9 @@ from legion.core._launch_record import GuardianLaunch, tool_hooks
 from legion.core._pack import ContextPack, build_base_pack, build_place_pack
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
-from legion.core._session import activity_text
-from legion.core._session_handoff import read_handoff
-from legion.core._session_store import list_sessions
+from legion.services.sessions._session import activity_text
+from legion.services.sessions._session_handoff import read_handoff
+from legion.services.sessions._session_store import list_sessions
 
 
 def _one_line(text: str, limit: int = 120) -> str:

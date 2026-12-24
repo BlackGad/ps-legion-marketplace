@@ -14,13 +14,13 @@ from legion.cli._new_session_page import NewSessionPage
 from legion.cli._output_options import color_enabled
 from legion.cli._page_actions import PageActions
 from legion.cli._report_output import ReportOutput
+from legion.cli._session_actions import SessionActions
+from legion.cli._session_view import session_list_view
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
 from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
-from legion.cli._session_actions import SessionActions
-from legion.cli._session_view import session_list_view
 from legion.console import (
     Action,
     Cell,
@@ -30,9 +30,9 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._output import error_line
-from legion.core._session_row import recent_sessions
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
+from legion.services.sessions._session_row import recent_sessions
 
 RECENT = 5
 

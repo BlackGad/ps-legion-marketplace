@@ -8,18 +8,17 @@ from pathlib import Path
 
 import pytest
 from launch_fakes import register_launch
-
+from legion.core import _plugin
 from legion.core._launch_record import launch_path, publish_launch, read_guardian_launch
 from legion.core._reads import Reads
-from legion.core._session_store import read_thread, sessions_folder
 from legion.hook import _hook
-from legion.core import _plugin
 from legion.hook._hook import (
     FAILURE,
     MEMBER,
     mode_text,
     session_input,
 )
+from legion.services.sessions._session_store import read_thread, sessions_folder
 
 HOOK = Path(__file__).resolve().parents[3] / "plugins" / "legion" / "hooks" / "session_start.py"
 

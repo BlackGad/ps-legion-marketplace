@@ -17,8 +17,6 @@ from legion.core import _validate
 from legion.core._home import dispatch_journal
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult
-from legion.core._session_handoff import save_handoff
-from legion.core._session_store import create_session, read_session, sessions_folder
 from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
 from legion.core._stop_event import registered
 from legion.services import status as status_service
@@ -26,6 +24,8 @@ from legion.services.dispatch import _journal
 from legion.services.installation import _tool_install
 from legion.services.lifecycle import _targets
 from legion.services.repository import _guard, _repository
+from legion.services.sessions._session_handoff import save_handoff
+from legion.services.sessions._session_store import create_session, read_session, sessions_folder
 from legion.services.status import status
 from strategy_fixtures import GOAL, seed
 

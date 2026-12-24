@@ -10,10 +10,10 @@ from cli_runner import run as cli
 from filelock import FileLock
 from legion.core._home import repo_key
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session
 from legion.core._stop_event import registered
 from legion.mcp import server
 from legion.services.channels import _inbox, _listener, _telegram
+from legion.services.sessions._session_store import create_session
 from mcp.shared.memory import create_connected_server_and_client_session
 from test_listener import (
     LAUNCH_ID,

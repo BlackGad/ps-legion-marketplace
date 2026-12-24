@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from app_fakes import make_link
 from cli_runner import run
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import create_guardian, save_guardian
 from legion.core._output import error_line
-from legion.core._session_store import read_session, save_thread, sessions_folder
 from legion.services import status as status_service
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import create_guardian, save_guardian
+from legion.services.sessions._session_store import read_session, save_thread, sessions_folder
 from legion.services.status import status
 from rich import console as rich_console
 
