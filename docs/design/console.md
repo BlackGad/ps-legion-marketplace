@@ -152,8 +152,9 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits and Status. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. **Not built.** Channels with connection and failure counts, and Inbox with an open-letter count | Enter continues a session on its saved account. A refusal keeps the selected row and shows what to do. **Not built.** Session shortcuts and “Continue existing session on another account…” |
-| All sessions | **Built.** Every session, with the same columns and order as Start | Enter continues the selected session. Back or Esc returns to Start |
+| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits and Status. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. **Not built.** Channels with connection and failure counts, and Inbox with an open-letter count | Enter continues on the saved account. Session rows offer `R` Rename, `P` Pin or Unpin, and `X` Delete. “Continue existing session on another account…” opens the copy flow |
+| All sessions | **Built.** Every session, with the same columns and order as Start | The same session actions as Start. Back or Esc returns to Start |
+| Continue existing session on another account… | **Built.** First the source session, then the other accounts. If the saved account is unavailable, the console opens the account choice for that session | Enter on an account creates and starts the copy. Esc backs out of the copy |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** The Guardian list with duties and newest session activity | Up and Down scroll. **Not built.** Enter opens the selected Guardian, `R` renames it, and `X` deletes it after confirmation |
 | Limits and Status | **Built.** The quota table and status report, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
@@ -163,16 +164,28 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | One topic | Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Not built.** Every open letter with its address, sender and age. The letter shows any question that still needs the owner's reply. A mark when its folder or Guardian is gone | Give it to a Guardian, or remove it. See [Answering a letter](post.md#answering-a-letter) |
 
-- **Built.** The start page shows five sessions, pinned ones first. When there are more, Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
+- **Built.** Start shows up to five sessions, pinned ones first. The latest-created session in each line of copies appears alongside pinned rows. Show all opens the full list. In a narrow terminal each session keeps one row, with a shortened title.
 - A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. There is no list of repositories and no search for them.
 - Plain reporting commands open no page and ask no questions. [Post](post.md#connecting-a-channel) says what channel commands may change.
+
+```mermaid
+flowchart LR
+    Start --> All[All sessions]
+    Start --> New[New session]
+    Start --> Reports[Guardians, Limits, Status]
+    Start & All --> Rename[Rename session]
+    Start & All --> Delete[Delete confirmation]
+    Start & All --> Source[Choose a session to copy]
+    Source --> Account[Choose another account]
+    Start & All -->|Saved account unavailable| Account
+```
 
 Pages follow the same rules everywhere:
 
 - What acts on the whole thing of a page stands in [the section Actions](visual-identity.md#actions), the last one of the page.
 - An action that adds a row stands with its list.
 - Side actions form their own group, with an empty row around it. **Built.** Back or Exit stands alone at the end.
-- Every deletion, a new key and the right to give orders ask in [one danger box](visual-identity.md#the-danger-box). It names the exact thing, for a right with its full Guardian, repository and topic. The owner types `yes`.
+- **Built** for session deletion. The [danger box](visual-identity.md#the-danger-box) names the session and asks for `yes`. The frame wraps to the terminal width.
 - **Built.** Esc goes one step back. On the first page it asks "Leave Legion?": Enter leaves, Esc stays. Choosing Exit leaves at once.
 - **Built.** The keys stay at the bottom when the list scrolls, with a rule above when there is room. Each page declares its actions in order. The selected action supplies the Enter caption and any row shortcuts. Letter shortcuts display in capitals and accept either case. The brackets and keys are grey. Only the caption for a destructive action is red.
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.

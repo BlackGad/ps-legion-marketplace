@@ -16,7 +16,7 @@ SESSION_COLUMNS = ["ID", "Guardian", "Title", "Account", "Last activity"]
 
 def session_cells(session: SessionRow, now: datetime, descriptor: ToolDescriptor | None) -> list[Cell]:
     return [
-        Cell(session.id, role="id"),
+        Cell(session.id, role="id", parts=[Cell(" ", role="muted", mark="bullet")] if session.pinned else []),
         Cell(session.guardian_name, role="guardian"),
         Cell(session.title or "no work yet", role="title"),
         account_cell(session.account, session.tool, descriptor),

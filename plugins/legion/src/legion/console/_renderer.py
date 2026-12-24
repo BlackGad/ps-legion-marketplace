@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from io import StringIO
 import re
 from typing import Literal, TextIO
@@ -12,6 +13,7 @@ from rich.theme import Theme
 
 from legion.console import _style
 from legion.console._cell import Cell
+from legion.console._danger_box import DangerBox
 from legion.console._facts import Facts
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
@@ -263,10 +265,9 @@ class Renderer:
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
             elif isinstance(piece, Facts):
-                labels = [_text(label, _style.HEADER) for label in piece.values]
-                label_width = max((cell_len(label.plain) for label in labels), default=0)
-                for label, value in zip(labels, piece.values.values(), strict=True):
-                    lines.extend(_field_lines(label, _text(value), label_width, "", self.width, console))
+                lines.extend(self._draw_facts(piece.values, self.width, console))
+            elif isinstance(piece, DangerBox):
+                lines.extend(self._draw_danger(piece, console))
             elif isinstance(piece, Problem):
                 lines.extend(self._wrap(_text(piece.message, "danger"), console))
                 lines.extend(self._wrap(_text("Fix: ", _style.NOTE).append(_text(piece.fix, "running")), console))
@@ -283,6 +284,45 @@ class Renderer:
             available = edge - cell_len(heading.plain) - 1
             if available > 0:
                 heading.append(" ").append(_style.RULE * available, _style.BORDER)
+        return lines
+
+    def _draw_facts(self, facts: Mapping[str, str], width: int | None, console: Console) -> list[Text]:
+        labels = [_text(label, _style.HEADER) for label in facts]
+        label_width = max((cell_len(label.plain) for label in labels), default=0)
+        return [line for label, value in zip(labels, facts.values(), strict=True) for line in _field_lines(label, _text(value), label_width, "", width, console)]
+
+    def _draw_danger(self, box: DangerBox, console: Console) -> list[Text]:
+        width = self.width or 80
+        inner = max(2, width - 4)
+        title = _text(box.title, "danger")
+        top = Text(_style.DANGER_TOP[0], style="danger")
+        body = [Text()]
+        if cell_len(title.plain) + 3 <= inner:
+            top.append(_style.RULE + " ").append(title).append(" ")
+        else:
+            body.extend(title.wrap(console, inner, overflow="fold"))
+            body.append(Text())
+        top.append(_style.RULE * (width - 1 - cell_len(top.plain))).append(_style.DANGER_TOP[1])
+        body.extend(self._draw_facts(box.facts, inner, console))
+        if box.more_facts:
+            body.append(Text())
+            if box.more_label:
+                label = _text(f"{_style.RULE * 2} {box.more_label}", _style.NOTE)
+                spare = inner - cell_len(label.plain) - 1
+                if spare > 0:
+                    label.append(" " + _style.RULE * spare)
+                body.extend(label.wrap(console, inner, overflow="fold"))
+            body.extend(self._draw_facts(box.more_facts, inner, console))
+        body.append(Text())
+        body.extend(_text(box.last_line, "danger").wrap(console, inner, overflow="fold"))
+        if width < 6:
+            return body
+        lines = [top]
+        for line in body:
+            row = Text(_style.VERTICAL, style="danger").append(" ").append(line)
+            row.append(" " * (inner - cell_len(line.plain) + 1)).append(_style.VERTICAL, "danger")
+            lines.append(row)
+        lines.append(Text(_style.DANGER_BOTTOM[0] + _style.RULE * (width - 2) + _style.DANGER_BOTTOM[1], style="danger"))
         return lines
 
     def _wrap(self, text: Text, console: Console) -> list[Text]:

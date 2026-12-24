@@ -18,10 +18,23 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian
-from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, save_session, sessions_folder
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    launch_path,
+    publish_launch,
+    read_guardian_launch,
+)
+from legion.core._session_handoff import read_handoff, save_handoff
+from legion.core._session_store import (
+    create_session,
+    read_session,
+    save_session,
+    save_thread,
+    sessions_folder,
+)
 from legion.core._settings_models import Agent
 from legion.services import limits, status
+from legion.services.sessions._overseer_requests import overseer_launch
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import eventually
@@ -79,13 +92,23 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
     if width == 100:
         assert "Last activity" in output
     else:
-        assert f"{ids[0]}  Sample work 0" in output
+        assert f"{ids[0]}•" in output
     assert "Sample work 0" in output
 
-    with terminal(monkeypatch, "\x1b[B" * 6 + "\r\x1b[A\x1b[A\r\x1b" + "\x1b[B" * 4 + "\r", columns=width, rows=60) as full:
+    with terminal(monkeypatch, None, columns=width, rows=60) as full, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def open_all() -> None:
+            try:
+                eventually(lambda: "Show all" in full.getvalue(), "Start shows the recent rows", timeout=5)
+                pipe.send_text("\x1b[B" * 6 + "\r")
+                eventually(lambda: "All sessions" in full.getvalue() and ids[1] in full.getvalue(), "All sessions includes the older row", timeout=5)
+            finally:
+                pipe.send_text("\x1b" + "\x1b[A" * 7 + "\r")
+
+        driving = driver.submit(open_all)
         assert run(argv) == 0
-    assert "All sessions" in full.getvalue()
-    assert ids[1] in full.getvalue()
+        driving.result()
 
 
 def test_missing_folder_keeps_selection_and_explains_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -112,6 +135,64 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch) == 0
     assert "active just now" in screen.getvalue()
     assert selected == [session.id]
+
+
+@pytest.mark.parametrize(("keys", "pinned"), [("p", True), ("pp", False)])
+def test_pin_keeps_the_selected_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, pinned: bool) -> None:
+    first = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+    other = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+    save_session(tmp_path, replace(other, pinned=True))
+    selected = []
+
+    def launch(session_id: str | None) -> int:
+        selected.append(session_id)
+        return 0
+
+    with terminal(monkeypatch, "prx\x1b[B\x1b[B" + keys + "\r", rows=24, columns=100) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch) == 0
+    assert "[P] Unpin" in screen.getvalue()
+    assert selected == [first.id]
+    assert read_session(tmp_path, first.id).pinned == pinned
+
+
+@pytest.mark.parametrize(("keys", "expected"), [("r\x1b", "Old title"), ("r updated\r", "Old title updated")])
+def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, expected: str) -> None:
+    entry = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+    save_session(tmp_path, replace(entry, title="Old title"))
+    with terminal(monkeypatch, "\x1b[B" + keys + "\x1b[A\x1b[A\r", rows=24) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
+    assert "Rename session" in screen.getvalue()
+    assert "Old title" in screen.getvalue()
+    assert read_session(tmp_path, entry.id).title == expected
+
+
+@pytest.mark.parametrize("answer", ["\x1b", "no\r", "YES\r", " yes\r", "yes\r"])
+def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str) -> None:
+    entry = create_session(tmp_path, "river", "fixture", "sample", tmp_path)
+    save_session(tmp_path, replace(entry, title="A long session title with several words to wrap"))
+    save_handoff(tmp_path, entry.id, "## Now\nSome work.\n")
+    save_thread(tmp_path, entry.id, "example-conversation")
+    launch_id = "1" * 32
+    publish_launch(launch_path(tmp_path, launch_id), entry.tool, entry.account, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id)
+    environment = {LAUNCH_ID: launch_id}
+    assert overseer_launch(tmp_path, environment, None) is not None
+
+    exits = "\x1b[A" if answer == "yes\r" else "\x1b[A\x1b[A"
+    with terminal(monkeypatch, "\x1b[Bx" + answer + exits + "\r", columns=34, rows=30) as screen:
+        assert start_page(tmp_path, tmp_path, "legion", no_color=True, launch=lambda _: pytest.fail("unexpected launch")) == 0
+    for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
+        assert label in screen.getvalue()
+    assert read_guardian_launch(tmp_path, launch_id) is not None
+    folder = sessions_folder(tmp_path) / entry.id
+    if answer == "yes\r":
+        assert list(folder.iterdir()) == []
+        with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
+            overseer_launch(tmp_path, environment, None)
+        save_thread(tmp_path, entry.id, "another-conversation")
+        assert list(folder.iterdir()) == []
+    else:
+        assert read_session(tmp_path, entry.id).id == entry.id
+        assert read_handoff(tmp_path, entry.id).state == "ok"
 
 
 def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -231,7 +312,7 @@ def test_report_error_leaves_the_page_once(monkeypatch: pytest.MonkeyPatch) -> N
     assert screen.getvalue().count("\x1b[?1049l") == 1
 
 
-@pytest.mark.parametrize(("keys", "visible"), [("\x1b[B" * 2, "Guardians yet. Run"), ("\x1b[B" * 4, "Next: add your first account")])
+@pytest.mark.parametrize(("keys", "visible"), [("\x1b[B" * 3, "Guardians yet. Run"), ("\x1b[B" * 5, "Next: add your first account")])
 def test_start_page_opens_the_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keys: str, visible: str) -> None:
     home = tmp_path / "home"
     create_session(home, "river", "fixture", "sample", tmp_path)

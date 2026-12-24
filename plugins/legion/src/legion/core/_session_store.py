@@ -2,13 +2,14 @@ import json
 import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from os import fstat, utime
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._session import Session, validate_title
 
@@ -34,7 +35,7 @@ def _record_path(home: Path, session_id: str, file: str) -> Path:
     return path
 
 
-def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path) -> Session:
+def create_session(home: Path, guardian: str, tool: str, account: str, folder: Path, *, source: Session | None = None, handoff: str | None = None) -> Session:
     root = sessions_folder(home)
     if not owner_path_safe(root, home):
         raise ValueError("sessions folder is linked or unreadable")
@@ -48,12 +49,34 @@ def create_session(home: Path, guardian: str, tool: str, account: str, folder: P
             continue
         now = datetime.now(UTC)
         session = Session(session_id, guardian, tool, account, resolve_directory(folder), now, now)
-        save_session(home, session)
+        if source is not None:
+            session = replace(session, title=source.title, title_by_owner=source.title_by_owner, copied_from=source.id, copy_root=source.copy_root or source.id)
+        try:
+            if handoff is not None:
+                atomic_write_bytes(_record_path(home, session_id, "handoff.md"), handoff.encode("utf-8"), keep_mode=False)
+            _write_session(home, session, verify=None)
+        except (OSError, ValueError):
+            if source is not None:
+                delete_session(home, session_id)
+            raise
         return read_session(home, session_id)
     raise ValueError("no short session IDs available")
 
 
 def save_session(home: Path, session: Session, *, previous: bytes | None = None) -> None:
+    path = _record_path(home, session.id, "session.json")
+
+    def unchanged() -> bool:
+        if previous is None:
+            return path.is_file()
+        with suppress(FileNotFoundError):
+            return path.read_bytes() == previous
+        return False
+
+    _write_session(home, session, verify=unchanged)
+
+
+def _write_session(home: Path, session: Session, *, verify: Callable[[], bool] | None) -> None:
     path = _record_path(home, session.id, "session.json")
     if not path.parent.is_dir():
         raise ValueError(f"session {session.id} is missing")
@@ -61,13 +84,49 @@ def save_session(home: Path, session: Session, *, previous: bytes | None = None)
     del data["last_activity"]
     if not session.pinned:
         del data["pinned"]
-    verify = None if previous is None else lambda: path.read_bytes() == previous
+    if session.copied_from is None:
+        del data["copied_from"]
+    if session.copy_root is None:
+        del data["copy_root"]
     atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
+
+
+def edit_session(home: Path, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
+    while True:
+        snapshot = read_session_snapshot(home, session_id)
+        updated = edit(snapshot.session)
+        if updated == snapshot.session:
+            return None
+        try:
+            retry_busy(partial(save_session, home, updated, previous=snapshot.data), lambda error: error)
+        except FileChangedError:
+            continue
+        return updated
+
+
+def pin_session(home: Path, session_id: str, pinned: bool) -> None:
+    edit_session(home, session_id, lambda session: replace(session, pinned=pinned))
+
+
+def session_removed(home: Path, session_id: str) -> bool:
+    with suppress(ValueError):
+        record = _record_path(home, session_id, "session.json")
+        return record.parent.is_dir() and not record.exists()
+    return False
+
+
+def delete_session(home: Path, session_id: str) -> None:
+    paths = [_record_path(home, session_id, name) for name in ("session.json", "handoff.md", "thread.json")]
+    for path in paths:
+        retry_busy(partial(path.unlink, missing_ok=True), lambda error: error)
 
 
 def remove_unstarted_session(home: Path, session_id: str) -> None:
     record = _record_path(home, session_id, "session.json")
-    record.unlink(missing_ok=True)
+    try:
+        record.unlink()
+    except FileNotFoundError:
+        return
     _record_path(home, session_id, "thread.json").unlink(missing_ok=True)
     record.parent.rmdir()
 
@@ -106,7 +165,11 @@ def read_session_snapshot(home: Path, session_id: str) -> SessionSnapshot:
         pinned = data.get("pinned", False)
         if not isinstance(pinned, bool) or not isinstance(title_by_owner, bool) or (title_by_owner and title is None):
             raise ValueError
-        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned)
+        copied_from = data.get("copied_from")
+        copy_root = data.get("copy_root")
+        if any(value is not None and (not isinstance(value, str) or not SHORT_ID.fullmatch(value)) for value in (copied_from, copy_root)):
+            raise ValueError
+        session = Session(session_id, guardian, tool, account, Path(folder), created_at, used_at, title, title_by_owner, pinned, copied_from, copy_root)
         return SessionSnapshot(session, raw)
     except (ValueError, OSError, OverflowError, KeyError, RecursionError):
         raise ValueError(f"session {session_id} is missing or unreadable") from None
@@ -152,5 +215,7 @@ def read_thread(home: Path, session_id: str) -> str:
 
 def save_thread(home: Path, session_id: str, thread: str) -> None:
     path = _record_path(home, session_id, "thread.json")
-    if path.parent.is_dir():
-        atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False)
+    record = _record_path(home, session_id, "session.json")
+    if record.is_file():
+        with suppress(FileChangedError):
+            retry_busy(lambda: atomic_write_bytes(path, (json.dumps(thread) + "\n").encode(), keep_mode=False, verify=record.is_file), lambda error: error)

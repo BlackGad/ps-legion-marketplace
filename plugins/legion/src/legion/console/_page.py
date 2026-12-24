@@ -10,6 +10,7 @@ from threading import Thread
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.layout import (
@@ -20,6 +21,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.processors import BeforeInput
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.validation import ValidationError
@@ -28,6 +30,7 @@ from legion.console import _style
 from legion.console._action import Action
 from legion.console._action_group import ActionGroup
 from legion.console._cell import Cell
+from legion.console._danger_box import DangerBox
 from legion.console._lines import Lines
 from legion.console._list_piece import ListPiece
 from legion.console._page_keys import PageKeys, caption, page_renderer
@@ -260,12 +263,12 @@ class Page[T]:
             result.result()
         return result
 
-    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None) -> str | None:
-        buffer = Buffer()
+    def read(self, default: str = "", *, first: bool = False, validate: Callable[[str], None] | None = None, prefill: bool = False, prompt: str = "") -> str | None:
+        buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None)
         keys = PageKeys()
 
         def enter(event: KeyPressEvent) -> None:
-            value = buffer.text.strip() if buffer.text else default
+            value = buffer.text if prefill or prompt else (buffer.text.strip() if buffer.text else default)
             try:
                 if validate is not None:
                     validate(value)
@@ -284,11 +287,15 @@ class Page[T]:
             error = buffer.validation_error
             return View([Lines([Cell(error.message, role="danger")])] if error else [])
 
-        field = Window(BufferControl(buffer), height=1)
+        def input_prompt() -> ANSI:
+            renderer = page_renderer(get_app().output.get_size().columns, self.color)
+            return ANSI(renderer.inline([Cell(_style.POINTER, role="owner"), Cell(prompt)]) + " ")
+
+        field = Window(BufferControl(buffer, input_processors=[BeforeInput(input_prompt)] if prompt else None), height=1)
         keys.bind("enter", "Continue", enter)
         keys.bind("escape", "Leave" if first else "Back", escape, eager=True)
         keys.cancel()
-        heading = View([*self.view.pieces, Lines([Cell(f"Press Enter to use {default}.", role="side")])] if default else self.view.pieces, note=self.view.note)
+        heading = View([*self.view.pieces, Lines([Cell(f"Press Enter to use {default}.", role="side")])] if default and not prefill else self.view.pieces, note=self.view.note)
         layout = Layout(HSplit([self._view_window(lambda: heading), field, self._view_window(message), Window(), keys.window(self.color)]), focused_element=field)
         while True:
             result: str | None = self._run(layout, keys)
@@ -331,6 +338,10 @@ class Page[T]:
         )
         app.ttimeoutlen = 0.1
         return app.run()
+
+
+def confirm_danger(box: DangerBox, *, color: bool) -> bool:
+    return Page(View([box]), color=color).read(prompt=f"Type yes to {box.confirmation}:") == "yes"
 
 
 def discard_terminal_input() -> None:

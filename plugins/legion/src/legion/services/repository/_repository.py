@@ -24,7 +24,7 @@ from legion.core._launch_record import (
 from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._session_store import touch_session
+from legion.core._session_store import session_removed, touch_session
 from legion.core._settings_models import ToolDescriptor
 from legion.core._text import (
     OVERRIDES_HEADING,
@@ -51,7 +51,9 @@ RepositoryMode = Literal["none", "Private", "Shared"]
 
 
 class RepositoryError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, removed_session: bool = False) -> None:
+        super().__init__(message)
+        self.removed_session = removed_session
 
 
 class ExternalEdit(BaseModel):
@@ -218,6 +220,8 @@ def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | N
         if repo is not None:
             raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
         raise RepositoryError("no Guardian launch; open a Guardian through Legion")
+    if launch.session_id and session_removed(home, launch.session_id):
+        raise RepositoryError(f"Session {launch.session_id} was removed.", removed_session=True)
     touch_session(home, launch.session_id)
     return launch
 
