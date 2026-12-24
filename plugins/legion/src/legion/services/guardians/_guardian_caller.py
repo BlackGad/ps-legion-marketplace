@@ -37,9 +37,7 @@ class GuardianCaller:
         return launch
 
     def service_call(self, call_id: str) -> GuardianLaunch:
-        launch = self._session_call(call_id, session_launches(self.sessions.home))
-        self._touch(launch)
-        return launch
+        return self._session_call(call_id, session_launches(self.sessions.home))
 
     def _touch(self, launch: GuardianLaunch) -> None:
         if launch.session_id:

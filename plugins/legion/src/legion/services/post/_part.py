@@ -21,6 +21,8 @@ class Part(BaseModel):
     part_id: str = Field(pattern=rf"^{PART_ID}$")
     display_name: str
     size: int = Field(ge=0)
+    type: str = "application/octet-stream"
+    voice: bool = False
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("display_name")

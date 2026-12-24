@@ -956,6 +956,7 @@ asyncio.run(main())
             "run",
             "status",
             "limits",
+            "inbox",
             "guardian",
             "session",
             "goals",

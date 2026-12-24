@@ -656,7 +656,7 @@ def test_help_does_not_import_command_modules() -> None:
         "    _cli.main(['--help'])\n"
         "except SystemExit:\n"
         "    pass\n"
-        "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._inbox', "
+        "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._queue', "
         "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio', 'rich') if name in sys.modules]\n"
         "assert not loaded, loaded\n"
     )
@@ -682,7 +682,26 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     assert result.exit_code == 0, result.output
     assert "--home" in result.output
     assert "--version" in result.output
-    expected = ["legion", "run", "status", "limits", "guardian", "session", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"]
+    expected = [
+        "legion",
+        "run",
+        "status",
+        "limits",
+        "inbox",
+        "guardian",
+        "session",
+        "goals",
+        "backlog",
+        "install",
+        "update",
+        "uninstall",
+        "service",
+        "account",
+        "remote",
+        "container",
+        "channel",
+        "mcp",
+    ]
     section = result.output.partition("Start work:\n")[2]
     rows = [line for line in section.splitlines() if line.startswith("  ")]
     assert [row.split()[0] for row in rows] == expected

@@ -247,10 +247,6 @@ def update_cache_path(home: Path) -> Path:
     return home / ".legion" / "temp" / "update.json"
 
 
-def inbox_root(home: Path) -> Path:
-    return home / ".legion" / "inbox"
-
-
 def message_folder(home: Path, guardian: str, channel: str) -> Path:
     check_guardian_id(guardian)
     check_guardian_id(channel)

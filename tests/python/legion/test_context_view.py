@@ -1,11 +1,14 @@
+import asyncio
 import json
 import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier, Event
 
+import httpx
 import pytest
 from cli_runner import run
 from app_fakes import make_link
@@ -13,6 +16,11 @@ from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
 from legion.core._place import Place, find_place
+from legion.host._health import Health
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
+from legion.mcp import _context_mail
+from legion.mcp._context_view import read_context
 from legion.services.context._context import context_call, overseer_pack, required_reads
 from legion.services.context._pack import build_place_pack
 from legion.services.guardians._guardian import Guardian
@@ -22,6 +30,8 @@ from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import MemoryScope, remember
 from legion.services.stores import Stores
+from post_fixtures import caller, mailbox
+from pydantic import SecretStr
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]
@@ -416,3 +426,26 @@ def test_context_read_and_write_for_this_guardian(parity_home: tuple[Path, Path]
     assert "no Guardian launch" in answer(continuation(2), 1)["error"]["message"]
     assert "no Guardian launch" in answer(write, 1)["error"]["message"]
     assert not list((home / ".legion/run").glob("*.context/pack.md"))
+
+
+def test_context_reports_stopped_post_and_a_slow_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    stores = Stores(tmp_path)
+
+    def context() -> str:
+        return str(asyncio.run(read_context(stores, launch, None, 1, None, None)))
+
+    def slow_http(timeout: float) -> httpx.Client:
+        def slow(_request: httpx.Request) -> httpx.Response:
+            Event().wait(timeout * 2)  # wait-ok: simulate a Post reply past the context deadline
+            return httpx.Response(200, json="Late mail")
+
+        return httpx.Client(transport=httpx.MockTransport(slow))
+
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    monkeypatch.setattr(_context_mail, "post_http", slow_http)
+    assert "Post service is stopped." in context()
+    with folder.acquire():
+        assert "Post did not answer in time. Use inbox to check letters." in context()

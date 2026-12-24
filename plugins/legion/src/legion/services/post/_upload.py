@@ -18,6 +18,8 @@ class Upload:
         self._size = 0
         self._digest = hashlib.sha256()
         self.letter_id: str | None = None
+        self.accepted = False
+        self.reply_session: str | None = None
 
     def start(self, part_id: str) -> None:
         index = self._remaining.pop(part_id, None)

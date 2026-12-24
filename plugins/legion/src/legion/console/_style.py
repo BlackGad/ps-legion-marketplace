@@ -88,7 +88,7 @@ COMPACT_TITLE_WIDTH = 24
 TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"
 TEXT_BOX_STYLE_16 = "fg:ansibrightblack"
 
-_KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc"}
+_KEY_LABELS = {"up": "↑", "down": "↓", "enter": "Enter", "escape": "Esc", "pageup": "PgUp", "pagedown": "PgDn"}
 
 
 def key_label(key: str) -> str:

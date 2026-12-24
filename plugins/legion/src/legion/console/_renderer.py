@@ -201,9 +201,16 @@ class Renderer:
         console = self._console(output, screen=True)
         lines = self._aligned_rows(piece, console)
         if lines is None:
-            lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
+            if piece.headers and not compact_columns:
+                assert self.width is not None
+                labels = [_text(header, _style.HEADER) for header in piece.headers]
+                lines = [[Text()], *(_stacked(labels, [[row]], self.width, console, tight=False) for row in piece.rows)]
+            else:
+                lines = [[line] for line in self._compact_choices(piece, compact_columns, console)]
         if self.width is not None and self.width > 2 and not piece.headers:
             for index, row in enumerate(piece.rows):
+                if len(row) > 1 and lines[index][0].cell_len > self.width:
+                    lines[index] = _stacked([Text()] * len(row), [[row]], self.width, console, tight=False)
                 if len(row) == 1 and row[0].mark == "bullet" and (indent := cell_len(_style.MARKS["bullet"]) + 1) < self.width:
                     text = lines[index][0]
                     wrapped = text.wrap(console, self.width, overflow="fold")
@@ -297,7 +304,7 @@ class Renderer:
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
             elif isinstance(piece, Facts):
-                lines.extend(self._draw_facts(piece.values, self.width, console))
+                lines.extend(self._draw_facts(piece.values, self.width, console, indent=piece.indent))
             elif isinstance(piece, DangerBox):
                 lines.extend(self._draw_danger(piece, console))
             elif isinstance(piece, Problem):
@@ -318,14 +325,14 @@ class Renderer:
                 heading.append(" ").append(_style.RULE * available, _style.BORDER)
         return lines
 
-    def _draw_facts(self, facts: Mapping[str, str | Cell], width: int | None, console: Console) -> list[Text]:
+    def _draw_facts(self, facts: Mapping[str, str | Cell], width: int | None, console: Console, *, indent: str = "") -> list[Text]:
         labels = [_text(label, _style.HEADER) for label in facts]
         label_width = max((cell_len(label.plain) for label in labels), default=0)
         lines = []
         for label, value in zip(labels, facts.values(), strict=True):
             parts = _cell_lines(value, console) if isinstance(value, Cell) else [_text(part) for part in value.splitlines() or [""]]
             for index, part in enumerate(parts):
-                lines.extend(_field_lines(label if index == 0 else Text(), part, label_width, "", width, console))
+                lines.extend(_field_lines(label if index == 0 else Text(), part, label_width, indent if width is None or width > len(indent) + 1 else "", width, console))
         return lines
 
     def _draw_danger(self, box: DangerBox, console: Console) -> list[Text]:

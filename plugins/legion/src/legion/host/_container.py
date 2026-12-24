@@ -9,16 +9,19 @@ from ps.di import DI
 from ps.service import Service, ServiceError
 
 from legion.core import _home
+from legion.core._place import find_place
 from legion.core._service_contract import COMMAND_FAILED, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._result import Result
 from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.services.post import Post, register_post
+from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
 
 
@@ -27,10 +30,24 @@ def build_container(home: Path) -> DI:
     container.register(ServiceFolder).factory(ServiceFolder, home)
     container.register(Stores).factory(Stores, home)
 
+    def repository_root(path: Path) -> Path:
+        place = find_place(path, home)
+        if place.at_home or not (place.sealed or (place.main / ".git").exists()):
+            raise ValueError("Post needs a repository")
+        return place.main
+
     @contextmanager
     def open_post() -> Iterator[Post]:
         with DI() as resources:
-            register_post(resources, home, container.require(Stores).sessions.session_exists)
+            stores = container.require(Stores)
+            register_post(
+                resources,
+                home,
+                stores.sessions.session_exists,
+                guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
+                repository_root=repository_root,
+                letter_notice=PostNotices(stores.sessions, nudge).start,
+            )
             yield resources.require(Post)
 
     def runner() -> ServerRunner:

@@ -24,9 +24,7 @@ class Mailbox(BaseModel):
     repository: Path | None = None
 
     @model_validator(mode="after")
-    def has_address(self) -> Self:
-        if self.repository is None and self.guardian is None:
-            raise ValueError("Post needs a Guardian or repository")
+    def absolute_repository(self) -> Self:
         if self.repository is not None and not self.repository.is_absolute():
             raise ValueError("Post needs an absolute repository path")
         return self
@@ -35,7 +33,8 @@ class Mailbox(BaseModel):
     def key(self) -> str:
         if self.guardian is not None:
             return f"guardian:{self.guardian}"
-        assert self.repository is not None
+        if self.repository is None:
+            return ""
         return f"repository:{os.path.normcase(str(self.repository))}"
 
     def known(self, guardians: GuardianStore) -> Self:
@@ -44,7 +43,8 @@ class Mailbox(BaseModel):
                 if guardians.guardian_profile(self.guardian).is_file():
                     return self
                 raise ValueError
-            assert self.repository is not None
+            if self.repository is None:
+                raise ValueError
             root = resolve_directory(find_place(self.repository, guardians.home).main)
             project = root / PROJECT_FILE
             if owner_path_safe(project, root) and not project_issues(project):

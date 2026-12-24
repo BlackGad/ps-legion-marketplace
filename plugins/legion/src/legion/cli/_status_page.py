@@ -4,6 +4,7 @@ from functools import partial
 
 import click
 
+from legion.cli._status_commands import service_register_question
 from legion.cli._status_view import issue_action, status_groups, status_title
 from legion.cli.reports._status import StatusReport
 from legion.console import (
@@ -60,8 +61,7 @@ class StatusPage:
         if issue.code == IssueCode.ACCOUNT_SIGNED_OUT:
             question = f"Open interactive sign-in for {issue.item}?"
         elif issue.code == IssueCode.SERVICE_STOPPED:
-            name = f"Legion {version}" if version else "this copy of Legion"
-            question = f"Register {name} to start now and at login?"
+            question = service_register_question(version)
         try:
             if question and not click.confirm(question):
                 return identity

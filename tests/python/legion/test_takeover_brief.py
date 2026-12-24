@@ -589,7 +589,6 @@ def test_takeover_brief_matches_with_explicit_repo_and_only_touches_activity(lau
     assert brief["strategy"]["backlog"] == 0
     assert [row["id"] for row in brief["dispatches"]["items"]] == ["pending"]
     assert brief["limits"] == ["claude-a: unknown (tool missing)", "codex-a: unknown (tool missing)"]
-    assert brief["inbox_pending"] is False
 
     assert read_brief(capsys, "-p", "repo", str(repo), home=home) == brief
     after = snapshot(repo.parent)
@@ -678,46 +677,20 @@ def test_brief_accepts_a_peer_guardian_without_a_holder(launched: tuple[Path, Pa
 
 
 @pytest.mark.integration
-def test_takeover_brief_continuations_and_pending_inbox(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_takeover_brief_continuations(launched: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = launched
     root = str(repo.resolve())
     for row in range(60):
         assert reserve(home, f"dispatch-{row:02}", repo=repo)
-    new = home / ".legion/inbox/keeper/new"
-    new.mkdir(parents=True)
-    (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
-    (new / "002.json").write_text("malformed", encoding="utf-8")
-    (new / ".ignored.json").touch()
-    (new / "folder.json").mkdir()
-    (new / "writing.tmp").touch()
     monkeypatch.chdir(repo / ".legion/configuration")
-    before = snapshot(new.parent)
     for _ in range(2):
         brief = read_brief(capsys)
         assert brief["repository"]["root"] == root
-        assert brief["inbox_pending"] is True
         assert brief["dispatches"]["partial"] is True
         assert brief["dispatches"]["full_read"] == "legion mcp status -p view takeover -p full true"
         assert len(brief["dispatches"]["items"]) < 60
-    assert snapshot(new.parent) == before
     assert run(["--home", str(home), "mcp", "status", "-p", "view", "takeover", "-p", "full", "true"]) == 0
     assert len(json.loads(capsys.readouterr().out)["data"]["dispatches"]["items"]) == 60
-    assert run(["mcp", "inbox"]) == 0
-    inbox = json.loads(capsys.readouterr().out)
-    assert [message["text"] for message in inbox["data"]["messages"]] == ["hello"]
-    assert inbox["warnings"] == ["skipped unreadable message file 002.json"]
-    assert read_brief(capsys)["inbox_pending"] is False
-
-
-@pytest.mark.integration
-def test_brief_inbox_pending_is_per_guardian(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = launched
-    inbox = home / ".legion/inbox"
-    for guardian, pending in (("peer", False), ("keeper", True)):
-        new = inbox / guardian / "new"
-        new.mkdir(parents=True)
-        (new / "001.json").write_text('{"from":"another","text":"hello","at":"now"}', encoding="utf-8")
-        assert read_brief(capsys, "-p", "repo", str(repo))["inbox_pending"] is pending
 
 
 @pytest.mark.integration

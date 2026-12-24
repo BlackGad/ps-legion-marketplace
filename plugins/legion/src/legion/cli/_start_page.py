@@ -5,6 +5,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from threading import Thread
 
 import click
@@ -75,6 +76,33 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
+def _inbox_count(home: Path) -> Cell:
+    from legion.cli._inbox_view import count_text
+    from legion.host._post_client import PostClient, post_http
+    from legion.services.post._inbox_models import InboxListing, InboxRequest
+
+    with post_http(1) as http:
+        count = PostClient(http, home).inbox(InboxRequest(action="count"), InboxListing).total
+    return Cell(count_text(count) if count else "", role="owner")
+
+
+def _open_inbox(stores: Stores, color: bool) -> None:
+    from legion.cli._inbox_files import InboxFiles
+    from legion.cli._inbox_page import InboxPage
+    from legion.cli._status_commands import run_page_command
+    from legion.host._post_client import PostClient, post_http
+
+    with post_http(30) as http:
+        client = PostClient(http, stores.home)
+        InboxPage(
+            client,
+            stores.guardians,
+            InboxFiles(client, stores.home / ".legion/temp/inbox-files", click.launch, color=color),
+            partial(run_page_command, stores.home, ["service", "register"], "Inbox"),
+            color=color,
+        ).show()
+
+
 def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None, Agent | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
@@ -116,21 +144,23 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     status = StatusReport(stores, command)
 
     def open_status() -> None:
-        from legion.cli._status_commands import run_status_command
+        from legion.cli._status_commands import run_page_command
         from legion.cli._status_page import StatusPage
 
-        StatusPage(status, partial(run_status_command, stores.home), color=color).show()
+        StatusPage(status, partial(run_page_command, stores.home, page="Status"), color=color).show()
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
 
-    refresh_previews = partial(_refresh_previews, {"Guardians": guardian_names, "Status": partial(_status_problems, status)}, previews, pending_previews)
+    readers = {"Guardians": guardian_names, "Status": partial(_status_problems, status), "Inbox": partial(_inbox_count, stores.home)}
+    refresh_previews = partial(_refresh_previews, readers, previews, pending_previews)
 
     reports = ActionGroup(
         [
             Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
             report_action("Limits", LimitsReport(stores.home, command=command)),
             Action("Status", Cell("Status", role="hint"), partial(actions.run, "Status", open_status), enter="Open"),
+            Action("Inbox", Cell("Inbox", role="hint"), partial(actions.run, "Inbox", partial(_open_inbox, stores, color)), enter="Open"),
         ],
         "Legion views",
     )
