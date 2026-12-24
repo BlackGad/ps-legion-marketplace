@@ -62,19 +62,21 @@ class Inbox:
         if query.action == "finished":
             envelopes = [letter for letter in envelopes if letter.done_at is not None and letter.done_at <= read_at]
             now = datetime.fromtimestamp(read_at, UTC)
-            selected = [row for row in self.rows(envelopes) if finished_matches(row, query, now)]
+            keep_days = self.post.finished_days()
+            selected = [row for row in self.rows(envelopes) if finished_matches(row, query, now, keep_days)]
             return InboxListing(
                 letters=selected if owner else selected[:INBOX_LIMIT],
                 total=len(selected),
                 finished_bytes=sum(letter.size for letter in envelopes) if owner else 0,
                 read_at=read_at if owner else None,
+                keep_days=keep_days,
             )
         rows = list(self.rows(envelopes))
         attention = [row for row in rows if row.reason]
         other_count = len(rows) - len(attention)
         selected = attention + [row for row in rows if not row.reason] if query.action == "all" else attention
         visible = selected if owner and query.action == "list" else selected[:INBOX_LIMIT]
-        return InboxListing(letters=visible, total=len(selected), other_count=other_count)
+        return InboxListing(letters=visible, total=len(selected), other_count=other_count, keep_days=self.post.finished_days())
 
     def current(self, letter_id: str) -> InboxRow | None:
         return next(self.rows(self.post.inbox_envelopes(letter_id=letter_id)), None)
@@ -94,11 +96,12 @@ def repository_matches(path: Path | None, selected: Path | None) -> bool:
     return selected is None or (path is not None and same_path(path, selected))
 
 
-def finished_matches(row: InboxRow, query: InboxRequest, now: datetime) -> bool:
-    earliest = now.astimezone().date() - timedelta(days=query.days - 1)
+def finished_matches(row: InboxRow, query: InboxRequest, now: datetime, keep_days: int | None) -> bool:
+    # The kept time counts in hours and can touch one date more, so asking for all of it filters nothing.
+    days = None if query.days is None or (keep_days is not None and query.days >= keep_days) else query.days
     return (
         row.done_at is not None
-        and (query.days == 3 or datetime.fromtimestamp(row.done_at, UTC).astimezone().date() >= earliest)
+        and (days is None or datetime.fromtimestamp(row.done_at, UTC).astimezone().date() >= now.astimezone().date() - timedelta(days=days - 1))
         and (query.guardian is None or query.guardian in (row.destination.guardian, row.taken_guardian))
         and repository_matches(row.destination.repository, query.repository)
     )

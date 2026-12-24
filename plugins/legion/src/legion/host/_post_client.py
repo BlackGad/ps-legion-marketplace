@@ -28,6 +28,7 @@ from legion.services.post import (
     SendReceipt,
 )
 from legion.services.post._inbox_models import (
+    ExpiringLetters,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -189,7 +190,7 @@ class PostClient:
     def inbox_path(self) -> str:
         return "/post/owner/inbox" if self.launch is None else "/post/guardian/inbox"
 
-    def inbox[T: InboxChanged | InboxLetter | InboxListing](self, query: InboxRequest, result: type[T]) -> T:
+    def inbox[T: ExpiringLetters | InboxChanged | InboxLetter | InboxListing](self, query: InboxRequest, result: type[T]) -> T:
         with self.request("POST", self.inbox_path, content=query.model_dump_json().encode()) as response:
             return result.model_validate_json(response.read())
 

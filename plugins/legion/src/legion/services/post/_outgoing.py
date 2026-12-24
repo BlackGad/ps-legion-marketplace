@@ -26,7 +26,8 @@ from legion.services.post._topic_data import (
 )
 
 
-KEEP_SECONDS = 3 * 24 * 60 * 60
+# How long Post recognises a repeat, tries to send, keeps results of sending and keeps receipts.
+RECEIPT_SECONDS = 3 * 24 * 60 * 60
 RETRY_SECONDS = 5
 _RESULT_REASONS = {
     "unavailable": "The channel is unavailable",
@@ -109,8 +110,8 @@ class Outgoing:
         )
 
     def check(self, db: sqlite3.Connection, row: sqlite3.Row, at: float, target: SavedTopic | None, addresses: Addresses, config: Channel | None) -> bool:
-        if row["created"] + KEEP_SECONDS <= at:
-            self.fail(db, row["id"], row["created"] + KEEP_SECONDS, "Delivery time expired")
+        if row["created"] + RECEIPT_SECONDS <= at:
+            self.fail(db, row["id"], row["created"] + RECEIPT_SECONDS, "Delivery time expired")
             return False
         if row["command"] is not None:
             if self.command_allowed(config, Command.model_validate_json(row["command"])):
@@ -258,7 +259,7 @@ class Outgoing:
 
     def maintain(self) -> None:
         at = self.clock()
-        cutoff = at - KEEP_SECONDS
+        cutoff = at - RECEIPT_SECONDS
         addresses = self.catalog.addresses()
         with self.index.transaction() as db:
             topics = {(item.channel.id, item.topic.id or ""): item for item in self.catalog.refresh(db, addresses)}

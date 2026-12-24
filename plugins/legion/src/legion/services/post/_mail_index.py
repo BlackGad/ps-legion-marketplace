@@ -194,7 +194,8 @@ class MailIndex:
                 if original["source_channel"] is not None or original["source"] != destination.guardian:
                     raise PostError("A reply goes to the original sender", code="conflict")
                 reply_session = original["source_session"]
-            db.execute("UPDATE letters SET state = 'expired' WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
+            # A finished letter that is still readable gives up its message ID once a repeat is no longer recognised.
+            db.execute("UPDATE letters SET message_id = letter_id WHERE source = ? AND message_id = ? AND state = 'done' AND done_at <= ?", [reader.guardian, message_id, cutoff])
             insert_letter(
                 db,
                 letter_id=letter_id,
@@ -267,18 +268,3 @@ class MailIndex:
                WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_session = ? RETURNING *""",
             [at, note, letter_id, guardian, session],
         )
-
-    def expire(self, cutoff: float) -> str | None:
-        with self.connection() as db:
-            if db.execute("SELECT 1 FROM inbox_deleted WHERE done_at <= ? LIMIT 1", [cutoff]).fetchone():
-                db.execute("DELETE FROM inbox_deleted WHERE done_at <= ?", [cutoff])
-            row = db.execute("SELECT letter_id, state FROM letters WHERE done_at <= ? ORDER BY state = 'expired', done_at LIMIT 1", [cutoff]).fetchone()
-            if row is None:
-                return None
-            if row["state"] == "done":
-                db.execute("UPDATE letters SET state = 'expired' WHERE letter_id = ? AND state = 'done'", [row["letter_id"]])
-            return row["letter_id"]
-
-    def forget(self, letter_id: str) -> None:
-        with self.connection() as db:
-            db.execute("DELETE FROM letters WHERE letter_id = ? AND state = 'expired'", [letter_id])

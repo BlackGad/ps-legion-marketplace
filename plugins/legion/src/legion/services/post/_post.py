@@ -5,7 +5,11 @@ from typing import Literal, Protocol
 
 from legion.services.post._attachment import Attachment
 from legion.services.post._envelope import Envelope, MailView
-from legion.services.post._inbox_models import InboxAttention, InboxSelection
+from legion.services.post._inbox_models import (
+    ExpiringLetters,
+    InboxAttention,
+    InboxSelection,
+)
 from legion.services.post._letter import Letter
 from legion.services.post._mail_group import MailGroup
 from legion.services.post._mailbox import Mailbox
@@ -20,6 +24,8 @@ class Post(Protocol):
     def topics(self) -> TopicPost: ...
 
     def maintain(self) -> None: ...
+
+    def finished_days(self) -> int | None: ...
 
     @property
     def available(self) -> bool: ...
@@ -47,6 +53,8 @@ class Post(Protocol):
     def inbox_attachment(self, letter_id: str, part_id: str) -> Attachment: ...
 
     def inbox_ids(self, known: Callable[[Mailbox], bool]) -> InboxAttention: ...
+
+    def inbox_expiring(self, days: int) -> ExpiringLetters: ...
 
     def inbox_change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool: ...
 

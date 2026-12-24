@@ -12,7 +12,7 @@ from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, held_letter
 from legion.services.post._manifest import Manifest
 from legion.services.post._outgoing import (
-    KEEP_SECONDS,
+    RECEIPT_SECONDS,
     Outgoing,
     carries,
     queue_message,
@@ -86,7 +86,7 @@ class TopicPost:
             with suppress(OSError, RuntimeError, ValueError):
                 path = resolve_directory(path) if path.is_absolute() else path
         digest = fingerprint(os.path.normcase(str(path)) if path is not None else None, message.reply_to, pack.digest)
-        cutoff = self.clock() - KEEP_SECONDS
+        cutoff = self.clock() - RECEIPT_SECONDS
         with self.index.connection() as db:
             if prior := self.repeat(db, reader, message.id, digest, cutoff):
                 return prior

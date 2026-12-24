@@ -44,6 +44,7 @@ from legion.services.post import (
 )
 from legion.services.post._inbox import Inbox
 from legion.services.post._inbox_models import (
+    ExpiringLetters,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -316,16 +317,16 @@ class PostDoor:
 
         return Inbox(post, self.known_inbox_address, activity)
 
-    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         if "legion-call-id" in request.headers:
             raise HTTPException(403, "Use the Guardian's Inbox tool")
         return await self.inbox_request(request, owner=True)
 
-    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         await self.work(partial(self.verify, request))
         return await self.inbox_request(request, owner=False)
 
-    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         body = await read_metadata(request)
         try:
             query = InboxRequest.model_validate_json(body)
@@ -334,12 +335,14 @@ class PostDoor:
         post = self.require_post()
         inbox = self.inbox(post)
 
-        def perform() -> InboxListing | InboxLetter | InboxChanged:
+        def perform() -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters:
             action = query.action
             if owner and action == "count":
                 return InboxListing(letters=[], total=post.inbox_ids(self.known_inbox_address).count)
             if action in ("list", "finished") or (owner and action == "all"):
                 return inbox.list(query, owner=owner)
+            if owner and action == "expiring" and query.days is not None:
+                return post.inbox_expiring(query.days)
             if owner and action == "delete_finished" and query.read_at is not None:
                 return InboxChanged(changed=post.inbox_delete_finished(query.read_at))
             if action == "open" and query.letter_id:

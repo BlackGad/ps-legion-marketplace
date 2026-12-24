@@ -240,6 +240,13 @@
       "description": "Hours between overseer context rereads. Zero disables periodic rereads.",
       "minimum": 0,
       "type": "integer"
+    },
+    "finished_letter_days": {
+      "default": 3,
+      "description": "Days that finished letters can be read.",
+      "maximum": 365,
+      "minimum": 1,
+      "type": "integer"
     }
   },
   "required": [

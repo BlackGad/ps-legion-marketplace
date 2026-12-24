@@ -12,6 +12,7 @@ from legion.cli._inbox_view import (
     file_size,
     guardian_name,
     guardian_names,
+    last_days,
     letter_cells,
     letter_view,
     more_letters,
@@ -78,7 +79,7 @@ class InboxPage:
             rows = data.letters
             if query.action == "finished":
                 now = datetime.now(UTC)
-                rows = [row for row in rows if finished_matches(row, query, now)]
+                rows = [row for row in rows if finished_matches(row, query, now, data.keep_days)]
             page = self.list_page(query, data, rows, message=message)
             if not selected and query.action == "finished" and rows:
                 selected = rows[0].letter_id
@@ -104,7 +105,7 @@ class InboxPage:
         if not finished and (more := more_letters(data.total - len(actions))):
             groups.append(ActionGroup([Action("more", Cell(more, role="side"), None)]))
         if finished:
-            groups.insert(0, self.filters(query, data.letters))
+            groups.insert(0, self.filters(query, data.letters, data.keep_days))
             count = len(data.letters)
             if count:
                 side = Cell(f"{count} {'letter' if count == 1 else 'letters'}, {file_size(data.finished_bytes)}", role="side")
@@ -115,7 +116,13 @@ class InboxPage:
                 ActionGroup(
                     [
                         Action("all", Cell("Show all letters", role="side"), partial(self.open_list, "all"), [side], enter="Open"),
-                        Action("finished", Cell("Finished letters", role="hint"), partial(self.open_list, "finished"), [Cell("last 3 days", role="side")], enter="Open"),
+                        Action(
+                            "finished",
+                            Cell("Finished letters", role="hint"),
+                            partial(self.open_list, "finished"),
+                            [Cell(last_days(data.keep_days) if data.keep_days else "", role="side")],
+                            enter="Open",
+                        ),
                     ],
                 )
             )
@@ -125,12 +132,12 @@ class InboxPage:
         self.show(InboxRequest(action="all" if mode == "all" else "finished"))
         return InboxResult(selected=mode)
 
-    def filters(self, query: InboxRequest, rows: list[InboxRow]) -> ActionGroup[InboxResult]:
+    def filters(self, query: InboxRequest, rows: list[InboxRow], keep_days: int | None) -> ActionGroup[InboxResult]:
         guardians = sorted({name for row in rows for name in (row.destination.guardian, row.taken_guardian) if name})
         repositories = {str(row.destination.repository) for row in rows if row.destination.repository is not None}
         return ActionGroup(
             [
-                self.filter_action(query, "days", str(query.days), {"1": "today", "2": "last 2 days", "3": "last 3 days"}),
+                self.filter_action(query, "days", str(query.days or ""), day_choices(keep_days)),
                 self.filter_action(query, "guardian", query.guardian or "", {name: guardian_name(name, self.names) for name in guardians}),
                 self.filter_action(query, "repository", str(query.repository or ""), {path: path for path in sorted(repositories)}),
             ],
@@ -146,7 +153,7 @@ class InboxPage:
         value = self.choose(f"Show / {name.title()}", choices, selected=current)
         if value is not None:
             updated = query.model_dump()
-            updated[name] = int(value) if name == "days" else value or None
+            updated[name] = int(value) if name == "days" and value else value or None
             # Keep the filter on the current Finished page.
             return InboxResult(selected=name, query=InboxRequest.model_validate(updated))
         return InboxResult(selected=name)
@@ -273,6 +280,13 @@ class InboxPage:
         view = View([Section("Inbox"), Lines([service_register_question()])])
         if Page(view, color=self.color).read(prompt="Type yes to register:") == "yes":
             self.start()
+
+
+# The whole kept time first, then shorter ones: each day of a short time, a few useful ones of a long time.
+def day_choices(keep_days: int | None) -> dict[str, str]:
+    shorter = range(1, max(keep_days, 2)) if keep_days is not None and keep_days <= 7 else [days for days in (1, 3, 7, 30) if keep_days is None or days < keep_days]
+    whole = "all" if keep_days is None else last_days(keep_days)
+    return {"": whole} | {str(days): "today" if days == 1 else last_days(days) for days in shorter}
 
 
 def selection(row: InboxRow) -> InboxSelection:

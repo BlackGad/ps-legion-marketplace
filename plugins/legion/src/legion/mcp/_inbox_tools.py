@@ -5,6 +5,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from legion.core._settings_models import MAX_FINISHED_LETTER_DAYS
 from legion.host._post_client import PostClient, PostReceipt, post_http
 from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._progress import progress_sender
@@ -121,7 +122,7 @@ async def inbox_owner(
     revision: Annotated[str, Field(pattern=REVISION_PATTERN)] | None = None,
     guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
     repo: str | None = None,
-    days: Literal[1, 2, 3] = 3,
+    days: Annotated[int, Field(ge=1, le=MAX_FINISHED_LETTER_DAYS)] | None = None,
 ) -> InboxListing | InboxLetter | InboxChanged:
     def use(post: PostClient) -> InboxListing | InboxLetter | InboxChanged:
         if action in ("list", "finished"):

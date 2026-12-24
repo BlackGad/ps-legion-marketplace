@@ -31,6 +31,8 @@ from pydantic_core import InitErrorDetails, PydanticCustomError
 from legion.core._plugin import NAME_PATTERN
 
 DEFAULT_REREAD_HOURS = 2
+DEFAULT_FINISHED_LETTER_DAYS = 3
+MAX_FINISHED_LETTER_DAYS = 365
 
 
 def _unique[Items: Sequence[str]](items: Items) -> Items:
@@ -292,6 +294,7 @@ class PersonalisationSettings(SettingsModel):
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
+    finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
 
     @model_validator(mode="before")
     @classmethod

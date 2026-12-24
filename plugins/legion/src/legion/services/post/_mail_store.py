@@ -2,29 +2,40 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from time import time
 from typing import Literal, Self
 
 from legion.core._home import resolve_directory
+from legion.core._settings_io import finished_letter_days
 from legion.services.post._attachment import Attachment
 from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError, storage_error
-from legion.services.post._inbox_models import ATTENTION_SECONDS, InboxAttention, InboxSelection
+from legion.services.post._finished_retention import FinishedRetention
+from legion.services.post._inbox_models import (
+    ATTENTION_SECONDS,
+    ExpiringLetters,
+    InboxAttention,
+    InboxSelection,
+)
 from legion.services.post._letter import Letter
 from legion.services.post._mail_group import MailGroup
 from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
-from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
+from legion.services.post._outgoing import RECEIPT_SECONDS, Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._topic_catalog import TopicCatalog
 from legion.services.post._topic_post import TopicPost
 from legion.services.post._upload import Upload
+
+
+# Maintenance deletes this many at a time, so a long backlog leaves room for other calls.
+CLEANUP_BATCH = 500
 
 
 def _missing() -> PostError:
@@ -50,8 +61,12 @@ class MailStore:
         repository_root: Callable[[Path], Path] = resolve_directory,
         letter_notice: LetterNotice = lambda *_: None,
         entries_ready: Callable[[str], None] = lambda _: None,
+        finished_days: Callable[[], int | None] | None = None,
     ) -> None:
         self._clock = clock
+        self._retention = FinishedRetention(finished_days or partial(finished_letter_days, home), clock)
+        # Deleted letters whose files another program still holds open.
+        self._held: set[str] = set()
         self._session_exists = session_exists
         try:
             self._files = PackFiles(home)
@@ -78,18 +93,30 @@ class MailStore:
     def maintain(self) -> None:
         if self.available:
             self.outgoing.maintain()
-            self._cleanup()
+            self._cleanup(CLEANUP_BATCH)
 
-    def _cleanup(self) -> float:
+    def _cleanup(self, limit: int = 1) -> float:
         if not self.available:
             raise PostError("Post storage is unavailable", code="unavailable")
-        cutoff = self._clock() - KEEP_SECONDS
-        if letter_id := self._index.expire(cutoff):
-            # Leave the row for recovery if Windows has the pack open.
-            with suppress(OSError, PostError):
-                self._files.discard(letter_id)
-                self._index.forget(letter_id)
+        cutoff = self._retention.cutoff()
+        self._discard(self._index.inbox.expire(cutoff, self._receipts_cutoff(), limit))
         return cutoff
+
+    def _receipts_cutoff(self) -> float:
+        return self._clock() - RECEIPT_SECONDS
+
+    def _discard(self, letter_ids: list[str]) -> None:
+        for letter_id in [*letter_ids, *self._held]:
+            # A later call or the next start removes files that Windows still holds open.
+            try:
+                self._files.discard(letter_id)
+            except (OSError, PostError):
+                self._held.add(letter_id)
+            else:
+                self._held.discard(letter_id)
+
+    def finished_days(self) -> int | None:
+        return self._retention.days()
 
     @contextmanager
     def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
@@ -100,8 +127,9 @@ class MailStore:
                 destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
         prepared = PackManifest.prepare(manifest)
         cutoff = self._cleanup()
-        receipt = self._index.inbox.deleted(reader.guardian, message_id, cutoff)
-        if receipt is None and (repeat := self._index.repeat(reader.guardian, message_id, cutoff)):
+        receipts = self._receipts_cutoff()
+        receipt = self._index.inbox.deleted(reader.guardian, message_id, receipts)
+        if receipt is None and (repeat := self._index.repeat(reader.guardian, message_id, receipts)):
             receipt = self._index.receipt(repeat, destination, reply_to, prepared.digest)
         if receipt is not None:
             upload = Upload(None, prepared.manifest)
@@ -125,7 +153,7 @@ class MailStore:
             upload.complete()
             self._files.publish(pack.folder, pack.id)
             try:
-                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), receipts)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
@@ -299,6 +327,9 @@ class MailStore:
                     ids.append(row["letter_id"])
         return InboxAttention(count, ids)
 
+    def inbox_expiring(self, days: int) -> ExpiringLetters:
+        return self._index.inbox.expiring(self._cleanup(), self._retention.cutoff_after(days))
+
     def inbox_change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool:
         if action == "delete":
             return self._inbox_delete(selection=selection)
@@ -311,8 +342,5 @@ class MailStore:
 
     def _inbox_delete(self, *, selection: InboxSelection | None = None, read_at: float = 0) -> bool:
         ids = self._index.inbox.delete(self._clock(), self._cleanup(), selection=selection, read_at=read_at)
-        for letter_id in ids:
-            # The next start removes files that Windows still holds open.
-            with suppress(OSError, PostError):
-                self._files.discard(letter_id)
+        self._discard(ids)
         return bool(ids)

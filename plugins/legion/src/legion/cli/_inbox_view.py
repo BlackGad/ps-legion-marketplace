@@ -102,6 +102,15 @@ def count_text(count: int) -> str:
     return f"{count} letter needs you" if count == 1 else f"{count} letters need you"
 
 
+def days_count(days: int) -> str:
+    return f"{days} day" if days == 1 else f"{days} days"
+
+
+# The time that finished letters can be chosen or kept, in the words of the pages.
+def last_days(days: int) -> str:
+    return "last day" if days == 1 else f"last {days} days"
+
+
 def file_size(size: int) -> str:
     if size < 1024:
         return f"{size} B"
