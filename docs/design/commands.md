@@ -204,7 +204,7 @@ status report and `action` selects what to do. `context`, `limits` and
 | `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
 | `channel_write` | `send` takes `text` or `files` (`path`, optional `as` of `photo`, `document` or `voice`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
 | `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
-| `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
+| `inbox_write` | `send` takes nonempty `text` and the recipient ID as `guardian`. The launch sets the sender. |
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and

@@ -448,20 +448,19 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         return await _finish_in_thread(lambda: _inbox.read_batch(selected_home, max_tokens, _call_warnings.get().append))
 
     @server.tool(
-        description="Send a message as this Guardian to one Guardian or a repository's assigned Guardian.",
+        description="Send a message as this Guardian to the Guardian named by guardian.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
     )
     async def inbox_write(
         ctx: Context,
         action: Literal["send"],
         text: Annotated[str, Field(min_length=1)],
-        guardian: str | None = None,
-        repo: str | None = None,
+        guardian: str,
     ) -> _inbox.InboxReceipt:
         del action
         selected_home = legion_home(_resolve_home(home))
         progress = _progress_sender(ctx)
-        return await _finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, repo, _call_warnings.get().append, progress))
+        return await _finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, _call_warnings.get().append, progress))
 
     _close_tool_schemas(server, "inbox", "inbox_write")
 
@@ -543,6 +542,8 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return MEMBER
     tool = request.params.name
     arguments = request.params.arguments or {}
+    if tool == "inbox_write" and "repo" in arguments:
+        return "Input validation error: inbox_write takes a guardian address. Send with guardian set to the recipient's ID."
     if tool == "context" and (session := arguments.get("session")) is not None and not isinstance(session, str):
         return "Input validation error: use the four-character short session ID as text."
     if tool == "overseer":

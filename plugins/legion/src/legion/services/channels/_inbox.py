@@ -26,8 +26,6 @@ from legion.core._home import (
     check_guardian_id,
     guardian_profile,
     inbox_root,
-    owner_path_safe,
-    resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._run import run_command
@@ -166,41 +164,21 @@ def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None]) 
 def send_to_guardian(
     home: Path,
     text: str,
-    guardian: str | None,
-    repo: str | None,
+    guardian: str,
     warn: Callable[[str], None],
     progress: Callable[[str], None] | None,
 ) -> InboxReceipt:
-    if (guardian is None) == (repo is None):
-        raise RepositoryError("Input validation error: inbox_write send takes exactly one of guardian or repo")
     sender = calling_guardian(home).guardian
-    if repo is not None:
-        folder = resolve_directory(Path(repo))
-        if not folder.is_dir():
-            raise RepositoryError(f"{repo} is not an existing folder")
-        address = folder / ".legion/guardian"
-        if owner_path_safe(address, folder) and address.is_file():
-            try:
-                guardian = address.read_text(encoding="utf-8").removesuffix("\n")
-                if guardian and not guardian_profile(home, guardian).is_file():
-                    guardian = None
-            except ValueError as error:
-                raise RepositoryError(f".legion/guardian: {error}") from None
-        if not guardian:
-            raise RepositoryError(f"{repo} has no assigned Guardian")
-        repo = str(folder)
-    else:
-        assert guardian is not None
-        try:
-            exists = guardian_profile(home, guardian).is_file()
-        except ValueError:
-            exists = False
-        if not exists:
-            raise RepositoryError(f"unknown Guardian {guardian}")
+    try:
+        exists = guardian_profile(home, guardian).is_file()
+    except ValueError:
+        exists = False
+    if not exists:
+        raise RepositoryError(f"unknown Guardian {guardian}")
     if progress is not None:
         progress(f"Sending Guardian message to {guardian}...")
     try:
-        identifier = send(guardian, f"Guardian {sender}", text, home, repo=repo, warn=warn)
+        identifier = send(guardian, f"Guardian {sender}", text, home, warn=warn)
     except Timeout:
         raise RepositoryError("inbox is busy; try again") from None
     return InboxReceipt(id=identifier, to=guardian)
@@ -212,11 +190,10 @@ def send(
     text: str,
     home: Path,
     *,
-    repo: str | None = None,
     warn: Callable[[str], None] = logging.warning,
 ) -> str:
     identifier = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
-    message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat(), repo=repo)
+    message = InboxMessage(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
         raise AssertionError("duplicate message ID")
     pointer = f"New Guardian message from {' '.join(sender.split())}; read it with the inbox tool."
