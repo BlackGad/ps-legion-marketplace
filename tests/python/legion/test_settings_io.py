@@ -6,18 +6,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from settings_fakes import save_settings
-
-from legion.services.accounts import _accounts
-from legion.core import _settings_io
-from legion.services.foundry import _discovery
-from legion.services.channels import _channel
 from filelock import FileLock
 from launch_fakes import seed_guardian
+from legion.core import _settings_io, _settings_models
 from legion.core._home import settings_path
 from legion.core._settings_io import SCHEMA_URL, SettingsError
-from legion.core import _settings_models
 from legion.core._settings_models import PersonalisationSettings
+from legion.services.accounts import _accounts
+from legion.services.channels import _channel
+from legion.services.foundry import _discovery
+from legion.services.guardians._guardian_store import GuardianStore
+from settings_fakes import save_settings
 
 ACCOUNT = {"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}
 FOUNDRY = {
@@ -325,8 +324,8 @@ def test_channel_load_and_replace_hold_the_writer_lock(tmp_path: Path) -> None:
         patch.setattr(_settings_io, "FileLock", checked_lock)
         patch.setattr(_settings_io._validate, "read_text", checked_read)
         patch.setattr(_settings_io, "save_locked", checked_save)
-        _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
-        _channel.add(tmp_path, "channel-1", "telegram", "1", "other")
+        _channel.add(GuardianStore(tmp_path), "channel-0", "telegram", "1", "keeper")
+        _channel.add(GuardianStore(tmp_path), "channel-1", "telegram", "1", "other")
     assert {channel.id for channel in _settings_io.load(tmp_path).channels} == {"channel-0", "channel-1"}
 
 
@@ -341,7 +340,7 @@ def test_channel_add_refuses_an_existing_writer_lock_immediately(tmp_path: Path,
 
         monkeypatch.setattr(_settings_io, "FileLock", immediate)
         with pytest.raises(SettingsError, match="settings are busy"):
-            _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
+            _channel.add(GuardianStore(tmp_path), "channel-0", "telegram", "1", "keeper")
 
 
 def test_writer_refuses_lock_setup_permission_failure_in_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

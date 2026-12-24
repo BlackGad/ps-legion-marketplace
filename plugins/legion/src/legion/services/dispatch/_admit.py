@@ -34,12 +34,11 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._conversation_id import valid_session_id
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
-from legion.core._pack import container_member_skill_dirs
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._run import hidden_creation_flags, launch_environment
-from legion.core._session_id import valid_session_id
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -55,6 +54,7 @@ from legion.core._validate import placement_refusal
 from legion.services import workers
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
+from legion.services.context._pack import container_member_skill_dirs
 from legion.services.dispatch import (
     _attachments,
     _brief_paths,
@@ -76,6 +76,7 @@ from legion.services.dispatch._tool_version import require_local_member_version,
 from legion.services.limits._summary import limit_summary
 from legion.services.repository import _guard, _repository
 from legion.services.runs._entry import RunLayout, RunRefusalError, run_layout
+from legion.services.stores import Stores
 from legion.services.strategy import _activity
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
@@ -696,13 +697,14 @@ def _require_orchestrated(repo: Path, *, check_tracked: bool = True) -> None:
 
 
 def close_dispatch(
-    home: Path,
+    stores: Stores,
     id: str,
     caller: GuardianLaunch | None,
     *,
     progress: Callable[[str], None] | None = None,
     warn: Callable[[str], None] | None = None,
 ) -> str:
+    home = stores.home
     if is_member(os.environ):
         raise _RefusalError("a member cannot close a dispatch")
     row = _journal.get(home, id)
@@ -712,7 +714,7 @@ def close_dispatch(
     launch = json.loads(row["launch"])
     repo = _home.resolve_directory(Path(request["repo"]))
     with _guard.guard(repo) as guard:
-        guardian = _repository.require_guardian(repo, home, caller)
+        guardian = _repository.require_guardian(repo, stores, caller)
         result = _journal.close_dispatch(home, id)
         if result.startswith("closed:"):
             if git_dir := launch.get("review_git_dir"):
@@ -720,7 +722,7 @@ def close_dispatch(
                 warning = _remove_review_checkout(repo, Path(request["worktree"]), launch["commit"], git_dir)
                 if warning:
                     result += f"\n{warning}"
-            warning = _activity.note(repo, home, guard, f"dispatch: closed {id}", guardian.guardian)
+            warning = _activity.note(repo, guard, f"dispatch: closed {id}", guardian.guardian)
             if warning and warn is not None:
                 warn(warning)
 
@@ -813,9 +815,9 @@ def _preflight_remote(agent: Agent, worker: str, identity: str, system: WorkerSy
     return _RemoteRun(run_layout(path, token), identity, root, system)
 
 
-def start(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None = None) -> Receipt:
-    request, receipt = _admit(home, request, caller, copy_progress=copy_progress)
-    found = attention(home, request.repo)
+def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None = None) -> Receipt:
+    request, receipt = _admit(stores, request, caller, copy_progress=copy_progress)
+    found = attention(stores.home, request.repo)
     payload: _AttentionPayload = {"wait": found.wait, "collect": found.collect}
     if found.error is not None:
         payload["error"] = found.error
@@ -823,13 +825,14 @@ def start(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_p
     return receipt
 
 
-def _admit(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
+def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, copy_progress: Callable[[str], None] | None) -> tuple[Request, Receipt]:
+    home = stores.home
     try:
         if is_member(os.environ):
             raise _RefusalError("a member cannot dispatch another member")
         request = _normalize(request)
         _require_orchestrated(request.repo, check_tracked=False)
-        guardian = _repository.require_guardian(request.repo, home, caller)
+        guardian = _repository.require_guardian(request.repo, stores, caller)
         container = None
         # A repeat checks the project and recorded account binding without contacting a worker.
         _security.project_settings(request.repo)
@@ -899,7 +902,7 @@ def _admit(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_
                 _require_repository(request.repo)
                 with _guard.guard(request.repo) as guard, ExitStack() as preparing:
                     _require_orchestrated(request.repo)
-                    _repository.require_guardian(request.repo, home, guardian)
+                    _repository.require_guardian(request.repo, stores, guardian)
                     _require_no_update(home)
                     if worker.kind == "local":
                         target(agent, get_tool(agent.tool), home, worker=worker)
@@ -921,7 +924,7 @@ def _admit(home: Path, request: Request, caller: GuardianLaunch | None, *, copy_
                         git_dir,
                     )
                     suffix = f" for {request.task_key}" if request.task_key is not None else ""
-                    _activity.note(request.repo, home, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
+                    _activity.note(request.repo, guard, f"dispatch: started {request.id}{suffix}", guardian.guardian)
                     return request, receipt
     except (
         _RefusalError,

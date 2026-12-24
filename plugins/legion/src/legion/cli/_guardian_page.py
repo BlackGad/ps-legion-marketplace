@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 
 from legion.cli._duty_editor import TEXT_CHANGED, DutyEditor
 from legion.cli._page_actions import PageActions
@@ -18,17 +17,11 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
-from legion.core._guardian import validate_name
-from legion.core._guardian_store import (
-    GuardianDetails,
-    edit_guardian,
-    read_guardian,
-    read_guardian_details,
-    read_guardian_text,
-    save_guardian_text,
-)
-from legion.core._guardian_text import GuardianTextField
-from legion.services.channels._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian import validate_name
+from legion.services.guardians._guardian_delete import delete_guardian, guardian_channel_links
+from legion.services.guardians._guardian_store import GuardianDetails
+from legion.services.guardians._guardian_text import GuardianTextField
+from legion.services.stores import Stores
 
 TEXT_FIELDS: dict[GuardianTextField, str] = {
     "profile.md": "Character",
@@ -48,13 +41,13 @@ def _preview(text: str, *, skip_headings: bool = False) -> Cell:
 
 
 class GuardianPage:
-    def __init__(self, home: Path, *, color: bool) -> None:
-        self.home = home
+    def __init__(self, stores: Stores, *, color: bool) -> None:
+        self.stores = stores
         self.color = color
 
     def show(self, guardian: str) -> bool:
         actions = PageActions()
-        duty_editor = DutyEditor(self.home, guardian, color=self.color)
+        duty_editor = DutyEditor(self.stores.guardians, guardian, color=self.color)
         deleted = False
 
         def delete_current(name: str) -> None:
@@ -62,7 +55,7 @@ class GuardianPage:
             deleted = self.delete(guardian, name)
 
         while not deleted:
-            details = read_guardian_details(self.home, guardian)
+            details = self.stores.guardians.read_guardian_details(guardian)
             name = details.guardian.name if details.guardian else guardian
             groups = [
                 self._fields(guardian, name, details, actions),
@@ -124,16 +117,14 @@ class GuardianPage:
         )
 
     def rename(self, guardian: str) -> None:
-        current = read_guardian(self.home, guardian)
-        if current is None:
-            raise ValueError(f"{guardian}/guardian.json is missing.")
+        current = self.stores.guardians.require_guardian(guardian)
         view = View([Section("Rename Guardian")])
         name = Page(view, color=self.color).read(current.name, prefill=True, validate=validate_name)
         if name is not None:
-            edit_guardian(self.home, guardian, lambda record: replace(record, name=name))
+            self.stores.guardians.edit_guardian(guardian, lambda record: replace(record, name=name))
 
     def delete(self, identifier: str, name: str) -> bool:
-        links = guardian_channel_links(self.home, identifier)
+        links = guardian_channel_links(self.stores.home, identifier)
         box = DangerBox(
             "Delete this Guardian?",
             {"Guardian": Cell(name, role="guardian")},
@@ -144,18 +135,18 @@ class GuardianPage:
         )
         if not confirm_danger(box, color=self.color):
             return False
-        delete_guardian(self.home, identifier)
+        delete_guardian(self.stores, identifier)
         return True
 
     def _edit_text(self, guardian: str, name: str, field: GuardianTextField) -> None:
-        source = read_guardian_text(self.home, guardian, field)
+        source = self.stores.guardians.read_guardian_text(guardian, field)
 
         def save(draft: str) -> None:
             nonlocal source
             try:
-                save_guardian_text(self.home, guardian, field, draft, tag=source.tag)
+                self.stores.guardians.save_guardian_text(guardian, field, draft, tag=source.tag)
             except FileChangedError:
-                source = read_guardian_text(self.home, guardian, field)
+                source = self.stores.guardians.read_guardian_text(guardian, field)
                 raise ValueError(TEXT_CHANGED) from None
 
         explanation = "How this Guardian speaks and behaves, in your own words." if field == "profile.md" else "What this Guardian should remember across repositories."

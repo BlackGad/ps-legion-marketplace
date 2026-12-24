@@ -5,9 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from legion.core._guardian_store import read_guardian
-from legion.core._home import guardian_profile
-from legion.core._session_store import list_sessions
+from legion.services.stores import Stores
 
 
 class SessionRow(BaseModel):
@@ -23,8 +21,8 @@ class SessionRow(BaseModel):
     latest_copy: bool = Field(default=True, exclude=True)
 
 
-def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
-    sessions = list_sessions(home, warn)
+def session_rows(warn: Callable[[str], None], *, stores: Stores) -> list[SessionRow]:
+    sessions = stores.sessions.list_sessions(warn)
     most_recent: dict[str, str] = {}
     for session in sessions:
         most_recent.setdefault(session.copy_root or session.id, session.id)
@@ -32,7 +30,7 @@ def session_rows(home: Path, warn: Callable[[str], None]) -> list[SessionRow]:
     for identifier in {session.guardian for session in sessions}:
         names[identifier] = identifier
         with suppress(OSError, ValueError):
-            if guardian_profile(home, identifier).is_file() and (guardian := read_guardian(home, identifier)) is not None:
+            if stores.guardians.guardian_profile(identifier).is_file() and (guardian := stores.guardians.read_guardian(identifier)) is not None:
                 names[identifier] = guardian.name
     return [
         SessionRow(

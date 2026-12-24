@@ -22,20 +22,17 @@ from pydantic import (
 
 from legion.core import _settings_io
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import (
-    check_guardian_id,
-    guardian_profile,
-    inbox_root,
-)
+from legion.core._home import check_guardian_id, inbox_root
 from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._run import run_command
-from legion.core._session_store import list_sessions, read_thread
 from legion.core._skill_limits import tool_label
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry._az import AzAccessToken, check_token
 from legion.services.repository._repository import RepositoryError, require_launch
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 NUDGE_TIMEOUT_SECONDS = 15
 # Characters that another cmd.exe pass, such as the one inside a .cmd program (an npm shim), could change in a quoted argument.
@@ -158,7 +155,7 @@ def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None], 
 
 
 def send_to_guardian(
-    home: Path,
+    stores: Stores,
     text: str,
     guardian: str,
     warn: Callable[[str], None],
@@ -167,7 +164,7 @@ def send_to_guardian(
 ) -> InboxReceipt:
     sender = require_launch(caller).guardian
     try:
-        exists = guardian_profile(home, guardian).is_file()
+        exists = stores.guardians.guardian_profile(guardian).is_file()
     except ValueError:
         exists = False
     if not exists:
@@ -175,20 +172,14 @@ def send_to_guardian(
     if progress is not None:
         progress(f"Sending Guardian message to {guardian}...")
     try:
-        identifier = send(guardian, f"Guardian {sender}", text, home, warn=warn)
+        identifier = send(guardian, f"Guardian {sender}", text, stores.sessions, warn=warn)
     except Timeout:
         raise RepositoryError("inbox is busy; try again") from None
     return InboxReceipt(id=identifier, to=guardian)
 
 
-def send(
-    recipient: str,
-    sender: str,
-    text: str,
-    home: Path,
-    *,
-    warn: Callable[[str], None] = logging.warning,
-) -> str:
+def send(recipient: str, sender: str, text: str, sessions: SessionStore, *, warn: Callable[[str], None] = logging.warning) -> str:
+    home = sessions.home
     identifier = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
     message = Message(id=identifier, sender=sender, text=text, at=datetime.now(UTC).isoformat())
     if not store(_inbox_path(recipient, home), f"{identifier}.json", message.model_dump_json(exclude={"id"}).encode("utf-8")):
@@ -201,14 +192,14 @@ def send(
     if not targets:
         return identifier
     failures: list[str] = []
-    for session in list_sessions(home, lambda _message: None):
+    for session in sessions.list_sessions(lambda _message: None):
         if session.guardian != recipient or session.id not in targets:
             continue
         launches = targets[session.id]
         if len(launches) > 1:
             # Several windows can share this session. Prefer its recorded conversation.
             with suppress(ValueError):
-                thread = read_thread(home, session.id)
+                thread = sessions.read_thread(session.id)
                 launches.sort(key=lambda launch: launch.thread != thread)
         if any(nudge(launch, pointer, home, failures.append) for launch in launches):
             return identifier

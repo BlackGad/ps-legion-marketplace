@@ -13,8 +13,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from filelock import FileLock
-from pydantic import SecretStr
-
 from legion.host.__main__ import main
 from legion.host._container import build_container
 from legion.host._door import make_app
@@ -24,6 +22,8 @@ from legion.host._host_client import HostClient
 from legion.host._post_door import PostDoor
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.services.stores import Stores
+from pydantic import SecretStr
 
 
 class FakeRunner:
@@ -56,7 +56,10 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
         shutdowns: list[bool] = []
         with (
             ThreadPoolExecutor(max_workers=1) as workers,
-            TestClient(make_app(publication, lambda: shutdowns.append(True), PostDoor(tmp_path, None, workers)), base_url="http://127.0.0.1:9090") as client,
+            TestClient(
+                make_app(publication, lambda: shutdowns.append(True), PostDoor(Stores(tmp_path), None, workers)),
+                base_url="http://127.0.0.1:9090",
+            ) as client,
         ):
             headers = {"Authorization": host.folder.read().authorization}
             assert client.get("/unknown").status_code == 403
@@ -174,7 +177,7 @@ def test_door_disables_telemetry_even_when_automatic_setup_is_requested(monkeypa
     now = datetime(2026, 1, 1, tzinfo=UTC)
     state = ServiceState(port=9090, health=Health(pid=42, started_at=now, version="1.2.3"), key=SecretStr("a" * 64))
     with ThreadPoolExecutor(max_workers=1) as workers:
-        app = make_app(state, lambda: None, PostDoor(tmp_path, None, workers))
+        app = make_app(state, lambda: None, PostDoor(Stores(tmp_path), None, workers))
 
     for signal in ("tracing", "metrics", "logs", "auto_configure"):
         assert app._telemetry.get(signal) is False

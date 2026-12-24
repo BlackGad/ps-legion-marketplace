@@ -20,15 +20,9 @@ from legion.core._apply import (
 )
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import same_path
-from legion.core._launch_record import (
-    GuardianLaunch,
-    is_member,
-    session_activity_labels,
-    session_launches,
-)
+from legion.core._launch_record import GuardianLaunch, is_member, session_launches
 from legion.core._output import error_line
 from legion.core._place import find_place
-from legion.core._reads import Reads
 from legion.core._run import run_command
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
 from legion.services.dispatch import DispatchError, read_dispatches
@@ -49,6 +43,9 @@ from legion.services.repository._repository import (
     rules_files,
     write_text,
 )
+from legion.services.sessions._launch_session import session_activity_labels
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
 from legion.services.strategy._activity import clear_dismissed_pending
 from legion.services.strategy._read import StrategyError
 
@@ -217,17 +214,19 @@ def _unfinished_dispatches(home: Path, repo: Path) -> dict[str, str]:
         raise RepositoryError(str(error)) from None
 
 
-def _readers(repo: Path, home: Path, caller: str) -> Iterator[GuardianLaunch]:
+def _readers(repo: Path, sessions: SessionStore, caller: str) -> Iterator[GuardianLaunch]:
+    home = sessions.home
     for launch in session_launches(home):
         if launch.session_id == caller:
             continue
         with suppress(OSError, RuntimeError, ValueError):
-            reads = Reads(home, launch)
+            reads = Reads(sessions, launch)
             if any(same_path(find_place(path, home).main, repo) for path in reads.places() if path.is_dir()):
                 yield launch
 
 
-def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None = None) -> int:
+def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLaunch | None = None) -> int:
+    home = sessions.home
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
@@ -235,7 +234,7 @@ def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None 
     if not _still_orchestrated(legion):
         return 0
     session_id = caller.session_id if caller else ""
-    readers = session_activity_labels(home, _readers(find_place(repo, home).main, home, session_id))
+    readers = session_activity_labels(_readers(find_place(repo, home).main, sessions, session_id), sessions=sessions)
     if readers:
         click.echo(f"Sessions that read this place: {', '.join(readers)}.")
     unfinished = _unfinished_dispatches(home, repo)

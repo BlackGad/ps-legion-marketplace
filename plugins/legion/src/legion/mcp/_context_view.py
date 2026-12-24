@@ -1,22 +1,23 @@
 import json
 from pathlib import Path
 
-from legion.core._context import context_call, overseer_pack
-from legion.core._launch_record import GuardianLaunch
+from legion.core._launch_record import SHORT_ID, GuardianLaunch
 from legion.core._place import find_place
-from legion.core._reads import Reads
-from legion.core._session_handoff import read_handoff
-from legion.core._session_store import SHORT_ID, read_session
 from legion.mcp._paging import Page, paged
 from legion.mcp._threading import finish_in_thread
+from legion.services.context._context import context_call, overseer_pack
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 
-async def read_context(home: Path, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:
-    reads = Reads(home, launch)
+async def read_context(stores: Stores, launch: GuardianLaunch, path: str | None, page: int, tag: str | None, max_tokens: int | None, *, attaching: bool = False) -> str | Page:
+    home = stores.home
+    reads = Reads(stores.sessions, launch)
     generation = await finish_in_thread(lambda: reads.generation)
     place = await finish_in_thread(lambda: find_place(Path(path), home)) if path is not None else None
     key = place.key if place else ""
-    pack = await finish_in_thread(lambda: overseer_pack(home, launch, place, show_extras=tag is None))
+    pack = await finish_in_thread(lambda: overseer_pack(stores, launch, place, show_extras=tag is None))
 
     async def produce() -> str:
         return pack.text
@@ -44,15 +45,15 @@ async def read_context(home: Path, launch: GuardianLaunch, path: str | None, pag
         raise ValueError(f"{error} Call {context_call(place.worktree if place else None, open_chat=launch.open_chat)}.") from None
 
 
-async def read_session_handoff(home: Path, launch: GuardianLaunch, session: str, page: int, tag: str | None, max_tokens: int | None) -> str | Page:
+async def read_session_handoff(sessions: SessionStore, launch: GuardianLaunch, session: str, page: int, tag: str | None, max_tokens: int | None) -> str | Page:
     if not SHORT_ID.fullmatch(session):
         raise ValueError("Use the four-character short session ID to read a handoff.")
-    record = await finish_in_thread(lambda: read_session(home, session))
+    record = await finish_in_thread(lambda: sessions.read(session))
     if not launch.session_id or record.guardian != launch.guardian:
         raise ValueError("Choose a session of this Guardian.")
 
     async def produce() -> str:
-        part = await finish_in_thread(lambda: read_handoff(home, session))
+        part = await finish_in_thread(lambda: sessions.read_handoff(session))
         text = part.text if part.state == "ok" and part.text is not None else part.message
         if session != launch.session_id:
             return f"Handoff of session {session}, for information. It is not work for this session.\n\n{text}"
@@ -60,4 +61,4 @@ async def read_session_handoff(home: Path, launch: GuardianLaunch, session: str,
             text += f"\n\n{part.text}"
         return f"{json.dumps({'tags': part.tags})}\n\n{text}"
 
-    return await paged("context", produce, home=home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)
+    return await paged("context", produce, home=sessions.home, scope=[launch.launch_id, "handoff", session], page=page, tag=tag, max_tokens=max_tokens)

@@ -1,7 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path
 
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardian_view import GUARDIAN_COLUMNS, guardian_cells
@@ -16,14 +15,14 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core._guardian_row import GuardianRow
-from legion.core._guardian_store import create_guardian
-from legion.services.channels._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_choice import GuardianChoice
+from legion.services.guardians._guardian_row import GuardianRow
+from legion.services.guardians._guardian_store import GuardianStore
 
 
 class GuardiansPage:
-    def __init__(self, home: Path, report: GuardiansReport, guardian: GuardianPage, new_session: NewSessionPage, *, color: bool) -> None:
-        self.home = home
+    def __init__(self, guardians: GuardianStore, report: GuardiansReport, guardian: GuardianPage, new_session: NewSessionPage, *, color: bool) -> None:
+        self.guardians = guardians
         self.report = report
         self.color = color
         self.guardian = guardian
@@ -74,7 +73,7 @@ class GuardiansPage:
         def finish(choice: GuardianChoice, _first: bool) -> str:
             assert choice.identity is not None
             assert choice.profile is not None
-            create_guardian(self.home, choice.identity, choice.profile)
+            self.guardians.create_guardian(choice.identity, choice.profile)
             return choice.id
 
         return self.new_session.ask_identity(None, finish, first=False, heading="New Guardian")

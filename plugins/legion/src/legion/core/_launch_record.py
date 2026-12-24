@@ -2,8 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import suppress
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -16,19 +15,12 @@ from legion.core._home import (
     run_folder,
 )
 from legion.core._plugin import tool_file
-from legion.core._session import Session, activity_text
-from legion.core._session_removed import SessionRemovedError
-from legion.core._session_store import (
-    SHORT_ID,
-    read_session,
-    save_thread,
-    session_removed,
-)
 
 LAUNCH_ID = "LEGION_LAUNCH_ID"
 PAIRING = "LEGION_PAIRING"
 PAIRING_KIND = "LEGION_PAIRING_KIND"
 LAUNCH_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+SHORT_ID = re.compile(r"[0-9a-f]{4}")
 MEMBER = "Legion members do not use MCP tools"
 REFUSAL = "This chat cannot use that Guardian session. Use the call ID from overseer, or ask the owner which session to start."
 REATTACH = "This call ID is not for this launch. Call `overseer({})` to attach to this chat's own session."
@@ -49,19 +41,6 @@ class GuardianLaunch:
     session_id: str = ""
     thread: str = ""
     open_chat: bool = False
-
-    @classmethod
-    def from_open_chat(cls, session: Session) -> "GuardianLaunch":
-        return cls(
-            tool=session.tool,
-            account=session.account,
-            launch_id=session.open_launch_id,
-            guardian=session.guardian,
-            repo=resolve_directory(session.folder),
-            channel="",
-            session_id=session.id,
-            open_chat=True,
-        )
 
     @property
     def call_id(self) -> str:
@@ -88,37 +67,6 @@ def hook_rule(tool: str, name: str) -> list[str]:
 
 def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
-
-
-# Return false for a different chat inheriting the launch.
-def record_thread(home: Path, launch: GuardianLaunch, event: Mapping[str, object]) -> bool:
-    with suppress(OSError, ValueError, RecursionError):
-        if not launch.session_id or not (rule := hook_rule(launch.tool, "threadEvidence")):
-            return True
-        field, expected, session_field = rule
-        thread = event.get(session_field)
-        if event.get(field) not in expected.split("|") or not isinstance(thread, str) or not thread.strip():
-            return True
-        # Repeated evidence from this window must not undo a conversation change in another window.
-        if launch.thread == thread:
-            return True
-        # A client started from the Guardian's shell can inherit its launch ID.
-        if event.get("source") in ("startup", None) and launch.thread:
-            return False
-        save_thread(home, launch.session_id, thread)
-        publish_launch(
-            launch_path(home, launch.launch_id),
-            launch.tool,
-            launch.account,
-            guardian=launch.guardian,
-            repo=launch.repo,
-            channel=launch.channel,
-            channel_kind=launch.channel_kind,
-            pairing=launch.pairing,
-            session_id=launch.session_id,
-            thread=thread,
-        )
-    return True
 
 
 def publish_launch(
@@ -191,34 +139,9 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
     return None
 
 
-def current_guardian_launch(home: Path, launch: GuardianLaunch) -> GuardianLaunch | None:
-    # Recheck a known receipt at a write boundary without identifying the caller again.
-    if launch.open_chat:
-        if session_removed(home, launch.session_id):
-            raise SessionRemovedError(launch.session_id)
-        try:
-            record = read_session(home, launch.session_id)
-        except ValueError:
-            return None
-        return GuardianLaunch.from_open_chat(record) if record.open_launch_id == launch.launch_id else None
-    current = read_guardian_launch(home, launch.launch_id)
-    if current and current.session_id and session_removed(home, current.session_id):
-        raise SessionRemovedError(current.session_id)
-    return current
-
-
 def session_launches(home: Path) -> Iterator[GuardianLaunch]:
     if owner_path_safe(run_folder(home), home):
         for path in run_folder(home).glob("*.launch"):
             launch = read_guardian_launch(home, path.stem)
             if launch is not None and launch.session_id:
                 yield launch
-
-
-def session_activity_labels(home: Path, launches: Iterable[GuardianLaunch]) -> list[str]:
-    labels = []
-    for identifier in sorted({launch.session_id for launch in launches}):
-        with suppress(ValueError):
-            at = read_session(home, identifier).last_activity
-            labels.append(f"session {identifier} ({activity_text(at)})")
-    return labels

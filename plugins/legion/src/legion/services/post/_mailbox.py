@@ -4,12 +4,9 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from legion.core._home import (
-    guardian_profile,
-    owner_path_safe,
-    resolve_directory,
-)
+from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._validate import project_issues
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post._error import PostError
 from legion.services.repository._repository import PROJECT_FILE
 
@@ -26,11 +23,11 @@ class Mailbox(BaseModel):
             raise ValueError("Post needs an absolute repository address")
         return self.model_copy(update={"repository": resolve_directory(self.repository)})
 
-    def known(self, home: Path) -> Self:
+    def known(self, *, guardians: GuardianStore) -> Self:
         try:
             destination = self.resolved()
             project = destination.repository / PROJECT_FILE
-            if guardian_profile(home, destination.guardian).is_file() and owner_path_safe(project, destination.repository) and not project_issues(project):
+            if guardians.guardian_profile(destination.guardian).is_file() and owner_path_safe(project, destination.repository) and not project_issues(project):
                 return destination
         except (OSError, ValueError, RecursionError):
             pass

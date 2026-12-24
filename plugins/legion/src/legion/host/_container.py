@@ -19,11 +19,13 @@ from legion.host._runner import Runner
 from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.services.post import Post, register_post
+from legion.services.stores import Stores
 
 
 def build_container(home: Path) -> DI:
     container = DI()
     container.register(ServiceFolder).factory(ServiceFolder, home)
+    container.register(Stores).factory(Stores, home)
 
     @contextmanager
     def open_post() -> Iterator[Post]:
@@ -31,7 +33,11 @@ def build_container(home: Path) -> DI:
             register_post(resources, home)
             yield resources.require(Post)
 
-    container.register(Runner).factory(ServerRunner, open_door=partial(PostDoor.open, home, open_post))
+    def runner() -> ServerRunner:
+        open_door = partial(PostDoor.open, container.require(Stores), open_post)
+        return ServerRunner(open_door=open_door)
+
+    container.register(Runner).factory(runner)
     container.register(Host).implementation(Host)
     container.register(HostClient).implementation(HostClient)
     digest = _home.repo_key(home).rsplit("-", 1)[-1]

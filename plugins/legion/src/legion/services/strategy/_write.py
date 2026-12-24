@@ -29,22 +29,21 @@ from pydantic import (
 )
 
 from legion.core._atomic_write import atomic_write_bytes
-from legion.core._launch_record import GuardianLaunch
 from legion.core._home import (
     is_reparse,
-    legion_home,
-    selected_home,
     tree_has_reparse,
 )
+from legion.core._launch_record import GuardianLaunch
 from legion.core._run import run_command
 from legion.core._strategy_models import (
     BacklogItem,
     Goal,
     Milestone,
+    Task,
     TaskNumber,
     TimestampId,
-    Task,
 )
+from legion.services.stores import Stores
 from legion.services.strategy import _activity
 from legion.services.strategy._read import StrategyError, _task_key
 from legion.services.strategy._write_inputs import (
@@ -902,14 +901,13 @@ def _check_tags(current: _activity.StrategySession, snapshot: Snapshot, change: 
         raise StrategyError("\n".join(missing))
 
 
-def write_request(group: Group, arguments: dict[str, object], home: Path | None, caller: GuardianLaunch | None) -> dict[str, object]:
+def write_request(group: Group, arguments: dict[str, object], stores: Stores, caller: GuardianLaunch | None) -> dict[str, object]:
     kind, raw, target = validate_write(group, arguments)
     action = cast(str, arguments["action"])
     tags = cast(dict[str, str], arguments["tags"])
     repo = Path(path) if (path := _text(arguments.get("repo"))) is not None else Path.cwd()
     why, intent = _text(arguments.get("why")), _text(arguments.get("intent"))
-    home = legion_home(selected_home(home))
-    with _activity.session(repo, home, operation="write", caller=caller) as current:
+    with _activity.session(repo, stores, operation="write", caller=caller) as current:
         state = current.state
         try:
             outcome = plan_change(state, group, action, kind, raw, target, why, intent)

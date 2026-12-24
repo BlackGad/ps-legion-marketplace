@@ -37,8 +37,6 @@ from legion.cli.reports._backlog import BacklogReport
 from legion.cli.reports._goals import GoalsReport
 from legion.cli.reports._limits import LimitsReport
 from legion.core import _stop_event
-from legion.core._guardian_caller import GuardianCaller
-from legion.core._place import existing_folder, find_place
 from legion.core._home import legion_home, resolve_directory
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -47,7 +45,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
 )
-from legion.core._session import CALL_ID_PATTERN
+from legion.core._place import existing_folder, find_place
 from legion.core._strategy_models import ActivityLog
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._context_view import read_context, read_session_handoff
@@ -73,17 +71,23 @@ from legion.services.dispatch import (
     Request,
     close_dispatch,
     collect,
-    progress as dispatch_progress,
     start,
 )
+from legion.services.dispatch import (
+    progress as dispatch_progress,
+)
 from legion.services.dispatch._admit import DispatchId
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.limits import AccountLimits
 from legion.services.repository._repository import require_launch
+from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.status import StatusReport
 from legion.services.status import status as read_status
 from legion.services.status._remember import MemoryReceipt, MemoryScope, remember
 from legion.services.status._takeover import (
     TakeoverBrief,
+)
+from legion.services.status._takeover import (
     takeover_brief as read_takeover_brief,
 )
 from legion.services.strategy import StrategyError
@@ -125,19 +129,19 @@ def _page_launch(launch: GuardianLaunch | None) -> str | None:
     return launch.launch_id if launch else os.environ.get(LAUNCH_ID)
 
 
-def _add_context_tools(server: FastMCP, home: Path | None) -> None:
+def _add_context_tools(server: FastMCP) -> None:
     @server.tool(
         description="Read the base context, use path to read the place context, or use handoff_session with a short ID to read its full handoff. Follow next and join the page text.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def context(ctx: ToolContext, path: str | None = None, page: PageNumber = 1, tag: str | None = None, max_tokens: PageBudget = None, handoff_session: str | None = None) -> str | Page:
-        context_home = resolve_directory(legion_home(_resolve_home(home)))
+        stores = ctx.stores
         launch = require_launch(ctx.caller)
         if handoff_session is not None and path is not None:
             raise ValueError("Read a place by path or a handoff by short session ID in separate calls.")
         if handoff_session is not None:
-            return await read_session_handoff(context_home, launch, handoff_session, page, tag, max_tokens)
-        return await read_context(context_home, launch, path, page, tag, max_tokens)
+            return await read_session_handoff(stores.sessions, launch, handoff_session, page, tag, max_tokens)
+        return await read_context(stores, launch, path, page, tag, max_tokens)
 
     @server.tool(
         description="Save one durable owner choice or lesson. Requires current base context and, for repo or team notes, the current place context.",
@@ -148,9 +152,9 @@ def _add_context_tools(server: FastMCP, home: Path | None) -> None:
     ) -> Annotated[CallToolResult, MemoryReceipt]:
         del action  # The schema accepts only add.
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        selected_home = _resolve_home(home)
+        stores = ctx.stores
         warnings: list[str] = []
-        receipt = await finish_in_thread(lambda: remember(folder, selected_home, text, scope, ctx.caller, override=override, warn=warnings.append))
+        receipt = await finish_in_thread(lambda: remember(folder, stores, text, scope, ctx.caller, override=override, warn=warnings.append))
         return CallToolResult(
             content=[TextContent(type="text", text=receipt.model_dump_json())],
             structuredContent=receipt.model_dump(mode="json"),
@@ -167,7 +171,7 @@ def _close_tool_schemas(server: FastMCP, *names: str) -> None:
         registered.parameters["additionalProperties"] = False
 
 
-def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
+def _add_dispatch_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
             "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
@@ -180,15 +184,15 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
     async def dispatch(
         ctx: ToolContext, action: Literal["start", "progress", "collect", "close"], request: Request | None = None, id: DispatchId | None = None, abandon: bool = False
     ) -> Receipt | CollectResult | str:
-        dispatch_home = legion_home(_resolve_home(home))
+        stores = ctx.stores
         if action == "progress":
             assert id is not None  # Required by action validation.
-            return await finish_in_thread(lambda: dispatch_progress(dispatch_home, id))
+            return await finish_in_thread(lambda: dispatch_progress(stores.home, id))
 
         progress = _progress_sender(ctx, limit_check=action == "close")
         if action == "start":
             assert request is not None
-            return await finish_in_thread(lambda: start(dispatch_home, request, ctx.caller, copy_progress=progress))
+            return await finish_in_thread(lambda: start(stores, request, ctx.caller, copy_progress=progress))
 
         assert id is not None
         if action == "collect":
@@ -196,10 +200,10 @@ def _add_dispatch_tool(server: FastMCP, home: Path | None) -> None:
             def settle() -> CollectResult:
                 if progress is not None:
                     progress(f"Collecting dispatch {id}...")
-                return collect(dispatch_home, id, ctx.caller, abandon=abandon, warn=ctx.warnings.append)
+                return collect(stores, id, ctx.caller, abandon=abandon, warn=ctx.warnings.append)
 
             return await finish_in_thread(settle)
-        return await finish_in_thread(lambda: close_dispatch(dispatch_home, id, ctx.caller, progress=progress, warn=ctx.warnings.append))
+        return await finish_in_thread(lambda: close_dispatch(stores, id, ctx.caller, progress=progress, warn=ctx.warnings.append))
 
 
 class Sent(BaseModel):
@@ -272,9 +276,9 @@ def _add_inbox_tools(server: FastMCP, home: Path | None) -> None:
         guardian: str,
     ) -> _inbox.InboxReceipt:
         del action
-        selected_home = legion_home(_resolve_home(home))
+        stores = ctx.stores
         progress = _progress_sender(ctx)
-        return await finish_in_thread(lambda: _inbox.send_to_guardian(selected_home, text, guardian, ctx.warnings.append, progress, ctx.caller))
+        return await finish_in_thread(lambda: _inbox.send_to_guardian(stores, text, guardian, ctx.warnings.append, progress, ctx.caller))
 
     _close_tool_schemas(server, "inbox", "inbox_write")
 
@@ -309,7 +313,7 @@ async def _read_strategy(
     return await paged(group, produce, home=legion_home(selected_home), scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
 
-def _add_status_tool(server: FastMCP, home: Path | None) -> None:
+def _add_status_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
             "Read Legion status for a repository. The overview includes configuration problems with fixes, local versions and process checks. "
@@ -328,11 +332,10 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
         max_tokens: PageBudget = None,
     ) -> StatusReport | TakeoverBrief | Page:
         folder = Path(repo) if repo is not None else _chat_folder(ctx.launch)
-        selected_home = await finish_in_thread(lambda: _resolve_home(home))
-        owner_home = legion_home(selected_home)
+        stores = ctx.stores
         launch_id = _page_launch(ctx.launch)
         if view == "takeover":
-            place = await finish_in_thread(lambda: find_place(folder, owner_home))
+            place = await finish_in_thread(lambda: find_place(folder, stores.home))
             launch_id = require_launch(ctx.caller, place.main).launch_id
         folder_key = await _folder_key(folder)
 
@@ -340,10 +343,10 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
 
         async def produce() -> StatusReport | TakeoverBrief:
             if view == "overview":
-                return await finish_in_thread(lambda: read_status(existing_folder(folder), selected_home, caller=ctx.launch))
-            return await finish_in_thread(lambda: read_takeover_brief(folder, selected_home, ctx.caller, progress=progress))
+                return await finish_in_thread(lambda: read_status(existing_folder(folder), stores, caller=ctx.launch))
+            return await finish_in_thread(lambda: read_takeover_brief(folder, stores.sessions, ctx.caller, progress=progress))
 
-        return await paged("status", produce, home=owner_home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
+        return await paged("status", produce, home=stores.home, scope=[view, folder_key, launch_id], page=page, tag=tag, max_tokens=max_tokens)
 
 
 _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Required and optional keys by tool and action.
@@ -428,13 +431,14 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
         tool = request.params.name
         arguments = dict(request.params.arguments or {})
         session = arguments.pop("session", None) if tool != "overseer" else None
-        ctx = ToolContext(server)
+
+        ctx = ToolContext(server, lambda: legion_home(_resolve_home(home)))
         owner_home = None
         if tool != "overseer":
             try:
-                caller_home = await finish_in_thread(lambda: legion_home(_resolve_home(home)))
-                ctx.launch = await finish_in_thread(lambda: GuardianCaller(caller_home, os.environ).find(session))
-                owner_home = caller_home
+                stores = await finish_in_thread(lambda: ctx.stores)
+                ctx.launch = await finish_in_thread(lambda: GuardianCaller(stores.sessions, os.environ).find(session))
+                owner_home = stores.home
             except (ClickException, ValueError) as error:
                 if session:
                     return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))]))
@@ -474,10 +478,10 @@ async def _finish_call(result: ServerResult, owner_home: Path | None, launch: Gu
 def build(home: Optional[Path] = None) -> FastMCP:
     server = FastMCP("legion", log_level="ERROR")
 
-    _add_status_tool(server, home)
-    add_overseer_tool(server, home)
+    _add_status_tool(server)
+    add_overseer_tool(server)
     _close_tool_schemas(server, "overseer")
-    _add_context_tools(server, home)
+    _add_context_tools(server)
 
     @server.tool(
         description="Check quota live for named accounts and show running member counts. Each call returns that call's reading, or unknown with the reason.",
@@ -488,7 +492,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
             raise ValueError("name at least one account")
         return (await finish_in_thread(lambda: LimitsReport(_resolve_home(home), accounts, all_accounts=False).read())).data
 
-    _add_dispatch_tool(server, home)
+    _add_dispatch_tool(server)
     _add_channel_tools(server, home)
     _add_inbox_tools(server, home)
 
@@ -545,9 +549,11 @@ def build(home: Optional[Path] = None) -> FastMCP:
         scope = [since, await _folder_key(folder), _page_launch(ctx.launch)]
         return await paged("activity", produce, home=owner_home, scope=scope, page=page, tag=tag, max_tokens=max_tokens)
 
-    async def change_strategy(group: Group, arguments: dict[str, object], caller: GuardianLaunch | None) -> CallToolResult:
+    async def change_strategy(group: Group, arguments: dict[str, object], ctx: ToolContext) -> CallToolResult:
         try:
-            result = await finish_in_thread(lambda: write_request(group, arguments, _resolve_home(home), caller))
+            caller = ctx.caller
+            stores = ctx.stores
+            result = await finish_in_thread(lambda: write_request(group, arguments, stores, caller))
         except StrategyError as error:
             if str(error).startswith("Input validation error:"):
                 return CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))], structuredContent={})
@@ -561,14 +567,14 @@ def build(home: Optional[Path] = None) -> FastMCP:
         annotations=writes,
     )
     async def goals_write(ctx: ToolContext, arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
-        return await change_strategy("goals", arguments, ctx.caller)
+        return await change_strategy("goals", arguments, ctx)
 
     @server.tool(
         description="Change the backlog and commit the result. See action for fields and tags for the read receipts.",
         annotations=writes,
     )
     async def backlog_write(ctx: ToolContext, arguments: dict[str, object]) -> Annotated[CallToolResult, dict[str, object]]:
-        return await change_strategy("backlog", arguments, ctx.caller)
+        return await change_strategy("backlog", arguments, ctx)
 
     for name, group in _ROADMAP_WRITES.items():
         registered = server._tool_manager.get_tool(name)

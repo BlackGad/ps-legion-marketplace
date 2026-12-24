@@ -55,7 +55,7 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
-from legion.core._session_store import create_session
+from legion.services.sessions._session_store import SessionStore
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
@@ -2657,7 +2657,7 @@ def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_no
     lifecycle.enable("claude")
     lifecycle.add("claude")
     lifecycle.install()
-    create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
+    SessionStore(lifecycle.home).create_session("fixture", "claude", "claude1", launch_repo)
     stamp = lifecycle.home / ".legion/version"
     stamp.write_text("0.0.1\n", encoding="utf-8")
     path = lifecycle.settings

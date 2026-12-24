@@ -4,11 +4,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from launch_fakes import fixture_caller
 from container_fakes import Containers
+from launch_fakes import fixture_caller
 from legion.core._limit_hit import Hit
 from legion.core._skill_limits import load_limits, load_skill
 from legion.services.dispatch import collect as collect_run
+from legion.services.stores import Stores
 from test_contained import CONTAINED_WAIT, configure_guest
 from test_contained import containers as containers_fixture
 from test_dispatch import DispatchBench, git
@@ -90,7 +91,7 @@ def test_contained_guest_hit_is_read_in_the_guest_zone_and_blocks_the_import(dis
     assert result.returncode == 1, result.stdout
     assert line in result.stdout
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
-    assert collect_run(dispatch.home, "boxed", fixture_caller(dispatch.home)).state == "settled"
+    assert collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).state == "settled"
     operations = [call[3] for call in containers.calls() if call[:2] == ["docker", "--host"]]
     assert operations.index("stop") < operations.index("rm")
     assert not list(containers.state.glob("*.container"))

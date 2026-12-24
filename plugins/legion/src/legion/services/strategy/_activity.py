@@ -8,25 +8,24 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_reparse,
-    legion_home,
     resolve_directory,
 )
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
+    TAG_REGEX,
     ActivityEntry,
     ActivityLog,
     BacklogList,
     GoalList,
     GoalShow,
-    TAG_REGEX,
     Tag,
 )
 from legion.services.repository import _guard, _repository
@@ -36,6 +35,7 @@ from legion.services.repository._repository import (
     git,
     repository_mode,
 )
+from legion.services.stores import Stores
 from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
@@ -355,10 +355,10 @@ LINKED_REFUSAL = {
 
 def _open(
     repo: Path,
-    home: Path | None,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
-    caller: GuardianLaunch | None = None,
+    stores: Stores | None = None,
+    launch: GuardianLaunch | None = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
@@ -366,9 +366,9 @@ def _open(
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
         raise error(_repository.MISSING_REPOSITORY_SETUP)
-    author = _repository.require_guardian(repo, legion_home(home), caller).guardian if operation in ("write", "repair") else ""
+    name = _repository.require_guardian(repo, stores, launch).guardian if stores is not None else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
-    current.author = author
+    current.author = name
     if operation != "repair" and not current.interrupted:
         current.scan()
     if operation == "write" and current.interrupted:
@@ -376,12 +376,12 @@ def _open(
     return current
 
 
-def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
+def note(repo: Path, guard: Path, what: str, by: str) -> str | None:
     # The caller already holds the repository guard.
     try:
         if _guard.linked_worktree(repo):
             return None
-        current = _open(repo, home, guard, "note")
+        current = _open(repo, guard, "note")
         if current.interrupted:
             return None
         tag = current.next_tag()
@@ -397,7 +397,7 @@ def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
 @contextmanager
 def session(
     repo: Path,
-    home: Path | None,
+    stores: Stores | None = None,
     *,
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
@@ -424,7 +424,7 @@ def session(
             raise refuse(_repository.MISSING_REPOSITORY_SETUP)
         launch = caller() if callable(caller) else caller
         with _guard.guard(repo) as guard:
-            yield _open(repo, home, guard, operation, launch)
+            yield _open(repo, guard, operation, stores, launch)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
@@ -433,8 +433,8 @@ def session(
         raise StrategyError(str(error)) from None
 
 
-def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
-    with session(repo, home, operation="repair", caller=caller) as current:
+def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
+    with session(repo, stores, operation="repair", caller=caller) as current:
         # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")
@@ -479,7 +479,7 @@ def repair(repo: Path, home: Path, caller: GuardianLaunch | Callable[[], Guardia
 def _read_session(repo: Path, *, resolved: bool = False) -> Iterator[StrategySession | None]:
     # Linked worktrees and unorchestrated folders read without a guard or tags.
     try:
-        with session(repo, None, operation="read", resolved=resolved) as current:
+        with session(repo, operation="read", resolved=resolved) as current:
             yield current
     except UntrackedError:
         yield None
@@ -571,5 +571,5 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | N
 
 
 def activity(repo: Path, since: str) -> ActivityLog:
-    with session(repo, None, operation="activity") as current:
+    with session(repo, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

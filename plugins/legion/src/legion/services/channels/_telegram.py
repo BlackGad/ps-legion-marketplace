@@ -31,8 +31,9 @@ from legion.core._home import (
     owner_path_safe,
 )
 from legion.core._http import HttpsError, https_client
-from legion.core._settings_models import ChannelState, NAME_PATTERN
+from legion.core._settings_models import NAME_PATTERN, ChannelState
 from legion.services.channels import _channel
+from legion.services.guardians._guardian_store import GuardianStore
 
 MESSAGE_LIMIT = 4096
 MAX_FILE_BYTES = 50 * 2**20
@@ -338,7 +339,8 @@ def menu(channel: str, home: Path) -> str:
     return "set: telegram menu" if changed else "skip: telegram menu (already done)"
 
 
-def finish_pairing(channel: str, home: Path, guardian: str) -> str:
+def finish_pairing(channel: str, guardians: GuardianStore, guardian: str) -> str:
+    home = guardians.home
     for binding in _settings_io.load(home).channels:
         if binding.id == channel or (binding.kind == "telegram" and binding.guardian == guardian):
             return f"skip: channel {binding.id} (already done)"
@@ -362,7 +364,7 @@ def finish_pairing(channel: str, home: Path, guardian: str) -> str:
         return True
 
     try:
-        _channel.add(home, channel, "telegram", str(chat_ids[0]), guardian, wait=False, verify=check_access)
+        _channel.add(guardians, channel, "telegram", str(chat_ids[0]), guardian, wait=False, verify=check_access)
     except TelegramError as error:
         return str(error)
     except (_channel.ChannelError, _settings_io.SettingsError, Timeout):

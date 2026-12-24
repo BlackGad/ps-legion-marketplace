@@ -8,13 +8,6 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-from legion.core._guardian import Guardian
-from legion.core._guardian_store import (
-    GUARDIAN_FOLDER_FIX,
-    GUARDIAN_RECORD_FIX,
-    GuardianListing,
-    list_guardians,
-)
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -33,6 +26,13 @@ from legion.core._text import (
     text_tag,
 )
 from legion.core._validate import finding, problem_line
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import (
+    GUARDIAN_FOLDER_FIX,
+    GUARDIAN_RECORD_FIX,
+    GuardianListing,
+    GuardianStore,
+)
 
 _FIXED_HEADER = (
     "Fixed boundaries no override can lift: no secrets in files or output; credentials and other accounts stay off-limits; "
@@ -243,7 +243,10 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
     return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
-def build_base_pack(home: Path, guardian: str, *, tool: str | None, channel: str | None = None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "") -> ContextPack:
+def build_base_pack(
+    guardians: GuardianStore, guardian: str, *, tool: str | None, channel: str | None = None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = ""
+) -> ContextPack:
+    home = guardians.home
     if channel is not None and not re.fullmatch(NAME_PATTERN, channel):
         raise ValueError("Context pack requires a valid channel kind")
     if tool is not None:
@@ -251,11 +254,11 @@ def build_base_pack(home: Path, guardian: str, *, tool: str | None, channel: str
     check_guardian_id(guardian)
 
     global_notes = _Notes.parse(_read(settings_path(home).with_name("notes.md"), home, "global notes.md"))
-    folder = home / ".legion/guardians" / guardian
-    profile = _read(folder / "profile.md", home, "profile.md")
-    guardian_notes = _read(folder / "notes.md", home, "Guardian notes.md")
+    files = guardians.files(guardian)
+    profile = _read(files.profile, home, "profile.md")
+    guardian_notes = _read(files.notes, home, "Guardian notes.md")
     try:
-        listing = list_guardians(home)
+        listing = guardians.list_guardians()
     except (OSError, ValueError) as error:
         listing = GuardianListing({}, {guardian: finding(str(error), GUARDIAN_FOLDER_FIX)})
     issue = listing.problems.get(guardian)
@@ -278,9 +281,9 @@ def build_base_pack(home: Path, guardian: str, *, tool: str | None, channel: str
     parts = [global_notes.source, profile, guardian_notes]
     if issue:
         if issue["fix"] == GUARDIAN_RECORD_FIX:
-            parts.append(_Source("guardian.json", issue="unreadable", path=folder / "guardian.json"))
+            parts.append(_Source("guardian.json", issue="unreadable", path=files.record))
         elif issue["fix"] == GUARDIAN_FOLDER_FIX:
-            parts.append(_Source("Guardians folder", issue="unreadable", path=folder.parent))
+            parts.append(_Source("Guardians folder", issue="unreadable", path=files.folder.parent))
     return _pack(text, parts, content=[_HEADER, sections[2], identity, problem, state, skills])
 
 

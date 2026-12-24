@@ -17,13 +17,25 @@ import test_dispatch
 import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
-from launcher_fakes import only_on_path, write_executable
 from launch_fakes import register_launch, seed_guardian
+from launcher_fakes import only_on_path, write_executable
+from legion.core._process import process_started_at
+from legion.core._run import RunResult, run_command
+from legion.core._strategy_models import TITLE_LIMIT
+from legion.mcp import _paging, server
+from legion.mcp.server import build
+from legion.services.dispatch import _attachments
+from legion.services.installation import _uv_tool
+from legion.services.repository import _guard, _repository
+from legion.services.sessions._launch_session import open_chat_launch
+from legion.services.sessions._session_store import SessionStore
+from legion.services.status import status
+from legion.services.stores import Stores
+from legion.services.strategy import backlog_list, goals_list
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS, Connection
-from legion.services.repository import _guard, _repository
 from strategy_fixtures import (
     ITEM_ONE,
     ITEM_TWO,
@@ -32,8 +44,8 @@ from strategy_fixtures import (
     track_scaffold,
     write_scaffold,
 )
+from test_activity import pend
 from test_dispatch import SESSION, DispatchBench
-from test_open_chat import attached
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -41,20 +53,8 @@ from test_limits import (
     copilot_replies,
     write_settings,
 )
-from test_activity import pend
+from test_open_chat import attached
 from test_strategy_writes import call, make_repo
-
-from legion.core._process import process_started_at
-from legion.core._launch_record import GuardianLaunch
-from legion.core._run import RunResult, run_command
-from legion.core._session_store import create_session
-from legion.core._strategy_models import TITLE_LIMIT
-from legion.mcp import _paging, server
-from legion.mcp.server import build
-from legion.services.dispatch import _attachments
-from legion.services.installation import _uv_tool
-from legion.services.status import status
-from legion.services.strategy import backlog_list, goals_list
 from waiting import eventually
 
 pytest_plugins = ["status_parity"]
@@ -422,8 +422,8 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     calls_as = []
     for guardian, folder, handoff in (("river", shared_repo, b"## Now\nPublish.\n"), ("stone", other_repo, None)):
         seed_guardian(home, guardian, "Review the work.")
-        chat = create_session(home, guardian, "codex", "", folder, open_chat=True, handoff=handoff)
-        calls_as.append(GuardianLaunch.from_open_chat(chat).call_id)
+        chat = SessionStore(home).create_session(guardian, "codex", "", folder, open_chat=True, handoff=handoff)
+        calls_as.append(open_chat_launch(chat).call_id)
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, tmp_path, Path(git).parent)
@@ -502,7 +502,7 @@ def test_status_bounds_its_child_commands(shared_repo: Path, monkeypatch: pytest
 
     monkeypatch.setattr(module, "run_command", run)
     monkeypatch.setattr(_uv_tool, "find_uv", lambda: sys.executable)
-    status(shared_repo, shared_repo.parent)
+    status(shared_repo, Stores(shared_repo.parent))
     assert limits
     assert all(limits)
 

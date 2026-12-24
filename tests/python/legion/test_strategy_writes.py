@@ -12,7 +12,34 @@ import anyio
 import pytest
 from app_fakes import make_link
 from jsonschema import Draft202012Validator
-from launch_fakes import fixture_caller, authorize, register_launch
+from launch_fakes import authorize, fixture_caller, register_launch
+from legion.core._launch_record import launch_path
+from legion.core._run import RunResult, run_command
+from legion.core._strategy_models import TITLE_LIMIT
+from legion.mcp.server import build
+from legion.services.repository import _repository
+from legion.services.stores import Stores
+from legion.services.strategy import (
+    StrategyError,
+    _write,
+    backlog_list,
+    backlog_show,
+    goals_list,
+    goals_show,
+)
+from legion.services.strategy import (
+    activity as read_activity,
+)
+from legion.services.strategy._activity import repair, session
+from legion.services.strategy._write import (
+    Files,
+    Outcome,
+    apply_change,
+    check_saved,
+    plan_change,
+    take_snapshot,
+)
+from legion.services.strategy._write_inputs import Target, validate_write
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection
@@ -33,31 +60,6 @@ from strategy_fixtures import (
     write_strategy,
 )
 from waiting import eventually
-
-from legion.core._launch_record import launch_path
-from legion.core._run import RunResult, run_command
-from legion.core._strategy_models import TITLE_LIMIT
-from legion.mcp.server import build
-from legion.services.repository import _repository
-from legion.services.strategy import (
-    StrategyError,
-    activity as read_activity,
-    backlog_list,
-    backlog_show,
-    goals_list,
-    goals_show,
-)
-from legion.services.strategy import _write
-from legion.services.strategy._activity import repair, session
-from legion.services.strategy._write_inputs import Target, validate_write
-from legion.services.strategy._write import (
-    Files,
-    Outcome,
-    apply_change,
-    check_saved,
-    plan_change,
-    take_snapshot,
-)
 
 Mode = Literal["private", "shared"]
 
@@ -132,7 +134,7 @@ def owner_of(repo: Path, mode: Mode) -> Path:
 
 
 def initialize_activity(repo: Path) -> None:
-    with session(repo, repo.parent, operation="read"):
+    with session(repo, operation="read"):
         pass
 
 
@@ -1130,10 +1132,10 @@ def test_failed_commit_leaves_pending_and_refuses_next_write(repo: Path, mode: M
     hook.unlink()
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     with pytest.raises(StrategyError, match=r"commit or restore .* first"):
-        repair(repo, repo.parent, fixture_caller(repo.parent))
+        repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
     mcp_refuse(repo, "backlog_write", "an earlier write was interrupted:", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     git(owner, "commit", "--quiet", "-m", "Reconcile the interrupted write")
-    assert repair(repo, repo.parent, fixture_caller(repo.parent)).startswith("repaired:")
+    assert repair(repo, Stores(repo.parent), fixture_caller(repo.parent)).startswith("repaired:")
     mcp_write(repo, "backlog_write", action="add", item={"title": "Retried", "origin": "owner", "reason": "r"}, intent="Park the request again.", tags={})
     assert subject(owner) == 'backlog: add "Retried"'
 
@@ -1901,7 +1903,7 @@ def test_write_and_repair_without_a_guardian_launch_change_nothing(shared_repo: 
     with pytest.raises(StrategyError, match=message):
         write_strategy(shared_repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=shared_repo.parent, caller=fixture_caller(shared_repo.parent))
     with pytest.raises(StrategyError, match=message):
-        repair(shared_repo, shared_repo.parent, fixture_caller(shared_repo.parent))
+        repair(shared_repo, Stores(shared_repo.parent), fixture_caller(shared_repo.parent))
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD"), git(shared_repo, "status", "--porcelain")) == before
     assert not (shared_repo / ".legion/temp/activity.json").exists()
 

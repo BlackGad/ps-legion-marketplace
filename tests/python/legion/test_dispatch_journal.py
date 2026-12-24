@@ -10,12 +10,12 @@ from pathlib import Path
 
 import psutil
 import pytest
-
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
 from legion.core import _home, _stop_event
 from legion.services.dispatch import _journal, wait
 from legion.services.dispatch._runner import run_dispatch
+from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
 
 pytestmark = pytest.mark.integration
@@ -135,7 +135,7 @@ def test_task_key_in_other_repository_is_not_refused(tmp_path: Path) -> None:
 
 def test_unstarted_dispatch_without_a_worker_releases_its_reservation(tmp_path: Path) -> None:
     assert reserve(tmp_path, launch={"run_token": "a" * 32, "remote": "pending"})
-    assert run_dispatch(tmp_path, "task-1") == 1
+    assert run_dispatch(SessionStore(tmp_path), "task-1") == 1
     assert (row := _journal.get(tmp_path, "task-1")) is not None
     assert row["state"] == "failed"
     assert _journal.worktree_conflict(tmp_path, "wt") is None

@@ -4,6 +4,7 @@ import click
 
 from legion.core._settings_models import PersonalisationSettings
 from legion.services.channels import _overseer
+from legion.services.guardians._guardian_store import GuardianStore
 
 
 def check_pairing_request(settings: PersonalisationSettings, home: Path, pair: str, kind: str, *, account: str | None, tool: str | None, terminal: bool, owner_command: str) -> None:
@@ -13,7 +14,8 @@ def check_pairing_request(settings: PersonalisationSettings, home: Path, pair: s
     _overseer.check_pairing_account(settings, kind, account, tool)
 
 
-def ask_pairing(settings: PersonalisationSettings, home: Path, guardian: str, kinds: dict[str, str]) -> tuple[str, str] | None:
+def ask_pairing(settings: PersonalisationSettings, guardians: GuardianStore, guardian: str, kinds: dict[str, str]) -> tuple[str, str] | None:
+    home = guardians.home
     click.echo("1) Console only")
     for number, label in enumerate(kinds.values(), 2):
         click.echo(f"{number}) {label}")
@@ -21,7 +23,7 @@ def ask_pairing(settings: PersonalisationSettings, home: Path, guardian: str, ki
     if choice == 1:
         return None
     kind = list(kinds)[choice - 2]
-    channels = _overseer.pairing_channels(settings, kind, home)
+    channels = _overseer.pairing_channels(settings, kind, guardians)
     existing = sorted(channels)
     for number, channel in enumerate(existing, 1):
         owner = channels[channel]

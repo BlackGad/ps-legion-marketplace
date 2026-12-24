@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from legion.cli.reports._report import Reading, report_errors
-from legion.core._guardian_caller import GuardianCaller
-from legion.core._home import legion_home
+from legion.services.guardians._guardian_caller import GuardianCaller
+from legion.services.stores import Stores
 
 if TYPE_CHECKING:
     from legion.console import View
@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 
 class StatusReport:
-    def __init__(self, repo: Path, home: Path | None, command: str = "legion") -> None:
+    def __init__(self, repo: Path, stores: Stores, command: str = "legion") -> None:
+        self.stores = stores
         self.repo = repo
-        self.home = home
         self.command = command
 
     def read(self, *, check_uv: bool = True) -> Reading[StatusData]:
@@ -28,11 +28,11 @@ class StatusReport:
         with report_errors(RepositoryError, StrategyError, OSError):
             caller = None
             with suppress(ValueError):
-                caller = GuardianCaller(legion_home(self.home), os.environ).find()
-            data = status(self.repo, self.home, caller=caller, check_uv=check_uv)
+                caller = GuardianCaller(self.stores.sessions, os.environ).find()
+            data = status(self.repo, self.stores, caller=caller, check_uv=check_uv)
         return Reading(data, messages=data.warnings)
 
     def view(self, reading: Reading[StatusData]) -> View:
         from legion.cli._status_view import status_view
 
-        return status_view(reading.data, home=legion_home(self.home), legion=self.command)
+        return status_view(reading.data, home=self.stores.home, legion=self.command)

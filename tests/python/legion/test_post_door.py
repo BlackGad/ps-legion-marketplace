@@ -8,12 +8,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, delete_session
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
 from legion.host._service_state import ServiceState
 from legion.services.post import MailStore
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from post_fixtures import (
     LAUNCH_HEADER,
     LETTERS,
@@ -32,7 +33,7 @@ def state() -> ServiceState:
 
 @pytest.fixture
 def app(tmp_path: Path, state: ServiceState) -> Iterator[FastAPI]:
-    with PostDoor.open(tmp_path, lambda: MailStore(tmp_path)) as post:
+    with PostDoor.open(Stores(tmp_path), lambda: MailStore(tmp_path)) as post:
         yield make_app(state, lambda: None, post)
 
 
@@ -104,9 +105,9 @@ def test_door_requires_a_guardian_launch_note(tmp_path: Path, client: TestClient
 def test_door_reports_a_deleted_session(tmp_path: Path, client: TestClient) -> None:
     repo = mailbox(tmp_path, "repo")
     identifier = "a" * 32
-    session = create_session(tmp_path, "keeper", "codex", "fixture-account", repo)
+    session = SessionStore(tmp_path).create_session("keeper", "codex", "fixture-account", repo)
     publish_launch(launch_path(tmp_path, identifier), session.tool, session.account, guardian=session.guardian, repo=repo, channel="", session_id=session.id)
-    delete_session(tmp_path, session.id)
+    SessionStore(tmp_path).delete(session.id)
     refused = client.get(LETTERS, headers={LAUNCH_HEADER: identifier})
     assert refused.status_code == 403
     assert refused.json() == {"detail": f"Session {session.id} was removed."}
@@ -182,7 +183,7 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
         pass
     (tmp_path / ".legion/service/post/index.sqlite3").write_bytes(b"damaged index")
     with (
-        PostDoor.open(tmp_path, lambda: MailStore(tmp_path)) as post,
+        PostDoor.open(Stores(tmp_path), lambda: MailStore(tmp_path)) as post,
         TestClient(make_app(state, lambda: stopped.append(True), post), base_url=f"http://{state.address}", headers=headers) as client,
     ):
         assert client.get(LETTERS, headers={LAUNCH_HEADER: launch(tmp_path, repo)}).status_code == 503

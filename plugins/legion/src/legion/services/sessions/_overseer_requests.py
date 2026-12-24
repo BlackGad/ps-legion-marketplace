@@ -1,28 +1,27 @@
 from pathlib import Path
 
-from legion.core._guardian import Guardian
-from legion.core._guardian_row import guardian_rows
-from legion.core._guardian_store import create_guardian, list_guardians
 from legion.core._home import check_guardian_id, resolve_directory, same_path
 from legion.core._launch_record import REFUSAL, GuardianLaunch
 from legion.core._plugin import packaged_skills
-from legion.core._session import CALL_ID_PATTERN, activity_text
-from legion.core._session_copy import copy_session
-from legion.core._session_removed import SessionRemovedError
-from legion.core._session_rename import rename_session
-from legion.core._session_row import recent_sessions, session_rows
-from legion.core._session_store import create_session, read_session, session_removed
 from legion.core._validate import problem_line
-from legion.services.channels._overseer import new_guardian_id, require_identity
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
+from legion.services.guardians._guardian_row import guardian_rows
+from legion.services.sessions._launch_session import open_chat_launch
+from legion.services.sessions._session import CALL_ID_PATTERN, activity_text
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_row import recent_sessions, session_rows
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 OPEN = "Ask the owner which Guardian or short session ID to start here. Run `legion` to open it from the console."
 FIRST = "Ask the owner for a name and one duty. Start the first Guardian with `overseer` using name and duty from their answer."
 
 
-def check_overseer_launch(home: Path, launch: GuardianLaunch) -> None:
+def check_overseer_launch(launch: GuardianLaunch, *, sessions: SessionStore) -> None:
     if not launch.open_chat and launch.call_id:
         try:
-            record = read_session(home, launch.session_id)
+            record = sessions.read(launch.session_id)
         except ValueError:
             raise ValueError(REFUSAL) from None
         if record.guardian != launch.guardian or record.tool != launch.tool or record.account != launch.account or not same_path(record.folder, launch.repo):
@@ -30,7 +29,6 @@ def check_overseer_launch(home: Path, launch: GuardianLaunch) -> None:
 
 
 def start_open_chat(
-    home: Path,
     folder: Path,
     tool: str,
     *,
@@ -38,6 +36,7 @@ def start_open_chat(
     session: str | None = None,
     name: str | None = None,
     duty: str | None = None,
+    stores: Stores,
 ) -> GuardianLaunch:
     if tool not in ("unknown", "shell") and tool not in packaged_skills():
         raise ValueError("Use a tool name from Legion's installed tools.")
@@ -50,18 +49,19 @@ def start_open_chat(
     if name is not None and duty is not None:
         if CALL_ID_PATTERN.search(name) or CALL_ID_PATTERN.search(duty):
             raise ValueError("Keep call IDs out of Guardian names and duties.")
-        listing = list_guardians(home)
+        listing = stores.guardians.list_guardians()
         if listing.guardians or listing.problems:
             raise ValueError("The first Guardian already exists or needs repair. Call `overseer({})` to see Guardians.")
-        guardian = new_guardian_id(home, name)
-        create_guardian(home, Guardian(guardian, name, [duty]), f"# {name}\n")
+        guardian = stores.guardians.new_guardian_id(name)
+        stores.guardians.create_guardian(Guardian(guardian, name, [duty]), f"# {name}\n")
 
+    selection = GuardianLaunchChoice(stores.guardians)
     if session is not None:
-        if session_removed(home, session):
+        if stores.sessions.session_removed(session):
             raise SessionRemovedError(session)
-        source = read_session(home, session)
-        require_identity(home, source.guardian)
-        record = copy_session(home, session, tool, "", folder=folder, open_chat=True)
+        source = stores.sessions.read(session)
+        selection.require_identity(source.guardian)
+        record = stores.sessions.copy_session(session, tool, "", folder=folder, open_chat=True)
     else:
         assert guardian is not None
         advice = "Use the ID in brackets from `overseer({})`."
@@ -71,17 +71,17 @@ def start_open_chat(
             check_guardian_id(guardian)
         except ValueError as error:
             raise ValueError(f"{error}. {advice}") from None
-        require_identity(home, guardian)
-        record = create_session(home, guardian, tool, "", folder, open_chat=True)
-    return GuardianLaunch.from_open_chat(record)
+        selection.require_identity(guardian)
+        record = stores.sessions.create_session(guardian, tool, "", folder, open_chat=True)
+    return open_chat_launch(record)
 
 
-def overseer_list(home: Path) -> str:
+def overseer_list(stores: Stores) -> str:
     problems: list[str] = []
-    rows = recent_sessions(session_rows(home, problems.append))
+    rows = recent_sessions(session_rows(problems.append, stores=stores))
     sessions = [f"- {row.id} · {row.guardian_name} · {row.title or 'no work yet'} · {activity_text(row.last_activity)}" for row in rows[:5]]
     try:
-        guardians = [f"- {problem_line(row.problem)}" if row.problem else f"- {row.name} ({row.id}) · {', '.join(row.duties)}" for row in guardian_rows(home)]
+        guardians = [f"- {problem_line(row.problem)}" if row.problem else f"- {row.name} ({row.id}) · {', '.join(row.duties)}" for row in guardian_rows(stores)]
     except ValueError as error:
         guardians = [f"- {error}"]
     lines = ["Recent sessions", *(sessions or ["- None"]), "", "Guardians", *(guardians or ["- None"])]
@@ -90,6 +90,6 @@ def overseer_list(home: Path) -> str:
     return "\n".join([*lines, "", OPEN if guardians else FIRST])
 
 
-def overseer_title(home: Path, launch: GuardianLaunch, title: str) -> str:
-    renamed = rename_session(home, launch.session_id, title, by_owner=False)
+def overseer_title(launch: GuardianLaunch, title: str, *, sessions: SessionStore) -> str:
+    renamed = sessions.rename_session(launch.session_id, title, by_owner=False)
     return f'Session title set to "{title}".' if renamed else f'Session title is already "{title}".'

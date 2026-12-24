@@ -12,9 +12,15 @@ import strategy_fixtures
 import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import reserve
-from launcher_fakes import only_on_path
 from launch_fakes import register_launch, seed_guardian
-from legion.core._session_store import sessions_folder
+from launcher_fakes import only_on_path
+from legion.core._home import settings_path
+from legion.core._launch_record import launch_path
+from legion.mcp import server
+from legion.mcp.server import build
+from legion.services.sessions._session_store import SessionStore
+from legion.services.status import _takeover
+from legion.services.strategy import backlog_list
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -33,13 +39,6 @@ from test_limits import (
     write_settings,
 )
 from test_strategy_writes import make_repo
-
-from legion.core._home import settings_path
-from legion.core._launch_record import launch_path
-from legion.mcp import server
-from legion.mcp.server import build
-from legion.services.status import _takeover
-from legion.services.strategy import backlog_list
 
 paging_repo = strategy_fixtures.paging_repo
 shared_repo = test_strategy_writes.shared_repo
@@ -375,7 +374,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     prefix = "## Now\nReview the page.\n## Evidence\n"
     preview = prefix + "é" * ((16384 - len(prefix.encode())) // 2)
     session_id = json.loads(launch_path(home, launch).read_bytes())["sessionId"]
-    handoff = sessions_folder(home) / session_id / "handoff.md"
+    handoff = SessionStore(home).sessions_folder() / session_id / "handoff.md"
     handoff.write_bytes((preview + "omitted").encode("utf-8"))
     local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
     accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]

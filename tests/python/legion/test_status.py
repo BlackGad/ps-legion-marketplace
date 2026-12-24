@@ -18,8 +18,6 @@ from legion.core._generated import owner_shell_literal
 from legion.core._home import dispatch_journal
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import RunResult
-from legion.core._session_handoff import save_handoff
-from legion.core._session_store import create_session, read_session, sessions_folder
 from legion.core._settings_models import ChannelDescriptor, PersonalisationSettings, ToolDescriptor
 from legion.core._stop_event import registered
 from legion.services import status as status_service
@@ -27,7 +25,9 @@ from legion.services.dispatch import _journal
 from legion.services.installation import _tool_install
 from legion.services.lifecycle import _targets
 from legion.services.repository import _guard, _repository
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
+from legion.services.stores import Stores
 from strategy_fixtures import GOAL, seed
 
 if sys.platform == "win32":
@@ -155,7 +155,7 @@ def test_status_reports_container_login_without_inspecting_host_plugins_or_chann
         json.dumps({"schemaVersion": 1, "agents": [{"id": f"{tool}-box", "tool": tool, "worker": selector, "configDir": str(folder)}], "channels": []}),
     )
     monkeypatch.setenv("PATH", str(tmp_path))
-    report = status(tmp_path, home)
+    report = status(tmp_path, Stores(home))
     [account] = report.accounts
     assert account.placement == "container"
     assert account.login_file_present is ready
@@ -185,7 +185,7 @@ def test_status_guides_first_guardian_with_a_worker_first(tmp_path: Path, monkey
     if local_login:
         write(home / ".legion/agents/local-a/auth.json", "")
     write(home / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "workers": [{"id": "build-box", "identity": "5b1e" * 8}], "agents": agents, "channels": []}))
-    report = status(tmp_path, home)
+    report = status(tmp_path, Stores(home))
     assert report.settings.state == "ok", report.problems
     assert run(["--home", str(home), "status"]) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -211,10 +211,10 @@ def test_container_status_uses_ready_file_without_presence_only_signin(tmp_path:
         home / ".legion/configuration/personalisation.json",
         json.dumps({"schemaVersion": 1, "agents": [{"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(folder)}], "channels": []}),
     )
-    [account] = status(tmp_path, home).accounts
+    [account] = status(tmp_path, Stores(home)).accounts
     assert account.login_file_present is False
     write(folder / ".credentials.json", "")
-    [account] = status(tmp_path, home).accounts
+    [account] = status(tmp_path, Stores(home)).accounts
     assert account.login_file_present is True
 
 
@@ -287,7 +287,7 @@ def test_recent_dispatches_use_the_end_time_and_require_closure(tmp_path: Path, 
         )
         db.execute("UPDATE dispatches SET request = json_remove(request, '$.intent') WHERE id = 'boundary'")
     before = snapshot(home)
-    report = status(repo, home).model_dump()
+    report = status(repo, Stores(home)).model_dump()
     assert [row["id"] for row in report["dispatches"]] == ["active", "unclosed"]
     assert all("ended" not in row for row in report["dispatches"])
     assert report["recent_dispatches"] == [
@@ -315,7 +315,7 @@ def test_status_keeps_open_dispatches_when_recent_history_is_unreadable(tmp_path
     now = time.time()
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE dispatches SET state = 'done', ended_at = ?, closed_at = ?, request = '{}' WHERE id = 'closed'", (now, now))
-    report = status(repo, home)
+    report = status(repo, Stores(home))
     assert [row.id for row in report.dispatches] == ["open"]
     assert report.recent_dispatches == []
     assert report.warnings == [f"{path} is not a readable journal; move it aside"]
@@ -332,7 +332,7 @@ def test_recent_dispatches_keep_the_newest_twenty_for_this_repo(tmp_path: Path, 
             "UPDATE dispatches SET state = 'failed', ended_at = ?, closed_at = ? WHERE id = ?",
             [(now - 22 + index, now, f"run-{index}") for index in range(22)],
         )
-    report = status(repo, home).model_dump()
+    report = status(repo, Stores(home)).model_dump()
     assert report["dispatches"] == []
     assert [row["id"] for row in report["recent_dispatches"]] == [f"run-{index}" for index in range(20, 0, -1)]
 
@@ -357,7 +357,7 @@ def test_status_shows_session_activity_with_channel_binding_in_its_own_section(p
     path.write_text(json.dumps(receipt | {"channel": "main", "channelKind": "telegram"}), encoding="utf-8")
     location = str(repo.resolve())
     identifier = receipt["sessionId"]
-    session = read_session(home, identifier)
+    session = SessionStore(home).read(identifier)
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["guardians"] == [
         {"id": "keeper", "sessions": [{"id": identifier, "repository": location, "last_activity": session.last_activity.isoformat().replace("+00:00", "Z")}]}
@@ -374,7 +374,7 @@ def test_status_text_keeps_the_report_facts(parity_home: tuple[Path, Path], monk
     repo, home = parity_home
     seed_guardian(home, "keeper", "# Keeper\n")
     before = snapshot(home), snapshot(repo)
-    report = status(repo, home)
+    report = status(repo, Stores(home))
     assert (snapshot(home), snapshot(repo)) == before
     assert report.knowledge.state == "not asked"
     assert run(["--home", str(home), "status"]) == 0
@@ -400,8 +400,8 @@ def test_status_reads_repository_facts_from_a_subfolder(parity_home: tuple[Path,
     seed(repo)
     folder = repo / "src"
     folder.mkdir()
-    at_root = status(repo, home, check_uv=False)
-    in_folder = status(folder, home, check_uv=False)
+    at_root = status(repo, Stores(home), check_uv=False)
+    in_folder = status(folder, Stores(home), check_uv=False)
     assert at_root.repository.mode == "Shared"
     assert at_root.strategy is not None
     assert at_root.strategy.goal is not None
@@ -419,7 +419,7 @@ def test_status_lists_valid_guardians_without_a_repository_assignment(parity_hom
     if case != "none":
         seed_guardian(home, "keeper", "# Keeper\n")
     location = repo if case == "here" else tmp_path / "other repo"
-    session = create_session(home, "keeper", "codex", "codex-a", location) if case in ("here", "elsewhere") else None
+    session = SessionStore(home).create_session("keeper", "codex", "codex-a", location) if case in ("here", "elsewhere") else None
     registration = registered(home, account=("codex", "codex-a", "member"))
     version = json.loads((REPO / "plugins/legion/plugin.json").read_text(encoding="utf-8-sig"))["version"]
     write(home / ".legion/version", f"{version}\n")
@@ -451,12 +451,12 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
         seed_guardian(home, guardian, f"# {guardian}\n")
     newest = []
     for index in range(7):
-        session = create_session(home, "keeper" if index % 2 else "river", "codex", "codex-a", repo)
+        session = SessionStore(home).create_session("keeper" if index % 2 else "river", "codex", "codex-a", repo)
         stamp = time.time() - 86400 + 60 * index
-        os.utime(sessions_folder(home) / session.id / "session.json", (stamp, stamp))
+        os.utime(SessionStore(home).sessions_folder() / session.id / "session.json", (stamp, stamp))
         newest.insert(0, session.id)
-    damaged = create_session(home, "keeper", "codex", "codex-a", repo)
-    (sessions_folder(home) / damaged.id / "session.json").write_bytes(b"broken")
+    damaged = SessionStore(home).create_session("keeper", "codex", "codex-a", repo)
+    (SessionStore(home).sessions_folder() / damaged.id / "session.json").write_bytes(b"broken")
     args = ["status"]
     assert run([*args, "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
@@ -476,21 +476,21 @@ def test_status_agrees_on_the_five_newest_sessions_and_warns_once_for_a_damaged_
 @pytest.mark.integration
 def test_status_handoff_uses_calling_session(parity_home: tuple[Path, Path]) -> None:
     repo, home = parity_home
-    assert status(repo, home).repository.handoff is None
+    assert status(repo, Stores(home)).repository.handoff is None
     seed_guardian(home, "keeper", "# Keeper\n")
     caller_id = register_launch(home, repo=repo, guardian="keeper", session=True)
     caller = read_guardian_launch(home, caller_id)
     assert caller is not None
-    latest = create_session(home, "keeper", "codex", "codex-a", repo)
-    save_handoff(home, latest.id, "## Now\nRecent work.")
-    assert status(repo, home).repository.handoff is None
-    assert status(repo, home, caller=caller).repository.handoff == "missing"
-    path = sessions_folder(home) / caller.session_id / "handoff.md"
+    latest = SessionStore(home).create_session("keeper", "codex", "codex-a", repo)
+    SessionStore(home).save_handoff(latest.id, "## Now\nRecent work.", tags=SessionStore(home).read_handoff(latest.id).tags)
+    assert status(repo, Stores(home)).repository.handoff is None
+    assert status(repo, Stores(home), caller=caller).repository.handoff == "missing"
+    path = SessionStore(home).sessions_folder() / caller.session_id / "handoff.md"
     path.write_bytes(b"")
-    assert status(repo, home, caller=caller).repository.handoff == "empty"
-    assert status(repo.parent, home, caller=caller).repository.handoff == "empty"
+    assert status(repo, Stores(home), caller=caller).repository.handoff == "empty"
+    assert status(repo.parent, Stores(home), caller=caller).repository.handoff == "empty"
     path.write_bytes(b"\xff")
-    report = status(repo, home, caller=caller)
+    report = status(repo, Stores(home), caller=caller)
     assert report.repository.handoff == "damaged"
     assert any(f"damaged handoff at {path}" in warning for warning in report.warnings)
 
@@ -612,7 +612,7 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
         tmp_path / ".legion/configuration/personalisation.json",
         json.dumps({"schemaVersion": 1, "agents": [account, account], "channels": []}),
     )
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
     assert len(report.problems) == 1
     [warning] = report.warnings
     assert warning.startswith(str(stock_token))
@@ -626,7 +626,7 @@ def test_status_warns_about_stray_bot_token_files_with_invalid_settings(tmp_path
         else:
             assert warning not in output.out
     path.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
     assert any(warning.startswith(str(folder)) for warning in report.warnings)
     assert report.problems == []
 
@@ -671,7 +671,7 @@ def test_status_checks_settings_and_project_fixtures(tmp_path: Path, monkeypatch
     shutil.copyfile(FIXTURES / fixture, path)
     for guardian in ("keeper", "other"):
         seed_guardian(tmp_path, guardian, "# Guardian\n")
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
     found = [item["problem"] for item in report.problems]
     assert len(found) == len(expected)
     assert all(wanted in problem for wanted, problem in zip(expected, found, strict=True))
@@ -681,7 +681,7 @@ def test_status_checks_settings_and_project_fixtures(tmp_path: Path, monkeypatch
 def test_status_accepts_utf8_bom_and_crlf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     write(tmp_path / ".legion/configuration/personalisation.json", '\ufeff{\r\n"schemaVersion":1,"agents":[],"channels":[]}\r\n')
-    assert status(tmp_path, tmp_path).problems == []
+    assert status(tmp_path, Stores(tmp_path)).problems == []
 
 
 @pytest.mark.parametrize(
@@ -700,7 +700,7 @@ def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: 
     file = tmp_path / ".legion/configuration/personalisation.json"
     file.parent.mkdir(parents=True)
     file.write_bytes(document)
-    [finding] = status(tmp_path, tmp_path).problems
+    [finding] = status(tmp_path, Stores(tmp_path)).problems
     assert problem in finding["problem"]
     assert fix in finding["fix"]
 
@@ -725,13 +725,13 @@ def test_status_reports_an_unreadable_project_file(tmp_path: Path, monkeypatch: 
             access.setattr(Path, "lstat", denied)
         else:
             project.write_bytes(b"\xff")
-        [problem] = status(tmp_path, tmp_path).problems
+        [problem] = status(tmp_path, Stores(tmp_path)).problems
         assert "project.json" in problem["problem"]
         assert {"directory": "readable JSON file", "inaccessible": "access", "encoding": "UTF-8"}[failure] in problem["fix"]
     if failure == "directory":
         project.rmdir()
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
-    assert status(tmp_path, tmp_path).problems == []
+    assert status(tmp_path, Stores(tmp_path)).problems == []
 
 
 @pytest.mark.integration
@@ -744,7 +744,7 @@ def test_status_reports_a_linked_project_folder(tmp_path: Path, monkeypatch: pyt
         _winapi.CreateJunction(str(target), str(project.parent))
     else:
         project.parent.symlink_to(target, target_is_directory=True)
-    [problem] = status(tmp_path, tmp_path).problems
+    [problem] = status(tmp_path, Stores(tmp_path)).problems
     assert problem["problem"] == "project.json is reached through a link"
 
 
@@ -770,7 +770,7 @@ def test_status_checks_invalid_foundry_records(tmp_path: Path, monkeypatch: pyte
         case "command":
             agent["command"] = "fixture"
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
-    [problem] = status(tmp_path, tmp_path).problems
+    [problem] = status(tmp_path, Stores(tmp_path)).problems
     assert "agents[5]" in problem["problem"]
     assert agent["id"] in problem["problem"]
 
@@ -781,7 +781,7 @@ def test_status_checks_tool_placement_and_worker_ids(tmp_path: Path, monkeypatch
     worker = {"id": "fixture-worker", "identity": "a" * 32, "os": system}
     data = {"schemaVersion": 1, "agents": [{"id": "copilot-a", "tool": "copilot", "worker": "fixture-worker"}], "channels": [], "workers": [worker, worker]}
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
-    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
+    assert [item["problem"] for item in status(tmp_path, Stores(tmp_path)).problems] == [
         "personalisation.json: Worker fixture-worker (workers[1]) duplicates worker fixture-worker (workers[0])",
     ]
 
@@ -792,32 +792,32 @@ def test_status_checks_channel_ownership(tmp_path: Path, monkeypatch: pytest.Mon
     data = {"schemaVersion": 1, "agents": [], "channels": [row | {"id": name} for name in ("first", "second", "third")]}
     path = write(tmp_path / ".legion/configuration/personalisation.json", json.dumps(data))
     profile = seed_guardian(tmp_path, "keeper", "# Keeper\n")
-    assert [item["problem"] for item in status(tmp_path, tmp_path).problems] == [
+    assert [item["problem"] for item in status(tmp_path, Stores(tmp_path)).problems] == [
         f"personalisation.json: Channel {name} (channels[{index}]) conflicts with channel first (channels[0]). Guardian keeper already owns a channel of this kind"
         for index, name in enumerate(("second", "third"), start=1)
     ]
     del data["channels"][1:]
     path.write_text(json.dumps(data), encoding="utf-8")
-    assert status(tmp_path, tmp_path).problems == []
+    assert status(tmp_path, Stores(tmp_path)).problems == []
     profile.unlink()
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
     assert [item["problem"] for item in report.problems] == [
         "keeper/profile.md is missing",
         "personalisation.json channels[0].guardian (channel first): Guardian keeper has no usable profile",
     ]
     assert "create profile.md with the Guardian's instructions" in report.problems[0]["fix"]
     write(profile, "# Keeper\n")
-    assert status(tmp_path, tmp_path).problems == []
+    assert status(tmp_path, Stores(tmp_path)).problems == []
     assert [channel.guardian for channel in report.channels] == ["keeper"]
     profile.unlink()
     profile.mkdir()
-    assert "directory at profile.md aside" in status(tmp_path, tmp_path).problems[0]["fix"]
+    assert "directory at profile.md aside" in status(tmp_path, Stores(tmp_path)).problems[0]["fix"]
     profile.rmdir()
     write(profile, "# Keeper\n")
     token = "sk-" + "a" * 48
     data["channels"][0]["guardian"] = token
     path.write_text(json.dumps(data), encoding="utf-8")
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
     assert report.channels == []
     assert token not in report.model_dump_json()
 
@@ -830,7 +830,7 @@ def test_status_names_a_fix_for_missing_or_invalid_guardian_details(tmp_path: Pa
         metadata.unlink()
     else:
         metadata.write_text(invalid, encoding="utf-8")
-    [problem] = status(tmp_path, tmp_path).problems
+    [problem] = status(tmp_path, Stores(tmp_path)).problems
     assert problem["problem"].startswith("keeper/guardian.json")
     fix = "Run legion --guardian keeper in a terminal" if invalid is None else "Restore a regular guardian.json"
     assert problem["fix"].startswith(fix)
@@ -842,7 +842,7 @@ def test_status_keeps_a_guardian_with_a_broken_record_and_its_channel(tmp_path: 
     channel = {"id": "first", "kind": "telegram", "target": "1", "guardian": "keeper"}
     write(tmp_path / ".legion/configuration/personalisation.json", json.dumps({"schemaVersion": 1, "agents": [], "channels": [channel]}))
 
-    report = status(tmp_path, tmp_path)
+    report = status(tmp_path, Stores(tmp_path))
 
     assert [row.id for row in report.guardians] == ["keeper"]
     assert [row.guardian for row in report.channels] == ["keeper"]
@@ -968,7 +968,7 @@ def test_status_refuses_a_linked_guardians_folder(tmp_path: Path) -> None:
         _winapi.CreateJunction(str(outside), str(guardians))
     else:
         guardians.symlink_to(outside, target_is_directory=True)
-    [problem] = status(tmp_path, home).problems
+    [problem] = status(tmp_path, Stores(home)).problems
     assert problem["problem"] == "guardians is a link; use a real folder"
 
 
@@ -1046,7 +1046,7 @@ def test_status_defaults_to_fenced_home(tmp_path: Path, monkeypatch: pytest.Monk
     home = Path.home()
     settings(home)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert [agent.id for agent in status(tmp_path).accounts] == ["claude-a", "codex-a"]
+    assert [agent.id for agent in status(tmp_path, stores=Stores(home)).accounts] == ["claude-a", "codex-a"]
 
 
 @pytest.mark.integration
@@ -1095,11 +1095,11 @@ def test_status_shows_the_newest_tag_and_writes_nothing(parity_home: tuple[Path,
     repo, home = parity_home
     assert not head_file(repo).parent.exists()
     before = snapshot(home), snapshot(repo), sorted(head_file(repo).parent.parent.iterdir())
-    assert status(repo, home).repository.newest_tag is None
+    assert status(repo, Stores(home)).repository.newest_tag is None
     assert (snapshot(home), snapshot(repo), sorted(head_file(repo).parent.parent.iterdir())) == before
     write(head_file(repo), '{"last":"0abcdefghi","pending":null}')
     before = snapshot(home), snapshot(repo), head_file(repo).read_bytes()
-    report = status(repo, home)
+    report = status(repo, Stores(home))
     assert report.repository.newest_tag == "0abcdefghi"
     assert (snapshot(home), snapshot(repo), head_file(repo).read_bytes()) == before
 
@@ -1115,7 +1115,7 @@ def test_status_shows_the_newest_tag_and_writes_nothing(parity_home: tuple[Path,
 def test_status_has_no_newest_tag_when_the_head_is_empty_interrupted_or_damaged(parity_home: tuple[Path, Path], head: str, warned: bool) -> None:
     repo, home = parity_home
     write(head_file(repo), head)
-    report = status(repo, home)
+    report = status(repo, Stores(home))
     assert report.repository.newest_tag is None
     assert any("tag record" in warning for warning in report.warnings) is warned
 
@@ -1131,7 +1131,7 @@ def test_status_warns_and_has_no_tag_when_the_git_marker_is_not_text(tmp_path: P
     git(legion, "init", "--quiet")
     git(legion, "add", "--", *REQUIRED)
     (tmp_path / ".git").write_bytes(b"\xff\xfe")
-    report = status(tmp_path, tmp_path / "home")
+    report = status(tmp_path, Stores(tmp_path / "home"))
     assert report.repository.mode == "Private"
     assert report.repository.newest_tag is None
     assert any("not readable text" in warning for warning in report.warnings)
@@ -1146,7 +1146,7 @@ def test_status_warns_and_has_no_tag_when_the_head_is_a_link(tmp_path: Path) -> 
         head.symlink_to(target)
     except OSError:
         pytest.skip("links are unavailable")
-    report = status(tmp_path, tmp_path / "home")
+    report = status(tmp_path, Stores(tmp_path / "home"))
     assert report.repository.newest_tag is None
     assert "links are not followed" in report.warnings
 
@@ -1158,8 +1158,8 @@ def test_a_linked_checkout_shows_no_tag_while_the_main_head_has_one(tmp_path: Pa
     git(main, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "scaffold")
     git(main, "worktree", "add", "--quiet", str(linked))
     write(head_file(main), '{"last":"0abcdefghi","pending":null}')
-    assert status(main, tmp_path / "home").repository.newest_tag == "0abcdefghi"
-    report = status(linked, tmp_path / "home")
+    assert status(main, Stores(tmp_path / "home")).repository.newest_tag == "0abcdefghi"
+    report = status(linked, Stores(tmp_path / "home"))
     assert report.repository.mode == "Shared"
     assert report.repository.newest_tag is None
 
@@ -1236,7 +1236,7 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
         write(root / "tools.json", (source.parent / "tools.json").read_text(encoding="utf-8"))
         write(root / "skills" / file, "{")
         monkeypatch.setattr(_validate, "PLUGIN_ROOT", root)
-    report = status(tmp_path, home)
+    report = status(tmp_path, Stores(home))
     [problem] = report.problems
     if broken == "settings":
         assert report.settings.state == "invalid"
@@ -1252,7 +1252,7 @@ def test_broken_inputs_preserve_the_rest_of_status(tmp_path: Path, monkeypatch: 
     assert lines[-1] == "1 problem found."
     if broken in ("tool", "channel"):
         write(root / "skills" / file, (source / file).read_text(encoding="utf-8"))
-        assert status(tmp_path, home).problems == []
+        assert status(tmp_path, Stores(home)).problems == []
 
 
 def test_status_schema_omits_legacy_launcher_fields() -> None:

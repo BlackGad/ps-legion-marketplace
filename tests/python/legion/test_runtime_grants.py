@@ -9,22 +9,8 @@ from typing import Any
 
 import psutil
 import pytest
-from launch_fakes import fixture_caller
 from container_fakes import Containers
-from test_contained import (
-    CONTAINED_WAIT,
-    GUEST_TOKEN,
-    configure_guest,
-    guest_input,
-    pack_guest_commit,
-    run_stock_helper,
-    wait_for_guest_file,
-)
-from test_contained import containers as container_fixture
-from test_contained import packaged_guest as packaged_guest_fixture
-from test_dispatch import DispatchBench
-from test_dispatch import dispatch as dispatch_fixture
-
+from launch_fakes import fixture_caller
 from legion.core import _home
 from legion.core._run import hidden_creation_flags
 from legion.core._runtime_grants import SUPERVISOR_GRANTS
@@ -40,6 +26,20 @@ from legion.services.dispatch.container_environments import (
     encode_runtime_grants,
     runtime_grant_payload,
 )
+from legion.services.stores import Stores
+from test_contained import (
+    CONTAINED_WAIT,
+    GUEST_TOKEN,
+    configure_guest,
+    guest_input,
+    pack_guest_commit,
+    run_stock_helper,
+    wait_for_guest_file,
+)
+from test_contained import containers as container_fixture
+from test_contained import packaged_guest as packaged_guest_fixture
+from test_dispatch import DispatchBench
+from test_dispatch import dispatch as dispatch_fixture
 
 containers = container_fixture
 dispatch = dispatch_fixture
@@ -241,7 +241,10 @@ def test_detached_runtime_grants_cleanup_after_runner_loss(
     finally:
         hold.unlink(missing_ok=True)
     monkeypatch.delenv(name)
-    assert collect(dispatch.home, "boxed", fixture_caller(dispatch.home)).model_dump() == {"state": "settled", "message": "collected: dispatch boxed"}
+    assert collect(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).model_dump() == {
+        "state": "settled",
+        "message": "collected: dispatch boxed",
+    }
     assert not list(containers.state.glob("*.container"))
     starts = [call for call in containers.calls() if "start" in call and "/opt/legion/guest.py" in call]
     assert len(starts) == 1

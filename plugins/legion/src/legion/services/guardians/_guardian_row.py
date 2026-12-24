@@ -1,12 +1,10 @@
 from datetime import datetime
-from pathlib import Path
 
 from pydantic import BaseModel
 
-from legion.core._guardian_store import GUARDIAN_FOLDER_FIX, list_guardians
-from legion.core._home import guardians_folder, owner_path_safe
-from legion.core._session_store import list_sessions
 from legion.core._validate import Problem
+from legion.services.guardians._guardian_store import GUARDIAN_FOLDER_FIX
+from legion.services.stores import Stores
 
 
 class GuardianRow(BaseModel):
@@ -17,15 +15,13 @@ class GuardianRow(BaseModel):
     problem: Problem | None
 
 
-def guardian_rows(home: Path) -> list[GuardianRow]:
+def guardian_rows(stores: Stores) -> list[GuardianRow]:
     try:
-        if not owner_path_safe(guardians_folder(home), home):
-            raise OSError
-        listing = list_guardians(home)
+        listing = stores.guardians.list_guardians()
     except OSError:
         raise ValueError(f"Guardians folder is unreadable. {GUARDIAN_FOLDER_FIX}.") from None
     activity: dict[str, datetime] = {}
-    for session in list_sessions(home, lambda _message: None):
+    for session in stores.sessions.list_sessions(lambda _message: None):
         activity.setdefault(session.guardian, session.last_activity)
     rows = []
     for identifier in sorted(listing.guardians.keys() | listing.problems.keys()):

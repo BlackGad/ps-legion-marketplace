@@ -14,13 +14,13 @@ from legion.cli._new_session_page import NewSessionPage
 from legion.cli._output_options import color_enabled
 from legion.cli._page_actions import PageActions
 from legion.cli._report_output import ReportOutput
+from legion.cli._session_actions import SessionActions
+from legion.cli._session_view import session_list_view
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
 from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
-from legion.cli._session_actions import SessionActions
-from legion.cli._session_view import session_list_view
 from legion.console import (
     Action,
     Cell,
@@ -30,9 +30,10 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._output import error_line
-from legion.core._session_row import recent_sessions
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
+from legion.services.sessions._session_row import recent_sessions
+from legion.services.stores import Stores
 
 RECENT = 5
 
@@ -74,7 +75,7 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
         existing.add_done_callback(lambda _done: invalidate())
 
 
-def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
+def start_page(repo: Path, stores: Stores, command: str, *, no_color: bool, launch: Callable[[str | None], int | None]) -> int:
     color = color_enabled(sys.stdout, no_color=no_color)
     pending: dict[str, Future[View]] = {}
     previews: dict[str, Cell] = {}
@@ -82,7 +83,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     actions = PageActions()
     show_all = False
     code = None
-    session_actions = SessionActions(home, color=color)
+    session_actions = SessionActions(stores, color=color)
 
     def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
         nonlocal code
@@ -104,9 +105,15 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     def report_action(name: str, report: Report) -> Action[str | None]:
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
-    guardians = GuardiansReport(home, command)
-    guardians_page = GuardiansPage(home, guardians, GuardianPage(home, color=color), NewSessionPage(home, color=color), color=color)
-    status = StatusReport(repo, home, command)
+    guardians = GuardiansReport(stores, command)
+    guardians_page = GuardiansPage(
+        stores.guardians,
+        guardians,
+        GuardianPage(stores, color=color),
+        NewSessionPage(stores.guardians, color=color),
+        color=color,
+    )
+    status = StatusReport(repo, stores, command)
 
     def guardian_names() -> Cell:
         return Cell(", ".join(row.name for row in guardians.read().data if row.name), role="guardian")
@@ -116,12 +123,12 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     reports = ActionGroup(
         [
             Action("Guardians", Cell("Guardians", role="hint"), partial(actions.run, "Guardians", guardians_page.show), enter="Open"),
-            report_action("Limits", LimitsReport(home, command=command)),
+            report_action("Limits", LimitsReport(stores.home, command=command)),
             report_action("Status", status),
         ],
         "Legion views",
     )
-    sessions = SessionsReport(home, command)
+    sessions = SessionsReport(stores, command)
     while code is None:
         reading = sessions.read()
         available = reading.data if show_all else recent_sessions(reading.data)
@@ -151,7 +158,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
 def launch_selected(
     selected: str | None,
     repo: Path,
-    home: Path,
+    stores: Stores,
     *,
     owner_command: str,
     no_color: bool,
@@ -181,18 +188,11 @@ def launch_selected(
     try:
         if selected is not None:
             _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(
-                home,
-                selected,
-                after_start=mark_started,
-                channels=channels,
-                no_channel=no_channel,
-                arguments=arguments,
-            )
+            return _overseer.continue_session(stores, selected, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments)
 
         return launch(
             repo,
-            home,
+            stores,
             owner_command=owner_command,
             no_color=no_color,
             account=account,

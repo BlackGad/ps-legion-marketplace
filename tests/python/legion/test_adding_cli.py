@@ -26,8 +26,8 @@ from dispatch_fakes import reserve
 from fake_cli import sample_listing
 from foundry_fakes import add_foundry
 from launch_fakes import (
-    fixture_caller,
     authorize,
+    fixture_caller,
     read_contexts,
     register_launch,
     seed_guardian,
@@ -42,16 +42,13 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._context import context_call, read_prompt
 from legion.core._home import (
     REQUIRED_FILES,
     run_folder,
     settings_path,
 )
-from legion.core._pack import build_base_pack, build_member_pack
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
-from legion.core._session_store import create_session, save_thread
 from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
@@ -61,16 +58,19 @@ from legion.services.accounts._account_command import AccountCommand, account_co
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
 from legion.services.channels import _overseer
+from legion.services.context._context import context_call, read_prompt
+from legion.services.context._pack import build_base_pack, build_member_pack
 from legion.services.dispatch import (
     DispatchError,
     Request,
+    _admit,
     _contained,
+    _exchange,
     _journal,
     _tool_version,
     start,
     wait,
 )
-from legion.services.dispatch import _admit, _exchange
 from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
@@ -78,6 +78,7 @@ from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation import _update
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, check_account
@@ -91,7 +92,9 @@ from legion.services.limits.limit_probes import (
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.runs._named_run import MemberCommand, NamedRun
+from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
+from legion.services.stores import Stores
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
 from strategy_fixtures import write_orchestrated_scaffold
@@ -292,7 +295,7 @@ class ReachedProbeError(Exception):
 
 
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
-    for render in (lambda: build_member_pack(sample.tool), lambda: build_base_pack(tmp_path, "sample", tool=sample.tool).text):
+    for render in (lambda: build_member_pack(sample.tool), lambda: build_base_pack(GuardianStore(tmp_path), "sample", tool=sample.tool).text):
         assert "`legion-fixture`" in render()
 
 
@@ -344,12 +347,12 @@ def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixt
     plugin = packaged_fixture / "plugins/legion"
     descriptor = plugin / "skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/.sample")
-    assert sample.tool in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
+    assert sample.tool in {entry.tool for entry in status(tmp_path, Stores(tmp_path)).outlanders}
     index = plugin / "tools.json"
     data = json.loads(index.read_bytes())
     data["tools"] = [entry for entry in data["tools"] if entry["id"] != sample.tool]
     index.write_text(json.dumps(data), encoding="utf-8")
-    assert sample.tool not in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
+    assert sample.tool not in {entry.tool for entry in status(tmp_path, Stores(tmp_path)).outlanders}
     descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
     with pytest.raises(ValueError, match=r"fixture.*run legion update"):
         load_limits(sample.tool)
@@ -759,7 +762,7 @@ def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_pat
     member = MemberCommand(sample.tool, [EXECUTABLE], {})
     root = run_folder(tmp_path) / "local" / TOKEN
     supervise_with_stderr(root, tmp_path, monkeypatch, member, b"studio rejected model: private-diagnostic\n", code=1)
-    collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
+    collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == 1
     assert f"model requested-model is not available for {sample.id}; pick another model" in waited.lines[0]
@@ -857,9 +860,9 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     seed_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
-    stored = create_session(home, "sample", sample.tool, sample.id, repo)
-    save_thread(home, stored.id, session)
-    create_session(home, "sample", sample.tool, sample.id, repo)
+    stored = SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
+    SessionStore(home).save_thread(stored.id, session)
+    SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
 
     def start(folder: Path, launch: _overseer.Launch, **_options: object) -> int:
         assert folder == repo
@@ -868,7 +871,7 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
         return 0
 
     monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.continue_session(home, stored.id) == 0
+    assert _overseer.continue_session(Stores(home), stored.id) == 0
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
@@ -916,7 +919,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
         id="second", repo=repo, worktree=worktree, account=sample.id, mode="build", brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first"
     )
     with pytest.raises(DispatchError, match="cannot resume first"):
-        start(tmp_path, request, fixture_caller(tmp_path))
+        start(Stores(tmp_path), request, fixture_caller(tmp_path))
     assert _journal.get(tmp_path, "second") is None
 
 
@@ -1165,7 +1168,7 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     # The first start created the owner's notes, so the base context changed.
     read_contexts(tmp_path, "a" * 32)
     with pytest.raises(DispatchError, match="cannot run as a member"):
-        start(tmp_path, member_request(repo, worktree, page_tool), fixture_caller(tmp_path))
+        start(Stores(tmp_path), member_request(repo, worktree, page_tool), fixture_caller(tmp_path))
 
 
 @pytest.mark.parametrize("page_tool", ["Member only"], indirect=True)
@@ -1180,7 +1183,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     assert "cannot oversee" in capsys.readouterr().err
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, page_tool)
-    start(tmp_path, request, fixture_caller(tmp_path))
+    start(Stores(tmp_path), request, fixture_caller(tmp_path))
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     launch = json.loads(row["launch"])
@@ -1192,7 +1195,7 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     assert _journal.claim(tmp_path, request.id, process.pid, process.create_time())
     assert _journal.finish(tmp_path, request.id, process.pid, "done", exit_code=0, session_id="13131313-1313-1313-1313-131313131313", settlement_cleanup=True, result_collected=True)
     with pytest.raises(DispatchError, match="quill plan failed: resume is not supported"):
-        start(tmp_path, request.model_copy(update={"id": "again", "resume": request.id}), fixture_caller(tmp_path))
+        start(Stores(tmp_path), request.model_copy(update={"id": "again", "resume": request.id}), fixture_caller(tmp_path))
 
 
 def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1204,7 +1207,7 @@ def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, m
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, sample)
-    start(tmp_path, request, fixture_caller(tmp_path))
+    start(Stores(tmp_path), request, fixture_caller(tmp_path))
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"

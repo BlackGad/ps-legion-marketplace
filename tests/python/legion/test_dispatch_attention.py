@@ -12,8 +12,8 @@ from threading import Event, current_thread, main_thread
 import pytest
 from dispatch_fakes import reserve
 from launch_fakes import authorize, fixture_caller
-
 from legion.services import dispatch
+from legion.services.stores import Stores
 from waiting import eventually
 
 TEST_BUDGET = 120
@@ -153,11 +153,11 @@ def test_a_killed_wait_is_forgotten_after_a_while_and_cleared_on_close(tmp_path:
     assert waits_needed(tmp_path) == ("task-1",)
 
     set_state(tmp_path, "done")
-    assert dispatch.close_dispatch(tmp_path, "task-1", fixture_caller(tmp_path)).startswith("closed: dispatch task-1")
+    assert dispatch.close_dispatch(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).startswith("closed: dispatch task-1")
     assert wait_files(tmp_path) == []
     # A wait that was paused can leave its file after the close.
     left.touch()
-    assert dispatch.close_dispatch(tmp_path, "task-1", fixture_caller(tmp_path)) == "skip: dispatch task-1 (already closed)\nclaude-a: unknown (account unavailable)"
+    assert dispatch.close_dispatch(Stores(tmp_path), "task-1", fixture_caller(tmp_path)) == "skip: dispatch task-1 (already closed)\nclaude-a: unknown (account unavailable)"
     assert wait_files(tmp_path) == []
 
 
