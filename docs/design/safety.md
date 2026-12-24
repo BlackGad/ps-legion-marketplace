@@ -101,12 +101,11 @@ arrives as one commit. Today the member commits itself (**Built**).
 
 ### Temporary folder and package cache
 
-Legion points the member's temporary folder into the run folder. A shared
-package cache that the member can write breaks rule 1, because the owner's
-programs use it later. So the trial first tries a cache inside the run
-folder. The price: each run downloads its packages again, takes more time
-and disk space, and cannot build offline. If that is too much, the shared
-cache stays writable and rule 1 is not claimed.
+Legion points the member's temporary folder and its package cache into the
+run folder. A shared cache that the member can write breaks rule 1, because
+the owner's programs use it later. The price: each run downloads its packages
+again and cannot build offline. For this repository that took 14 seconds and
+123 MB.
 
 ## What the owner sees
 
@@ -181,8 +180,8 @@ every account on it.
 
 ## What today's tools offer
 
-**Nothing here was tried live yet.** This is what the tools' own
-documentation and source say, not a list of rules that hold.
+This is what the tools' own documentation and source say, not a list of rules
+that hold. **Only Codex on one Windows 11 computer was tried.**
 
 | Tool | Local start today (**Built**) | Protection it ships | Known gaps |
 | --- | --- | --- | --- |
@@ -190,18 +189,27 @@ documentation and source say, not a list of rules that hold.
 | [Claude Code](https://code.claude.com/docs/en/sandboxing) | No questions, protection not turned on | Programs on macOS, and on Linux and WSL2 with two extra packages. A separate setting limits its own file edits on every system | Programs on native Windows, and hooks. The edit setting excepts some of its own files |
 | [Copilot CLI](https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing) | All tools allowed except `git push` from its shell, protection not turned on | Programs, on supported builds of all three systems | It can start without it, and only an administrator can forbid that |
 
+In the Codex trial, writes outside its own folder and to the Git folder were
+refused, also for its own edit tool. Edits, packages, the network and the
+report worked. Codex has several kinds of protection on Windows. Of the two
+that were tried, only the newest (`mxc`) let Python make its temporary
+folders, and it needs a recent Windows 11. It refuses folder links, which this
+repository's own tests need.
+
 None of them covers rule 2 while the network is open and sign-ins can be read.
 
 ## Steps
 
 Building starts after the running clean-ups of launch and dispatch.
 
-1. **Trial without code.** Try Codex first. Start one throwaway member for
+1. **Trial without code.** The first one, Codex on Windows, is done. Next come
+   the slower tests there, then macOS and Linux. Start one throwaway member for
    each tool and system with the new arguments by hand. Check that it edits,
    runs this repository's checks and writes its report, and that the changes
    can be committed after it ends. Try a
    blocked write and an account setting that switches the protection off.
-2. **Smallest step.** Let Legion make the commit. Add `confine`, the answer, `fullRights`, the labels,
+2. **Smallest step.** Let Legion make the commit. Add `confine`, the answer,
+   `fullRights`, the labels,
    the temporary folder and the safety test, with one tool. The others keep
    their start arguments and claim nothing.
 3. **The rest.** Add the other tools one by one, each after its safety test.
