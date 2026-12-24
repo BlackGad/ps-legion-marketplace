@@ -4,8 +4,10 @@ from typing import Protocol
 
 from legion.host._service_state import ServiceState
 
+type Ready = Callable[[ServiceState], Callable[[], bool] | None]
+
 
 class Runner(Protocol):
     def handle_interrupts(self) -> AbstractContextManager[None]: ...
 
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None], /) -> None: ...
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready, /) -> None: ...

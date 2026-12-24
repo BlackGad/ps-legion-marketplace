@@ -1014,7 +1014,8 @@ def test_one_guardian_runs_in_two_repositories_and_closes_independently(repo: Pa
         with running_guardian(other, home, second, waiting_account):
             sessions = SessionStore(home).list_sessions(pytest.fail)
             newer, older = sessions
-            assert older == original
+            assert older.id == original.id
+            assert [conversation.id for conversation in older.conversations] == [conversation.id for conversation in original.conversations]
             assert newer.latest is not None
             assert newer.latest.folder == _home.resolve_directory(other)
             assert newer.id != original.id

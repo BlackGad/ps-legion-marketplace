@@ -19,12 +19,12 @@ from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
-from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
+from legion.host._post_metadata import read_metadata
 from legion.host._post_notices import PostNotices, Wake
 from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.host._post_summary import TOPICS_LATE, mail_summary, topic_summary
@@ -49,7 +49,6 @@ from legion.services.post._inbox_models import (
     InboxListing,
     InboxRequest,
 )
-from legion.services.post._manifest import METADATA_LIMIT
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
@@ -60,18 +59,6 @@ from legion.services.stores import Stores
 _LETTERS = "/post/letters"
 # A sound topic lookup ends a moment after the letters. A slow one costs them no more than this.
 _TOPIC_GRACE_SECONDS = 0.02
-
-
-async def read_metadata(request: Request) -> bytearray:
-    body = bytearray()
-    try:
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > METADATA_LIMIT:
-                raise PostError("Post metadata exceeds 64 MiB")
-            body.extend(chunk)
-    except ClientDisconnect:
-        raise PostError("Incomplete Post metadata") from None
-    return body
 
 
 async def before[T](deadline: float, operation: Callable[[], T]) -> T | None:
@@ -125,7 +112,7 @@ class PostDoor:
     @staticmethod
     async def refused(_request: Request, error: Exception) -> JSONResponse:
         assert isinstance(error, PostError)
-        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503}[error.code]
+        status = {"invalid": 400, "missing": 404, "conflict": 409, "full": 507, "unavailable": 503, "unauthorized": 401, "forbidden": 403, "rate": 429}[error.code]
         return JSONResponse({"detail": str(error)}, status_code=status)
 
     async def work[T](self, operation: Callable[[], T]) -> T:
@@ -337,8 +324,6 @@ class PostDoor:
         return Inbox(post, self.known_inbox_address, activity)
 
     async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
-        if "legion-call-id" in request.headers:
-            raise HTTPException(403, "Use the Guardian's Inbox tool")
         return await self.inbox_request(request, owner=True)
 
     async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:

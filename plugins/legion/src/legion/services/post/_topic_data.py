@@ -10,10 +10,8 @@ from pydantic import (
     FiniteFloat,
 )
 
-
 from legion.core._home import same_path
 from legion.services.post._clean_text import one_line, short_name
-
 
 GuardianName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
 Mode = Literal["simple", "topics"]
@@ -26,8 +24,10 @@ class PostData(BaseModel):
 
 
 class Capabilities(PostData):
-    incoming: frozenset[Literal["text", "files", "menu"]] = frozenset()
-    outgoing: frozenset[Literal["text", "files", "emojis"]] = frozenset()
+    model_config = ConfigDict(validate_by_name=True)
+
+    incoming: frozenset[Literal["text", "files", "menu"]] = Field(default=frozenset(), validation_alias="toLegion", serialization_alias="toLegion")
+    outgoing: frozenset[Literal["text", "files", "emojis"]] = Field(default=frozenset(), validation_alias="fromLegion", serialization_alias="fromLegion")
     modes: frozenset[Mode]
 
 
@@ -137,6 +137,12 @@ class Entry(PostData):
     command: Command | None = None
     result: Result | None = None
     failure: str | None = None
+
+
+@dataclass(frozen=True)
+class ReadyEntry:
+    id: str
+    due: float
 
 
 @dataclass(frozen=True)

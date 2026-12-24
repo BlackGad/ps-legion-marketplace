@@ -60,9 +60,8 @@ def topic_summary(post: Post, reader: Reader, repository: Path | None, wait: flo
 
 
 def preview(letter: Envelope, reader: Reader) -> str:
-    # A writer and a topic name themselves, so both stay on their line.
-    sender = letter.source.guardian if letter.source else short_name(letter.source_name or "")
-    line = f"- {letter.letter_id} · {sender} · {letter.first_line}"
+    source = letter.source.guardian if letter.source else f"channel {letter.source_channel} · {letter.source_name}"
+    line = f"- {letter.letter_id} · {source} · {letter.first_line}"
     if letter.topic_name:
         line += f" · topic {json.dumps(short_name(letter.topic_name), ensure_ascii=False)}"
     if letter.source_session == reader.session:

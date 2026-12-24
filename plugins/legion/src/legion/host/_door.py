@@ -1,33 +1,32 @@
 from collections.abc import Callable
-from secrets import compare_digest
 
-from fastapi import FastAPI, Request, Response
-from starlette.middleware.base import RequestResponseEndpoint
+from fastapi import FastAPI, Response
 
 from legion.host._health import Health
+from legion.host._local_guard import LocalGuard
 from legion.host._post_door import PostDoor
 from legion.host._post_maintenance import PostMaintenance
+from legion.host._program_door import ProgramDoor
+from legion.host._program_events import ProgramEvents
+from legion.host._program_owner import ProgramOwner
 from legion.host._service_state import ServiceState
 
 
-def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor) -> FastAPI:
+def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor, events: ProgramEvents | None = None) -> FastAPI:
+    events = events if events is not None else ProgramEvents()
+    programs = ProgramDoor(post.require_post, post.work, events)
     app = FastAPI(
-        lifespan=PostMaintenance(post).lifespan,
+        lifespan=PostMaintenance(post, events).lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
-    address = state.address
-    authorization = state.authorization.encode("ascii")
+    app.state.stop_program_events = events.stop
+    app.add_middleware(LocalGuard, state=state, programs=programs)
     post.mount(app)
-
-    @app.middleware("http")
-    async def guard(request: Request, next_request: RequestResponseEndpoint) -> Response:
-        supplied = request.headers.getlist("authorization")
-        if "origin" in request.headers or request.headers.getlist("host") != [address] or len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), authorization):
-            return Response(status_code=403)
-        return await next_request(request)
+    programs.mount(app)
+    ProgramOwner(post.require_post, programs, state.address).mount(app)
 
     @app.get("/status", response_model=Health)
     async def status() -> Health:

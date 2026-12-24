@@ -18,6 +18,7 @@ from legion.core._service_contract import SERVICE_FOLDER
 from legion.services.post._attachment import Attachment
 from legion.services.post._error import PostError
 from legion.services.post._manifest import Manifest
+from legion.services.post._part import Part
 
 
 _INDEX_NAME = "index.sqlite3"
@@ -106,14 +107,14 @@ class PackFiles:
             raise PostError("Letter pack has a missing or damaged manifest", code="unavailable") from None
 
     def attachment(self, letter_id: str, manifest: Manifest, part_id: str) -> Attachment:
-        folder = self.root / f"pack-{letter_id}"
         for index, part in enumerate(manifest.parts):
             if part.part_id == part_id:
-                path = folder / f"part-{index}"
-                break
-        else:
-            raise PostError("Attachment not found", code="missing")
+                return self.open_part(letter_id, index, part)
+        raise PostError("Attachment not found", code="missing")
 
+    def open_part(self, letter_id: str, index: int, part: Part) -> Attachment:
+        folder = self.root / f"pack-{letter_id}"
+        path = folder / f"part-{index}"
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError

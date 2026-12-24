@@ -20,6 +20,7 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
 from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
 from legion.services.post._pack_files import PackFiles
+from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._reader import Reader
 from legion.services.post._staged_pack import PackManifest, stage_pack
 from legion.services.post._topic_catalog import TopicCatalog
@@ -50,6 +51,8 @@ class MailStore:
         repository_root: Callable[[Path], Path] = resolve_directory,
         letter_notice: LetterNotice = lambda *_: None,
         entries_ready: Callable[[str], None] = lambda _: None,
+        messages_per_minute: int = 60,
+        waiting_per_topic: int = 1000,
     ) -> None:
         self._clock = clock
         self._session_exists = session_exists
@@ -58,9 +61,10 @@ class MailStore:
             self._index = MailIndex(self._files.index(), has_packs=self._files.has_packs())
             self._files.recover(self._index.letter_ids())
             self.catalog = TopicCatalog(self._index, clock, guardian_exists, repository_root, entries_ready)
+            self.keys = ProgramKeys(self._index, self.catalog, clock)
             self.outgoing = Outgoing(self._index, self._files, self.catalog, clock)
             self.topics = TopicPost(self._index, self._files, self.catalog, clock, self.outgoing)
-            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice)
+            self.channel = ChannelMailbox(self._index, self._files, self.catalog, clock, self.outgoing, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic)
             self.maintain()
         except OSError as error:
             raise storage_error(error) from None
