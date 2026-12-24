@@ -263,6 +263,36 @@ River · Character ────────────────────�
 - **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
+### Sessions
+
+**Not built** are the Pinned group and the earlier accounts of a session. Start shows a session in the same way.
+
+```text
+Sessions ──────────────────────────────────────────────────────────────
+
+Pinned ────────────────────────────────────────────────────────────────
+  ID    Guardian  Title                       Account      Last activity
+  51bd  River     Look at the slow tests      ● claude-b   active 3 hours ago
+
+All sessions ──────────────────────────────────────────────────────────
+  ID    Guardian  Title                       Account      Last activity
+❯ 7c1e  River     Fix the login page          ● claude-b   active just now
+                                              ↳ codex-a         2 hours ago
+                                              ↳ claude-a        yesterday
+  a2f0  Stone     Write the release notes     ● claude-a   active 2 min ago
+  b20d  Stone     Review of the payment page  ● codex-b    active 4 days ago
+                                              ↳ claude-a        5 days ago
+  44c8  Fern      no work yet                 ● codex-b    active 9 days ago
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Continue · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
+```
+
+- One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits.
+- The session with all its accounts is one choice.
+- Without pinned sessions the group is left out.
+
 ### New session
 
 The questions are **built**. This look of them is **not built**.

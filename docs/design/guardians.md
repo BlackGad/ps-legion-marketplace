@@ -32,7 +32,8 @@ flowchart LR
 | --- | --- |
 | Guardian | A name, a character, notes, one or more duties and one handoff. It has a permanent ID, so a new name changes nothing else |
 | Duty | One line in the owner's words, such as "developer" or "developing random stuff". A Guardian can have several, and two Guardians can have the same one. A duty has no notes, folder or state of its own |
-| Session | One conversation of a Guardian on one account. A Guardian can have several open at once |
+| Session | One piece of work of a Guardian, with an ID, a title and a handoff. A Guardian can have several open at once |
+| Conversation | One chat in a tool. A session can have [several, on different accounts](#one-session-several-accounts). **Not built.** Today a session has one |
 | Handoff | What the Guardian needs to continue after a session ends. One part per session |
 | Sealed repository | A repository with a `.legion` folder. It holds the rules, notes, goals and backlog of that project |
 
@@ -137,6 +138,32 @@ When the saved account is unknown or unavailable, the console offers to copy the
 
 New and continued sessions can start in any existing folder. A session records its Guardian, tool, account, folder, creation time, optional title and the conversation ID when known. Open chats use the app's account and leave the saved account blank. Bare `legion` shows recent sessions from any folder, with **New session** initially selected. Legion reads last activity from the modification time of `session.json`. Guardian calls and the turn-end hook touch that file if they can. Choose a session or run `legion --session <short id>` to continue it in its recorded folder on its account. A hook event that reports a conversation change can update the ID under the same short session ID. Repeated events for the same conversation in one launch leave the session’s latest recorded ID in place. Launch creates no project files. Run status to see project file problems.
 
+### One session, several accounts
+
+**Not built.** This takes the place of the copies described above.
+
+The owner often cares about the work and not about the account. When an account has no quota left, the work goes on elsewhere and stays the same session.
+
+```mermaid
+flowchart LR
+    S["Session 7c1e: Fix the login page"] --> A["Conversation on claude-a, yesterday"]
+    S --> B["Conversation on codex-a, 2 hours ago"]
+    S --> C["Conversation on claude-b, now"]
+```
+
+| Belongs to the session | Belongs to one conversation |
+| --- | --- |
+| Short ID, Guardian, title, pin, handoff, the [letters it took](post.md#finishing-it) | Account, tool, folder, the tool's own chat history, last activity |
+
+- **Continue** opens the conversation used last. **Continue on another account** adds a conversation to the session. If the session was on that account before, its old conversation goes on.
+- A conversation that starts or goes on reads the handoff first, because it does not know what happened in the others.
+- Nothing is copied. There is one handoff, so two conversations cannot drift apart.
+- Two conversations of one session can run at the same time. The tag of the handoff shows when the other one saved first, and the later one reads it again and adds its part. Nothing is locked.
+- An open chat that picks a session becomes one more conversation of it. Its account is blank.
+- If a new conversation cannot start, Legion removes it and the session stays as it was.
+- Each conversation keeps an ID of its own inside Legion. The lists show the ID of the session, and under it the [accounts it was on](visual-identity.md#sessions).
+- Deleting a session deletes its record with all its conversations in Legion. The chats stay in their tools.
+
 ### Naming, pinning and deleting
 
 A new session has no title and shows as "no work yet". The owner can use a full short ID or a unique prefix and give the session a title of one nonempty line with at most 60 characters. When the Guardian knows what the work is, it gives its session a short title, such as "shop: payment page".
@@ -149,7 +176,7 @@ A new session has no title and shows as "no work yet". The owner can use a full 
 
 - A title from the owner stays until the owner renames the session.
 - No MCP tool deletes a session. A model could delete the wrong one, and its handoff part would be lost.
-- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. Its [letters stay open](post.md#answering-a-letter) for other sessions.
+- Typing `yes` deletes the contents of the session folder and leaves it empty to reserve the ID. If a file stays open, Legion names the file to close and keeps the session available for another deletion attempt. Its tool keeps running with its conversation, and the next Guardian call says the session was removed. **Not built.** Its unfinished letters [become new again](post.md#finishing-it).
 
 The tool's own list of chats can show another title. Where a tool accepts a name at the start, Legion passes the title along.
 
