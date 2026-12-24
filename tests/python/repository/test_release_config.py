@@ -28,7 +28,7 @@ def test_release_please_versions_all_three_manifests() -> None:
 def test_stable_moves_to_the_released_commit_only_after_its_tests() -> None:
     assert "stable" not in job_blocks((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
     workflow = (WORKFLOWS / "stable.yml").read_text(encoding="utf-8")
-    assert "workflows: [tests, integration]" in workflow
+    assert "workflows: [tests, integration, release]" in workflow
     move = job_blocks(workflow)["move"]
     assert "github.event.workflow_run.event == 'push'" in move
     assert re.search(r"(?m)^    permissions:\n      actions: read\n      contents: write\n(?!      )", move)
