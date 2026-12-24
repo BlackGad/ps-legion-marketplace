@@ -1,4 +1,5 @@
 # The stop event: registered processes, the stop file, and the wait an update does before uv replaces legion.
+import contextlib
 import os
 import subprocess
 import sys
@@ -30,6 +31,25 @@ def test_the_registration_goes_even_when_the_block_fails(tmp_path: Path) -> None
     with pytest.raises(RuntimeError), _stop_event.registered(tmp_path, lambda: None):
         raise RuntimeError("boom")
     assert list(run_folder(tmp_path).glob("*.pid")) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a file that is open")
+def test_a_session_ends_while_another_program_reads_its_registration(tmp_path: Path) -> None:
+    registration = run_folder(tmp_path) / f"{os.getpid()}.pid"
+    with contextlib.ExitStack() as reader:
+        with _stop_event.registered(tmp_path):
+            reader.enter_context(registration.open("rb"))
+        assert registration.is_file()
+
+
+def test_a_registration_that_cannot_be_removed_for_another_reason_is_an_error(tmp_path: Path) -> None:
+    registration = run_folder(tmp_path) / f"{os.getpid()}.pid"
+    with contextlib.ExitStack() as session:
+        session.enter_context(_stop_event.registered(tmp_path))
+        registration.unlink()
+        registration.mkdir()
+        with pytest.raises(OSError):
+            session.close()
 
 
 @pytest.mark.parametrize("unreadable", [False, True])

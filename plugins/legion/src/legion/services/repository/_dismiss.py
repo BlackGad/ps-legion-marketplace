@@ -46,7 +46,6 @@ from legion.services.repository._repository import (
     read_optional,
     reference,
     repository_edits,
-    require_guardian,
     rules_files,
     write_text,
 )
@@ -228,14 +227,14 @@ def _readers(repo: Path, home: Path, caller: str) -> Iterator[GuardianLaunch]:
                 yield launch
 
 
-def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None = None, launched: bool = False) -> int:
+def dismiss(repo: Path, home: Path, yes: bool, *, caller: GuardianLaunch | None = None) -> int:
     if is_member(os.environ):
         raise RepositoryError("a member session cannot dismiss the repository; ask the overseer")
     repo = code_root(repo)
     legion = repo / ".legion"
     if not _still_orchestrated(legion):
         return 0
-    session_id = require_guardian(repo, home, caller).session_id if launched else ""
+    session_id = caller.session_id if caller else ""
     readers = session_activity_labels(home, _readers(find_place(repo, home).main, home, session_id))
     if readers:
         click.echo(f"Sessions that read this place: {', '.join(readers)}.")

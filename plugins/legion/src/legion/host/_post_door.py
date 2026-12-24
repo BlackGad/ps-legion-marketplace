@@ -80,12 +80,12 @@ class PostDoor:
 
     def _verify(self, identifier: str) -> GuardianLaunch:
         try:
-            launch = GuardianCaller(self.home, os.environ).require(launch_id=identifier)
+            launch = GuardianCaller(self.home, os.environ).find(launch_id=identifier)
         except SessionRemovedError as error:
             raise HTTPException(403, str(error)) from None
         except (OSError, ValueError, RecursionError):
             raise HTTPException(403, "Post needs a verified Guardian launch") from None
-        if launch.pairing is not None:
+        if launch is None or launch.pairing is not None:
             raise HTTPException(403, "Post needs a verified Guardian launch")
         return launch
 

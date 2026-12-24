@@ -7,12 +7,13 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Event, current_thread, main_thread
 
 import pytest
 from dispatch_fakes import reserve
+from launch_fakes import authorize, fixture_caller
 
 from legion.services import dispatch
-from legion.services.dispatch import _journal
 from waiting import eventually
 
 TEST_BUDGET = 120
@@ -78,12 +79,41 @@ def test_a_wait_that_ends_is_no_longer_seen(tmp_path: Path) -> None:
     assert wait_files(tmp_path) == []
 
 
-def test_a_wait_stays_seen_after_another_wait_for_the_run_ends(tmp_path: Path) -> None:
+def test_a_wait_stays_seen_after_another_wait_for_the_run_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert reserve(tmp_path)
+    pause, paused, resume = Event(), Event(), Event()
+    sleep = time.sleep
+
+    # Holds the long wait between two touches, so it cannot bring the file back before the test has looked.
+    def held_sleep(seconds: float) -> None:
+        if pause.is_set() and current_thread() is not main_thread():
+            paused.set()
+            resume.wait(TEST_BUDGET)
+        sleep(seconds)
+
+    monkeypatch.setattr(time, "sleep", held_sleep)
+    with waiting(tmp_path):
+        try:
+            eventually(lambda: waits_needed(tmp_path) == (), "the long wait to be seen")
+            pause.set()
+            eventually(paused.is_set, "the long wait to pause")
+            assert dispatch.wait(tmp_path, "task-1", 2).code == 5
+            assert wait_files(tmp_path) == []
+        finally:
+            pause.clear()
+            resume.set()
+        eventually(lambda: waits_needed(tmp_path) == (), "the long wait to be seen again")
+
+
+def test_only_a_file_counts_as_a_wait(tmp_path: Path) -> None:
     assert reserve(tmp_path)
     with waiting(tmp_path):
-        eventually(lambda: waits_needed(tmp_path) == (), "the long wait to be seen")
-        assert dispatch.wait(tmp_path, "task-1", 2).code == 5
-        eventually(lambda: waits_needed(tmp_path) == (), "the long wait to be seen again")
+        eventually(lambda: wait_files(tmp_path), "the wait file")
+        (path,) = wait_files(tmp_path)
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    set_state(tmp_path, "starting")
+    assert waits_needed(tmp_path) == ("task-1",)
 
 
 def test_a_poll_neither_counts_as_a_wait_nor_ends_one(tmp_path: Path) -> None:
@@ -106,7 +136,10 @@ def test_a_wait_goes_on_when_it_cannot_leave_its_mark(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_a_killed_wait_is_forgotten_after_a_while_and_cleared_on_close(tmp_path: Path) -> None:
+def test_a_killed_wait_is_forgotten_after_a_while_and_cleared_on_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    authorize(repo, monkeypatch, home=tmp_path)
     assert reserve(tmp_path)
     words = [sys.executable, "-m", "legion.cli", "--home", str(tmp_path), "wait", "task-1", "--timeout", str(TEST_BUDGET)]
     with subprocess.Popen(words, stdout=subprocess.DEVNULL) as process:
@@ -120,7 +153,11 @@ def test_a_killed_wait_is_forgotten_after_a_while_and_cleared_on_close(tmp_path:
     assert waits_needed(tmp_path) == ("task-1",)
 
     set_state(tmp_path, "done")
-    _journal.close_dispatch(tmp_path, "task-1")
+    assert dispatch.close_dispatch(tmp_path, "task-1", fixture_caller(tmp_path)).startswith("closed: dispatch task-1")
+    assert wait_files(tmp_path) == []
+    # A wait that was paused can leave its file after the close.
+    left.touch()
+    assert dispatch.close_dispatch(tmp_path, "task-1", fixture_caller(tmp_path)) == "skip: dispatch task-1 (already closed)\nclaude-a: unknown (account unavailable)"
     assert wait_files(tmp_path) == []
 
 

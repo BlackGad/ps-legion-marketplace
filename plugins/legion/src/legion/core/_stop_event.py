@@ -25,6 +25,8 @@ CHECK_SECONDS = 1.0
 WAIT_SECONDS = 30.0
 # A stop file this old is the leftover of an update that died; it no longer stops anything.
 STOP_VALID_SECONDS = 600.0
+# The Windows error for removing a file that another program holds open.
+SHARING_VIOLATION = 32
 
 
 def stop_path(home: Path) -> Path:
@@ -65,7 +67,12 @@ def registered(
         with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
             yield
     finally:
-        registration.unlink(missing_ok=True)
+        try:
+            registration.unlink(missing_ok=True)
+        except PermissionError as error:
+            # Another program is reading the file. The sweep of stale registrations removes it later.
+            if getattr(error, "winerror", None) != SHARING_VIOLATION:
+                raise
 
 
 # Calls `on_stop` once from a helper thread when the stop file appears.

@@ -44,7 +44,7 @@ from legion.services.repository._repository import (
     RepositoryError,
     require_launch,
     repository_mode,
-    require_guardian,
+    require_context,
 )
 from legion.services.status._takeover import WORKFLOW
 from legion.services.strategy import _activity
@@ -189,7 +189,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
             if not authorized():
                 raise RepositoryError("The Guardian launch receipt changed while waiting to save shared memory.")
             note_place = place if scope in ("repo", "team") else None
-            require_guardian(note_place.worktree if note_place else None, home, receipt)
+            require_context(note_place.worktree if note_place else None, home, receipt)
             reads = Reads(home, receipt)
             generation = reads.generation
             previous = overseer_pack(home, receipt, note_place) if scope != "knowledge" else None

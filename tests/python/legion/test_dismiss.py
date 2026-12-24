@@ -14,6 +14,7 @@ from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from launch_fakes import (
     authorize,
+    fixture_caller,
     read_contexts,
     register_launch,
 )
@@ -21,6 +22,7 @@ from legion.cli import main
 from legion.core._context import context_call
 from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
+from legion.core._session_store import delete_session
 from legion.hook._turn_end import turn_end
 from legion.services.repository._guard import guard
 from legion.services.strategy import StrategyError
@@ -137,17 +139,28 @@ def test_failed_removal_keeps_the_interrupted_write(repo: Path, monkeypatch: pyt
     assert "failed: in use" in result.output
     assert json.loads(path.read_bytes())["pending"] == pending
     authorize(repo, monkeypatch)
-    with pytest.raises(StrategyError, match="an earlier write was interrupted"), session(repo, repo.parent, operation="write"):
+    with pytest.raises(StrategyError, match="an earlier write was interrupted"), session(repo, repo.parent, operation="write", caller=fixture_caller(repo.parent)):
         pass
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("repo")
-def test_repeat_skips() -> None:
+@pytest.mark.parametrize("removed_session", [False, True])
+def test_repeat_skips(repo: Path, removed_session: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("shared")
     assert legion("dismiss", "--yes").exit_code == 0
+    if removed_session:
+        home = repo.parent
+        launch_id = register_launch(home, repo=repo, session=True)
+        launch = read_guardian_launch(home, launch_id)
+        assert launch is not None
+        delete_session(home, launch.session_id)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     result = legion("dismiss", "--yes")
     assert (result.exit_code, result.output) == (0, SKIP)
+    if removed_session:
+        repair = legion("repair")
+        assert repair.exit_code == 1
+        assert repair.output.startswith("This folder has no usable .legion setup.")
 
 
 @pytest.mark.integration
@@ -406,19 +419,13 @@ def test_dismiss_only_counts_other_launches_in_this_repo(repo: Path, registered_
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("marker", ["generic", "member", "task", "invalid", "empty"])
-def test_dismiss_refuses_non_guardian_markers(repo: Path, marker: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("marker", ["LEGION_ROLE", "LEGION_TASK"])
+def test_dismiss_refuses_members(repo: Path, marker: str, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
-    home = repo.parent
-    launch_id = register_launch(home, repo=repo, guardian="" if marker == "generic" else "caller")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", {"invalid": "invalid", "empty": ""}.get(marker, launch_id))
-    if marker == "member":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-    if marker == "task":
-        monkeypatch.setenv("LEGION_TASK", "fixture-task")
+    monkeypatch.setenv(marker, "member")
     result = legion("dismiss", "--yes")
     assert result.exit_code == 1, result.output
-    assert ("Legion members cannot run" if marker in ("member", "task") else "no Guardian launch") in result.output
+    assert "Legion members cannot run" in result.output
     assert (repo / ".legion").exists()
 
 

@@ -120,14 +120,11 @@ async def _run_cli(
     cwd: Optional[Path] = None,
     *,
     budget: float = CALL_BUDGET,
-    include_caller: bool = True,
 ) -> JsonValue:
     deadline = anyio.current_time() + budget
     temp = Path(tempfile.mkdtemp(prefix="legion-mcp-"))
     try:
         environment = {**os.environ, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
-        if not include_caller:
-            environment.pop(LAUNCH_ID, None)
         returncode, output, errors = await _run_child(arguments, home, cwd, environment, deadline)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
@@ -424,7 +421,7 @@ def _add_status_tool(server: FastMCP, home: Path | None) -> None:
             if view == "overview":
                 launch = ctx.launch
                 open_chat = launch is not None and launch.open_chat
-                report = StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder, include_caller=not open_chat))
+                report = StatusReport.model_validate(await _run_cli(["status", "--json"], home, folder))
                 if launch and open_chat:
                     handoff = await anyio.to_thread.run_sync(repository_handoff, paging_home, launch.session_id, report.warnings)
                     return report.model_copy(update={"repository": report.repository.model_copy(update={"handoff": handoff})})
@@ -480,16 +477,6 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
     return None
 
 
-def _needs_caller(tool: str, arguments: JsonObject) -> bool:
-    return (
-        tool in _CHAT_MAIL_TOOLS
-        or tool in _ROADMAP_WRITES
-        or tool in {"context", "context_write"}
-        or (tool == "dispatch" and arguments.get("action") in ("start", "collect", "close"))
-        or (tool == "status" and arguments.get("view") == "takeover")
-    )
-
-
 class _CallArguments(JsonObject):
     # The SDK passes the argument mapping through validation to its callback.
     def __init__(self, arguments: JsonObject, context: ToolContext) -> None:
@@ -527,11 +514,10 @@ def _check_tool_calls(server: FastMCP, home: Path | None) -> None:
         arguments = dict(request.params.arguments or {})
         session = arguments.pop("session", None) if tool != "overseer" else None
         ctx = ToolContext(server)
-        owner_home = legion_home(_resolve_home(home)) if session else None
-        if owner_home is not None or _needs_caller(tool, arguments):
+        owner_home = None
+        if tool != "overseer":
             try:
-                if owner_home is None:
-                    owner_home = legion_home(_resolve_home(home))
+                owner_home = legion_home(_resolve_home(home))
                 ctx.launch = await anyio.to_thread.run_sync(GuardianCaller(owner_home, os.environ).find, session)
             except (ClickException, ValueError) as error:
                 if session:
