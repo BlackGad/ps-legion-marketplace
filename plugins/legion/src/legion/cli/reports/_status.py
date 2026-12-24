@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,10 +16,12 @@ if TYPE_CHECKING:
 
 
 class StatusReport:
-    def __init__(self, repo: Path, home: Path | None, command: str) -> None:
+    def __init__(self, repo: Path, home: Path | None, command: str = "legion", *, environment: Mapping[str, str] = os.environ) -> None:
         self.repo = repo
         self.home = home
         self.command = command
+        # Where the calling Guardian is looked up; an empty one reads for no Guardian.
+        self.environment = environment
 
     def read(self, *, check_uv: bool = True) -> Reading[StatusData]:
         from legion.services.repository._repository import RepositoryError
@@ -28,7 +31,7 @@ class StatusReport:
         with report_errors(RepositoryError, StrategyError, OSError):
             caller = None
             with suppress(ValueError):
-                caller = GuardianCaller(legion_home(self.home), os.environ).find()
+                caller = GuardianCaller(legion_home(self.home), self.environment).find()
             data = status(self.repo, self.home, caller=caller, check_uv=check_uv)
         return Reading(data, messages=data.warnings)
 

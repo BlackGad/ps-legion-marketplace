@@ -27,6 +27,7 @@ from strategy_fixtures import (
     ITEM_TWO,
     SIDE,
     seed,
+    track_scaffold,
     write_scaffold,
 )
 from test_dispatch import SESSION, DispatchBench
@@ -344,50 +345,131 @@ def test_default_multi_account_call_returns_results_in_selection_order(connectio
     assert bench.calls("claude") == []
 
 
-def test_status_does_not_import_modules_from_the_repository(bench: Bench, tmp_path: Path) -> None:
-    repo = tmp_path / "repository"
-    (repo / "legion").mkdir(parents=True)
-    marker = tmp_path / "shadow-imported"
-    (repo / "legion/__init__.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n", encoding="utf-8")
+def test_reads_need_no_second_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    repo.mkdir()
+    track_scaffold(repo)
+    seed(repo)
+    write_settings(home, [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}])
+    git = shutil.which("git")
+    assert git is not None
+    only_on_path(monkeypatch, tmp_path, Path(git).parent)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "no-python"))
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("status", {"repo": str(repo)}),
+        ("goals", {"action": "list", "repo": str(repo)}),
+        ("backlog", {"action": "list", "repo": str(repo)}),
+        ("limits", {"accounts": ["claude-a"]}),
+    ]
 
     async def check() -> None:
-        async with create_connected_server_and_client_session(build(bench.home)) as session:
-            result = await session.call_tool("status", {"repo": str(repo)})
-            assert not result.isError
+        async with create_connected_server_and_client_session(build(home)) as session:
+            for tool, arguments in calls:
+                result = await session.call_tool(tool, arguments)
+                assert not result.isError, (tool, result.content)
 
     anyio.run(check)
-    assert not marker.exists()
 
 
-def repo_with_git_probe(bench: Bench, tmp_path: Path) -> Path:
+def test_limits_reads_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, other = tmp_path / "home", tmp_path / "other"
+    other.mkdir()
+    write_settings(home, [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}])
+    only_on_path(monkeypatch, tmp_path)
+    monkeypatch.setenv("LEGION_HOME", str(home))
+    monkeypatch.setenv("HOME", str(other))
+    monkeypatch.setenv("USERPROFILE", str(other))
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build()) as session:
+            result = await session.call_tool("limits", {"accounts": ["claude-a"]})
+            assert not result.isError, result.content
+            assert result.structuredContent is not None
+            assert [row["account"] for row in result.structuredContent["result"]] == ["claude-a"]
+
+    anyio.run(check)
+
+
+@pytest.mark.parametrize(("tool", "arguments"), [("status", {}), ("goals", {"action": "list"}), ("backlog", {"action": "list"})])
+def test_reads_refuse_a_folder_that_does_not_exist(tmp_path: Path, tool: str, arguments: dict[str, Any]) -> None:
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as session:
+            result = await session.call_tool(tool, {**arguments, "repo": str(tmp_path / "gone")})
+            assert result.isError
+            assert "Context path must be an existing folder" in str(result.content)
+
+    anyio.run(check)
+
+
+def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    seed(shared_repo)
+    write_settings(home, [{"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}])
+    # A damaged record makes the status answers carry a warning.
+    (shared_repo / ".git/legion").mkdir(parents=True, exist_ok=True)
+    (shared_repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
+    git = shutil.which("git")
+    assert git is not None
+    only_on_path(monkeypatch, tmp_path, Path(git).parent)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=shared_repo, session=True))
+    # Unbuffered, so a stray print reaches the pipe at once and cannot hide in a buffer.
+    monkeypatch.setenv("PYTHONUNBUFFERED", "1")
+    repo = str(shared_repo)
+    calls: dict[int, tuple[str, dict[str, Any]]] = {
+        3: ("status", {"repo": repo}),
+        4: ("status", {"repo": repo, "view": "takeover"}),
+        5: ("goals", {"action": "list", "repo": repo}),
+        6: ("backlog", {"action": "list", "repo": repo}),
+        7: ("limits", {"accounts": ["claude-a"]}),
+        8: ("goals", {"action": "show", "id": "no such goal", "repo": repo}),
+    }
+    connection = Connection(home)
+    try:
+        connection.ready()
+        for request, (tool, arguments) in calls.items():
+            connection.send("tools/call", {"name": tool, "arguments": arguments, "_meta": {"progressToken": str(request)}}, request)
+        answers: dict[int, dict[str, Any]] = {}
+        while answers.keys() != calls.keys():
+            message = connection.messages.get(timeout=90)
+            if "id" in message:
+                answers[message["id"]] = message["result"]
+    finally:
+        connection.close()
+    messages = [json.loads(line) for line in connection.output]
+    assert all(message["jsonrpc"] == "2.0" for message in messages)
+    assert any(message.get("method") == "notifications/progress" and message["params"]["progressToken"] == "4" for message in messages)
+    assert [request for request, answer in sorted(answers.items()) if answer.get("isError")] == [8]
+    assert answers[3]["structuredContent"]["result"]["warnings"]
+    assert answers[5]["structuredContent"]["result"]["goals"]
+    assert answers[6]["structuredContent"]["result"]["items"]
+    assert answers[7]["structuredContent"]["result"][0]["account"] == "claude-a"
+
+
+def repo_with_slow_git(bench: Bench, tmp_path: Path) -> Path:
     repo = tmp_path / "repository"
     for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture", encoding="utf-8")
-    write_executable(bench.path, "git", {"LEGION_FAKE_GIT_SLEEP": "60"})
+    write_executable(bench.path, "git", {"LEGION_FAKE_GIT_SLEEP": "3"})
     return repo
 
 
-@pytest.mark.parametrize("stop", ["eof", "cancel"])
-def test_interrupting_status_cleans_git_probe(connection: Connection, bench: Bench, tmp_path: Path, stop: str) -> None:
-    repo = repo_with_git_probe(bench, tmp_path)
+def test_a_cancelled_read_leaves_the_server_answering(connection: Connection, bench: Bench, tmp_path: Path) -> None:
+    repo = repo_with_slow_git(bench, tmp_path)
     connection.send("tools/call", {"name": "status", "arguments": {"repo": str(repo)}}, 3)
     pid = wait_pid(bench.logs / "grandchild.pid")
-    parent = bench.calls("git")[0]["pid"]
-    if stop == "eof":
-        connection.eof()
-        assert connection.process.wait(timeout=5) == 0
-    else:
-        connection.send("notifications/cancelled", {"requestId": 3})
-        connection.send("tools/list", request=4)
-        assert "result" in connection.receive(4)
-    assert_dead(pid)
-    assert_dead(parent)
+    connection.send("notifications/cancelled", {"requestId": 3})
+    connection.send("tools/call", {"name": "limits", "arguments": {"accounts": ["copilot-a"]}}, 4)
+    assert not connection.receive(4)["result"].get("isError", False)
+    # The read is not stopped from outside; its program ends on its own.
+    eventually(lambda: process_started_at(pid) is None, f"process {pid} to end")
+    connection.eof()
+    assert connection.process.wait(timeout=30) == 0
 
 
-def test_abrupt_host_loss_cleans_probe_and_reconnects(bench: Bench, tmp_path: Path) -> None:
-    repo = repo_with_git_probe(bench, tmp_path)
+def test_abrupt_host_loss_ends_server_and_reconnects(bench: Bench, tmp_path: Path) -> None:
+    repo = repo_with_slow_git(bench, tmp_path)
     marker = bench.logs / "server.pid"
     host = subprocess.Popen([sys.executable, str(Path(__file__).with_name("mcp_protocol_fake.py")), str(bench.home), str(marker), str(repo)], stdin=subprocess.PIPE)
     try:
@@ -395,8 +477,9 @@ def test_abrupt_host_loss_cleans_probe_and_reconnects(bench: Bench, tmp_path: Pa
         probe_pid = wait_pid(bench.logs / "grandchild.pid")
         host.kill()
         host.wait(timeout=5)
-        assert_dead(probe_pid)
-        assert_dead(server_pid)
+        # A read that already runs finishes first; then the server leaves.
+        for pid in (probe_pid, server_pid):
+            eventually(lambda pid=pid: process_started_at(pid) is None, f"process {pid} to end")
         reconnect = Connection(bench.home)
         try:
             reconnect.ready()
