@@ -294,6 +294,8 @@ way, so learning one teaches the rest.
 
 `--help`, `--version` and `--home` work before any command. `legion
 <command> --help` explains one command, hidden or not.
+Commands use the explicit `--home` when given, then `LEGION_HOME`, then
+the login home.
 
 `account list` and `channel list` show what `status` already knows: the
 registered accounts with tool, placement and plugin version, and the

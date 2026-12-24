@@ -2192,7 +2192,8 @@ def test_container_option_keeps_the_tool_and_id_at_each_position(lifecycle: Life
 
 @pytest.mark.parametrize("explicit_home", [False, True])
 @pytest.mark.parametrize("name", ["default", "analysis"])
-def test_container_add_retries_an_occupied_folder_without_picking_an_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool, name: str) -> None:
+def test_container_add_retries_an_occupied_folder_without_picking_an_id(lifecycle: Lifecycle, tmp_path: Path, explicit_home: bool, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_container, "container_prerequisites", Mock(side_effect=AssertionError("An occupied profile should stop before checking container tools")))
     home = tmp_path / "alternate home" if explicit_home else lifecycle.home
     occupied = home / ".legion/agents/codex1"
     occupied.mkdir(parents=True)

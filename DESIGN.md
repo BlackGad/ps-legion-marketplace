@@ -56,6 +56,8 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`) on top of `services/` (installation, accounts, repository, strategy, channels, Post, limits, status) on top of `core/` (home and path rules, settings models, schemas, atomic writes, process helpers). Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP door owns the live [Post](docs/design/post.md) store and workers.
 
+The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI carry `--home` when it was given.
+
 | Package | Role |
 | --- | --- |
 | `cli/reports/` | Reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. |
