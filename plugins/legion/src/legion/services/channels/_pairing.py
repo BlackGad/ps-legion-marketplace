@@ -1,16 +1,13 @@
-# Account eligibility and overseer sessions.
-# Hand-built, reason: Legion's launch/resume policy is application behavior; no library supplies it.
-
 import re
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 import click
 from filelock import FileLock, Timeout
 
-from legion.core import (
-    _home,
-)
+from legion.core import _home
+from legion.core._launch_record import Pairing
 from legion.core._settings_models import (
     NAME_PATTERN,
     Agent,
@@ -19,31 +16,32 @@ from legion.core._settings_models import (
     PersonalisationSettings,
 )
 from legion.core._skill_limits import tool_label
-from legion.services.channels import (
-    _channel,
-    _receivers,
-)
+from legion.services.channels import _channel, _receivers
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.guardians._overseer_error import OverseerError
-
 from legion.services.accounts._overseer_eligibility import can_lead, require_overseer
 from legion.services.channels._launch_channels import token_path
 
 
-def _pairing_descriptor(kind: str) -> tuple[ChannelDescriptor, ChannelState]:
-    descriptor = _channel.channel_descriptor(kind)
+@dataclass(frozen=True)
+class PairingAdmission:
+    token: Path
+    ready: bool
+
+
+def _pairing_state(descriptor: ChannelDescriptor) -> ChannelState:
     state = descriptor.states.get(descriptor.pairing_tool or "")
     if state is None:
-        raise OverseerError(f"{kind} does not support pairing")
-    return descriptor, state
+        raise OverseerError(f"{descriptor.id} does not support pairing")
+    return state
 
 
-def check_pairing_rows(settings: PersonalisationSettings, kind: str, channel: str, guardian: str | None) -> None:
-    if any(row.id == channel for row in settings.channels):
-        raise OverseerError(f"channel {channel} already exists")
+def check_pairing_rows(settings: PersonalisationSettings, pairing: Pairing, guardian: str | None) -> None:
+    if any(row.id == pairing.channel for row in settings.channels):
+        raise OverseerError(f"channel {pairing.channel} already exists")
     for row in settings.channels:
-        if guardian is not None and row.kind == kind and row.guardian == guardian:
-            raise OverseerError(f"{guardian} already owns {kind} channel {row.id}")
+        if guardian is not None and row.kind == pairing.kind and row.guardian == guardian:
+            raise OverseerError(f"{guardian} already owns {pairing.kind} channel {row.id}")
 
 
 def _check_pairing_agent(agent: Agent, required: str) -> None:
@@ -54,8 +52,7 @@ def _check_pairing_agent(agent: Agent, required: str) -> None:
     require_overseer(agent.tool)
 
 
-def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path, Path]:
-    folder = _home.channel_folder(state.folder, channel, home)
+def _pairing_token(folder: Path, state: ChannelState, home: Path) -> Path:
     token = token_path(folder, state, home)
     lock = folder / "pairing.lock"
     if not _home.owner_path_safe(lock, home):
@@ -65,23 +62,25 @@ def _pairing_paths(home: Path, state: ChannelState, channel: str) -> tuple[Path,
             raise OverseerError(f"{parent} must be a directory")
     if token.exists() and not token.is_file():
         raise OverseerError(f"{token} must be a file")
-    return token, lock
+    return token
 
 
-def admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, guardian: str, kind: str, channel: str, registration: ExitStack) -> tuple[Path, bool]:
-    check_pairing_rows(settings, kind, channel, guardian)
-    descriptor, state = _pairing_descriptor(kind)
+def admit_pairing(settings: PersonalisationSettings, agent: Agent, home: Path, guardian: str, pairing: Pairing, registration: ExitStack) -> PairingAdmission:
+    check_pairing_rows(settings, pairing, guardian)
+    descriptor = _channel.channel_descriptor(pairing.kind)
+    state = _pairing_state(descriptor)
     _check_pairing_agent(agent, descriptor.pairing_tool or "")
-    token, lock = _pairing_paths(home, state, channel)
+    folder = _home.channel_folder(state.folder, pairing.channel, home)
+    token = _pairing_token(folder, state, home)
     if not token.is_file():
-        return token, False
+        return PairingAdmission(token, ready=False)
     if reason := _receivers.check_receiver(token.parent, descriptor, home):
         raise _channel.ChannelError(reason)
     try:
-        registration.enter_context(FileLock(lock, timeout=0))
+        registration.enter_context(FileLock(folder / "pairing.lock", timeout=0))
     except Timeout:
-        raise OverseerError(f"channel {channel} is being paired in another session") from None
-    return token, True
+        raise OverseerError(f"channel {pairing.channel} is being paired in another session") from None
+    return PairingAdmission(token, ready=True)
 
 
 def create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None:
@@ -100,13 +99,15 @@ def create_pairing_folder(kind: str, token: Path, pairing_command: str) -> None:
         click.echo(step.format(token_path=token, command=pairing_command))
 
 
-def check_pairing(settings: PersonalisationSettings, pair: str, kind: str, home: Path, guardian: str | None = None, *, new: bool = False) -> None:
+def check_pairing(settings: PersonalisationSettings, pairing: Pairing, home: Path, guardian: str | None = None, *, new: bool = False) -> None:
+    pair = pairing.channel
     if not re.fullmatch(NAME_PATTERN, pair):
         raise OverseerError(f"id '{pair}' must match ^{NAME_PATTERN}$")
-    _, state = _pairing_descriptor(kind)
-    check_pairing_rows(settings, kind, pair, guardian)
-    _pairing_paths(home, state, pair)
-    if new and _home.channel_folder(state.folder, pair, home).exists():
+    state = _pairing_state(_channel.channel_descriptor(pairing.kind))
+    check_pairing_rows(settings, pairing, guardian)
+    folder = _home.channel_folder(state.folder, pair, home)
+    _pairing_token(folder, state, home)
+    if new and folder.exists():
         raise OverseerError(f"channel {pair} already exists; enter an unused channel id")
 
 
@@ -127,7 +128,7 @@ def check_pairing_account(settings: PersonalisationSettings, kind: str, account:
 
 def pairing_channels(settings: PersonalisationSettings, kind: str, guardians: GuardianStore) -> dict[str, str | None]:
     home = guardians.home
-    _, state = _pairing_descriptor(kind)
+    state = _pairing_state(_channel.channel_descriptor(kind))
     channels: dict[str, str | None] = {row.id: guardians.guardian_name(row.guardian) for row in settings.channels if row.kind == kind}
     bound = {row.id for row in settings.channels}
     folder = _home.channel_folder(state.folder, "", home)

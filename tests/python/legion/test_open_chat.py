@@ -8,11 +8,12 @@ from dispatch_fakes import reserve
 from launch_fakes import seed_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import (
+    GuardianLaunch,
     LAUNCH_ID,
     MEMBER,
     launch_path,
-    publish_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.mcp import server
 from legion.mcp.server import build
 from legion.services.guardians._guardian_caller import GuardianCaller
@@ -37,7 +38,7 @@ def test_guardian_caller_uses_the_launch_or_the_open_chat(tmp_path: Path) -> Non
     record = SessionStore(tmp_path).create_session("stone", "codex", "codex-a", tmp_path)
     path = launch_path(tmp_path, launch_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    publish_launch(path, "codex", "codex-a", guardian="stone", repo=tmp_path, channel="", session_id=record.id, conversation_id=record.conversations[0].id)
+    publish_launch(path, GuardianLaunch("codex", "codex-a", path.stem, guardian="stone", repo=tmp_path, channel="", session_id=record.id, conversation_id=record.conversations[0].id))
     call_id = open_chat_launch(opened, opened.conversations[0]).call_id
 
     assert GuardianCaller(SessionStore(tmp_path), {}).find() is None

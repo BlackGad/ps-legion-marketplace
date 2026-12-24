@@ -41,7 +41,7 @@ from legion.core._process import process_started_at
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
-from legion.services.launch import _start as _overseer
+from legion.services.launch._plan import LaunchPlan
 from legion.services import limits as limit_service
 from legion.services.dispatch._remote_run import probe_worker_account
 from legion.services.accounts._account_command import account_command
@@ -1320,7 +1320,7 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
                 member = f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\nwhile not Path({str(release)!r}).exists(): time.sleep(0.05)"
                 member_command = [sys.executable, "-c", ACCOUNT_RUNNER, str(home), "copilot-a", "-c", member]
                 tool = f"import os, subprocess, sys; sys.exit(subprocess.call({member_command!r}, env=os.environ | {{'LEGION_ROLE': 'member'}}))"
-                launch = _overseer.Launch(account="copilot-a", arguments=["-c", tool], guardian=guardian)
+                launch = LaunchPlan(repo, account="copilot-a", arguments=["-c", tool], guardian=guardian)
                 wrapper = children.enter_context(start_prepared(repo, home, launch))
                 wrappers.append(wrapper)
 

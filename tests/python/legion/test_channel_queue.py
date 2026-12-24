@@ -9,7 +9,8 @@ import pytest
 from cli_runner import run as cli
 from filelock import FileLock
 from legion.core._home import repo_key
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.core._stop_event import registered
 from legion.mcp import server
 from legion.services.channels import _inbox, _listener, _telegram
@@ -120,15 +121,18 @@ def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytes
     session = SessionStore(tmp_path).create_session("fixture", "codex", "account-a", tmp_path)
     publish_launch(
         launch_path(tmp_path, LAUNCH_ID),
-        "codex",
-        "account-a",
-        guardian="fixture",
-        repo=tmp_path,
-        channel="main",
-        channel_kind="telegram",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
-        thread="fixture-thread",
+        GuardianLaunch(
+            "codex",
+            "account-a",
+            LAUNCH_ID,
+            guardian="fixture",
+            repo=tmp_path,
+            channel="main",
+            channel_kind="telegram",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+            thread="fixture-thread",
+        ),
     )
     # A live launch has a thread, but the settings fixture has no account to run the pointer command.
     with registered(tmp_path, account=("codex", "account-a"), launch_id=LAUNCH_ID, guardian="fixture", repo=repo_key(tmp_path)):

@@ -17,7 +17,12 @@ from launch_fakes import seed_guardian
 from launcher_fakes import only_on_path
 from legion.core import _validate
 from legion.core._home import REQUIRED_FILES, settings_path
-from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    launch_path,
+)
+from legion.core._launch_writer import publish_launch
 from legion.services.channels import _channel
 from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
@@ -72,7 +77,9 @@ def saved_channels(home: Path) -> list[dict[str, Any]]:
 def test_channel_tool_reports_a_deleted_session(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     identifier = "a" * 32
     session = SessionStore(home).create_session("keeper", "claude", "claude1", home)
-    publish_launch(launch_path(home, identifier), "claude", "claude1", guardian="keeper", repo=home, channel="", session_id=session.id, conversation_id=session.conversations[0].id)
+    publish_launch(
+        launch_path(home, identifier), GuardianLaunch("claude", "claude1", identifier, guardian="keeper", repo=home, channel="", session_id=session.id, conversation_id=session.conversations[0].id)
+    )
     monkeypatch.setenv(LAUNCH_ID, identifier)
     SessionStore(home).delete(session.id)
     assert run(["--home", str(home), "mcp", "channel"]) == 1
@@ -163,13 +170,16 @@ def test_remove_repairs_a_stale_binding_and_keeps_others(home: Path, active: boo
         session = SessionStore(home).create_session("keeper", "claude", "claude1", home)
         publish_launch(
             launch_path(home, "a" * 32),
-            session.conversations[0].tool,
-            session.conversations[0].account,
-            guardian=session.guardian,
-            repo=home,
-            channel="stale",
-            session_id=session.id,
-            conversation_id=session.conversations[0].id,
+            GuardianLaunch(
+                session.conversations[0].tool,
+                session.conversations[0].account,
+                "a" * 32,
+                guardian=session.guardian,
+                repo=home,
+                channel="stale",
+                session_id=session.id,
+                conversation_id=session.conversations[0].id,
+            ),
         )
         expected += f" from session {session.id} (active just now)."
     assert _channel.remove(SessionStore(home), "stale") == expected
@@ -197,14 +207,16 @@ def test_remove_names_the_session_and_leaves_it_running(home: Path, capsys: pyte
     script = """
 import sys
 from pathlib import Path
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.core._stop_event import registered
 
 home, repo = Path(sys.argv[1]), Path(sys.argv[2])
 launch_id = "a" * 32
 with registered(home, account=("claude", "claude1"), launch_id=launch_id):
     if sys.argv[4] == "published":
-        publish_launch(launch_path(home, launch_id), "claude", "claude1", guardian="keeper", repo=repo, channel="my-telegram", session_id=sys.argv[5], conversation_id=sys.argv[6])
+        receipt = GuardianLaunch("claude", "claude1", launch_id, guardian="keeper", repo=repo, channel="my-telegram", session_id=sys.argv[5], conversation_id=sys.argv[6])
+        publish_launch(launch_path(home, launch_id), receipt)
     Path(sys.argv[3]).touch()
     sys.stdin.read(1)
 """
@@ -232,13 +244,16 @@ def test_remove_allows_a_console_only_session_of_the_same_guardian(home: Path, c
     session = SessionStore(home).create_session("keeper", "claude", "claude1", home)
     publish_launch(
         launch_path(home, "a" * 32),
-        session.conversations[0].tool,
-        session.conversations[0].account,
-        guardian=session.guardian,
-        repo=home,
-        channel="",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            "a" * 32,
+            guardian=session.guardian,
+            repo=home,
+            channel="",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
     )
     assert legion(home, *REMOVE) == 0
     assert capsys.readouterr().out == "removed: channel my-telegram\n"

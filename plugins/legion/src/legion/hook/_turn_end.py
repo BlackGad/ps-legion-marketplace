@@ -10,8 +10,6 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import psutil
-
 from legion.core._home import (
     find_repo_root,
     owner_path_safe,
@@ -22,14 +20,13 @@ from legion.core._home import (
 from legion.core._launch_record import (
     LAUNCH_ID,
     PAIRING,
+    Pairing,
     PAIRING_KIND,
     GuardianLaunch,
     hook_rule,
     is_member,
     read_guardian_launch,
 )
-from legion.core._stop_event import stop_raised
-from legion.services.sessions._reads import Reads
 
 if TYPE_CHECKING:
     from legion.core._place import Place
@@ -40,8 +37,6 @@ BUDGET_SECONDS = 3.0
 
 
 def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
-    # The budget starts when the process started, so startup and reading the input spend it too.
-    deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
     try:
         home = resolve_directory(home)
         event = json.loads(text)
@@ -50,9 +45,17 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         # A missing or non-boolean guard allows, so only an explicit first stop can block.
         if event.get("stop_hook_active") is not False or event.get("agent_id"):
             return "{}"
+        import psutil
+
+        # The budget starts when the process started, so startup and reading the input spend it too.
+        deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
         launch_id = environment.get(LAUNCH_ID, "")
         launch = read_guardian_launch(home, launch_id) if launch_id else None
-        if launch is None or stop_raised(home):
+        if launch is None:
+            return "{}"
+        from legion.core._stop_event import stop_raised
+
+        if stop_raised(home):
             return "{}"
         rule = hook_rule(launch.tool, "turnEnd")
         if not rule or event.get(rule[0]) != rule[1]:
@@ -78,7 +81,7 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
     pairing = environment.get(PAIRING, "")
     if (
         pairing
-        and launch.pairing == ("telegram", pairing)
+        and launch.pairing == Pairing("telegram", pairing)
         and environment.get(PAIRING_KIND) == "telegram"
         and not launch.channel
         and launch.tool == _channel.channel_descriptor("telegram").pairing_tool
@@ -112,6 +115,8 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
 
 def _session_places(sessions: SessionStore, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
     from legion.core._place import find_place
+
+    from legion.services.sessions._reads import Reads
 
     places = {launch_place.key: launch_place} if launch_place else {}
     if launch.session_id:

@@ -25,12 +25,13 @@ from launcher_fakes import (
     shipped_tool,
 )
 from legion.core import _home, _stop_event, _validate
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
-from legion.services.launch._request import Launch
+from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._start import start_launch
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
@@ -47,7 +48,7 @@ def save_agents(home: Path, *agents: Agent) -> None:
     save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [item.model_dump(by_alias=True, exclude_none=True) for item in agents], "channels": []}))
 
 
-def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
+def guardian_launch(repo: Path, account: str, arguments: list[str]) -> LaunchPlan:
     git = shutil.which("git")
     assert git
     subprocess.run([git, "init", "--quiet", str(repo)], check=True)
@@ -55,7 +56,7 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> Launch:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
-    return Launch(account=account, arguments=arguments, guardian="fixture-guardian")
+    return LaunchPlan(repo, account=account, arguments=arguments, guardian="fixture-guardian")
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -63,7 +64,7 @@ def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.Captu
     launch = guardian_launch(tmp_path, "claude-a", ["-c", "pass"])
     profile = GuardianStore(tmp_path).guardian_profile(launch.guardian)
     profile.write_text("x" * (49 * 1024), encoding="utf-8")
-    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
+    assert start_launch(launch, stores=Stores(tmp_path)) == 0
     output = capsys.readouterr().err
     assert "Legion context is " in output
     assert "Your parts: profile.md 49 KiB." in output
@@ -76,7 +77,7 @@ def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.Capture
     tool = recording_cli(tmp_path / "bin", record)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
     launch_id = "a" * 32
-    publish_launch(launch_path(tmp_path, launch_id), "claude", "claude-a", guardian="fixture-guardian", repo=tmp_path, channel="")
+    publish_launch(launch_path(tmp_path, launch_id), GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path, channel=""))
     calls: list[bool] = []
 
     def start_receivers(_environment: dict[str, str]) -> None:
@@ -502,7 +503,7 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
         return child
 
     monkeypatch.setattr(subprocess, "Popen", start)
-    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
+    assert start_launch(launch, stores=Stores(tmp_path)) == 0
 
 
 def test_help_lists_run_but_not_foundry(capsys: pytest.CaptureFixture[str]) -> None:
@@ -572,7 +573,7 @@ words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.j
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
     launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
-    assert start_launch(tmp_path, launch, stores=Stores(tmp_path)) == 0
+    assert start_launch(launch, stores=Stores(tmp_path)) == 0
     context_line, result_line = capfd.readouterr().out.splitlines()
     context = json.loads(context_line)["data"]
     assert "Guardian launch: claude/codex-a." in context

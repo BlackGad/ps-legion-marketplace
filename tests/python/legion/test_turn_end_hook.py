@@ -18,13 +18,15 @@ from launch_fakes import read_contexts, seed_guardian
 from legion.cli import main
 from legion.core._home import settings_path
 from legion.core._launch_record import (
+    GuardianLaunch,
     LAUNCH_ID,
     PAIRING,
+    Pairing,
     PAIRING_KIND,
     launch_path,
-    publish_launch,
     read_guardian_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
@@ -103,7 +105,7 @@ def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
 
 
 def make_repo(
-    tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True, pairing: tuple[str, str] | None = None
+    tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True, pairing: Pairing | None = None
 ) -> tuple[Path, Path]:
     home, repo = tmp_path / "home", tmp_path / "repo"
     git = shutil.which("git")
@@ -114,7 +116,12 @@ def make_repo(
         launch.parent.mkdir(parents=True)
         tool, account = identity or ("claude", "claude-a")
         session = SessionStore(home).create_session("guardian-a", tool, account, receipt_repo or repo)
-        publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing, session_id=session.id, conversation_id=session.conversations[0].id)
+        publish_launch(
+            launch,
+            GuardianLaunch(
+                tool, account, launch.stem, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing, session_id=session.id, conversation_id=session.conversations[0].id
+            ),
+        )
     return home, repo
 
 
@@ -124,13 +131,16 @@ def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
     session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
     publish_launch(
         launch_path(home, LAUNCH),
-        session.conversations[0].tool,
-        session.conversations[0].account,
-        guardian=session.guardian,
-        repo=repo,
-        channel="",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            LAUNCH,
+            guardian=session.guardian,
+            repo=repo,
+            channel="",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
     )
     record = SessionStore(home).sessions_folder() / session.id / "conversations" / f"{session.conversations[0].id}.json"
     old = time.time() - 600
@@ -165,7 +175,7 @@ def open_runs(home: Path, repo: Path, caller: str = "guardian-a") -> None:
 
 @pytest.fixture
 def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, identity=None, pairing=("telegram", "bot"))
+    home, repo = make_repo(tmp_path, identity=None, pairing=Pairing("telegram", "bot"))
     profile = GuardianStore(home).guardian_profile("guardian-a")
     profile.parent.mkdir(parents=True)
     profile.write_text("# Fixture\n", encoding="utf-8")
@@ -276,7 +286,7 @@ def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Pat
 @pytest.mark.parametrize(("tool", "event"), [("codex", STOP), ("copilot", AGENT_STOP)])
 def test_telegram_turn_end_ignores_pairing_markers_for_other_tools(pairing: tuple[Path, Path, Path], tool: str, event: dict[str, object]) -> None:
     home, repo, folder = pairing
-    publish_launch(launch_path(home, LAUNCH), tool, f"{tool}-a", guardian="guardian-a", repo=repo, channel="", pairing=("telegram", "bot"))
+    publish_launch(launch_path(home, LAUNCH), GuardianLaunch(tool, f"{tool}-a", LAUNCH, guardian="guardian-a", repo=repo, channel="", pairing=Pairing("telegram", "bot")))
     (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
     saved = settings_path(home).read_bytes()
     assert pairing_stop(home, repo, event) == {}
@@ -456,7 +466,9 @@ def test_turn_end_uses_the_reads_of_its_own_window(reader: tuple[Path, Path]) ->
     first = read_guardian_launch(home, LAUNCH)
     assert first is not None
     second = "b" * 32
-    publish_launch(launch_path(home, second), first.tool, first.account, guardian=first.guardian, repo=repo, channel="", session_id=first.session_id, conversation_id=first.conversation_id)
+    publish_launch(
+        launch_path(home, second), GuardianLaunch(first.tool, first.account, second, guardian=first.guardian, repo=repo, channel="", session_id=first.session_id, conversation_id=first.conversation_id)
+    )
     read_current(home)
     assert stop(home, repo) == {}
     assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
@@ -537,7 +549,10 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
     home, repo = reader
     peer = "b" * 32
     other_session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
-    publish_launch(launch_path(home, peer), "claude", "claude-a", guardian="guardian-a", repo=repo, channel="", session_id=other_session.id, conversation_id=other_session.conversations[0].id)
+    publish_launch(
+        launch_path(home, peer),
+        GuardianLaunch("claude", "claude-a", peer, guardian="guardian-a", repo=repo, channel="", session_id=other_session.id, conversation_id=other_session.conversations[0].id),
+    )
     assert bridge("context", "-p", "path", str(repo))["ok"]
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None

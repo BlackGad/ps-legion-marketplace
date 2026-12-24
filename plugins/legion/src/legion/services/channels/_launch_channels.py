@@ -1,24 +1,15 @@
-# Account eligibility and overseer sessions.
-# Hand-built, reason: Legion's launch/resume policy is application behavior; no library supplies it.
-
 from pathlib import Path
 
 import click
 
-from legion.core import (
-    _home,
-)
+from legion.core import _home
 from legion.core._settings_models import (
     Agent,
     Channel,
     ChannelState,
     PersonalisationSettings,
 )
-from legion.services.channels import (
-    _channel,
-    _receivers,
-    _telegram,
-)
+from legion.services.channels import _channel, _receivers, _telegram
 from legion.services.guardians._overseer_error import OverseerError
 
 
@@ -48,7 +39,7 @@ def token_path(folder: Path, state: ChannelState, home: Path) -> Path:
 
 
 def admit_channels(
-    settings: PersonalisationSettings, agent: Agent, channels: dict[str, str], home: Path, warnings: list[str], *, tool: str, guardian: str, required_channels: list[str]
+    settings: PersonalisationSettings, agent: Agent, channels: dict[str, str], home: Path, warnings: list[str], *, tool: str, guardian: str, required_channels: tuple[str, ...]
 ) -> dict[str, Path]:
     if channels and (agent.tool != tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)

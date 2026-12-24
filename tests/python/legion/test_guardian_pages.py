@@ -12,7 +12,8 @@ from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.cli.reports._guardians import GuardiansReport
 from legion.core._home import settings_path
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.guardians._guardian_delete import delete_guardian
@@ -211,13 +212,16 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
     session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
     publish_launch(
         launch_path(tmp_path, "a" * 32),
-        session.conversations[0].tool,
-        session.conversations[0].account,
-        guardian=session.guardian,
-        repo=tmp_path,
-        channel="",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            "a" * 32,
+            guardian=session.guardian,
+            repo=tmp_path,
+            channel="",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
     )
     settings = settings_path(tmp_path)
     settings.parent.mkdir()

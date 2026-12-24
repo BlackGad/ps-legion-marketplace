@@ -1,43 +1,30 @@
-# Account eligibility and overseer sessions.
-# Hand-built, reason: Legion's launch/resume policy is application behavior; no library supplies it.
-
-import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-
-from legion.core import (
-    _home,
-)
-from legion.services.guardians._guardian import Guardian
+from legion.core import _home
+from legion.core._launch_record import Pairing
+from legion.core._settings_models import Agent
+from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._overseer_error import OverseerError
 
 
-@dataclass
-class Launch:
-    account: str
-    arguments: list[str]
-    guardian: str
-    tool: str = ""
-    profile: str | None = None
-    identity: Guardian | None = None
-    session_id: str = ""
-    conversation_id: str = ""
-    thread: str = ""
-    new_conversation: bool = False
-    channels: dict[str, str] = field(default_factory=dict)
-    required_channels: list[str] = field(default_factory=list)
-    pairing: tuple[str, str] | None = None
-    launch_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+@dataclass(frozen=True)
+class LaunchRequest:
+    folder: Path
+    guardian: GuardianChoice | None = None
+    account: Agent | str | None = None
+    tool: str | None = None
+    session_id: str | None = None
+    channels: tuple[str, ...] = ()
+    no_channel: bool = False
+    pairing: Pairing | None = None
+    arguments: tuple[str, ...] = ()
 
-
-def check_launch_options(*, channels: tuple[str, ...], no_channel: bool, pair: str | None, kind: str | None) -> None:
-    if pair is not None and (channels or no_channel):
-        raise OverseerError("--pair cannot be combined with --channel or --no-channel")
-    if pair is None and kind is not None:
-        raise OverseerError("--kind requires --pair")
-    if channels and no_channel:
-        raise OverseerError("choose --channel or --no-channel, not both")
+    def check_channels(self) -> None:
+        if self.pairing is not None and (self.channels or self.no_channel):
+            raise OverseerError("--pair cannot be combined with --channel or --no-channel")
+        if self.channels and self.no_channel:
+            raise OverseerError("choose --channel or --no-channel, not both")
 
 
 def launch_folder(path: Path) -> Path:
