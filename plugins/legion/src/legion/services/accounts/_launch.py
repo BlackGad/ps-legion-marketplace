@@ -20,10 +20,11 @@ from legion.core import _process, _settings_io, _stop_event
 from legion.core._conversation_id import valid_session_id
 from legion.core._launch_record import (
     LAUNCH_ID,
+    GuardianLaunch,
     is_member,
     launch_path,
-    publish_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.core._line_stream import LineStream
 from legion.core._run import (
     _cmd_line,
@@ -230,7 +231,7 @@ def run_account_result(
                 stdout = None if sys.stdout.isatty() and stdout_reader is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not (member and agent.provider is None) else subprocess.PIPE
                 if launch is not None and not guardian:
-                    publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
+                    publish_launch(home, GuardianLaunch(agent.tool, agent.id, launch_id, "", Path(), ""))
                 if stop_before_start():
                     return LaunchResult(0, None, stop_reason)
                 if before_start is not None:

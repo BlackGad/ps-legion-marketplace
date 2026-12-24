@@ -7,7 +7,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
@@ -107,14 +108,17 @@ def test_door_reports_a_deleted_session(tmp_path: Path, client: TestClient) -> N
     identifier = "a" * 32
     session = SessionStore(tmp_path).create_session("keeper", "codex", "fixture-account", repo)
     publish_launch(
-        launch_path(tmp_path, identifier),
-        session.conversations[0].tool,
-        session.conversations[0].account,
-        guardian=session.guardian,
-        repo=repo,
-        channel="",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
+        tmp_path,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            identifier,
+            guardian=session.guardian,
+            repo=repo,
+            channel="",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
     )
     SessionStore(tmp_path).delete(session.id)
     refused = client.get(LETTERS, headers={LAUNCH_HEADER: identifier})

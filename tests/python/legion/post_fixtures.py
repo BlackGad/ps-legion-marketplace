@@ -3,7 +3,11 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._launch_record import launch_path, publish_launch
+from legion.core._launch_record import (
+    GuardianLaunch,
+    Pairing,
+)
+from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import PROJECT_FILE
 
@@ -22,9 +26,9 @@ def mailbox(home: Path, name: str, guardian: str = "keeper") -> Path:
 def launch(home: Path, repo: Path, *, mode: str = "guardian") -> str:
     identifier = uuid4().hex if mode != "member" else "member"
     if mode != "member":
-        pairing = ("telegram", "bot") if mode == "pairing" else None
+        pairing = Pairing("telegram", "bot") if mode == "pairing" else None
         guardian = "" if mode == "generic" else "keeper"
-        publish_launch(launch_path(home, identifier), "codex", "fixture-account", guardian=guardian, repo=repo, channel="", pairing=pairing)
+        publish_launch(home, GuardianLaunch("codex", "fixture-account", identifier, guardian=guardian, repo=repo, channel="", pairing=pairing))
     return identifier
 
 

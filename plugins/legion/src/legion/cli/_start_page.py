@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from threading import Thread
 
-from click import ClickException
+import click
 
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
@@ -29,9 +32,11 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
+from legion.core import _settings_io
 from legion.core._output import error_line
-from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent
+from legion.services.guardians._overseer_error import OverseerError
+from legion.services.launch._request import LaunchRequest
 from legion.services.stores import Stores
 
 RECENT = 5
@@ -158,26 +163,24 @@ def launch_selected(
     selected: str | None,
     selected_account: Agent | None = None,
     *,
-    repo: Path,
+    request: LaunchRequest,
     stores: Stores,
     owner_command: str,
     no_color: bool,
-    account: str | None,
-    guardian: str | None,
-    tool: str | None,
-    channels: tuple[str, ...],
-    no_channel: bool,
-    arguments: tuple[str, ...],
-    pair: str | None,
-    kind: str | None,
     interactive_page: bool,
 ) -> int | None:
-    from legion.cli._new_session_page import launch
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
-    from legion.services.channels import _overseer
     from legion.services.channels._channel import ChannelError
     from legion.services.repository._repository import RepositoryError
+
+    if selected is not None:
+        request = replace(
+            request,
+            session_id=selected,
+            account=selected_account.id if selected_account is not None else request.account,
+            tool=selected_account.tool if selected_account is not None else request.tool,
+        )
 
     started = False
 
@@ -186,33 +189,21 @@ def launch_selected(
         started = True
 
     try:
-        if selected is not None:
-            _overseer.check_launch_options(channels=channels, no_channel=no_channel, pair=pair, kind=kind)
-            return _overseer.continue_session(
-                stores, selected, folder=repo, account=selected_account or account, after_start=mark_started, channels=channels, no_channel=no_channel, arguments=arguments
-            )
+        if (session_id := request.session_id) is not None:
+            from legion.services.launch import _start
+            from legion.services.launch._session import prepare_continuation
 
-        return launch(
-            repo,
-            stores,
-            owner_command=owner_command,
-            no_color=no_color,
-            account=account,
-            guardian=guardian,
-            tool=tool,
-            channels=channels,
-            no_channel=no_channel,
-            arguments=arguments,
-            pair=pair,
-            kind=kind,
-            first=not interactive_page,
-            after_start=mark_started,
-        )
-    except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
+            request.check_channels()
+            plan = prepare_continuation(request, session_id, stores)
+            return _start.start_launch(plan, after_start=mark_started, stores=stores)
+        from legion.cli._new_session import new_session
+
+        return new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
+    except (AccountError, ChannelError, LauncherError, RepositoryError, _settings_io.SettingsError, OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
         if interactive_page and not started:
-            accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
+            accounts = error.accounts if request.session_id is not None and isinstance(error, OverseerError) else None
             raise LaunchRefused(message, accounts=accounts) from None
-        if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
+        if request.session_id is not None and isinstance(error, OverseerError) and error.accounts is not None:
             message += " Run `legion`, pick the session and choose an account."
-        raise ClickException(message) from None
+        raise click.ClickException(message) from None

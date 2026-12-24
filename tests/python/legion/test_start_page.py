@@ -24,10 +24,10 @@ from legion.console._page import Page
 from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
-    launch_path,
-    publish_launch,
+    GuardianLaunch,
     read_guardian_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent
 from legion.services import limits, status
 from legion.services.guardians._guardian import Guardian
@@ -131,14 +131,17 @@ def test_enter_selects_a_session_and_shows_activity(monkeypatch: pytest.MonkeyPa
         return 0
 
     publish_launch(
-        launch_path(tmp_path, launch_id),
-        session.conversations[0].tool,
-        session.conversations[0].account,
-        guardian=session.guardian,
-        repo=tmp_path,
-        channel="",
-        session_id=session.id,
-        conversation_id=session.conversations[0].id,
+        tmp_path,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            launch_id,
+            guardian=session.guardian,
+            repo=tmp_path,
+            channel="",
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
     )
     with terminal(monkeypatch, "\x1b[B\r", rows=24) as screen:
         assert start_page(tmp_path, Stores(tmp_path), "legion", no_color=True, launch=launch) == 0
@@ -246,14 +249,10 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     SessionStore(tmp_path).save_conversation_thread(entry.id, entry.conversations[0].id, "example-conversation")
     launch_id = "1" * 32
     publish_launch(
-        launch_path(tmp_path, launch_id),
-        entry.conversations[0].tool,
-        entry.conversations[0].account,
-        guardian=entry.guardian,
-        repo=tmp_path,
-        channel="",
-        session_id=entry.id,
-        conversation_id=entry.conversations[0].id,
+        tmp_path,
+        GuardianLaunch(
+            entry.conversations[0].tool, entry.conversations[0].account, launch_id, guardian=entry.guardian, repo=tmp_path, channel="", session_id=entry.id, conversation_id=entry.conversations[0].id
+        ),
     )
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None

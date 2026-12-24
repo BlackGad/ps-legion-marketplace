@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -29,6 +28,12 @@ OPEN_CHAT_WAIT = "Legion cannot remind this chat at the end of a turn. Wait for 
 
 
 @dataclass(frozen=True)
+class Pairing:
+    kind: str
+    channel: str
+
+
+@dataclass(frozen=True)
 class GuardianLaunch:
     tool: str
     account: str
@@ -37,7 +42,7 @@ class GuardianLaunch:
     repo: Path
     channel: str
     channel_kind: str = ""
-    pairing: tuple[str, str] | None = None
+    pairing: Pairing | None = None
     session_id: str = ""
     thread: str = ""
     open_chat: bool = False
@@ -68,36 +73,6 @@ def hook_rule(tool: str, name: str) -> list[str]:
 
 def launch_path(home: Path, launch_id: str) -> Path:
     return run_folder(home) / f"{launch_id}.launch"
-
-
-def publish_launch(
-    launch: Path,
-    tool: str,
-    account: str,
-    *,
-    guardian: str,
-    repo: Path | None,
-    channel: str,
-    channel_kind: str = "",
-    pairing: tuple[str, str] | None = None,
-    session_id: str = "",
-    thread: str = "",
-    conversation_id: str = "",
-) -> None:
-    receipt: dict[str, str | tuple[str, str]] = {"tool": tool, "account": account, "launchId": launch.stem}
-    if guardian and repo is not None:
-        receipt.update(guardian=guardian, repo=str(resolve_directory(repo)), channel=channel)
-        if channel_kind:
-            receipt["channelKind"] = channel_kind
-        if pairing is not None:
-            receipt["pairing"] = pairing
-        if session_id:
-            receipt["sessionId"] = session_id
-        if conversation_id:
-            receipt["conversationId"] = conversation_id
-        if thread:
-            receipt["thread"] = thread
-    atomic_write_bytes(launch, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
 
 
 def _read_launch(home: Path, launch_id: str) -> dict[str, object]:
@@ -151,7 +126,17 @@ def read_guardian_launch(home: Path, launch_id: str) -> GuardianLaunch | None:
         repo = Path(repo)
         if repo.is_absolute():
             return GuardianLaunch(
-                tool, account, launch_id, guardian, resolve_directory(repo), channel, channel_kind, (pairing[0], pairing[1]) if pairing else None, session_id, thread, conversation_id=conversation_id
+                tool,
+                account,
+                launch_id,
+                guardian,
+                resolve_directory(repo),
+                channel,
+                channel_kind,
+                Pairing(pairing[0], pairing[1]) if pairing else None,
+                session_id,
+                thread,
+                conversation_id=conversation_id,
             )
     except (OSError, ValueError, TypeError):
         pass

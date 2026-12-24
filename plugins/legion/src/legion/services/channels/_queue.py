@@ -39,7 +39,7 @@ def read_batch(home: Path, max_tokens: int | None, warn: Callable[[str], None], 
     row = _channel.owned_channel(home, "channel", caller)
     assert caller is not None
     launch = caller
-    descriptor = _channel._descriptor(row.kind)
+    descriptor = _channel.channel_descriptor(row.kind)
     state = descriptor.states.get(launch.tool)
     filename = descriptor.receiver_pid_files.get(launch.tool)
     running = state and filename and _channel.read_receiver(channel_folder(state.folder, row.id, home) / filename, home)

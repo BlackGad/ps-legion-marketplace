@@ -63,6 +63,7 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 | `cli/reports/` | Reads typed service data and builds views. The command output sends the same data to JSON or draws the view. Interactive report pages use the same reads and diagnostics. |
 | `console/` | Measures and draws sections, lists, tables, facts and problems for terminal pages and plain text. The style module supplies colours, borders and marks. Tool descriptors supply their account colours. Pages group actions and use them for selection, keys and hints. [Console design](docs/design/console.md) |
 | `host/` | Service lifetime, per-user login start, local HTTP door and health. [Service design](docs/design/service.md) |
+| `services/launch/` | Plans an overseer start from a launch request, admits the session and conversation, then starts the account. Pairing and receiver setup live in `services/channels/`. |
 | `services/sessions/` | Session records, conversation IDs, activity and handoffs. |
 | `services/guardians/` | Guardian records, profiles, notes, selection and deletion. |
 | `services/post/` | Private letter packs and mailbox state for verified addresses. [Post design](docs/design/post.md) and [Telegram](docs/design/telegram.md) |
