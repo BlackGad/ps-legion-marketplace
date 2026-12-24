@@ -66,7 +66,7 @@ For changes, use `goals_write` or `backlog_write` and follow the fields listed f
 
 When you need to [add](strategy-writes.md#add), [reorder](strategy-writes.md#reorder), [pick up](strategy-writes.md#pick-up) or [close](strategy-writes.md#close) an item, open that write recipe.
 
-Use the file tools for Markdown companions and milestone evidence. Use the write tools for JSON, order and history indexes. Never edit them by hand. Writes and `legion repair` need a Guardian session with current reads of the base and the place. If a write says `open this repository through Legion: no Guardian launch for <repo>`, stop and tell the owner to open a Guardian through Legion; do not retry from a plain shell.
+Use the file tools for Markdown companions and milestone evidence. Use the write tools for JSON, order and history indexes. Never edit them by hand. Writes and `legion repair` need a Guardian session with current reads of the base and the place. If a tool says `no Guardian launch`, pass your call ID as `session`. If it is lost, follow the [start steps](takeover.md#launch-context) before retrying.
 
 If a write says `read <path> first`, read the affected work with the read that gives that file's tag (see above). If the refusal says `read the log from <tag>`, call `activity` from that tag. Then reread the affected work. When the refusal or log says `read fresh`, go straight to rereading. A file marked `(you saw no tag)` was outside your read, so read it with `goals show` for its goal before retrying. If the log or reread confirms a change, tell the owner in one line what changed and who made the change if the log gives a name. Then retry the adjusted change with fresh tags, drop it, or ask the other overseer.
 

@@ -39,7 +39,6 @@ from legion.core._stop_event import raise_stop
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.services.channels import _telegram
-from legion.services.sessions._overseer_requests import start_open_chat
 from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32
@@ -369,21 +368,6 @@ def test_stop_allows_with_a_zero_budget(tmp_path: Path, hook_startup: Path) -> N
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
     assert decision(run_command(hook_startup, "command", home, repo, STOP, expired=True)) == {}
-
-
-@pytest.mark.integration
-def test_stop_waits_in_an_open_chat_with_a_bound_conversation(tmp_path: Path, hook_startup: Path) -> None:
-    home, repo = make_repo(tmp_path, receipt=False)
-    seed_guardian(home, "river", "# River")
-    chat = start_open_chat(home, repo, "claude", guardian="river", thread="fixture-thread")
-    open_runs(home, repo)
-    event = {**STOP, "session_id": "fixture-thread"}
-    environment = {LAUNCH_ID: ""}
-    response = decision(run_command(hook_startup, "command", home, repo, event, environment))
-    assert response["decision"] == "block"
-    assert "Wait on run build-a and collect run build-b." in response["reason"]
-    assert chat.call_id not in response["reason"]
-    assert decision(run_command(hook_startup, "command", home, repo, {**event, "session_id": "unknown-thread"}, environment)) == {}
 
 
 @pytest.mark.integration

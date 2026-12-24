@@ -28,12 +28,7 @@ from legion.core._launch_record import (
 )
 from legion.core._place import Place, find_place
 from legion.core._reads import Reads
-from legion.core._session_store import (
-    list_sessions,
-    read_thread,
-    session_removed,
-    touch_session,
-)
+from legion.core._session_store import session_removed, touch_session
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -63,7 +58,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if event.get("stop_hook_active") is not False or event.get("agent_id"):
         return {}
     launch_id = environment.get(LAUNCH_ID, "")
-    launch = read_guardian_launch(home, launch_id) if launch_id else _open_chat_launch(home, event, deadline)
+    launch = read_guardian_launch(home, launch_id) if launch_id else None
     if launch is None or stop_raised(home):
         return {}
     rule = hook_rule(launch.tool, "turnEnd")
@@ -97,32 +92,6 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
     if context_messages and time.monotonic() < deadline:
         reasons.append(context_messages)
     return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
-
-
-def _open_chat_launch(home: Path, event: Mapping[str, object], deadline: float) -> GuardianLaunch | None:
-    # The hook ID can only find a session already bound to that tool's conversation.
-    if event.get("stopReason") == "end_turn":
-        thread = event.get("sessionId")
-    elif event.get("hook_event_name") == "Stop":
-        thread = event.get("session_id")
-    else:
-        return None
-    if not isinstance(thread, str) or not thread or time.monotonic() >= deadline:
-        return None
-    match = None
-    for session in list_sessions(home, lambda _: None):
-        if time.monotonic() >= deadline:
-            return None
-        if not session.open_launch_id or session.tool not in ("claude", "codex", "copilot"):
-            continue
-        rule = hook_rule(session.tool, "turnEnd")
-        if rule and event.get(rule[0]) == rule[1]:
-            with suppress(ValueError):
-                if read_thread(home, session.id) == thread:
-                    if match is not None:
-                        return None
-                    match = GuardianLaunch.from_open_chat(session)
-    return match
 
 
 def _session_places(home: Path, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:

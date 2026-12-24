@@ -63,6 +63,13 @@ def test_start_page_can_be_left_without_an_account_or_repository(monkeypatch: py
     assert not home.exists()
 
 
+def test_selecting_a_session_with_no_account_explains_how_to_copy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Review the work."]), "# River")
+    session = create_session(tmp_path, "river", "codex", "", tmp_path, open_chat=True)
+    assert run(["--home", str(tmp_path), "--session", session.id]) == 1
+    assert "Run `legion`, pick the session and choose an account. It continues from a copy of the handoff." in capsys.readouterr().err
+
+
 def test_start_page_keeps_sessions_visible_with_many_read_warnings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for index in range(12):
         folder = sessions_folder(tmp_path) / f"{index:04x}"

@@ -330,7 +330,7 @@ def _account_status(home: Path, settings: PersonalisationSettings | None, tools:
     return accounts, missing_wiki
 
 
-def _repository_handoff(home: Path, session_id: str, warnings: list[str]) -> HandoffState | None:
+def repository_handoff(home: Path, session_id: str, warnings: list[str]) -> HandoffState | None:
     if not session_id:
         return None
     part = read_handoff(home, session_id)
@@ -387,7 +387,7 @@ def status(repo: Path, home: Optional[Path] = None, *, check_uv: bool = True) ->
     with suppress(RepositoryError):
         caller = calling_guardian(home).session_id
     sessions = list_sessions(home, warnings.append) if guardians else []
-    repository = repository.model_copy(update={"handoff": _repository_handoff(home, caller, warnings)})
+    repository = repository.model_copy(update={"handoff": repository_handoff(home, caller, warnings)})
     activity: dict[str, list[StatusSession]] = {guardian: [] for guardian in guardians}
     visible = [session for session in sessions if session.guardian in activity]
     preview = visible[:5]

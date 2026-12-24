@@ -187,9 +187,8 @@ def calling_guardian(home: Path, repo: Path | None = None, *, launch_id: str | N
     except ValueError as error:
         raise RepositoryError(str(error), removed_session=isinstance(error, SessionRemovedError)) from None
     if launch is None:
-        if repo is not None:
-            raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
-        raise RepositoryError("no Guardian launch; open a Guardian through Legion")
+        message = f"no Guardian launch for {repo}" if repo is not None else "no Guardian launch"
+        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue from a copy of the handoff.")
     return launch
 
 

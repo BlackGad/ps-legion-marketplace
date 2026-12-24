@@ -16,7 +16,7 @@ import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import external_dispatch, reserve
 from launcher_fakes import only_on_path, write_executable
-from launch_fakes import authorize, register_launch
+from launch_fakes import register_launch, seed_guardian
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -30,6 +30,7 @@ from strategy_fixtures import (
     write_scaffold,
 )
 from test_dispatch import SESSION, DispatchBench
+from test_open_chat import attached
 from test_limits import (
     ACCOUNTS,
     Bench,
@@ -430,7 +431,8 @@ def test_member_connection_is_harmless(bench: Bench, monkeypatch: pytest.MonkeyP
     assert not list(bench.logs.iterdir())
 
 
-def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("open_chat", [False, True])
+def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_chat: bool) -> None:
     source = tmp_path / "input file.bin"
     source.write_bytes(b"\x00\xff\x01")
     arguments = {"action": "start", "request": dispatch.arguments("with-input", attachments=[str(source)])}
@@ -443,6 +445,13 @@ def test_mcp_dispatch_delivers_attachments_and_repeats(dispatch: DispatchBench, 
 
     async def check() -> None:
         async with create_connected_server_and_client_session(build(dispatch.home)) as session:
+            if open_chat:
+                monkeypatch.delenv("LEGION_LAUNCH_ID")
+                seed_guardian(dispatch.home, "guardian-a", "Review the work.")
+                started = await session.call_tool("overseer", {"guardian": "guardian-a", "path": str(dispatch.repo), "max_tokens": 0})
+                arguments["session"] = attached(started)
+                current = await session.call_tool("context", {"session": arguments["session"], "path": str(dispatch.repo), "max_tokens": 0})
+                assert not current.isError, current.content
             result = await session.call_tool("dispatch", arguments, meta={"threadId": SESSION}, progress_callback=on_progress)
             assert not result.isError, result.content
             assert result.structuredContent is not None
@@ -506,7 +515,7 @@ def test_mcp_dispatch_with_attachments_requires_overseer(dispatch: DispatchBench
     assert not (dispatch.temp / "starts").exists()
 
 
-def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_open_chat_can_write_strategy_and_repository_notes(tmp_path: Path) -> None:
     repo, home = tmp_path / "repo", tmp_path
     repo.mkdir()
     write_scaffold(repo)
@@ -522,7 +531,7 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
     run_git("config", "user.email", "fixture@example.invalid")
     run_git("add", "-A")
     run_git("commit", "--quiet", "-m", "Fixture")
-    authorize(repo, monkeypatch)
+    seed_guardian(home, "river", "Review the work.")
     head = run_git("rev-parse", "HEAD")
     write = {"action": "add", "item": {"title": "Idea", "origin": "owner", "reason": "Later"}, "intent": "Park the idea.", "tags": {}, "repo": str(repo)}
 
@@ -536,7 +545,22 @@ def test_guardian_can_write_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyP
             refusal = await session.call_tool("goals_write", goal)
             assert refusal.isError
             assert any(part.type == "text" and "item.status: not accepted" in part.text for part in refusal.content)
-            result = await session.call_tool("backlog_write", write)
+            started = await session.call_tool("overseer", {"guardian": "river", "path": str(repo), "max_tokens": 0})
+            call_id = attached(started)
+            goal = {**goal, "item": {"title": "A goal"}, "session": call_id}
+            del goal["repo"]
+            unread = await session.call_tool("goals_write", goal)
+            assert unread.isError
+            assert "<call ID>" in str(unread.content)
+            assert call_id not in str(unread.content)
+            assert not (await session.call_tool("context", {"session": call_id, "path": str(repo), "max_tokens": 0})).isError
+            added = await session.call_tool("goals_write", goal)
+            assert not added.isError, added.content
+            note = await session.call_tool("context_write", {"session": call_id, "action": "add", "text": "Review every change."})
+            assert not note.isError, note.content
+            place = await session.call_tool("context", {"session": call_id, "path": str(repo), "max_tokens": 0})
+            assert "Review every change." in str(place.content)
+            result = await session.call_tool("backlog_write", {**write, "session": call_id})
             assert not result.isError, result.content
             assert result.structuredContent is not None
             assert result.structuredContent["item"]["status"] == "open"

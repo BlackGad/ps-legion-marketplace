@@ -1886,7 +1886,7 @@ def test_write_without_a_guardian_launch_is_refused_through_mcp(shared_repo: Pat
     arguments = IDEA if tool == "backlog_write" else {"action": "add", "item": {"title": "Follow up"}, "target": {"kind": "goal"}, "intent": "Follow up on this", "tags": {}}
     other_launch(shared_repo, monkeypatch, "none")
     before = snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")
-    mcp_refuse(shared_repo, tool, f"open this repository through Legion: no Guardian launch for {shared_repo}", **arguments)
+    mcp_refuse(shared_repo, tool, f"no Guardian launch for {shared_repo}", **arguments)
     assert (snapshot(shared_repo), git(shared_repo, "rev-parse", "HEAD")) == before
 
 

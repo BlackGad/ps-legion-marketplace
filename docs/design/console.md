@@ -142,7 +142,7 @@ Each interactive page that shows something has a command with the same view:
 | Guardians | `legion guardian list` | **Built**, with `--json` |
 | Inbox | `legion inbox list` | Not built |
 
-The session list includes sessions started in open chats. If the app did not identify an account, the account is blank. Opening that session from the console offers to copy its handoff to a selected account.
+The session list includes sessions started in open chats. Their account is blank. Select one in bare `legion` to continue from a copy of the handoff on a chosen account.
 
 The session list shows short ID, Guardian name, title, account, folder and last activity, with pinned sessions first and each group ordered by most recent activity. When the Guardian name is unavailable, the ID stands in. Text shows the age, such as “active 20 min ago” or “active yesterday”. JSON gives the Guardian ID and name, full folder path, full title and exact timestamp. The Guardian list shows each Guardian's ID, name, up to three duties on separate lines, a count of any further duties, and newest session activity. Long duties end after a whole word when one fits. If the first word is too long, the list shows the start of it. JSON includes every full duty. A Guardian with a broken record keeps its row and a repair hint.
 

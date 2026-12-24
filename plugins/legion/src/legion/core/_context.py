@@ -62,6 +62,9 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
     if not launch.open_chat:
         channel = f"Connected channel: {launch.channel}." if launch.channel else "Console only: no channel connected."
         session += f"\n{channel}"
+    reread = "After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work."
+    if launch.open_chat:
+        reread += " Pass your call ID as session. Keep it, with your short ID, in any summary of this chat."
     return build_base_pack(
         home,
         launch.guardian,
@@ -70,11 +73,16 @@ def overseer_pack(home: Path, launch: GuardianLaunch, place: Place | None = None
         session=session,
         handoff=_handoff_summary(home, launch) if show_extras else "",
         knowledge=knowledge,
-        reread="After your tool shortens the conversation, reread the base and your current place from page 1 before continuing work.",
+        reread=reread,
     )
 
 
-def context_call(path: Path | None = None) -> str:
+def context_call(path: Path | None = None, *, open_chat: bool = False) -> str:
+    if open_chat:
+        arguments = {"session": "<call ID>"}
+        if path is not None:
+            arguments["path"] = str(path)
+        return f"`context({json.dumps(arguments, ensure_ascii=False)})`"
     if path is None:
         return "`context({})` or `legion mcp context`"
     return f"""`context({json.dumps({"path": str(path)}, ensure_ascii=False)})` or `legion mcp context -p path "{path}"`"""
@@ -99,4 +107,4 @@ def required_reads(home: Path, launch: GuardianLaunch, places: list[Place], *, h
         problems.extend(unreadable)
 
     missing = reads.missing({key: pack.read_tag for key, pack in packs.items() if not pack.unreadable}, hours)
-    return [context_call(places_by_key[key].worktree if key else None) for key in packs if key in missing]
+    return [context_call(places_by_key[key].worktree if key else None, open_chat=launch.open_chat) for key in packs if key in missing]

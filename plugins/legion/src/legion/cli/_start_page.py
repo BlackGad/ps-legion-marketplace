@@ -211,6 +211,4 @@ def launch_selected(
         if interactive_page and not started:
             accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
             raise LaunchRefused(message, accounts=accounts) from None
-        if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
-            message = message.removesuffix(".") + ", so restore it before continuing."
         raise ClickException(message) from None

@@ -3,8 +3,6 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from filelock import FileLock
-
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardian_view import GUARDIAN_COLUMNS, guardian_cells
 from legion.cli._new_session_page import NewSessionPage
@@ -20,7 +18,6 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core._guardian_row import GuardianRow
 from legion.core._guardian_store import create_guardian
-from legion.core._home import guardians_lock
 from legion.services.channels._guardian_choice import GuardianChoice
 
 
@@ -77,8 +74,7 @@ class GuardiansPage:
         def finish(choice: GuardianChoice, _first: bool) -> str:
             assert choice.identity is not None
             assert choice.profile is not None
-            with FileLock(guardians_lock(self.home)):
-                create_guardian(self.home, choice.identity, choice.profile)
+            create_guardian(self.home, choice.identity, choice.profile)
             return choice.id
 
         return self.new_session.ask_identity(None, finish, first=False, heading="New Guardian")

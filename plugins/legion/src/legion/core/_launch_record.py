@@ -16,7 +16,6 @@ from legion.core._home import (
     owner_path_safe,
     resolve_directory,
     run_folder,
-    same_path,
 )
 from legion.core._plugin import tool_file
 from legion.core._session import CALL_ID_PATTERN, Session, activity_text
@@ -37,6 +36,7 @@ MEMBER = "Legion members do not use MCP tools"
 REFUSAL = "This chat cannot use that Guardian session. Use the call ID from overseer, or ask the owner which session to start."
 REATTACH = "This call ID is not for this launch. Call `overseer({})` to attach to this chat's own session."
 OPEN_CHAT_LIMITS = "This chat has no channel, and a waiting letter cannot wake it."
+OPEN_CHAT_WAIT = "Legion cannot remind this chat at the end of a turn. Wait for each run you start, and collect it. Legion can show a reminder when you call a Guardian tool again."
 
 
 @dataclass(frozen=True)
@@ -82,9 +82,9 @@ def resolve_guardian_call(home: Path, environment: Mapping[str, str], session: s
     if is_member(environment):
         raise ValueError(MEMBER)
     identifier = environment.get(LAUNCH_ID, "") if launch_id is None else launch_id
-    if identifier:
-        launch = read_guardian_launch(home, identifier)
-        if session and (launch is None or not CALL_ID_PATTERN.fullmatch(session) or not compare_digest(session, launch.call_id)):
+    launch = read_guardian_launch(home, identifier) if identifier else None
+    if launch is not None:
+        if session and (not CALL_ID_PATTERN.fullmatch(session) or not compare_digest(session, launch.call_id)):
             raise ValueError(REATTACH)
     elif session:
         if not CALL_ID_PATTERN.fullmatch(session):
@@ -104,13 +104,6 @@ def resolve_guardian_call(home: Path, environment: Mapping[str, str], session: s
     if launch and launch.session_id:
         if session_removed(home, launch.session_id):
             raise SessionRemovedError(launch.session_id)
-        if not launch.open_chat and launch.call_id:
-            try:
-                record = read_session(home, launch.session_id)
-            except ValueError:
-                raise ValueError(REFUSAL) from None
-            if record.guardian != launch.guardian or record.tool != launch.tool or record.account != launch.account or not same_path(record.folder, launch.repo):
-                raise ValueError(REFUSAL)
         touch_session(home, launch.session_id)
     return launch
 

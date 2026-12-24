@@ -40,6 +40,7 @@ from legion.services.sessions._overseer_requests import overseer_launch
 from legion.services.status._remember import remember
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
+from strategy_fixtures import track_scaffold
 
 
 def answer(result: CallToolResult) -> str:
@@ -48,6 +49,7 @@ def answer(result: CallToolResult) -> str:
 
 def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
+    track_scaffold(tmp_path)
     seed_guardian(home, "river", "Review the work.")
     session = create_session(home, "river", "codex", "account-a", tmp_path)
     identifier = "a" * 32
@@ -58,6 +60,11 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
 
     async def exercise(expected: str) -> None:
         async with create_connected_server_and_client_session(build(home)) as client:
+            assert not (await client.call_tool("status", {"repo": str(tmp_path)})).isError
+            assert not (await client.call_tool("goals", {"action": "list", "repo": str(tmp_path)})).isError
+            progress = await client.call_tool("dispatch", {"action": "progress", "id": "missing-run"})
+            assert progress.isError
+            assert "missing-run" in answer(progress)
             assert expected in answer(await client.call_tool("context"))
             result = await client.call_tool("overseer")
             assert result.isError
@@ -190,7 +197,7 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert "Run `legion`" in answer(outside)
 
             monkeypatch.setenv("LEGION_LAUNCH_ID", current)
-            attached = await client.call_tool("overseer")
+            attached = await client.call_tool("overseer", {"path": str(folder)})
             assert not attached.isError
             start = answer(attached).splitlines()[0]
             call_id = start.split("`")[1]
