@@ -33,7 +33,7 @@ flowchart LR
     CLI["legion CLI"] -->|install, launch, status| Session
 ```
 
-The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)).
+The brief, attachments and checkout supply everything a member needs ([member boundary](docs/design/members.md)). The planned limits on what a member can do on the owner's computer are in [Safety of agents](docs/design/safety.md) and are not built.
 
 The owner opens the start page with `legion`. They choose a recent session or start a new one in a repository. The tool receives the Guardian’s supported channels. Where the tool provides a startup hook, it tells the session which mode it is in. The overseer splits the request into tasks, starts members with the `dispatch` MCP tool, collects and closes each dispatch, reviews the diff with a different agent and delivers through a pull request.
 

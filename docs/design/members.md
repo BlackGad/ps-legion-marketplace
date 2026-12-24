@@ -85,6 +85,8 @@ environment, so either one alone is enough to apply the boundary.
 - **What the markers are for.** They keep a member that follows its
   instructions from acting as the overseer by mistake. The placement and
   the account's own permissions limit what a process can reach.
+  [Safety of agents](safety.md) describes the planned limits for local
+  members, which are not built.
 - **Server checks.** The server checks every tool call before validating
   arguments, including calls on an existing connection.
 - **No launch receipt.** Either member marker blocks issuing or using a
