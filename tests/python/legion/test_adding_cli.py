@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import os
 import re
@@ -22,6 +21,7 @@ import test_repository
 import test_tools_index
 from cli_runner import run
 from click.testing import CliRunner
+from app_fakes import make_link
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
@@ -99,9 +99,6 @@ from legion.services.stores import Stores
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
 from strategy_fixtures import write_orchestrated_scaffold
-
-if sys.platform == "win32":
-    pass
 
 generator = test_tools_index.generator
 code_repo_template = test_repository.code_repo_template
@@ -326,10 +323,7 @@ def test_catalog_refuses_inconsistent_plugin_copy(sample: Agent, packaged_fixtur
 def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
     skill = packaged_fixture / "plugins/legion/skills/legion-fixture"
     target = skill.rename(tmp_path / "outside-skill")
-    try:
-        make_link(skill, target)
-    except (OSError, NotImplementedError):
-        pytest.skip("directory links are unavailable")
+    make_link(skill, target)
     try:
         with pytest.raises(ValueError, match="update Legion and restart"):
             build_member_pack(sample.tool)

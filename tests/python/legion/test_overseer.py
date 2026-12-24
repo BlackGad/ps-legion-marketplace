@@ -69,9 +69,6 @@ from settings_fakes import save_settings
 from strategy_fixtures import write_strategy
 from waiting import eventually
 
-if sys.platform == "win32":
-    pass
-
 TELEGRAM_SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 THREAD = "12345678-1234-1234-1234-123456789abc"
 

@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import os
 import runpy
@@ -12,6 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from cli_runner import run
+from app_fakes import make_link
 from container_fakes import SAFE_IMAGE, Containers
 from legion.core import _plugin, _settings_io
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor

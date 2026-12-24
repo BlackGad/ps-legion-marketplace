@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import io
 import json
 import os
@@ -11,6 +10,7 @@ from pathlib import Path
 import pytest
 from cli_runner import run
 from cli_runner import terminal as terminal_keys
+from app_fakes import make_link
 from launch_fakes import seed_guardian
 from launcher_fakes import recording_cli
 from legion.core import _validate

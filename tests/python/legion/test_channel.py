@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import builtins
 import io
 import json
@@ -13,6 +12,7 @@ from typing import Any
 import pytest
 from cli_runner import run
 from fake_cli import write_shim
+from app_fakes import make_link
 from launch_fakes import seed_guardian
 from launcher_fakes import only_on_path
 from legion.core import _validate
@@ -21,9 +21,6 @@ from legion.core._launch_record import LAUNCH_ID, launch_path, publish_launch
 from legion.services.channels import _channel
 from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
-
-if sys.platform == "win32":
-    pass
 
 SETUP = "restore this bot's token privately. For a new binding, run legion --pair <id> on an eligible pairing account, save the token in the named file, then run it again"
 GIT = shutil.which("git")

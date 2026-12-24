@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import os
 import subprocess
 import sys
@@ -8,6 +7,7 @@ from shutil import which
 import pytest
 from legion.core import _exchange_archive
 from legion.services.dispatch import DispatchError, _target_git, _exchange
+from app_fakes import make_link
 
 if sys.platform == "win32":
     import win32con

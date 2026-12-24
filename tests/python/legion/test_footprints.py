@@ -1,15 +1,11 @@
-from app_fakes import make_link
 import json
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
 from legion.services.repository import _footprints
-
-if sys.platform == "win32":
-    pass
+from app_fakes import make_link
 
 
 def test_add_records_home_relative_path_and_merges_owners(tmp_path: Path) -> None:

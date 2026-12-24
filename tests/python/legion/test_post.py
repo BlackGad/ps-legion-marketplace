@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import hashlib
 import os
 import shutil
@@ -26,10 +25,7 @@ from legion.services.post import (
     PostError,
     register_post,
 )
-
-if sys.platform == "win32":
-    pass
-
+from app_fakes import make_link
 
 _DAY = 24 * 60 * 60
 _MIB = 1024**2

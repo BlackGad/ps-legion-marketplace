@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import hashlib
 import io
 import json
@@ -21,6 +20,7 @@ import anyio
 import psutil
 import pytest
 from click.testing import CliRunner
+from app_fakes import make_link
 from conftest import REPO
 from container_fakes import FAKE_DOCKER, Containers, _script
 from dispatch_fakes import hold_attachment_open, reserve
@@ -81,9 +81,6 @@ from test_lifecycle import Lifecycle
 from test_lifecycle import lifecycle as lifecycle_fixture
 from test_limits import copilot_quota, copilot_replies
 from waiting import eventually
-
-if sys.platform == "win32":
-    pass
 
 pytestmark = pytest.mark.integration
 

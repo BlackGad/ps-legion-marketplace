@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import shutil
 import subprocess
@@ -9,6 +8,7 @@ from threading import Barrier, Event
 
 import pytest
 from cli_runner import run
+from app_fakes import make_link
 from launch_fakes import fixture_caller, read_contexts, register_launch
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID, launch_path, read_guardian_launch
@@ -23,9 +23,6 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status._remember import MemoryScope, remember
 from legion.services.stores import Stores
 from waiting import eventually
-
-if sys.platform == "win32":
-    pass
 
 pytest_plugins = ["status_parity"]
 

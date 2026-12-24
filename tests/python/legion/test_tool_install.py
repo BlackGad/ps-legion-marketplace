@@ -1,5 +1,3 @@
-from app_fakes import make_link
-
 # CLI tool installs against fakes: no real winget, npm, installer or download, and no real PATH or registry.
 import hashlib
 import json
@@ -24,9 +22,7 @@ from legion.services.repository._footprints import read as read_footprints
 from legion.core._run import RunResult
 from legion.core._settings_models import InstallRecipe, ToolDescriptor
 from legion.services.installation._tool_install import ToolInstaller, ToolInstallError
-
-if os.name == "nt":
-    pass
+from app_fakes import make_link
 
 REPO = Path(__file__).resolve().parents[3]
 SOURCES: dict[str, Any] = json.loads((REPO / "tests/fixtures/install/sources.json").read_text(encoding="utf-8"))

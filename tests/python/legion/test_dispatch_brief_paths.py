@@ -1,13 +1,9 @@
-from app_fakes import make_link
-import sys
 from pathlib import Path
 
 import pytest
 
 from legion.services.dispatch._brief_paths import unseen_path
-
-if sys.platform == "win32":
-    pass
+from app_fakes import make_link
 
 
 @pytest.mark.parametrize(

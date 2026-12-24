@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import os
 import re
@@ -21,6 +20,7 @@ from uuid import UUID
 import psutil
 import pytest
 from click.testing import CliRunner
+from app_fakes import make_link
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
 from fake_cli import write_shim
 from filelock import FileLock
@@ -70,9 +70,6 @@ from mcp_protocol_fake import Connection
 from ssh_fake import Workers
 from strategy_fixtures import write_orchestrated_scaffold
 from waiting import WaitTimeoutError, eventually
-
-if sys.platform == "win32":
-    pass
 
 pytestmark = pytest.mark.integration
 

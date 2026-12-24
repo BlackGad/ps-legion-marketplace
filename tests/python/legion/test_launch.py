@@ -278,14 +278,14 @@ def test_linked_channel_folder_none_folder_or_token_file_refuses_before_start(tm
     outside.mkdir()
     token = outside / ".env"
     token.touch()
-    try:
-        if item == "token":
-            (parent / "main").mkdir()
+    if item == "token":
+        (parent / "main").mkdir()
+        try:
             (parent / "main/.env").symlink_to(token)
-        else:
-            make_link(parent / ("main" if item == "channel" else ".none"), outside)
-    except OSError as error:
-        pytest.skip(f"symlinks unavailable: {error}")
+        except OSError as error:
+            pytest.skip(f"symlinks unavailable: {error}")
+    else:
+        make_link(parent / ("main" if item == "channel" else ".none"), outside)
     args = ["--home", str(tmp_path), "--repo", str(tmp_path), "--account", "claude-a"]
     if item == "none":
         args += ["--no-channel"]

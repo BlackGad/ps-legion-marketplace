@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import os
 import shutil
 import stat
@@ -9,13 +8,11 @@ from typing import Literal, Optional
 import pytest
 from click.testing import CliRunner
 
+from app_fakes import make_link
 from launch_fakes import seed_guardian
 from legion.cli import main
 from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
-
-if sys.platform == "win32":
-    pass
 
 FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/history/.gitkeep")
 MODES = ("private", "shared")

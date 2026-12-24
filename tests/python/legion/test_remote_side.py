@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import io
 import json
 import runpy
@@ -17,6 +16,7 @@ from types import SimpleNamespace
 import fake_cli
 import pytest
 from click.testing import CliRunner, Result
+from app_fakes import make_link
 from launcher_fakes import only_on_path, write_executable
 from ssh_fake import (
     SYSTEM,
@@ -37,9 +37,6 @@ from legion.services.installation import _user_path
 from legion.services.lifecycle import _plugins
 from legion.services.runs._named_run import NamedRun, RunRefusalError
 from legion.services.workers import _remote, run
-
-if sys.platform == "win32":
-    pass
 
 PROTOCOL = str(EXCHANGE_PROTOCOL)
 TOKEN = "a" * 32

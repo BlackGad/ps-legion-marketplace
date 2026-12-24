@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import sys
 import tempfile
@@ -7,6 +6,7 @@ from subprocess import CompletedProcess
 from types import SimpleNamespace
 
 import pytest
+from app_fakes import make_link
 from container_fakes import Containers, _script
 from launcher_fakes import only_on_path
 from test_lifecycle import Lifecycle
@@ -19,9 +19,6 @@ from legion.services.dispatch import _contained
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits._pool import enroll_identity, pinned_identity_matches
 from legion.services.workers import _container
-
-if sys.platform == "win32":
-    pass
 
 lifecycle = lifecycle_fixture
 

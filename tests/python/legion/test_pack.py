@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import re
 import sys
 from pathlib import Path
@@ -14,9 +13,7 @@ from legion.services.context._pack import (
 )
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import GuardianStore
-
-if sys.platform == "win32":
-    pass
+from app_fakes import make_link
 
 
 @pytest.fixture

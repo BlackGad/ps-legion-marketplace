@@ -1,4 +1,3 @@
-from app_fakes import make_link
 from pathlib import Path
 
 import os
@@ -7,19 +6,18 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from app_fakes import make_link
 from conftest import Fence
 
 from legion.core._home import (
     tree_has_reparse,
     full_path,
+    hint_needs_home,
     is_under,
     owner_path_safe,
     resolve_directory,
     same_path,
 )
-
-if sys.platform == "win32":
-    pass
 
 
 def test_resolved_containment_follows_links_and_respects_directory_boundaries(fence: Fence) -> None:
@@ -41,6 +39,14 @@ def test_resolved_containment_follows_links_and_respects_directory_boundaries(fe
     escape = scratch / "escape"
     make_link(escape, fence.outside)
     assert not is_under(resolve_directory(escape), physical)
+
+
+def test_linked_login_home_needs_no_home_in_hints(fence: Fence, monkeypatch: pytest.MonkeyPatch) -> None:
+    linked_home = fence.root / "linked"
+    make_link(linked_home, fence.home)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(linked_home))
+    assert not hint_needs_home(fence.home)
 
 
 def test_lexical_path_checks_keep_links_visible(tmp_path: Path) -> None:

@@ -1,6 +1,4 @@
-from app_fakes import make_link
 import json
-import sys
 import tarfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -21,9 +19,7 @@ from legion.services.runs._entry import (
     supervise,
 )
 from legion.services.runs._named_run import Launch, MemberCommand
-
-if sys.platform == "win32":
-    pass
+from app_fakes import make_link
 
 TOKEN = "0123456789abcdef" * 2
 COMMIT = "a" * 40

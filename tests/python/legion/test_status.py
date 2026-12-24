@@ -1,4 +1,3 @@
-from app_fakes import make_link
 import json
 import os
 import shutil
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from cli_runner import run
+from app_fakes import make_link
 from dispatch_fakes import JOURNAL_INTENT, reserve
 from launch_fakes import register_launch, seed_guardian
 from legion.core import _validate
@@ -30,9 +30,6 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.status import status
 from legion.services.stores import Stores
 from strategy_fixtures import GOAL, seed
-
-if sys.platform == "win32":
-    pass
 
 pytest_plugins = ["status_parity"]
 
