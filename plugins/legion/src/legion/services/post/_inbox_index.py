@@ -68,10 +68,9 @@ class InboxIndex:
 
     def delete(self, at: float, cutoff: float, *, selection: InboxSelection | None = None, read_at: float = 0) -> list[str]:
         with self.connection() as db:
-            db.execute("PRAGMA secure_delete = ON")
             with closing(
                 db.execute(
-                    """UPDATE letters SET state = 'expired'
+                    """DELETE FROM letters
                     WHERE ((:id IS NULL AND state = 'done' AND done_at <= :read_at)
                         OR (letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision))
                     AND state <> 'expired' AND (done_at IS NULL OR done_at > :cutoff)
@@ -88,14 +87,4 @@ class InboxIndex:
                 "UPDATE outside_receipts SET saved_at = ? WHERE channel = ? AND message_id = ?",
                 ([at, row["source_channel"], row["message_id"]] for row in rows if row["source_channel"] is not None),
             )
-            ids = [row["letter_id"] for row in rows]
-            db.executemany(
-                """UPDATE letters SET source = '', source_session = '', source_name = NULL, topic_name = NULL, source_channel = NULL,
-                   source_topic = NULL, source_epoch = NULL, what_comes_in = NULL, authority = 'information', answer_missing = 0,
-                   destination = '{}', destination_key = '', original_destination = NULL, original_reply = NULL, waiting_since = NULL,
-                   message_id = '', reply_to = NULL, reply_session = NULL, first_line = '', manifest_digest = '', size = 0,
-                   taken_guardian = NULL, taken_session = NULL, taken_conversation = NULL, taken_at = NULL, done_at = 0, note = NULL
-                   WHERE letter_id = ?""",
-                ([letter_id] for letter_id in ids),
-            )
-        return ids
+        return [row["letter_id"] for row in rows]

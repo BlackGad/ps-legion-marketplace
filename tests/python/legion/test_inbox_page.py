@@ -198,6 +198,19 @@ def test_finished_filter_and_bulk_delete_include_hidden_letters(monkeypatch: pyt
     assert not post.inbox_envelopes(finished=True)
 
 
+def test_the_next_finished_letter_is_chosen_after_a_deletion(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
+    post: MailStore = app.state.mail
+    session = Stores(inbox.client.home).sessions.create_session("keeper", "codex", "fixture-account", inbox.client.home)
+    reader = Reader("keeper", session.id, session.conversations[0].id)
+    for index in (1, 2):
+        letter_id = send(post, f"m{index}", destination=Mailbox(guardian="keeper"))
+        post.take(reader, letter_id)
+        post.finish(reader, letter_id)
+    with terminal(monkeypatch, "xyes\r" * 2 + ESC, rows=32):
+        inbox.show(InboxRequest(action="finished"))
+    assert not post.inbox_envelopes(finished=True)
+
+
 def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app: FastAPI, inbox: InboxPage) -> None:
     monkeypatch.chdir(tmp_path)
     post: MailStore = app.state.mail
@@ -211,15 +224,16 @@ def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     assert (tmp_path / "file.bin").read_bytes() == payload
 
 
-def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage, launch_file: Mock) -> None:
+@pytest.mark.parametrize("hidden", [" " * 60, "x" * 3000])
+def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage, launch_file: Mock, hidden: str) -> None:
     post: MailStore = app.state.mail
     payload = b"Fixture"
-    attachment = part(payload).model_copy(update={"display_name": "invoice.pdf" + " " * 60 + ".exe"})
+    attachment = part(payload).model_copy(update={"display_name": f"invoice.pdf{hidden}.exe"})
     send(post, manifest=Manifest(text="Work", parts=[attachment]), chunks=[payload])
     open_file = "\r" + DOWN + "\r" + DOWN + "\r"
     with terminal(monkeypatch, open_file + "no\r" + ESC * 2, rows=25) as screen:
         inbox.show()
-    assert "invoice.pdf .exe" in screen.getvalue()
+    assert ".exe" in screen.getvalue().partition("Open this file?")[2]
     assert "Opening a file can run a program" in screen.getvalue()
     launch_file.assert_not_called()
 

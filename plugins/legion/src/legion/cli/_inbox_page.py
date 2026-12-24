@@ -166,7 +166,7 @@ class InboxPage:
             if result is None:
                 return InboxResult(selected=letter_id)
             if result.changed:
-                return InboxResult(selected=letter_id, message=result.message, changed=True)
+                return InboxResult(selected=result.selected, message=result.message, changed=True)
             selected, message = result.selected, result.message
 
     def letter_page(self, letter: InboxLetter, *, message: str = "", now: datetime | None = None) -> Page[InboxResult]:
@@ -178,7 +178,7 @@ class InboxPage:
         if row.state == "taken":
             actions.append(Action("put-back", Cell("Put it back", role="hint"), partial(self.change, row, "put_back"), enter="Put back"))
         for part in letter.manifest.parts:
-            actions.append(Action(f"file:{part.part_id}", Cell(f"File: {safe_text(part.display_name)}", role="hint"), partial(self.file, row.letter_id, part), enter="Open or save"))
+            actions.append(Action(f"file:{part.part_id}", Cell(f"File: {safe_text(' '.join(part.display_name.split()))}", role="hint"), partial(self.file, row.letter_id, part), enter="Open or save"))
         for reply in letter.replies:
             actions.append(Action(f"reply:{reply.letter_id}", Cell(f"Reply: {subject(reply)}", role="hint"), partial(self.open_row, reply.letter_id), enter="Open"))
         actions.append(Action("delete", Cell("Delete this letter", role="danger"), partial(self.delete_row, row), enter="Delete"))
@@ -233,6 +233,8 @@ class InboxPage:
             message = f"This letter is waiting for {guardian_name(current.destination.guardian, self.names)}. Nothing was changed."
         else:
             message = "This letter is waiting again. Nothing was changed."
+        if change.changed and query.action in ("delete", "delete_finished"):
+            selected = ""
         return InboxResult(selected=selected, changed=change.changed, message=message)
 
     def choose(self, title: str, options: dict[str, str], *, selected: str = "") -> str | None:

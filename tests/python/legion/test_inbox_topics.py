@@ -29,6 +29,8 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
         channel.establish_topics()
         message = OutsideMessage(id="from-outside", topic="talk", writer="owner", place="paired", sender="Named sender", written_at=clock.now)
         manifest = Manifest(text="Fixture private incoming text")
+        for number in range(18):
+            channel.bring(message.model_copy(update={"id": f"other-{number}"}), Manifest(text=f"Another letter {number}"))
         original = channel.bring(message, manifest)
         letter_id = original.letter_id
         assert letter_id
@@ -53,9 +55,8 @@ def test_giving_topic_letters_preserves_the_original_topic_without_passing_owner
         assert channel.bring(message, manifest) == original
         with pytest.raises(PostError, match="Letter not found"):
             post.inbox_letter(letter_id)
-        assert not post.inbox_envelopes()
+        assert len(post.inbox_envelopes()) == 18
         folder = tmp_path / ".legion/service/post"
         assert not (folder / f"pack-{letter_id}").exists()
         index = (folder / "index.sqlite3").read_bytes()
         assert manifest.text.encode() not in index
-        assert b"Named sender" not in index

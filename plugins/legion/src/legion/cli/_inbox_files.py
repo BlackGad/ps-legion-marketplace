@@ -20,6 +20,8 @@ class InboxFiles:
 
     def open(self, letter_id: str, part: Part) -> str:
         name = " ".join(part.display_name.split())
+        if len(name) > 160:
+            name = f"{name[:80]}…{name[-80:]}"
         box = DangerBox("Open this file?", {"File": safe_text(name)}, "Opening a file can run a program on this computer.", "open")
         if not confirm_danger(box, color=self.color):
             return ""

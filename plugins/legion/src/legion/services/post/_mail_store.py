@@ -312,8 +312,7 @@ class MailStore:
     def _inbox_delete(self, *, selection: InboxSelection | None = None, read_at: float = 0) -> bool:
         ids = self._index.inbox.delete(self._clock(), self._cleanup(), selection=selection, read_at=read_at)
         for letter_id in ids:
-            # The index already hides the pack. Cleanup retries if Windows holds an open file.
+            # The next start removes files that Windows still holds open.
             with suppress(OSError, PostError):
                 self._files.discard(letter_id)
-                self._index.forget(letter_id)
         return bool(ids)

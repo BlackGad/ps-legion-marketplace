@@ -349,7 +349,7 @@ Three days after a letter is done, Post deletes it with its text, files and reco
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
+Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. A file that the owner opened from the letter stays in Legion's temp folder until the next file is opened. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
 
 ## Addresses and access
 

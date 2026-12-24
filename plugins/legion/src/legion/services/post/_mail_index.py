@@ -166,6 +166,7 @@ class MailIndex:
             uri = f"{self.uri}c" if create else self.uri
             with closing(sqlite3.connect(uri, uri=True)) as db, db:
                 db.row_factory = sqlite3.Row
+                db.execute("PRAGMA secure_delete = ON")
                 db.create_function("inbox_revision", 3, inbox_revision, deterministic=True)
                 yield db
         except sqlite3.Error as error:
