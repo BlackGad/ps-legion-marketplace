@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Optional
 
 from legion.core import _settings_io
 from legion.core._apply import Plan, Say, Step
-from legion.services.accounts import _launchers
 from legion.core._home import (
     full_path,
     owner_path_safe,
@@ -25,6 +24,7 @@ from legion.core._settings_models import (
     ssh_selector,
 )
 from legion.core._validate import load_tool_descriptor, settings_issues
+from legion.services.accounts import _launchers
 from legion.services.foundry import (
     FoundryRecipe,
     _discovery,
@@ -62,9 +62,18 @@ def _check_id(account: str) -> None:
         raise AccountError(f"id '{account}' must match ^{NAME_PATTERN}$")
 
 
-def _find(settings: PersonalisationSettings, account: str) -> Optional[Agent]:
-    matches = [agent for agent in settings.agents if agent.id == account]
-    return matches[0] if matches else None
+def _find(settings: PersonalisationSettings, account: str, tool: str | None = None) -> Agent | None:
+    return next((agent for agent in settings.agents if agent.id == account and (tool is None or agent.tool == tool)), None)
+
+
+def require_agent(settings: PersonalisationSettings, account: str, tool: str | None = None) -> Agent:
+    agent = _find(settings, account, tool) or _find(settings, account)
+    if agent is None:
+        raise AccountError(f"unknown account '{account}'")
+    worker = resolve_worker(settings, agent.worker)
+    if worker.kind != "local":
+        raise AccountError(_launchers.nonlocal_refusal(agent, worker.alias))
+    return agent
 
 
 def check_new_id(settings: PersonalisationSettings, account: str) -> None:

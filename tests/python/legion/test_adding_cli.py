@@ -19,9 +19,9 @@ import psutil
 import pytest
 import test_repository
 import test_tools_index
+from app_fakes import make_link
 from cli_runner import run
 from click.testing import CliRunner
-from app_fakes import make_link
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
@@ -58,7 +58,6 @@ from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
-from legion.services.channels import _overseer
 from legion.services.context._context import context_call, read_prompt
 from legion.services.context._pack import build_base_pack, build_member_pack
 from legion.services.dispatch import (
@@ -81,6 +80,10 @@ from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.installation import _update
+from legion.services.launch import _start
+from legion.services.launch._plan import LaunchPlan
+from legion.services.launch._request import LaunchRequest
+from legion.services.launch._session import prepare_continuation
 from legion.services.lifecycle import _catalog, _lifecycle, _plugins
 from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
@@ -843,7 +846,7 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("packaged_fixture")
-def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path) -> None:
     home = tmp_path
     repo = rules_repo
     for name in REQUIRED_FILES:
@@ -856,14 +859,10 @@ def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules
     SessionStore(home).save_conversation_thread(stored.id, stored.conversations[0].id, session)
     SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
 
-    def start(folder: Path, launch: _overseer.Launch, **_options: object) -> int:
-        assert folder == repo
-        assert launch.session_id == stored.id
-        assert launch.arguments == ["reopen", session]
-        return 0
-
-    monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.continue_session(Stores(home), stored.id) == 0
+    launch = prepare_continuation(LaunchRequest(repo), stored.id, Stores(home))
+    assert launch.folder == repo
+    assert launch.session_id == stored.id
+    assert launch.arguments == ["reopen", session]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
@@ -1139,8 +1138,8 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    captured: list[_overseer.Launch] = []
-    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: captured.append(launch) or 0)
+    captured: list[LaunchPlan] = []
+    monkeypatch.setattr(_start, "start_launch", lambda launch, **_options: captured.append(launch) or 0)
     assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id, "--no-channel"]) == 0
     (launch,) = captured
     assert launch.arguments == []

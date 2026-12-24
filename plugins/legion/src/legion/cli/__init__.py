@@ -34,6 +34,7 @@ from legion.mcp._bridge import (
 
 if TYPE_CHECKING:
     from legion.cli.reports._report import Report
+    from legion.services.launch._request import LaunchRequest
     from legion.services.stores import Stores
 
 
@@ -138,7 +139,9 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         return
     _select_home(context)
     if command is None:
-        _report_overseer(context, Path.cwd(), show_start=True)
+        from legion.services.launch._request import LaunchRequest
+
+        _report_overseer(context, LaunchRequest(Path.cwd()), show_start=True)
 
 
 @main.command(help="Check or manage the Legion service for this home.")
@@ -214,21 +217,7 @@ def _owner_command(context: click.Context) -> str:
     return "legion"
 
 
-def _report_overseer(
-    context: click.Context,
-    repo: Path,
-    *,
-    account: Optional[str] = None,
-    guardian: str | None = None,
-    tool: Optional[str] = None,
-    channels: tuple[str, ...] = (),
-    no_channel: bool = False,
-    arguments: tuple[str, ...] = (),
-    session_id: str | None = None,
-    pair: str | None = None,
-    kind: str | None = None,
-    show_start: bool = False,
-) -> None:
+def _report_overseer(context: click.Context, request: "LaunchRequest", *, show_start: bool = False) -> None:
     stores = _stores(context)
 
     owner_command = _owner_command(context)
@@ -242,21 +231,13 @@ def _report_overseer(
 
     launch = partial(
         launch_selected,
-        repo=repo,
+        request=request,
         stores=stores,
         owner_command=owner_command,
         no_color=no_color,
-        account=account,
-        guardian=guardian,
-        tool=tool,
-        channels=channels,
-        no_channel=no_channel,
-        arguments=arguments,
-        pair=pair,
-        kind=kind,
         interactive_page=interactive_page,
     )
-    code = start_page(repo, stores, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(session_id)
+    code = start_page(request.folder, stores, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(None)
     context.exit(code or 0)
 
 
@@ -288,19 +269,24 @@ def _launch_command() -> click.Command:
     ) -> None:
         if session_id is not None and any(value is not None for value in (guardian, tool, repo, pair, kind)):
             raise click.UsageError("--session cannot be combined with --guardian, --tool, --repo, --pair or --kind")
-        _report_overseer(
-            context,
-            repo=repo or Path.cwd(),
+        if pair is None and kind is not None:
+            raise click.ClickException("--kind requires --pair")
+        from legion.core._launch_record import Pairing
+        from legion.services.guardians._guardian_choice import GuardianChoice
+        from legion.services.launch._request import LaunchRequest
+
+        request = LaunchRequest(
+            repo or Path.cwd(),
+            guardian=GuardianChoice(guardian, "explicit") if guardian is not None else None,
             account=account,
-            guardian=guardian,
             tool=tool,
             channels=channels,
             no_channel=no_channel,
             arguments=arguments,
             session_id=session_id,
-            pair=pair,
-            kind=kind,
+            pairing=Pairing("telegram" if kind is None else kind, pair) if pair is not None else None,
         )
+        _report_overseer(context, request)
 
     return launch
 
@@ -781,10 +767,11 @@ def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
     from legion.core._settings_io import SettingsError
+    from legion.services.accounts._accounts import AccountError
     from legion.services.channels._channel import ChannelError
 
     _select_home(context, as_json=as_json)
-    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
+    _report_lines(context, change, (AccountError, ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
 
 
 _channel_kind_option = click.option("--kind", required=True, help="the channel kind, such as telegram")

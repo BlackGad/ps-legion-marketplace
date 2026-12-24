@@ -63,7 +63,8 @@ from legion.core._service_contract import (
     COMMAND_FAILED,
 )
 from legion.core._settings_models import Agent, Worker
-from legion.services.channels import _overseer
+from legion.services.launch import _start
+from legion.services.launch._plan import LaunchPlan
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -2670,8 +2671,8 @@ def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_no
     assert "Traceback" not in result.stderr
     assert tree(lifecycle.home / ".legion") == before
     path.write_bytes(valid)
-    launches: list[_overseer.Launch] = []
-    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: launches.append(launch) or 0)
+    launches: list[LaunchPlan] = []
+    monkeypatch.setattr(_start, "start_launch", lambda launch, **_options: launches.append(launch) or 0)
     lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
     assert len(launches) == 1
     assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version

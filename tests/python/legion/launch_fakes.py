@@ -14,10 +14,9 @@ from legion.core._home import repo_key, run_folder
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
-    launch_path,
-    publish_launch,
     read_guardian_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.services.context._context import overseer_pack
 from legion.services.guardians._guardian import Guardian
@@ -27,7 +26,7 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
 if TYPE_CHECKING:
-    from legion.services.channels._overseer import Launch
+    from legion.services.launch._plan import LaunchPlan
 
 
 def seed_guardian(home: Path, identifier: str, profile: str) -> Path:
@@ -61,7 +60,7 @@ def authorize(repo: Path, monkeypatch: pytest.MonkeyPatch, letter: str = "a", *,
     launch_id = letter * 32
     guardian, account = f"guardian-{letter}", f"codex-{letter}"
     session = SessionStore(home).create_session(guardian, "codex", account, repo)
-    publish_launch(launch_path(home, launch_id), "codex", account, guardian=guardian, repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id)
+    publish_launch(home, GuardianLaunch("codex", account, launch_id, guardian=guardian, repo=repo, channel="", session_id=session.id, conversation_id=session.conversations[0].id))
     if repo.is_dir():
         read_contexts(home, launch_id)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
@@ -87,21 +86,25 @@ ACCOUNT_RUNNER = (
 )
 
 
-def launch_payload(launch: Launch) -> str:
-    return json.dumps(asdict(launch))
+def launch_payload(launch: LaunchPlan) -> str:
+    return json.dumps(asdict(launch) | {"folder": str(launch.folder)})
 
 
-def start_prepared(repo: Path, home: Path, launch: Launch) -> subprocess.Popen[str]:
+def start_prepared(repo: Path, home: Path, launch: LaunchPlan) -> subprocess.Popen[str]:
     launcher = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from legion.services.channels import _overseer\n"
+        "from legion.services.launch import _start\n"
+        "from legion.services.guardians._guardian import Guardian\n"
+        "from legion.services.guardians._overseer_error import OverseerError\n"
         "from legion.services.stores import Stores\n"
+        "from legion.services.launch._plan import LaunchPlan\n"
         "values = json.loads(sys.argv[2])\n"
-        "if values['identity'] is not None: values['identity'] = _overseer.Guardian(**values['identity'])\n"
+        "values['folder'] = Path(values['folder'])\n"
+        "if values['identity'] is not None: values['identity'] = Guardian(**values['identity'])\n"
         "home = Path(sys.argv[3])\n"
-        "try: code = _overseer.start_launch(Path(sys.argv[1]), _overseer.Launch(**values), stores=Stores(home))\n"
-        "except (_overseer.OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
+        "try: code = _start.start_launch(LaunchPlan(**values), stores=Stores(home))\n"
+        "except (OverseerError, OSError, ValueError) as error: sys.exit(str(error))\n"
         "sys.exit(code)\n"
     )
     return subprocess.Popen(

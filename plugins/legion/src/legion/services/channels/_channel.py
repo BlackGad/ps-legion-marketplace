@@ -21,14 +21,12 @@ from legion.core._launch_record import GuardianLaunch, session_launches
 from legion.core._output import list_lines
 from legion.core._settings_models import (
     NAME_PATTERN,
-    Agent,
     Channel,
     ChannelDescriptor,
     PersonalisationSettings,
-    resolve_worker,
 )
 from legion.core._validate import load_descriptors
-from legion.services.accounts._launchers import nonlocal_refusal
+from legion.services.accounts._accounts import require_agent
 from legion.services.channels._inbox import folder_has_pending
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._launch_session import session_activity_labels
@@ -43,21 +41,11 @@ def descriptors() -> list[ChannelDescriptor]:
     return load_descriptors(ChannelDescriptor, "channel.json")
 
 
-def _descriptor(kind: str) -> ChannelDescriptor:
+def channel_descriptor(kind: str) -> ChannelDescriptor:
     for descriptor in descriptors():
         if descriptor.id == kind:
             return descriptor
     raise ChannelError(f"unknown channel kind '{kind}'")
-
-
-def require_agent(settings: PersonalisationSettings, account: str) -> Agent:
-    matches = [agent for agent in settings.agents if agent.id == account]
-    if not matches:
-        raise ChannelError(f"unknown account '{account}'")
-    worker = resolve_worker(settings, matches[0].worker)
-    if worker.kind != "local":
-        raise ChannelError(nonlocal_refusal(matches[0], worker.alias))
-    return matches[0]
 
 
 def add(guardians: GuardianStore, channel_id: str, kind: str, target: str, guardian: str, *, wait: bool = True, verify: Callable[[], bool] | None = None) -> str:
@@ -69,7 +57,7 @@ def add(guardians: GuardianStore, channel_id: str, kind: str, target: str, guard
         raise _settings_io.SettingsError(_settings_io.missing_settings_message(path))
     with _settings_io.writer(home, wait=wait):
         settings = _settings_io.load(home)
-        _descriptor(kind)
+        channel_descriptor(kind)
         try:
             exists = guardians.guardian_profile(guardian).is_file()
         except ValueError:
@@ -104,7 +92,7 @@ def remove(sessions: SessionStore, channel_id: str, *, guardian: str | None = No
             result += f" from {', '.join(labels)}."
             # Removing a stale binding also works when its channel skill is missing or damaged.
             with suppress(ChannelError, OSError, ValueError):
-                tools = _descriptor(binding.kind).tools
+                tools = channel_descriptor(binding.kind).tools
                 if any((ref := tools.get(row.tool)) and ref.receiver_pid_file and not ref.listener for row in launches):
                     result += " The tool's receiver can keep reading until the tool closes."
         _settings_io.save_locked(home, settings.model_copy(update={"channels": kept}))
@@ -164,7 +152,7 @@ def read_receiver(pid_file: Path, home: Path, *, strict: bool = False) -> tuple[
 # Reads files only and starts no CLI. A bot folder's token file is looked for, never opened.
 def check(home: Path, kind: str, accounts: list[str]) -> list[str]:
     settings = _settings_io.load(home)
-    descriptor = _descriptor(kind)
+    descriptor = channel_descriptor(kind)
     rows: list[tuple[str, str]] = []
     checked: set[str] = set()
     states = descriptor.states

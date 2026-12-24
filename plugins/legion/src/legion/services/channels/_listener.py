@@ -176,7 +176,7 @@ def run(
     claimed = False
     try:
         repo = resolve_directory(repo)
-        descriptor = _channel._descriptor("telegram")
+        descriptor = _channel.channel_descriptor("telegram")
         initial = None if is_member(os.environ) else read_guardian_launch(root, launch_id)
         registration = _stop_event.registered_launcher(root, initial) if initial is not None else None
         launch, _ = require_owner()

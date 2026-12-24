@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._launch_record import GuardianLaunch, launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch
+from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import open_chat_launch
@@ -28,17 +29,9 @@ def caller(home: Path, repo: Path, *, guardian: str = "keeper", session: Session
     if open_chat:
         return open_chat_launch(session, conversation)
     identifier = uuid4().hex
-    publish_launch(
-        launch_path(home, identifier),
-        conversation.tool,
-        conversation.account,
-        guardian=guardian,
-        repo=repo,
-        channel="",
-        session_id=session.id,
-        conversation_id=conversation.id,
-    )
-    return GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, "", session_id=session.id, conversation_id=conversation.id)
+    launch = GuardianLaunch(conversation.tool, conversation.account, identifier, guardian, repo, "", session_id=session.id, conversation_id=conversation.id)
+    publish_launch(home, launch)
+    return launch
 
 
 def pack(destination: Path, *, guardian: str | None = "keeper", message_id: str = "send-1", **extra: str) -> dict[str, str]:

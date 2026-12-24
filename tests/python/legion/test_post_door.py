@@ -4,6 +4,7 @@ import json
 import tracemalloc
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -14,7 +15,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.core._launch_record import GuardianLaunch, launch_path, publish_launch
+from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
 from legion.host._door import make_app
 from legion.host._health import Health
@@ -180,17 +182,7 @@ def test_upload_interrupted_or_caller_changed(tmp_path: Path, app: FastAPI, stat
         elif failure == "disconnected":
             raise httpx.ReadError("fixture connection closed")
         elif failure == "thread-changed":
-            publish_launch(
-                launch_path(tmp_path, launch.launch_id),
-                launch.tool,
-                launch.account,
-                guardian=launch.guardian,
-                repo=repo,
-                channel="",
-                session_id=launch.session_id,
-                conversation_id=launch.conversation_id,
-                thread="new-conversation-thread",
-            )
+            publish_launch(tmp_path, replace(launch, thread="new-conversation-thread"))
             yield payload[start:]
 
     async def check() -> None:

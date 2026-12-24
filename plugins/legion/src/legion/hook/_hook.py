@@ -8,6 +8,7 @@ import os
 import sys
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, TextIO
 
@@ -16,11 +17,8 @@ from legion.core._launch_record import (
     GuardianLaunch,
     hook_rule,
     is_member,
-    launch_path,
-    publish_launch,
     read_guardian_launch,
 )
-from legion.core._plugin import channel_pairing_tool
 
 if TYPE_CHECKING:
     from legion.services.sessions._session_store import SessionStore
@@ -62,8 +60,10 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
     if launch is None:
         return ""
     if launch.pairing:
-        kind, name = launch.pairing
-        return f"Pairing channel {name}. Use legion-{kind} to finish pairing." if launch.tool == channel_pairing_tool(kind) else ""
+        from legion.core._plugin import channel_pairing_tool
+
+        pairing = launch.pairing
+        return f"Pairing channel {pairing.channel}. Use legion-{pairing.kind} to finish pairing." if launch.tool == channel_pairing_tool(pairing.kind) else ""
     if not launch.call_id:
         return ""
     if event:
@@ -97,19 +97,9 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
         if event.get("source") in ("startup", None) and launch.thread:
             return False
         sessions.save_conversation_thread(launch.session_id, launch.conversation_id, thread)
-        publish_launch(
-            launch_path(sessions.home, launch.launch_id),
-            launch.tool,
-            launch.account,
-            guardian=launch.guardian,
-            repo=launch.repo,
-            channel=launch.channel,
-            channel_kind=launch.channel_kind,
-            pairing=launch.pairing,
-            session_id=launch.session_id,
-            conversation_id=launch.conversation_id,
-            thread=thread,
-        )
+        from legion.core._launch_writer import publish_launch
+
+        publish_launch(sessions.home, replace(launch, thread=thread))
     return True
 
 

@@ -21,7 +21,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger, discard_terminal_input
 from legion.core._settings_io import load_or_empty
 from legion.core._settings_models import Agent
-from legion.services.channels._overseer import continuation_accounts
+from legion.services.accounts._overseer_eligibility import continuation_accounts
 from legion.services.sessions._session import activity_text, validate_title
 from legion.services.sessions._session_row import SessionRow
 from legion.services.stores import Stores

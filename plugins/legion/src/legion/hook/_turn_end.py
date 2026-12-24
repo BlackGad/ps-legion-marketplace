@@ -10,8 +10,6 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import psutil
-
 from legion.core._home import (
     find_repo_root,
     owner_path_safe,
@@ -24,12 +22,11 @@ from legion.core._launch_record import (
     PAIRING,
     PAIRING_KIND,
     GuardianLaunch,
+    Pairing,
     hook_rule,
     is_member,
     read_guardian_launch,
 )
-from legion.core._stop_event import stop_raised
-from legion.services.sessions._reads import Reads
 
 if TYPE_CHECKING:
     from legion.core._place import Place
@@ -40,8 +37,6 @@ BUDGET_SECONDS = 3.0
 
 
 def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
-    # The budget starts when the process started, so startup and reading the input spend it too.
-    deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
     try:
         home = resolve_directory(home)
         event = json.loads(text)
@@ -52,14 +47,22 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
             return "{}"
         launch_id = environment.get(LAUNCH_ID, "")
         launch = read_guardian_launch(home, launch_id) if launch_id else None
-        if launch is None or stop_raised(home):
+        if launch is None:
+            return "{}"
+        from legion.core._stop_event import stop_raised
+
+        if stop_raised(home):
             return "{}"
         rule = hook_rule(launch.tool, "turnEnd")
         if not rule or event.get(rule[0]) != rule[1]:
             return "{}"
 
+        import psutil
+
         from legion.services.stores import Stores
 
+        # The budget starts when the process started, so startup and reading the input spend it too.
+        deadline = psutil.Process().create_time() - time.time() + time.monotonic() + BUDGET_SECONDS
         answer = _decide(event, Stores(home), environment, deadline, launch)
     except Exception:
         answer = {}
@@ -76,7 +79,13 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
 
     stores.sessions.touch_conversation(launch.session_id, launch.conversation_id)
     pairing = environment.get(PAIRING, "")
-    if pairing and launch.pairing == ("telegram", pairing) and environment.get(PAIRING_KIND) == "telegram" and not launch.channel and launch.tool == _channel._descriptor("telegram").pairing_tool:
+    if (
+        pairing
+        and launch.pairing == Pairing("telegram", pairing)
+        and environment.get(PAIRING_KIND) == "telegram"
+        and not launch.channel
+        and launch.tool == _channel.channel_descriptor("telegram").pairing_tool
+    ):
         cwd = event.get("cwd")
         repo = find_repo_root(resolve_directory(Path(cwd if isinstance(cwd, str) and cwd else Path.cwd())))
         if same_path(find_repo_root(launch.repo), repo):
@@ -106,6 +115,7 @@ def _decide(event: Mapping[str, object], stores: Stores, environment: Mapping[st
 
 def _session_places(sessions: SessionStore, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
     from legion.core._place import find_place
+    from legion.services.sessions._reads import Reads
 
     places = {launch_place.key: launch_place} if launch_place else {}
     if launch.session_id:

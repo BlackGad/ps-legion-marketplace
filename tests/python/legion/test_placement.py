@@ -10,7 +10,7 @@ from dispatch_fakes import JOURNAL_INTENT, reserve
 from launch_fakes import authorize, fixture_caller
 from legion.core import _home
 from legion.core._settings_models import Agent, PersonalisationSettings
-from legion.services.channels import _channel
+from legion.services.accounts._accounts import AccountError, require_agent
 from legion.services.dispatch import (
     DispatchError,
     Request,
@@ -44,11 +44,11 @@ def test_container_mount_refuses_overlap_with_any_other_host_profile(tmp_path: P
         _security.container_folder(tmp_path, agent, settings_for(agent, other))
 
 
-def test_channel_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:
+def test_launch_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:
     account = {"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(tmp_path / "profile")}
     settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
-    with pytest.raises(_channel.ChannelError, match="runs in a local container"):
-        _channel.require_agent(settings, "claude-box")
+    with pytest.raises(AccountError, match="runs in a local container"):
+        require_agent(settings, "claude-box")
 
 
 def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
