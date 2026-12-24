@@ -1,0 +1,89 @@
+from datetime import datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from legion.core._settings_models import Placement, WorkerSystem
+
+
+class IssueCode(StrEnum):
+    CHECK_FAILED = "check.failed"
+    SETTINGS_INVALID = "settings.invalid"
+    DESCRIPTORS_INVALID = "descriptors.invalid"
+    GUARDIAN_INVALID = "guardian.invalid"
+    HANDOVER_FAILED = "version.handover_failed"
+    SERVICE_STOPPED = "service.stopped"
+    POST_UNAVAILABLE = "post.unavailable"
+    KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
+    ACCOUNT_SIGNED_OUT = "account.signed_out"
+    WORKER_NEEDS_DEPLOY = "worker.needs_deploy"
+
+
+class Fix(BaseModel, frozen=True):
+    command: str | None
+    needs_person: bool
+
+
+class Issue(BaseModel, frozen=True):
+    code: IssueCode
+    item: str
+    message: str
+    fix: Fix | None = None
+
+
+class SettingsState(BaseModel, frozen=True):
+    state: Literal["ok", "missing", "unreadable", "invalid"]
+    path: str
+
+
+class AccountStatus(BaseModel, frozen=True):
+    id: str
+    tool: str
+    config_dir: str | None = None
+    legion_version: str | None = None
+    worker: str | None = None
+    placement: Placement = "local"
+    login_file_present: bool | None = None
+    can_lead: bool = Field(default=False, exclude=True)
+
+
+class WorkerStatus(BaseModel, frozen=True):
+    id: str
+    system: WorkerSystem | None = None
+    legion_version: str | None = None
+
+
+class ServiceStatus(BaseModel, frozen=True):
+    state: Literal["running", "stopped", "unavailable", "unknown"] = "unknown"
+    started_at: datetime | None = None
+    version: str | None = None
+
+
+class ServiceReading(BaseModel, frozen=True):
+    service: ServiceStatus
+    post_available: bool | None = None
+    message: str = ""
+
+
+class KnowledgeStatus(BaseModel, frozen=True):
+    state: Literal["on", "off", "not asked", "unknown"]
+    hub: Literal["ready", "missing", "invalid"] | None = None
+    hub_repository: bool | None = None
+    missing_accounts: list[str] = Field(default_factory=list)
+
+
+class LegionStatus(BaseModel, frozen=True):
+    version: str | None
+    service: ServiceStatus
+    post: str
+    knowledge: KnowledgeStatus
+    folder: str
+
+
+class StatusReport(BaseModel, frozen=True):
+    legion: LegionStatus
+    accounts: list[AccountStatus]
+    workers: list[WorkerStatus]
+    issues: list[Issue]
+    show_setup: bool = Field(default=False, exclude=True)

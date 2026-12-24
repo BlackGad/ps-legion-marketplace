@@ -198,7 +198,7 @@ If CLI installation fails or needs a new terminal, retry the add when the tool i
 
 Install, update, uninstall and `legion account add` show their plans and ask `Apply? [y/N]` once when the plan needs approval. Answer `y` in the terminal or pipe a yes into the command. Pressing Enter or closing input declines. Use `--yes` when you have already approved the plan. Update ends with one result line. The other commands show target results in a table.
 
-- **After a version change.** Launch or text status finishes safe work and names what needs `legion install` or a repair, once. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
+- **After a version change.** Launch finishes safe work and names what needs `legion install` or a repair. A failed finishing step keeps the check due. Preview blockers with `legion install --dry-run`.
 - **What install checks.** The plan includes eligible CLI plugins, registered local profile repairs, and missing settings and notes. An already complete plan prints `skip:` lines and `Nothing to do.`
 - **Version record.** Install updates `<home>/.legion/version` after all steps succeed and the command is installed, even if this terminal cannot find it on PATH.
 
@@ -208,7 +208,7 @@ Install gets the command from the plugin copy using `uv tool install` and the pl
 
 The lock includes prebuilt Windows ARM64 wheels wherever it has Windows x64 ones, for CPython 3.12 to 3.15, and a repository test checks this when the lock changes. If an install stops with a compiler error such as a missing `link.exe`, report your OS, architecture and Python version.
 
-If Legion is installed and unavailable on PATH, status gives the same instructions as install. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.
+If Legion is installed and unavailable on PATH, install prints the PATH instructions. Open a new terminal and add the named uv tool folder to PATH if Legion is still unavailable. Install offers to reinstall a missing launcher. Windows checks saved user and machine PATH. On macOS and Linux, Legion checks your shell's PATH without the temporary change made by `install.sh`.
 
 The footprint index is `~/.legion/footprints.json`. It records what legion needs to find again: the user PATH entries of the portable tools it installs.
 
@@ -222,25 +222,21 @@ For local Claude accounts, install and account add supply the permission rule `B
 
 Legion records only what it adds. A pre-existing permission rule stays yours. If Legion reports a symbolic link or hard link in place of the settings file, replace the link with a regular file and repeat the command.
 
-An outlander is the selected home's default `.claude`, `.codex` or `.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. `legion status` lists them under **Also on this computer, outside Legion**. The optional llm-wiki plugin goes into Legion accounts only.
+An outlander is the selected home's default `.claude`, `.codex` or `.copilot` folder when that tool's stock command is on PATH. Install puts Legion in [eligible outlanders](#install-and-update-targets) for first setup and your own work. The optional llm-wiki plugin goes into Legion accounts only.
 
 ### Read status before making changes
 
-For a read-only check, use `legion status --json`. It reads local plugin versions from disk without launching coding CLIs. Use `legion account list` or `legion channel list` for a roster alone. Text status can finish pending setup.
+Run `legion status` for the health of Legion, its service, Post, knowledge, accounts and workers. It reads local versions and sign-in information without starting coding CLIs or contacting workers. On the Start page, open Status and press Enter on an issue to see its details or follow its fix. Legion asks before changing anything. If login start is unavailable, the service shows **Not available here**. Text prints the command under the affected item and gives first-account guidance in a fresh home.
 
-Status, limits, the account, channel, Guardian and session lists, and goals and backlog list and show commands fit the terminal width. A narrow display stacks rows or wraps the roadmap and messages. Set `--width <columns>` after the last verb to choose a width, for example `legion account list --width 36`. Heading rules extend to the chosen width. Redirected output uses full width by default, with rules ending at the widest line. Status uses `~` for paths within the selected home in text. Set `NO_COLOR` or use `--no-color` before the command or after the last verb to get plain text in a terminal. These options affect the text display. [Console output](design/console.md)
+`legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
-Status checks home settings and their references, Guardian folders and profiles, channel owners, and the repository's `.legion/configuration/project.json` when present. Each Guardian needs a lowercase directory ID, a usable `profile.md` and a `guardian.json` with a name and duties. Status skips the empty folders that reserve deleted Guardian IDs. Status gives the settings path if the file has a problem. Each problem identifies affected records by their IDs and shows its fix on the next line. The problems section ends with a count.
+Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
-`legion status --json` exits 0 when it can build the report. When `ok` is true, check `data.problems` for a list of `{"problem": "...", "fix": "..."}` objects. An empty list means the checks found no problems. Stray bot-token files appear in `data.warnings`. Status reads the worker settings locally and lists workers that need `legion remote deploy <worker>` under Problems.
+Use `legion account list`, `legion channel list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. For open or recently closed runs, ask a Guardian to read the takeover brief.
 
-For the commands that accept `--json`, read `data` when `ok` is true. A command failure exits 1 and gives the reason in `error.message`. `warnings` can carry messages on success. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
+Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
-- **Accounts and other tools.** Accounts come from settings that pass the settings checks. A remote row includes the worker, for example `claude-remote  claude  worker build-box`. Legion checks for login files without reading them. For a local account, `sign-in needed` appears only when the file is absent and the tool stores sign-in exclusively in that file on this system. Discovery reports a CLI found on this computer without probing its version. Tools outside Legion show `Legion not installed` when their default folders have no Legion plugin.
-- **Guardians and channels.** Status lists valid Guardians and channel bindings. The five most recently active sessions show their short ID, folder and last activity. If there are more, the report shows the count and points to `legion session list`. CLI `data` and the MCP result count the remaining sessions in `more_sessions`.
-- **Repository and work.** Status includes knowledge, strategy, active dispatches and finished runs still open. Dispatch rows show ID, task title, account, mode, state, start time and report path. With no open runs, text omits the section and JSON has an empty `data.dispatches` array. JSON dispatch rows also show `intent`, with `null` for older runs. In JSON, `data.recent_dispatches` lists up to 20 closed runs for this repository that ended in the last 24 hours. It shows the same fields plus the UTC end time (`ended`), newest first.
-
-During first setup, text status ends with the next step for adding an account, signing in when Legion knows sign-in is needed, or creating a Guardian. It leaves out knowledge until you choose whether to use it and repository details until the current repository is set up for Legion.
+For commands with `--json`, read `data` when `ok` is true. A failure exits 1 with the reason in `error.message`. Success can include `warnings`. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
 ### Give the overseer a request
 
@@ -332,7 +328,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp context [-p path <folder>]` | Reread the Guardian's base context or read what a folder adds as Markdown in `data`. |
 | `legion mcp status -p view takeover [-p repo <path>]` | Read takeover context and local account limits once, after reading the base and place context. JSON puts the brief in `data`. Put `--home <home>` before `mcp` to use an explicit home. |
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
-| `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag), work, and configuration problems with fixes. JSON puts the status report in `data`. |
+| `legion status [--json]` | Show Legion health, accounts, workers and issues with fixes. JSON puts the status report in `data`. |
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
@@ -421,7 +417,7 @@ If close asks you to remove leftover files, find the run's attachment folder und
 
 #### Account limits
 
-`legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` checks quota. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output. The Details column of `legion status` shows how many local member registrations are running on each account. Limits JSON also carries that count.
+`legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` checks quota. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output. Limits JSON carries the count of running members per account.
 
 The default table shows Account, 5 hours, Week, Month and Paid. The dot and account name use the tool's colour when available. The tool name identifies the account in plain text or beside an uncoloured dot. Each quota window shows a bar and percentage left, with `!` below 25%. A countdown rounded up and the local reset sit below the bar. Shared accounts begin on the next line, beside the reset. The five-hour reset shows 24-hour time. Other windows show the weekday with the time, or the weekday with the date when the reset is over a week away. A narrow table drops the local reset first and then the bar. A known percentage with no reset shows `not started`, and a missing window shows `–`. Paid shows the percentage left, a credit balance, or a muted status such as `off` or `no credits`. An account-wide restriction shows its own countdown. A block without a reading shows `unknown` and points to `legion limits --details`.
 
@@ -526,7 +522,7 @@ Legion reads the bot token from the selected folder's `.env` in-process and keep
 
 ### Check a channel or reconnect
 
-Run `legion status` to find bot token files in tool-default channel folders. A second poller can take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
+Run `legion channel list` to find bot token files in tool-default channel folders. A second poller can take messages meant for the Guardian. Move the token into the Guardian's channel folder or delete the extra file.
 
 - A launch skips a busy default channel and prints one line. A busy channel named with `--channel` is refused. A channel in use needs its token file. Console-only sessions, members, direct account runs, probes and message nudges use `~/.legion/channels/telegram/.none`. Keep it empty.
 - Codex waits five seconds before retrying a crashed listener, with up to five restarts in any rolling ten minutes. While the session is active, Legion warns in the terminal and tries once to warn the connected Telegram chat if retries run out, the listener refuses the channel, another program is polling, or the bot token is rejected. If the chat send fails, the terminal shows the reason.
@@ -674,7 +670,7 @@ The overseer uses saved repository observations first and runs a short, authoriz
 3. Use a dedicated Claude Code, Codex or Copilot subscription. For the packaged image run `legion account add <tool> --container default`. Run the printed `legion account signin <id>` yourself from any directory. Sign-in uses the default image and the dedicated folder mounted at `/member/account`. For Copilot, run sign-in in your own terminal and answer the device-code login's storage prompt. Legion verifies the saved Copilot login in a fresh container and checks the same identity before quota or dispatch. For Claude and Codex, the container sign-in result reports whether the expected login file is present.
 4. For Codex, sign-in writes `cli_auth_credentials_store = "file"` in a missing or empty `config.toml`. If Legion reports that an existing profile lacks that exact top-level value, set it above the first table header in the file Legion names, then retry. Approve any named environment in each dispatch repository. [Named container base](#named-container-base)
 
-Legion checks for Claude and Codex login files without opening them. It verifies Copilot's signed-in account before checking quota or staging a dispatch. Status displays `login checked at run` for a Copilot container account. It refuses links along the profile path and overlaps with the host checkout, worktree, Git directories, protected home data or other accounts. The account folder is the sole host mount. Sign-in, the dispatch quota check and the member use the tool's account folder variable to find that mount. Concurrent runs on separate targets use separate containers, share that folder and can reach the public network. A container run leaves the profile available to local dispatch.
+Legion checks for Claude and Codex login files without opening them. It verifies Copilot's signed-in account before checking quota or staging a dispatch. Status displays `Unknown` for a Copilot container account. It refuses links along the profile path and overlaps with the host checkout, worktree, Git directories, protected home data or other accounts. The account folder is the sole host mount. Sign-in, the dispatch quota check and the member use the tool's account folder variable to find that mount. Concurrent runs on separate targets use separate containers, share that folder and can reach the public network. A container run leaves the profile available to local dispatch.
 
 #### Prepare the image and inspect the container
 
@@ -876,7 +872,7 @@ Private keeps these files in the inner `.legion/.git`, with an outer ignore loca
 | Session handoff | `<home>/.legion/sessions/<short id>/handoff.md` |
 | Strategy and receipts | `<repo>/.legion/state/goals/`, `backlog/`, `history/` |
 
-A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion saves up to 1 MiB of UTF-8. To repair a damaged handoff, the Guardian reads the available text and uses its tag to save a replacement. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The Handoff line in `legion status` follows the calling session across folders.
+A session saves its complete handoff through `overseer` with the `tags` from its handoff read. If the file changed, Legion gives the call to read it again so the Guardian can combine both sets of changes and save with the new tag. The first line is `## Now`, and that section uses up to 1 KiB including the heading and must close any code fences. Legion saves up to 1 MiB of UTF-8. To repair a damaged handoff, the Guardian reads the available text and uses its tag to save a replacement. A handoff records branch and base, current activity, running workers, next action, decisions and evidence. The takeover brief follows the calling session's handoff across folders.
 
 Each strategy item is a JSON file. Goals, milestones and backlog items have editable Markdown companions. Sibling order is in `order.json`. Closed work leaves a receipt in strategy history (`history/goals-<year>.md`, `history/backlog-<year>.md`). See [strategy commands and tools](#strategy-commands-and-tools) to find it.
 
@@ -887,7 +883,7 @@ Each strategy item is a JSON file. Goals, milestones and backlog items have edit
 Run `legion install --knowledge` to enable knowledge or `legion install --no-knowledge` to turn it off. Omit both flags to keep the saved choice. Status shows **Knowledge** as `off` after you turn it off. `--yes` applies an approved plan without prompting. An unchanged hub and accounts with the pinned llm-wiki plugin enabled show `already done`. Disabling after opt-in lists the pending llm-wiki removals by account and reports accounts whose removal is already done. If a removal fails, knowledge stays on. Fix or remove the account named in the failure, then run `legion install --no-knowledge` again. Disabling keeps the hub, notes and pointer. Turning knowledge off before any opt-in preserves manual installs.
 
 - **Version control.** For a new hub or an existing non-repository, install runs `git init`, ignores `.sessions/` in `.gitignore` and makes the first commit. An existing repository is preserved. A repeat prints `skip: knowledge hub (already done)`.
-- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. Status identifies hubs outside Git.
+- **Identity.** The commit uses your Git identity or a repository-only `legion` / `legion@localhost` fallback. With no Git, install reports it and continues. JSON status identifies hubs outside Git.
 - **Repair during update.** Update can finish the first commit and restore a missing llm-wiki pointer. It preserves a pointer to another hub. A failed Git step reports the operation, exit code and retry hint.
 
 ### Import the shipped checkpoint

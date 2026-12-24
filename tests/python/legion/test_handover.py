@@ -9,6 +9,7 @@ from typing import TextIO
 
 import pytest
 from app_fakes import make_link
+from legion.host._host_client import read_service
 from legion.services.installation import _handover, _uv_tool
 from legion.services.status import status
 from legion.services.stores import Stores
@@ -102,7 +103,7 @@ def test_handover_result_controls_purge(tmp_path: Path, exit_code: int | str | N
     assert not stop.exists()
     assert purge_root.exists() is (not purge or exit_code != 0)
     monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
-    assert any("Legion handover failed" in line and str(log) in line for line in status(tmp_path, Stores(tmp_path)).warnings) is (exit_code != 0)
+    assert any("Legion handover failed" in issue.message and str(log) in issue.message for issue in status(Stores(tmp_path), read_service).issues) is (exit_code != 0)
     if purge_root.exists():
         output = log.read_text(encoding="utf-8")
         if exit_code is None:

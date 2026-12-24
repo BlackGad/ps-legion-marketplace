@@ -309,7 +309,7 @@ its `from` field.
   folder; console-only sessions, direct runs, members, probes and wakes
   get an empty `.none` folder. Queues and saved files live outside the
   channel folders.
-- **Stray credentials.** `legion status` warns about a credential file at
+- **Stray credentials.** `legion channel list` warns about a credential file at
   `<folder>/<state.folder>/<tokenFile>`, where `<folder>` is each tool's
   default profile folder and each local account's profile folder. A
   session outside Legion could use it and take the owner's messages.
@@ -481,8 +481,8 @@ Checklist:
 - [ ] **Unsupported pair.** Leave the file out.
 - [ ] **Tests.** For the pair, with the reference file and without it:
   the launch arguments, or the refusal "does not support tool"; receiver
-  admission; the binding's supported tools in `legion status` and
-  `legion channel list` (`tools`); refusal of a channel that belongs to
+  admission; the binding's supported tools in `legion channel list` (`tools`);
+  refusal of a channel that belongs to
   another Guardian; and the catalog round trip.
 
 Then return to step 2 of [Add a channel kind](#add-a-channel-kind).

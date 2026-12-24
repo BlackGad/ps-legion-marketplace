@@ -114,6 +114,7 @@ legion backlog list --json > <file>
 legion goals show <id> --json > <file>
 legion mcp activity -p since <tag> > <file>
 legion status --json > <file>
+legion mcp status -p view takeover -p full true > <file>
 ```
 
 ## Dispatches and updates

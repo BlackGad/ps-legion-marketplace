@@ -275,8 +275,11 @@ def handover_failure(home: Path) -> str | None:
     try:
         with log.open("rb") as stream:
             stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
-            if any(line.startswith(_handover.FAILURE_PREFIX.encode("ascii")) for line in stream.read(4096).splitlines()):
-                return f"Legion handover failed. See {log} for details."
+            for line in reversed(stream.read(4096).splitlines()):
+                if line == _handover.UPDATE_COMPLETE.encode("ascii"):
+                    break
+                if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
+                    return f"Legion handover failed. See {log} for details."
     except OSError:
         pass
     return None

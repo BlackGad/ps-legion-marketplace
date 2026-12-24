@@ -17,8 +17,18 @@ def validate_title(title: str) -> None:
         raise ValueError("Keep call IDs out of session titles.")
 
 
-def activity_text(at: datetime, now: datetime | None = None) -> str:
-    minutes = ((now or datetime.now(UTC)) - at) // timedelta(minutes=1)
+def activity_text(at: datetime, now: datetime | None = None, *, clock: bool = False) -> str:
+    now = now or datetime.now(UTC)
+    if clock:
+        local = at.astimezone()
+        today = now.astimezone().date()
+        days = (today - local.date()).days
+        if days == 0:
+            return f"today {local:%H:%M}"
+        if days == 1:
+            return f"yesterday {local:%H:%M}"
+        return f"{local.day} {local:%b %Y %H:%M}"
+    minutes = (now - at) // timedelta(minutes=1)
     if minutes < 1:
         return "active just now"
     if minutes < 60:

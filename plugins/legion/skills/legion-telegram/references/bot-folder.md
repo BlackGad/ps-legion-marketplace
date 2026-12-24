@@ -6,6 +6,6 @@ Follow the [connection steps](connect.md) to prepare the folder, pair and relaun
 
 Before starting a connected session, Legion checks for the folder's `.env` and any live receiver. If the token file is missing, have the owner restore the same bot's token privately. If a receiver is live, the launcher skips the default channel. An explicit request for a busy channel is refused. Close the receiver's session to connect that channel. Remove a leftover PID file only when no receiver runs.
 
-`legion status` flags token files in tool-default channel folders. A session outside Legion can use that token and take messages meant for the Guardian. Only the owner may move the token into the Guardian's channel folder or delete the extra file.
+`legion channel list` flags token files in tool-default channel folders. A session outside Legion can use that token and take messages meant for the Guardian. Only the owner may move the token into the Guardian's channel folder or delete the extra file.
 
 The [account readiness check](install.md#supported-accounts) prints `bot folder: ready` beside the channel ID or reports a missing token and how to set up the bot. It checks each Telegram row using the first requested account with a Telegram bot folder in the descriptor. It checks for the token file without opening it.
