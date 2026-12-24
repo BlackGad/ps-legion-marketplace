@@ -279,6 +279,21 @@ def test_rename_and_delete_duty_keep_unrelated_changes(monkeypatch: pytest.Monke
     assert read_guardian(tmp_path, "river") == Guardian("river", "Stone", ["Write"])
 
 
+def test_deleting_a_changed_duty_keeps_it_and_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Review", "Write"]), "Calm")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        pipe.send_text(DOWN * 3 + "x")
+        eventually(lambda: "Delete this duty?" in screen(), "duty confirmation opened", timeout=5)
+        edit_guardian(tmp_path, "river", lambda current: replace(current, duties=["Test", "Write"]))
+        pipe.send_text("yes\r")
+        eventually(lambda: "This duty was changed or deleted meanwhile." in screen(), "message appeared", timeout=5)
+        pipe.send_text(ESC)
+
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
+    assert read_guardian(tmp_path, "river") == Guardian("river", "River", ["Test", "Write"])
+
+
 @pytest.mark.parametrize("field", ["Character", "Duty"])
 def test_editor_opens_current_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str) -> None:
     profile = create_guardian(tmp_path, Guardian("river", "River", ["Original"]), "Original")

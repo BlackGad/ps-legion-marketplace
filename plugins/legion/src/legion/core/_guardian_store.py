@@ -56,7 +56,7 @@ def read_guardian(home: Path, guardian: str) -> Guardian | None:
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise ValueError("Use a regular file.")
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(retry_busy(lambda: path.read_text(encoding="utf-8-sig"), lambda error: error))
         if not isinstance(data, dict) or data.keys() != {"name", "duties"}:
             raise ValueError("Expected name and duties.")
         name, duties = data["name"], data["duties"]
