@@ -108,7 +108,7 @@ def test_door_reports_a_deleted_session(tmp_path: Path, client: TestClient) -> N
     identifier = "a" * 32
     session = SessionStore(tmp_path).create_session("keeper", "codex", "fixture-account", repo)
     publish_launch(
-        launch_path(tmp_path, identifier),
+        tmp_path,
         GuardianLaunch(
             session.conversations[0].tool,
             session.conversations[0].account,

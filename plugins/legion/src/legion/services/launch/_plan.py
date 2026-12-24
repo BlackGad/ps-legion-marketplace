@@ -10,6 +10,7 @@ from legion.services.accounts._accounts import get_tool
 from legion.services.channels import _channel
 from legion.services.channels._launch_channels import default_channels, owned_channel
 from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
 from legion.services.guardians._overseer_error import OverseerError
 from legion.services.launch._account_choice import select_account
@@ -18,13 +19,13 @@ from legion.services.sessions._conversation import Conversation
 from legion.services.stores import Stores
 
 
-@dataclass
+@dataclass(frozen=True)
 class LaunchPlan:
     folder: Path
     account: str
     arguments: list[str]
     guardian: str
-    tool: str = ""
+    tool: str
     profile: str | None = None
     identity: Guardian | None = None
     session_id: str = ""
@@ -59,6 +60,7 @@ def build_plan(
     *,
     folder: Path,
     guardian: str,
+    choice: GuardianChoice | None = None,
     session_id: str = "",
     conversation: Conversation | None = None,
 ) -> LaunchPlan:
@@ -90,8 +92,8 @@ def build_plan(
         arguments,
         guardian,
         tool=agent.tool,
-        profile=request.guardian.profile if request.guardian else None,
-        identity=request.guardian.identity if request.guardian else None,
+        profile=choice.profile if choice else None,
+        identity=choice.identity if choice else None,
         session_id=session_id,
         conversation_id=conversation.id if conversation else "",
         thread=thread,
@@ -102,9 +104,7 @@ def build_plan(
     )
 
 
-def prepare_launch(request: LaunchRequest, stores: Stores, settings: PersonalisationSettings) -> LaunchPlan:
-    choice = request.guardian
-    assert choice is not None
+def prepare_launch(request: LaunchRequest, choice: GuardianChoice, stores: Stores, settings: PersonalisationSettings) -> LaunchPlan:
     GuardianLaunchChoice(stores.guardians).choose(choice)
     selected = select_account(request, settings, stores, choice.id)
-    return build_plan(request, settings, selected, stores.home, folder=request.folder, guardian=choice.id)
+    return build_plan(request, settings, selected, stores.home, folder=request.folder, guardian=choice.id, choice=choice)

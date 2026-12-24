@@ -12,11 +12,11 @@ from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.cli.reports._guardians import GuardiansReport
 from legion.core._home import settings_path
-from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.services.guardians._guardian import Guardian
-from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.guardians._guardian_delete import delete_guardian
+from legion.services.guardians._guardian_row import guardian_rows
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -211,7 +211,7 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
     GuardianStore(tmp_path).create_guardian(Guardian("stone", "Stone", ["Write"]), "Direct")
     session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
     publish_launch(
-        launch_path(tmp_path, "a" * 32),
+        tmp_path,
         GuardianLaunch(
             session.conversations[0].tool,
             session.conversations[0].account,

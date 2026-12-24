@@ -1,34 +1,33 @@
 from contextlib import ExitStack, suppress
+from dataclasses import replace
 
 import click
 
 from legion.core import _home, _settings_io
 from legion.core._launch_record import SHORT_ID
 from legion.core._settings_models import Agent
-from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._overseer_eligibility import can_lead
-from legion.services.channels import _channel
+from legion.services.accounts._accounts import get_tool, require_agent
+from legion.services.accounts._overseer_eligibility import can_lead, continuation_accounts
 from legion.services.guardians._guardian_launch_choice import GuardianLaunchChoice
 from legion.services.guardians._overseer_error import OverseerError
-from legion.services.launch._account_choice import continuation_accounts
 from legion.services.launch._plan import LaunchPlan, build_plan
 from legion.services.launch._request import LaunchRequest
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 
 
-def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, sessions: SessionStore) -> None:
+def admit_session(launch: LaunchPlan, agent: Agent, unstarted: ExitStack, *, sessions: SessionStore) -> LaunchPlan:
     if launch.pairing is not None:
-        return
+        return launch
     if not launch.session_id:
         session = sessions.create_session(launch.guardian, agent.tool, agent.id, launch.folder, thread=launch.thread)
-        launch.session_id = session.id
-        launch.conversation_id = session.conversations[0].id
         unstarted.callback(sessions.discard_unstarted_session, session)
-    elif not launch.conversation_id:
+        return replace(launch, session_id=session.id, conversation_id=session.conversations[0].id)
+    if not launch.conversation_id:
         conversation = sessions.create_conversation(launch.session_id, agent.tool, agent.id, launch.folder, thread=launch.thread)
-        launch.conversation_id = conversation.id
         unstarted.callback(sessions.discard_unstarted_conversation, launch.session_id, conversation)
+        return replace(launch, conversation_id=conversation.id)
+    return launch
 
 
 def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool) -> None:
@@ -42,10 +41,8 @@ def announce_session(launch: LaunchPlan, connection: str, *, resumed: bool) -> N
         click.echo(f"{message} {hint}" if hint else message, err=True)
 
 
-def prepare_continuation(request: LaunchRequest, stores: Stores) -> LaunchPlan:
-    home = stores.home
-    assert request.session_id is not None
-    session_id = request.session_id.lower()
+def prepare_continuation(request: LaunchRequest, session_id: str, stores: Stores) -> LaunchPlan:
+    session_id = session_id.lower()
     if not SHORT_ID.fullmatch(session_id):
         raise OverseerError("Use the four-character short ID shown in the session list.")
     try:
@@ -53,13 +50,12 @@ def prepare_continuation(request: LaunchRequest, stores: Stores) -> LaunchPlan:
     except ValueError:
         raise OverseerError(f"Session {session_id} is missing or unreadable, so check the short ID in the session list.") from None
     latest = session.latest
-    account = request.account
-    settings = _settings_io.load_or_empty(home)
-    if isinstance(account, str):
-        account = _channel.require_agent(settings, account)
-    choice = account or latest
-    account_id = account.id if account else latest.account if latest else ""
-    tool = choice.tool if choice else ""
+    settings = _settings_io.load_or_empty(stores.home)
+    if request.account is not None:
+        account_id = request.account
+        tool = request.tool or require_agent(settings, account_id).tool
+    else:
+        account_id, tool = (latest.account, latest.tool) if latest else ("", "")
     agent = next((item for item in settings.agents if item.id == account_id and item.tool == tool), None)
     if agent is None or not can_lead(settings, agent):
         message = f"Account {account_id} for session {session_id} is unavailable." if account_id else f"Choose an account for session {session_id}."
@@ -81,4 +77,4 @@ def prepare_continuation(request: LaunchRequest, stores: Stores) -> LaunchPlan:
     if not stores.guardians.guardian_profile(session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
     GuardianLaunchChoice(stores.guardians).require_identity(session.guardian)
-    return build_plan(request, settings, agent, home, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)
+    return build_plan(request, settings, agent, stores.home, folder=repo, guardian=session.guardian, session_id=session_id, conversation=conversation)

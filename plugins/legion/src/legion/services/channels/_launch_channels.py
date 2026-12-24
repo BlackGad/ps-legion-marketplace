@@ -1,6 +1,5 @@
+from dataclasses import dataclass
 from pathlib import Path
-
-import click
 
 from legion.core import _home
 from legion.core._settings_models import (
@@ -9,11 +8,17 @@ from legion.core._settings_models import (
     ChannelState,
     PersonalisationSettings,
 )
-from legion.services.channels import _channel, _receivers, _telegram
+from legion.services.channels import _channel, _receivers
 from legion.services.guardians._overseer_error import OverseerError
 
-
 CHANNEL_CHANGED = "channel settings changed since this launch was prepared; run legion again"
+
+
+@dataclass(frozen=True)
+class ChannelAdmission:
+    channels: dict[str, str]
+    folders: dict[str, Path]
+    warnings: list[str]
 
 
 def owned_channel(settings: PersonalisationSettings, channel_id: str, guardian: str) -> Channel:
@@ -38,45 +43,33 @@ def token_path(folder: Path, state: ChannelState, home: Path) -> Path:
     return token
 
 
-def admit_channels(
-    settings: PersonalisationSettings, agent: Agent, channels: dict[str, str], home: Path, warnings: list[str], *, tool: str, guardian: str, required_channels: tuple[str, ...]
-) -> dict[str, Path]:
+def admit_channels(settings: PersonalisationSettings, agent: Agent, channels: dict[str, str], home: Path, *, tool: str, guardian: str, required_channels: tuple[str, ...]) -> ChannelAdmission:
     if channels and (agent.tool != tool or agent.provider is not None):
         raise OverseerError(CHANNEL_CHANGED)
     folders: dict[str, Path] = {}
-    for kind, channel_id in list(channels.items()):
+    admitted = channels.copy()
+    warnings: list[str] = []
+    for kind, channel_id in channels.items():
         if not any(row.id == channel_id and row.kind == kind and row.guardian == guardian for row in settings.channels):
             raise OverseerError(CHANNEL_CHANGED)
         descriptor = _channel.channel_descriptor(kind)
         if agent.tool not in descriptor.tools:
             raise OverseerError(CHANNEL_CHANGED)
         state = descriptor.states.get(agent.tool)
-        folder = _home.channel_folder(state.folder, channel_id, home) if state is not None else None
-        if state is not None and folder is not None:
-            if reason := _receivers.check_receiver(folder, descriptor, home):
-                if channel_id in required_channels:
-                    raise OverseerError(reason)
-                del channels[kind]
-                warnings.append(f"channel {channel_id} is busy; starting without it. {reason}")
-                continue
+        if state is None:
+            continue
+        folder = _home.channel_folder(state.folder, channel_id, home)
+        if reason := _receivers.check_receiver(folder, descriptor, home):
+            warning = f"channel {channel_id} is busy; starting without it. {reason}"
+        else:
             token = token_path(folder, state, home)
-            if not token.is_file():
-                reason = f"{token} is missing; {state.setup}"
-                if channel_id in required_channels:
-                    raise OverseerError(reason)
-                del channels[kind]
-                warnings.append(f"Starting without channel {channel_id}. {reason}")
+            if token.is_file():
+                folders[kind] = folder
                 continue
-            folders[kind] = folder
-    return folders
-
-
-def refresh_telegram_menu(channel: str | None, home: Path) -> None:
-    if channel is None:
-        return
-    click.echo("checking: telegram menu", err=True)
-    try:
-        click.echo(_telegram.menu(channel, home))
-    except (_telegram.TelegramError, _channel.ChannelError, OSError, RuntimeError) as error:
-        reason = " ".join(str(error).split())
-        click.echo(f"warning: Telegram menu for channel {channel}: {reason}", err=True)
+            reason = f"{token} is missing; {state.setup}"
+            warning = f"Starting without channel {channel_id}. {reason}"
+        if channel_id in required_channels:
+            raise OverseerError(reason)
+        del admitted[kind]
+        warnings.append(warning)
+    return ChannelAdmission(admitted, folders, warnings)

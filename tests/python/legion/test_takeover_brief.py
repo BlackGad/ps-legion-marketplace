@@ -700,7 +700,7 @@ def test_takeover_reports_channel_pending(launched: tuple[Path, Path], monkeypat
         assert brief["channel_pending"] is False
         assert _channel.add(GuardianStore(home), "main", "telegram", "123", guardian) == "added: channel main"
         launch_id = register_launch(home, "claude", "claude-a", repo=repo, guardian=guardian)
-        publish_launch(launch_path(home, launch_id), GuardianLaunch("claude", "claude-a", launch_id, guardian=guardian, repo=repo, channel="main", channel_kind="telegram"))
+        publish_launch(home, GuardianLaunch("claude", "claude-a", launch_id, guardian=guardian, repo=repo, channel="main", channel_kind="telegram"))
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
         assert read_brief(capsys, "-p", "repo", str(repo))["channel_pending"] is bool(expected)
         assert run(["mcp", "channel"]) == 0

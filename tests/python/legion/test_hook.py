@@ -11,8 +11,8 @@ from launch_fakes import register_launch
 from legion.core import _plugin
 from legion.core._launch_record import (
     GuardianLaunch,
-    launch_path,
     Pairing,
+    launch_path,
     read_guardian_launch,
 )
 from legion.core._launch_writer import publish_launch
@@ -182,7 +182,7 @@ def test_pairing_session_names_the_channel_and_other_launches_never_see_legion_p
     home = tmp_path / "home"
     launch_id = register_launch(home, repo=tmp_path, guardian="admitted")
     peer = register_launch(home, repo=tmp_path, guardian="peer")
-    publish_launch(launch_path(home, launch_id), GuardianLaunch("claude", "owner", launch_id, guardian="admitted", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
+    publish_launch(home, GuardianLaunch("claude", "owner", launch_id, guardian="admitted", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
     env = {"LEGION_HOME": str(home), "LEGION_LAUNCH_ID": launch_id}
     expected = "Pairing channel bot. Use legion-telegram to finish pairing."
     assert expected in run_hook(cwd=tmp_path, **env).stdout.splitlines()
@@ -202,6 +202,6 @@ def test_pairing_notice_follows_the_channel_tool_reference(tmp_path: Path, monke
     codex = register_launch(home, "codex", repo=tmp_path)
     claude = register_launch(home, "claude", repo=tmp_path)
     for tool, launch_id in (("codex", codex), ("claude", claude)):
-        publish_launch(launch_path(home, launch_id), GuardianLaunch(tool, "owner", launch_id, guardian="fixture-guardian", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
+        publish_launch(home, GuardianLaunch(tool, "owner", launch_id, guardian="fixture-guardian", repo=tmp_path, channel="", pairing=Pairing("telegram", "bot")))
     assert "Pairing channel bot. Use legion-telegram to finish pairing." in mode_text(env | {"LEGION_LAUNCH_ID": codex}).splitlines()
     assert mode_text(env | {"LEGION_LAUNCH_ID": claude}) == ""

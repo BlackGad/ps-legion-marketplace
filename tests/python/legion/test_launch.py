@@ -31,10 +31,10 @@ from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
-from legion.services.launch._plan import LaunchPlan
-from legion.services.launch._start import start_launch
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.launch._plan import LaunchPlan
+from legion.services.launch._start import start_launch
 from legion.services.stores import Stores
 from settings_fakes import save_settings
 from waiting import eventually
@@ -48,7 +48,7 @@ def save_agents(home: Path, *agents: Agent) -> None:
     save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [item.model_dump(by_alias=True, exclude_none=True) for item in agents], "channels": []}))
 
 
-def guardian_launch(repo: Path, account: str, arguments: list[str]) -> LaunchPlan:
+def guardian_launch(repo: Path, account: str, arguments: list[str], *, tool: str = "claude") -> LaunchPlan:
     git = shutil.which("git")
     assert git
     subprocess.run([git, "init", "--quiet", str(repo)], check=True)
@@ -56,7 +56,7 @@ def guardian_launch(repo: Path, account: str, arguments: list[str]) -> LaunchPla
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
-    return LaunchPlan(repo, account=account, arguments=arguments, guardian="fixture-guardian")
+    return LaunchPlan(repo, account=account, arguments=arguments, guardian="fixture-guardian", tool=tool)
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -77,7 +77,7 @@ def test_global_stop_before_guardian_spawn(tmp_path: Path, capfd: pytest.Capture
     tool = recording_cli(tmp_path / "bin", record)
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", "claude", str(tool)))
     launch_id = "a" * 32
-    publish_launch(launch_path(tmp_path, launch_id), GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path, channel=""))
+    publish_launch(tmp_path, GuardianLaunch("claude", "claude-a", launch_id, guardian="fixture-guardian", repo=tmp_path, channel=""))
     calls: list[bool] = []
 
     def start_receivers(_environment: dict[str, str]) -> None:
@@ -572,7 +572,7 @@ command = [
 words = subprocess.list2cmdline(command) if sys.platform == 'win32' else shlex.join(command)
 raise SystemExit(subprocess.call(words, shell=True, cwd={str(tmp_path)!r}, timeout=20))
 """
-    launch = guardian_launch(tmp_path, "codex-a", ["-c", code])
+    launch = guardian_launch(tmp_path, "codex-a", ["-c", code], tool="codex")
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
     context_line, result_line = capfd.readouterr().out.splitlines()
     context = json.loads(context_line)["data"]

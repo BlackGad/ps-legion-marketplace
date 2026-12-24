@@ -33,8 +33,8 @@ from legion.mcp._bridge import (
 )
 
 if TYPE_CHECKING:
-    from legion.services.launch._request import LaunchRequest
     from legion.cli.reports._report import Report
+    from legion.services.launch._request import LaunchRequest
     from legion.services.stores import Stores
 
 
@@ -767,10 +767,11 @@ def channel_listen(context: click.Context, channel: str, repo: Path, launch_id: 
 
 def _report_channel(context: click.Context, change: Callable[[], list[str]], *, as_json: bool = False) -> None:
     from legion.core._settings_io import SettingsError
+    from legion.services.accounts._accounts import AccountError
     from legion.services.channels._channel import ChannelError
 
     _select_home(context, as_json=as_json)
-    _report_lines(context, change, (ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
+    _report_lines(context, change, (AccountError, ChannelError, SettingsError, OSError, ValueError), as_json=as_json)
 
 
 _channel_kind_option = click.option("--kind", required=True, help="the channel kind, such as telegram")

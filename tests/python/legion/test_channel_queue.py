@@ -9,7 +9,7 @@ import pytest
 from cli_runner import run as cli
 from filelock import FileLock
 from legion.core._home import repo_key
-from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.core._stop_event import registered
 from legion.mcp import server
@@ -120,7 +120,7 @@ def test_failed_pointer_keeps_message_pending(tmp_path: Path, monkeypatch: pytes
     own_launch(tmp_path, tmp_path)
     session = SessionStore(tmp_path).create_session("fixture", "codex", "account-a", tmp_path)
     publish_launch(
-        launch_path(tmp_path, LAUNCH_ID),
+        tmp_path,
         GuardianLaunch(
             "codex",
             "account-a",

@@ -5,7 +5,6 @@ from uuid import uuid4
 
 from legion.core._launch_record import (
     GuardianLaunch,
-    launch_path,
     Pairing,
 )
 from legion.core._launch_writer import publish_launch
@@ -29,7 +28,7 @@ def launch(home: Path, repo: Path, *, mode: str = "guardian") -> str:
     if mode != "member":
         pairing = Pairing("telegram", "bot") if mode == "pairing" else None
         guardian = "" if mode == "generic" else "keeper"
-        publish_launch(launch_path(home, identifier), GuardianLaunch("codex", "fixture-account", identifier, guardian=guardian, repo=repo, channel="", pairing=pairing))
+        publish_launch(home, GuardianLaunch("codex", "fixture-account", identifier, guardian=guardian, repo=repo, channel="", pairing=pairing))
     return identifier
 
 
