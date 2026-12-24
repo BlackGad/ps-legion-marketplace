@@ -422,12 +422,11 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
 
 
 def _discard_unstarted_session(home: Path, launch: Launch, created_activity: datetime) -> None:
-    with FileLock(_home.guardians_lock(home)):
-        if session_removed(home, launch.session_id):
-            return
-        session = read_session(home, launch.session_id)
-        if session.last_activity == created_activity:
-            remove_unstarted_session(home, session.id)
+    if session_removed(home, launch.session_id):
+        return
+    session = read_session(home, launch.session_id)
+    if session.last_activity == created_activity:
+        remove_unstarted_session(home, session.id)
 
 
 def _announce_session(launch: Launch, connection: str, *, resumed: bool) -> None:
@@ -460,37 +459,36 @@ def _launch_identity(home: Path, launch: Launch) -> Iterator[None]:
 def start_launch(repo: Path, launch: Launch, *, pairing_command: str = "this again", after_start: Callable[[], None] | None = None) -> int:
     guardian = launch.guardian
     home = Path(launch.home)
-    lock = _home.guardians_lock(home)
     resumed = bool(launch.session_id)
     warnings: list[str] = []
     with ExitStack() as registration, ExitStack() as unstarted:
-        with FileLock(lock):
-            needs_token = None
-            with _launch_identity(home, launch):
-                settings = _settings_io.load(home)
-                try:
-                    agent = _channel.require_agent(settings, launch.account)
-                except _channel.ChannelError:
-                    if launch.channels:
-                        raise OverseerError(CHANNEL_CHANGED) from None
-                    raise
-                _require_overseer(agent.tool)
-                folders = _admit_channels(settings, agent, launch, home, warnings)
-                if launch.pairing is not None:
-                    kind, channel = launch.pairing
-                    token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
-                    if ready:
-                        folders[kind] = token.parent
-                    else:
-                        needs_token = kind, token
-            if needs_token is not None:
-                kind, token = needs_token
-                _create_pairing_folder(kind, token, pairing_command)
-                return 0
-            _admit_session(repo, home, launch, guardian, agent, unstarted)
-            _stop_event.discard_crashed_launches(home)
-            registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
-            channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
+        needs_token = None
+        with _launch_identity(home, launch):
+            settings = _settings_io.load(home)
+            try:
+                agent = _channel.require_agent(settings, launch.account)
+            except _channel.ChannelError:
+                if launch.channels:
+                    raise OverseerError(CHANNEL_CHANGED) from None
+                raise
+            _require_overseer(agent.tool)
+            folders = _admit_channels(settings, agent, launch, home, warnings)
+            if launch.pairing is not None:
+                kind, channel = launch.pairing
+                token, ready = _admit_pairing(settings, agent, home, guardian, kind, channel, registration)
+                if ready:
+                    folders[kind] = token.parent
+                else:
+                    needs_token = kind, token
+        if needs_token is not None:
+            kind, token = needs_token
+            _create_pairing_folder(kind, token, pairing_command)
+            return 0
+        _admit_session(repo, home, launch, guardian, agent, unstarted)
+        _check_guardian(home, guardian, None)
+        _stop_event.discard_crashed_launches(home)
+        registration.enter_context(_stop_event.registered(home, account=(agent.tool, agent.id), launch_id=launch.launch_id, guardian=guardian, repo=_home.repo_key(repo)))
+        channel_kind, channel = next(iter(launch.channels.items()), ("", ""))
         for warning in warnings:
             click.echo(warning, err=True)
         connection = ", ".join(f"channel {name}" for name in launch.channels.values()) or "console only"

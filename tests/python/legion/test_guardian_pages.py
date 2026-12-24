@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -19,7 +20,8 @@ from legion.core._guardian_row import guardian_rows
 from legion.core._guardian_store import create_guardian, edit_guardian, read_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
-from legion.core._session_store import create_session, session_removed
+from legion.core._session_handoff import save_handoff
+from legion.core._session_store import create_session, session_removed, sessions_folder
 from legion.services.channels._guardian_delete import delete_guardian
 
 DOWN = "\x1b[B"
@@ -218,6 +220,26 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
     assert "This cannot be undone." in confirmed.getvalue()
     assert "Stone ─" in confirmed.getvalue()
     assert not profile.exists()
+    assert session_removed(tmp_path, session.id)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows blocks deletion of open files")
+def test_guardian_stays_listed_when_a_session_handoff_is_open(tmp_path: Path) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "Calm")
+    session = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    text = "## Now\nKeep this handoff."
+    save_handoff(tmp_path, session.id, text)
+    handoff = sessions_folder(tmp_path) / session.id / "handoff.md"
+
+    with handoff.open(encoding="utf-8") as stream:
+        with pytest.raises(OSError, match=r"^Close handoff\.md and try deleting again\.$"):
+            delete_guardian(tmp_path, "river")
+        assert [row.id for row in guardian_rows(tmp_path)] == ["river"]
+        assert not session_removed(tmp_path, session.id)
+        assert stream.read() == text
+
+    assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
+    assert guardian_rows(tmp_path) == []
     assert session_removed(tmp_path, session.id)
 
 

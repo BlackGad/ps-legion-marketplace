@@ -5,13 +5,13 @@ from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from filelock import FileLock, Timeout
 from pydantic import BaseModel
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._context import overseer_pack
 from legion.core._guardian_store import guardian_notes
 from legion.core._home import (
@@ -22,7 +22,6 @@ from legion.core._home import (
     owner_path_safe,
     repository_notes_path,
     resolve_directory,
-    run_folder,
     settings_path,
 )
 from legion.core._knowledge_index import knowledge_hub
@@ -51,7 +50,6 @@ from legion.services.status._takeover import WORKFLOW
 from legion.services.strategy import _activity
 
 MemoryScope = Literal["repo", "guardian", "global", "team", "knowledge"]
-LOCK_SECONDS = 5
 
 
 class MemoryReceipt(BaseModel):
@@ -65,7 +63,6 @@ class _Destination:
     path: Path
     root: Path
     heading: str | None
-    lock: Path | None = None
     may_create: bool = False
 
 
@@ -83,19 +80,19 @@ def _destination(repo: Path, home: Path, guardian: str, scope: MemoryScope) -> _
         return _Destination(repository_notes_path(home, repo), home, "Repository choices", may_create=True)
     if scope == "global":
         notes = settings_path(home).with_name("notes.md")
-        return _Destination(notes, home, "Working preferences and lessons", run_folder(home) / "remember-notes.lock")
+        return _Destination(notes, home, "Working preferences and lessons")
     if scope == "guardian":
         try:
             notes = guardian_notes(home, guardian)
         except ValueError as error:
             raise RepositoryError(str(error)) from None
-        return _Destination(notes, home, None, run_folder(home) / f"remember-{guardian}.guardian.lock", may_create=True)
+        return _Destination(notes, home, None, may_create=True)
 
     path = home / KNOWLEDGE_CANDIDATES
     hub = knowledge_hub(str(home))
     if hub is not None and is_under(path, resolve_directory(hub)):
         raise RepositoryError("The lesson-candidates file must be outside the knowledge hub.")
-    return _Destination(path, home, None, run_folder(home) / "remember-knowledge.lock", may_create=True)
+    return _Destination(path, home, None, may_create=True)
 
 
 def _with_memory(source: str, heading: str | None, text: str) -> str | None:
@@ -178,7 +175,7 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
     _check_note(text, scope, override)
 
     destination = _destination(repo, home, receipt.guardian, scope)
-    path, root, lock = destination.path, destination.root, destination.lock
+    path, root = destination.path, destination.root
     heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
@@ -187,11 +184,8 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
         return _same_launch(home, receipt)
 
     try:
-        if lock is not None and not owner_path_safe(lock, root):
-            raise RepositoryError(link_refusal(lock))
-        home_lock = FileLock(lock, timeout=LOCK_SECONDS) if lock is not None else nullcontext()
         repository_guard = _guard.guard(repo) if place.sealed else nullcontext()
-        with home_lock, repository_guard as guard:
+        with repository_guard as guard:
             if not authorized():
                 raise RepositoryError("The Guardian launch receipt changed while waiting to save shared memory.")
             note_place = place if scope in ("repo", "team") else None
@@ -199,30 +193,39 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, cal
             reads = Reads(home, receipt)
             generation = reads.generation
             previous = overseer_pack(home, receipt, note_place) if scope != "knowledge" else None
-            original = _read_destination(path, root, may_create=destination.may_create)
-            source = (original or b"").decode("utf-8-sig")
-            updated = _with_memory(source, heading, text.strip())
-            if updated is None:
-                return MemoryReceipt(status="skipped", scope=scope, path=str(path))
 
-            def unchanged() -> bool:
-                if not authorized():
-                    return False
+            def read_note() -> bytes | None:
+                return _read_destination(path, root, may_create=destination.may_create)
+
+            def unchanged(original: bytes | None) -> bool:
+                return authorized() and read_note() == original
+
+            last_source: str | None = None
+            last_updated: str | None = None
+            while authorized():
+                original = retry_busy(read_note, lambda error: error)
+                source = (original or b"").decode("utf-8-sig")
+                updated = _with_memory(source, heading, text.strip())
+                if updated is None:
+                    if last_updated is None:
+                        return MemoryReceipt(status="skipped", scope=scope, path=str(path))
+                    break
+
+                encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
+                saved = updated.encode(encoding)
                 try:
-                    return _read_destination(path, root, may_create=destination.may_create) == original
-                except RepositoryError:
-                    return False
-
-            encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
-            saved = updated.encode(encoding)
-            atomic_write_bytes(path, saved, verify=unchanged)
-            _keep_read_current(home, receipt, note_place, reads, generation, previous, path, source if original is not None else None, updated)
+                    retry_busy(partial(atomic_write_bytes, path, saved, verify=partial(unchanged, original)), lambda error: error)
+                except FileChangedError:
+                    continue
+                last_source = source if original is not None else None
+                last_updated = updated
+            else:
+                raise RepositoryError("The Guardian launch receipt changed while saving shared memory.")
+            _keep_read_current(home, receipt, note_place, reads, generation, previous, path, last_source, last_updated)
             if guard is not None:
                 warning = _activity.note(repo, home, guard, f"notes: saved to {scope}", receipt.guardian)
                 if warning and warn is not None:
                     warn(warning)
-    except Timeout:
-        raise RepositoryError("The shared memory file is busy. Retry shortly.") from None
     except _guard.GuardBusyError:
         raise
     except (OSError, UnicodeError) as error:

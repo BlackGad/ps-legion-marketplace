@@ -683,7 +683,7 @@ def dismiss(context: click.Context, yes: bool) -> None:
         with suppress(ValueError):
             caller = GuardianCaller(home, os.environ).find()
         context.exit(_dismiss.dismiss(Path.cwd(), home, yes, caller=caller))
-    except (RepositoryError, ValueError, OSError, _home.LinkedGuardiansLockError) as error:
+    except (RepositoryError, ValueError, OSError) as error:
         click.echo(" ".join(str(error).split()), err=True)
         context.exit(1)
 
