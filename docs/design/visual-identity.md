@@ -187,6 +187,42 @@ left, and when it resets · ! below 25%
 - Times have 24 hours. `5 hours` shows only the time. The other columns add the day of the week, and a reset more than a week away shows its date in place of the time.
 - The page shows limits only. How many members run on an account belongs to status.
 
+### Status
+
+**Not built.** Status shows whether Legion itself is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+
+```text
+Status / 2 problems ───────────────────────────────────────────────────
+
+Legion ────────────────────────────────────────────────────────────────
+  Version         0.55.0  up to date
+  Service         Running  since yesterday 08:12
+  Post            Ready  3 channels connected
+  Knowledge       on
+  Folder          ~/.legion
+
+Accounts ──────────────────────────────────────────────────────────────
+  Account           Runs on         Plugin   State
+❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
+  ● codex-a         this computer   0.55.0   Ready
+  ● codex-box       container       0.55.0   Ready
+  ● claude-remote   build-box       0.54.0   Ready
+
+Workers ───────────────────────────────────────────────────────────────
+  Worker            System          Legion   State
+  build-box         Windows         0.54.0   Older version   Update
+  mac-box           macOS           0.55.0   Ready
+───────────────────────────────────────────────────────────────────────
+  Back
+───────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Sign in · [Esc] Back
+```
+
+- An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
+- The title counts the problems. Without any, it is just "Status".
+- Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
+- [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
+
 ### Guardians
 
 **Built.** The page and `legion guardian list` share the Guardian rows. Enter opens the Guardian, `R` renames it and `X` asks to delete it.

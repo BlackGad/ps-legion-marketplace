@@ -148,6 +148,29 @@ The session list shows short ID, Guardian name, title, account, folder and last 
 
 A page that only asks something, such as pairing a channel, has no such command and no JSON.
 
+### Problems and their fixes
+
+**Not built.** The data of `legion status` has one list, `issues`. The page, the text and JSON all read it.
+
+```json
+{
+  "code": "account.signed_out",
+  "item": "claude-b",
+  "message": "claude-b is signed out",
+  "fix": {"command": "...", "needs_person": true}
+}
+```
+
+| Kind of problem | Example | Enter on the page |
+| --- | --- | --- |
+| Legion can fix it | A worker has an older version | Shows what will change, asks once and does it |
+| Only a person can finish it | An account is signed out, a file is damaged | Opens the sign-in of the tool, or shows the file and what is wrong in it |
+| Unknown | A check failed with an unexpected error | Shows the error and checks again |
+
+- Legion reports only what a check finds. It does not guess the reason of an unknown error, so this problem has no `fix`.
+- `code` keeps its meaning, so a program can rely on it. The words of `message` can change.
+- The text form prints the fix below the item as a command.
+
 ## Interactive pages
 
 An interactive page needs terminal input and output. Without them, use `legion --guardian <id> --account <id>` in any folder or `legion --session <short id>` to continue in its saved folder. **Built.**
@@ -161,6 +184,7 @@ An interactive page needs terminal input and output. Without them, use `legion -
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits and Status | **Built.** The quota table and status report, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
+| Status | **Not built.** [Only the Legion system](visual-identity.md#status): Legion, accounts, workers and what is wrong with them | Enter on an item with a problem [fixes it](#problems-and-their-fixes) |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty when another remains. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Not built.** Each channel with its topics and what they are used for | Connect a channel of [an installed skill](post.md#a-channel-from-a-skill) or an own program. The skill brings the texts of its page. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | Its ID and name, its topics, its settings, its menu, the state of its key, messages that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add, rename and delete topics, change the menu, switch the mode, check, test, change the key |
