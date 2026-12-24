@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from app_fakes import make_link
 from cli_runner import run
+from legion.core._generated import owner_shell_literal
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import create_guardian, save_guardian
 from legion.core._output import error_line
@@ -113,16 +114,17 @@ def test_channel_list_json_uses_the_status_row_shape(parity_home: tuple[Path, Pa
     [
         (["account", "list"], "No accounts yet. Run legion account add to see the tools."),
         (["channel", "list"], "No channels yet. Add one (the Guardian must exist first): legion channel add --id <id> --kind <kind> --target <chat> --guardian <guardian>"),
-        (["guardian", "list"], "No Guardians yet. Run legion to set one up."),
-        (["session", "list"], "No sessions yet. Run legion to start one."),
+        (["guardian", "list"], "No Guardians yet. Run {legion} to set one up."),
+        (["session", "list"], "No sessions yet. Run {legion} to start one."),
     ],
 )
 def test_empty_list_is_a_plain_line_with_exit_zero(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, words: list[str], line: str) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("LEGION_HOME", str(tmp_path / "home"))
+    home = str(tmp_path / "home")
+    monkeypatch.setenv("LEGION_HOME", home)
     assert run(words) == 0
     output = capsys.readouterr()
-    assert output.out == line + "\n"
+    assert output.out == line.replace("{legion}", f"legion --home {owner_shell_literal(home)}") + "\n"
     assert output.err == ""
 
 
