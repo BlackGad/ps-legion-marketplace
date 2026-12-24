@@ -15,6 +15,7 @@ from legion.services.post import (
     Letter,
     Mailbox,
     PostError,
+    SendReceipt,
 )
 from legion.services.repository._repository import require_launch
 
@@ -69,25 +70,29 @@ async def inbox_write(
     message_id: str | None = None,
     note: str | None = None,
     taken_at: Annotated[float, Field(allow_inf_nan=False)] | None = None,
-) -> PostReceipt | Letter | Envelope:
+) -> PostReceipt | SendReceipt | Letter | Envelope:
     progress = progress_sender(ctx)
 
-    def write(post: PostClient) -> PostReceipt | Letter | Envelope:
+    def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope:
         folder = chat_folder(ctx.launch)
         if action in ("send", "answer"):
             if not text.strip() and not files:
                 raise PostError("A letter needs text or files")
+            paths = [folder / path for path in files or []]
+            if progress is not None and paths:
+                progress("Sending letter files...")
             if action == "answer":
                 if not letter_id:
                     raise PostError("Answer needs the letter ID")
-                destination = post.read(letter_id).envelope.source
+                source = post.read(letter_id).envelope.source
+                if source is None:
+                    return post.answer_topic(letter_id, text, paths, message_id)
+                destination = source
             else:
                 if guardian is None and repo is None:
                     raise PostError("Choose a Guardian or repository for the letter")
                 destination = Mailbox(guardian=guardian, repository=folder / repo if repo is not None else None)
-            if progress is not None and files:
-                progress("Sending letter files...")
-            return post.send(destination, text, [folder / path for path in files or []], message_id, letter_id if action == "answer" else None)
+            return post.send(destination, text, paths, message_id, letter_id if action == "answer" else None)
         if not letter_id:
             raise PostError("Use the letter ID from inbox")
         if action == "take":

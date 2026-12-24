@@ -2,7 +2,7 @@
 
 Post carries messages between the owner, Guardians and programs. It is plain code inside the [Legion service](service.md), so it works without an open session. It checks the sender, saves the message, finds the receivers and records what happened. **Judging what a message means is left to the [Guardian](guardians.md).**
 
-**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, and notices on new letters. Owner messages still use [channels](channels.md).
+**Built.** Guardian and repository mailboxes, session tools and context, chunked file transfer, notices on new letters, topic routing and the outgoing queue. A test channel brings and carries messages through Post's Python interface. Owner messages still use [channels](channels.md).
 
 In the examples, `shop` and `blog` are repositories. `river`, `stone` and `fern` are Guardians.
 
@@ -29,7 +29,7 @@ flowchart LR
 
 ## What a topic is for
 
-**Not built.**
+**Built** in Post. Choosing purposes in the console is **not built**.
 
 The owner chooses one purpose for each topic in `legion`.
 
@@ -51,7 +51,7 @@ The owner enters a repository as an absolute folder on this computer. [One rule]
 
 **What to send** and **What comes in** are the same kind of free text, one for each direction. For the first, the sending Guardian judges [what fits](#what-to-send-and-its-id). The second, such as "issues in code", stands on every letter from this topic, and the Guardian that [looks at the letter](#who-takes-a-letter) compares it with its duties. Post never drops a letter because of it.
 
-**Any** and **nothing chosen** are different. When the last chosen Guardian or repository of a topic is gone, the topic stops until the owner chooses again. It does not become "any". A topic whose repository folder no longer exists stops too.
+**Any** and **nothing chosen** are different. Post removes a deleted Guardian from the choice. If none remain, the topic waits for the owner to choose again. A folder or Guardian that Post cannot check stops delivery for that address while it is away. The choice stays and delivery goes on when the address returns.
 
 A new topic has no purpose and carries nothing. Only purposes that the channel can carry are offered:
 
@@ -65,7 +65,7 @@ If a capability goes away later, a purpose that needs it stops and `legion` show
 
 ## Who gets a message
 
-**Not built.**
+**Built** in Post. Guardian tools and context are **not built**.
 
 A Guardian sends one message and does not name topics. Post finds them. Three checks decide, and all three must pass:
 
@@ -135,7 +135,7 @@ flowchart TD
 
 **Sending is one step.** Post saves the receipt and all destinations in one transaction, so a stop cannot leave half of them. A refused message saves nothing.
 
-The Guardian gives each new message an ID and uses it again only to repeat that message, for example after a lost connection. Post then returns the first result. If the text, files, repository or the letter that it answers differ, Post refuses the repeat. The list and the text IDs may differ.
+The Guardian gives each new message an ID and uses it again only to repeat that message, for example after a lost connection. Post then returns the first result. If the text, files, repository or the letter that it answers differ, Post refuses the repeat. The list and the text IDs may differ. Post keeps the send receipt for three days.
 
 ### The way back
 
@@ -144,10 +144,10 @@ A reply goes back the way the letter came:
 | The letter came from | The reply goes to |
 | --- | --- |
 | A talk topic | That topic, unless it has [changed](#when-a-topic-changes) since or the owner gave the letter to another Guardian |
-| Another Guardian | That Guardian |
+| Another Guardian | That Guardian, through the letter door |
 | A topic for leaving messages | Nowhere. That topic only takes messages in |
 
-The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
+The repository that the reply is about does not matter: who asks about blog in the shop topic gets the reply there. A reply through the topic door reaches more topics only through IDs that the Guardian names, and only those that allow this Guardian and repository.
 
 Without a way back, Post sends nothing and tells the session. The session can write what it did in the [note of the letter](#the-life-of-a-letter) or tell the owner with an ordinary message.
 
@@ -187,7 +187,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Not built.**
+**Built** between Post and its test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text is information. Pairing and orders are **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -240,30 +240,30 @@ Post adds a repository to each letter from a topic: the one of the topic, otherw
 
 A topic changes when its Guardian, repository, purpose or pairing changes. This cuts it off from everything before:
 
-- A message written before the change is not delivered, and neither is a reply to a message from before it. Post tells the writer: "This topic changed. Please send it again."
+- A message written before the change is not delivered. Neither is a reply to a message Post still keeps from before it. Post tells the writer: "This topic changed. Please send it again."
 - The right to orders ends.
 - A letter that has already arrived stays where it is, but it has no way back through this topic.
 
-A channel from a skill gives the time when the provider says the message was written. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
+A channel from a skill gives the provider’s time. If it is ahead of Post, Post counts the time of arrival. An own program states the time. Post refuses its message if the time is missing or more than a minute in the future, because two clocks can differ a little. For a time up to a minute ahead, Post counts the time of arrival instead. If the topic changed or got the right to orders less than a minute before that arrival, Post counts the message as written before it.
 
 ### Which session gets the notice
 
-**Built** for Guardian and repository letters. Telegram notices use the launch that received the channel message.
+Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name. Telegram notices use the launch that received the channel message.
 
 **Built.** Post records the sending session with each Guardian letter.
 
-**Not built.** A message in a topic shows the sending session's title or short ID.
+**Built.** An outgoing entry carries the sending session ID. Showing its title or short ID is **not built**.
 
 | Letter | Session to notify |
 | --- | --- |
-| A reply from the owner (not built) or a Guardian | The one that sent the message it answers |
-| Another message in a talk topic (not built) | The one of this Guardian that wrote last in that topic |
+| A reply from the owner or a Guardian | The one that sent the message it answers |
+| Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
 If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session. The sender’s session is skipped. A failed wake goes in the service log and the next eligible conversation can be tried. The service can stop during a wake. The session still [takes the letter](#who-takes-a-letter), so a lost notice loses nothing.
 
-If Post no longer keeps the message being answered, first check whether it belonged to this topic since its last change. If it did not, or Post cannot tell, send nothing to a session and tell the writer “This topic changed. Please send it again.” Otherwise count the reply as “another message” and say so in the letter. A bare answer such as “yes” answers nothing, and the session asks again and offers [one phrase for each action](#messages-from-outside).
+If Post cannot find the message being answered, it delivers the letter as another message and sets `answer_missing`. A bare “yes” answers nothing. The session asks again and offers [one phrase for each action](#messages-from-outside). If Post still has the message and the topic has changed since, it tells the writer “This topic changed. Please send it again.”
 
 ## The life of a letter
 
@@ -359,7 +359,7 @@ A repository address is its resolved root. Aliases of the same root share a mail
 | Local Guardian session | Send information, read the mailboxes it can see, take letters, put back letters taken by its Guardian, and reply to and finish letters it has taken |
 | Member, container, SSH worker or unverified chat | No access |
 | Owner on the computer | **Not built.** Inspect all mail, give and delete letters, pair channels and control their rights |
-| Channel | **Not built.** Bring or carry mail within its rights |
+| Channel | Bring or carry mail within its rights through the internal Python interface. External access is **not built** |
 
 ### How a session proves its address
 
@@ -369,7 +369,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 ## What travels
 
-**Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session, time and state. Quotes and forwarded text carry information.
+**Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session or source channel and topic, time and state. Quotes and forwarded text carry information.
 
 - Send one multipart form. The first field is `metadata`. Its JSON manifest gives every file's part ID, display name, byte count and SHA-256 digest. Each attachment field uses its part ID.
 - Post rejects missing, extra, duplicate, truncated or mismatched parts. It stores the text as sent. It replaces path separators, colons and control characters in display names and opens only its own pack files.
@@ -381,7 +381,7 @@ Every operation checks the caller. Looking up another mailbox's letter ID gives 
 
 The content type can use 256 characters and a multipart boundary can use 70 bytes. Each part can have up to 16 headers of up to 16 KiB each. The JSON metadata, including the text and attachment list, can use up to 64 MiB. The same limit applies to the body with a finishing note. File bytes use fixed-size chunks.
 
-**Not built.** A channel can have its own limit. If a file is too large, the channel answers `failed` with the reason, and the Guardian sees it.
+A channel can set its own file limit and report a failed entry. Post records the result and a reason code. The Guardian sees the failure count.
 
 ## Saving a letter
 
@@ -437,10 +437,12 @@ Every operation needs the host guard and one `Legion-Call-Id` header. A missing 
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
 | `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
 | `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
+| `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
+| `POST /post/messages` | Send for topic routing. The multipart metadata is `id`, `version`, `manifest`, and optionally `repository`, `text_ids` and `reply_to`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
 
 ## Connecting a channel
 
-**Not built.**
+Post stores capabilities, mode and topics and checks what the channel may carry. The wanted-state call, restoring topics from it, resending a command, pairing and console controls are **not built**.
 
 Connecting has two separate steps. **Pairing** proves who is on the other side, once per channel. **The purpose** says what a topic is for, and can change at any time.
 
@@ -480,7 +482,7 @@ What a channel can do is one piece of JSON:
 - The pages in `legion` show the full list, also what the channel cannot do.
 - An own program does not report what it can do. It reads what it may do with `GET /channel`, and Post refuses anything else.
 - A change counts at once. If a purpose needs what the owner takes away, that topic stops and the page says so. Taking away the mode that is on is [a switch to the other mode](#the-mode-of-a-channel).
-- Post does not accept a letter with something that the group `fromLegion` does not hold, such as a file, and tells the Guardian.
+- Post sends a letter to the topics that can carry it and names each skipped topic with its reason. If none can carry it, or the way back cannot carry it, Post says why and saves nothing.
 - The channel splits a long text itself.
 
 **Text is just text for Post.** Which formatting and which types of files a channel understands is told to the Guardian in words. For a channel from a skill, the skill says it. For an own program, the owner writes it in the general notes. A message that can go to several channels is written without formatting.
@@ -633,18 +635,20 @@ The owner is told on the computer when a right changes.
 
 ## Carrying messages out
 
-**Not built.**
+**Built** in Post. The test channel reads ready entries and records their results. The host runs one maintenance task to check waiting entries and clean up expired packs. A retry is ready again when its recorded time is due. After a commit that queues entries, Post can signal the channel. The transport comes with the channel. A channel can send any ready entry independently of the other entries.
+
+**Not built.** Own-program HTTP calls, channel pages, menu actions, and emojis.
 
 Post saves a message once and keeps one outgoing entry per topic. Each entry has its own ID, so two topics of one program do not share a result. A reply on its [way back](#the-way-back) has an entry too. A slow or broken topic does not hold up the others.
 
-The answer to the Guardian lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
+For private Guardian calls, Post includes the number of failed and unconfirmed messages in a filter list or new send receipt. The answer lists the topics that Post **accepted** the message for. Delivery comes later and can fail.
 
-- Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. If a check fails, the entry fails.
+- Before it hands a message over, Post checks again that the topic still exists, still has the same purpose and text and still allows the message. For the way back it checks only that the topic has not changed. A change that rules out the message ends the entry. A folder or Guardian that cannot be checked leaves the entry waiting.
 - A temporary failure stays in the queue. An entry that is not delivered within three days fails.
 - When a channel reports that a message may have arrived, its entry is unconfirmed. Post does not send it again. The page of the channel and the sender see it apart from failed entries, as "may have arrived". The Guardian asks the owner before it sends the message again.
 - The page of the channel shows failed entries. The sender sees one line with their number in its next answer from Post and in its [context](guardians.md#what-is-in-it). Post sends no letters about failures.
 - An entry without a result is offered again, so a crash between sending and recording can send a message twice. Post passes the entry ID along, so that a program can recognise the repeat.
-- An entry that was delivered, failed or is unconfirmed is kept for three days. The pack stays as long as one entry needs it.
+- An entry that was delivered, failed or is unconfirmed is kept for three days. The pack stays as long as one entry needs it. Removed channels and topics keep only their IDs.
 
 ### Calls for an own program
 
@@ -707,11 +711,12 @@ A program gets the owner's changes as entries too:
 | `topic_delete` | Topic ID |
 | `menu_update` | The whole [menu](#the-menu) |
 
-- A channel gets only the commands that it can use: the ones for topics with topics mode, `mode_update` with both modes, and `menu_update` with `menu`.
+- A channel gets topic commands with topics mode and `mode_update` with both modes. Menu commands are **not built**.
 - A command names the wanted state, so a repeat does no harm. A newer change of the same thing replaces a command that still waits.
 - The channel answers `done`, `retry` or `failed`. Until then its page shows "waiting for the channel". After `failed`, or without an answer for three days, the page shows the reason and offers to send the command again. The state in Legion stays as the owner set it.
 - Messages for a new topic wait until its `topic_add` is done.
-- The answer to `topic_add` can carry the channel's own ID of the topic. Post keeps it and adds it to each message and command for this topic.
+- A channel carries out one command for a topic, records the result and then asks for the next one.
+- The answer to `topic_add` can carry the channel’s own ID, even after a rename or removal. Post uses it to update or delete that topic. Pairing a new place clears the old IDs and adds the topics there.
 - A channel that was off or lost its state reads the wanted state with `GET /channel` and applies it.
 - The part of [a channel from a skill](#a-channel-from-a-skill) gets the same commands and turns them into calls of its provider.
 
@@ -749,16 +754,16 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 | Result | Meaning | What Post does |
 | --- | --- | --- |
 | `done` | The command or reaction is carried out. Not for a message | Ends the entry |
-| `arrived` | The message is there. Only for a message. The result lists the IDs of all messages that the letter became | Ends the entry |
+| `arrived` | The message is there. Only for a message. The result can list the IDs of the messages that the letter became | Ends the entry |
 | `retry` | Not now, with a time if the program knows one | Offers the entry again after that time, or after a short pause without one. The limit of three days stays |
 | `unconfirmed` | It may have arrived. Only for a message | Does not offer it again. Only a later `arrived` or `failed` replaces this one |
 | `failed` | It will not arrive, or the command cannot be carried out | Ends the entry |
 
-After `done`, `arrived` or `failed`, a later result changes nothing. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
+A final result from the channel stands. A delivery result can replace a failure that Post set before it heard back. If only some messages of a letter arrived, the program reports `failed`, or `unconfirmed` if it is not sure, with the IDs of those that arrived. It does not report `retry`, because that would send them twice.
 
-One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post stores the IDs of a program as plain text and reads no meaning into them.
+One letter can become several messages, for example a long text in parts or a file on its own. A reply to any of them finds the same letter. Post keeps the IDs with the entry. When a channel reuses an ID, the newer entry takes it.
 
-`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. It ties a message to a question, so a bare "yes" reaches the right session and counts for the right question. A channel that does not know it leaves it out, and then the session asks again.
+`answers` holds a message ID from a result. Post looks for it only in the topic that the message names. The letter carries the Guardian’s original message ID, so the session knows which question the answer is for. A channel that does not know it leaves it out, and then the session asks again.
 
 ## Keys
 

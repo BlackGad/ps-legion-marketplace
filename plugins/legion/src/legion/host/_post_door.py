@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import TypeAdapter, ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
@@ -25,16 +26,19 @@ from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
 from legion.host._post_notices import PostNotices, Wake
 from legion.host._post_summary import mail_summary
-from legion.host._post_submission import PostSubmission
+from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
+    Filters,
     Letter,
     Mailbox,
     MailView,
     Post,
     PostError,
     Reader,
+    SendReceipt,
+    Submission,
     Upload,
 )
 from legion.services.post._manifest import METADATA_LIMIT
@@ -85,6 +89,8 @@ class PostDoor:
         return self.post is not None and self.post.available
 
     def mount(self, app: FastAPI) -> None:
+        app.add_api_route("/post/filters", self.filters, methods=["POST"])
+        app.add_api_route("/post/messages", self.submit_message, methods=["POST"])
         app.add_exception_handler(PostError, self.refused)
         app.add_api_route("/post/summary", self.summary, methods=["POST"])
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
@@ -175,12 +181,12 @@ class PostDoor:
             reader = self.reader(launch)
             return post.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
-        form = PostForm(request, begin)
-        letter_id = await form.parse(self.work, partial(self.recheck, launch))
-        assert form.upload is not None
+        form = PostForm(request, PostSubmission, begin)
+        upload = await form.parse(self.work, partial(self.recheck, launch))
+        assert upload.letter_id is not None
         assert destination is not None
-        receipt = {"letter_id": letter_id}
-        if form.upload.accepted and not await self.work(partial(self.notices.start, destination, launch.session_id, form.upload.reply_session)) and destination.guardian:
+        receipt = {"letter_id": upload.letter_id}
+        if upload.accepted and not await self.work(partial(self.notices.start, destination, launch.session_id, upload.reply_session)) and destination.guardian:
             receipt["notice"] = "Post found no other session to wake. The letter waits."
         return receipt
 
@@ -270,3 +276,32 @@ class PostDoor:
         except (ValueError, RecursionError):
             raise PostError("Post needs a JSON note or an empty body") from None
         return await self.work(lambda: self.require_post().finish(reader, letter_id, note))
+
+    async def filters(self, request: Request) -> Filters:
+        launch = await self.work(partial(self.verify, request))
+        body = await read_metadata(request)
+        try:
+            place = TypeAdapter(Path | None).validate_json(body)
+        except (ValidationError, ValueError, RecursionError):
+            raise PostError("Post needs a repository path or null") from None
+
+        def read() -> Filters:
+            self.recheck(launch)
+            return self.require_post().topics.filters(self.reader(launch), place)
+
+        return await self.work(read)
+
+    async def submit_message(self, request: Request) -> SendReceipt:
+        launch = await self.work(partial(self.verify, request))
+        submitted: Submission[SendReceipt] | None = None
+
+        @contextmanager
+        def begin(body: TopicSubmission) -> Iterator[Upload]:
+            nonlocal submitted
+            with self.require_post().topics.send(self.reader(launch), body, body.manifest) as submitted:
+                yield submitted.upload
+
+        await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))
+        assert submitted is not None
+        assert submitted.receipt is not None
+        return submitted.receipt

@@ -14,17 +14,19 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from legion.core._atomic_write import atomic_write
 from legion.core._launch_record import GuardianLaunch
 from legion.core._service_contract import register_hint
-from legion.host._post_submission import PostSubmission
+from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.host._service_folder import ServiceFolder
 from legion.services.sessions._session import CALL_ID_PATTERN
 from legion.services.post import (
     Envelope,
+    Filters,
     Letter,
     Mailbox,
     Manifest,
     MailView,
     Part,
     PostError,
+    SendReceipt,
 )
 
 
@@ -136,12 +138,36 @@ class PostClient:
             manifest=Manifest(text=text, parts=parts),
             reply_to=reply_to,
         )
-        boundary = uuid4().hex
-        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
         retry_id = f"message_id `{submission.message_id}`" if not message_id else "the same message_id"
         retry = f" To retry, send the same letter with {retry_id}."
-        with self.request("POST", LETTERS, extra_headers=headers, content=multipart_chunks(boundary, submission, files), retry=retry) as response:
-            return PostReceipt.model_validate_json(response.read())
+        return self.submit(LETTERS, submission, files, PostReceipt, retry)
+
+    def answer_topic(self, letter_id: str, text: str, files: list[Path], message_id: str | None) -> SendReceipt:
+        with self.request("POST", "/post/filters", content=b"null") as response:
+            current = Filters.model_validate_json(response.read())
+        identifier = message_id or uuid4().hex
+        submission = TopicSubmission(
+            id=identifier,
+            version=current.version,
+            reply_to=letter_id,
+            manifest=Manifest(text=text, parts=[attachment_part(path, str(index)) for index, path in enumerate(files)]),
+        )
+        retry_id = f"message_id `{identifier}`" if message_id is None else "the same message_id"
+        retry = f" To retry, answer with {retry_id}."
+        return self.submit("/post/messages", submission, files, SendReceipt, retry)
+
+    def submit[T: BaseModel](
+        self,
+        path: str,
+        submission: PostSubmission | TopicSubmission,
+        files: list[Path],
+        receipt: type[T],
+        retry: str,
+    ) -> T:
+        boundary = uuid4().hex
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        with self.request("POST", path, extra_headers=headers, content=multipart_chunks(boundary, submission, files), retry=retry) as response:
+            return receipt.model_validate_json(response.read())
 
     def save(self, letter_id: str, part_id: str, path: Path) -> None:
         if not PART.fullmatch(part_id) or CALL_ID_PATTERN.fullmatch(part_id):
@@ -171,7 +197,7 @@ def attachment_part(path: Path, part_id: str) -> Part:
         raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
 
 
-def multipart_chunks(boundary: str, submission: PostSubmission, paths: list[Path]) -> Iterator[bytes]:
+def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: list[Path]) -> Iterator[bytes]:
     yield f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode("ascii")
     yield submission.model_dump_json().encode()
     for part, path in zip(submission.manifest.parts, paths, strict=True):

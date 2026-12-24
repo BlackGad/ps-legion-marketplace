@@ -21,8 +21,18 @@ from legion.core._place import find_place
 from legion.host._door import make_app
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
+from legion.host._post_notices import PostNotices
 from legion.host._service_state import ServiceState
-from legion.services.post import MailStore
+from legion.services.post import (
+    Capabilities,
+    Channel,
+    MailStore,
+    Manifest,
+    OutsideMessage,
+    Reader,
+    Result,
+    Topic,
+)
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -60,8 +70,10 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
         notices.append(launch)
         return True
 
-    with PostDoor.open(stores, lambda: MailStore(tmp_path, session_exists=stores.sessions.session_exists), wake=wake) as post:
-        yield make_app(state, lambda: None, post)
+    with MailStore(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=PostNotices(stores.sessions, wake).start) as mail, PostDoor.open(stores, lambda: mail, wake=wake) as post:
+        app = make_app(state, lambda: None, post)
+        app.state.mail = mail
+        yield app
 
 
 @pytest.fixture
@@ -413,6 +425,24 @@ def test_failed_post_leaves_management_available(tmp_path: Path, state: ServiceS
         assert stopped == [True]
 
 
+def test_private_topic_routes_use_the_verified_guardian(tmp_path: Path, client: TestClient) -> None:
+    place = mailbox(tmp_path, "source", "sender")
+    launch = proof(caller(tmp_path, place, guardian="sender"))
+    assert client.post("/post/filters", content="null").status_code == 403
+    filters = client.post("/post/filters", content="null", headers=launch)
+    assert filters.status_code == 200
+    assert filters.json()["texts"] == []
+    metadata = {"id": "one", "version": filters.json()["version"], "manifest": {"text": "A message"}}
+    form = {"metadata": (None, json.dumps(metadata))}
+    assert client.post("/post/messages", files=form).status_code == 403
+    first = client.post("/post/messages", files=form, headers=launch)
+    assert first.status_code == 200
+    assert first.json()["status"] == "nobody"
+    metadata["version"] = "obsolete"
+    repeat = client.post("/post/messages", files={"metadata": (None, json.dumps(metadata))}, headers=launch)
+    assert repeat.json() == first.json()
+
+
 def test_waiting_can_list_only_new_or_taken_by_this_session(tmp_path: Path, client: TestClient) -> None:
     repo = mailbox(tmp_path, "repo")
     first = caller(tmp_path, repo)
@@ -521,3 +551,48 @@ def test_failed_wake_logs_and_tries_the_next_conversation(tmp_path: Path, state:
         eventually(lambda: len(tried) == 2, "the second wake attempt")
         assert set(tried) == {first.conversation_id, second.conversation_id}
         assert caplog.messages.count("Letter saved; wake failed.") == 1
+
+
+def test_topic_letters_show_sender_and_wake_the_session_that_asked(
+    tmp_path: Path,
+    client: TestClient,
+    app: FastAPI,
+    notices: list[GuardianLaunch],
+) -> None:
+    repo = mailbox(tmp_path, "repo")
+    launch = caller(tmp_path, repo)
+    caller(tmp_path, repo)
+    post: MailStore = app.state.mail
+    post.catalog.save_channel(
+        Channel(
+            id="phone",
+            name="Phone",
+            mode="simple",
+            writer="owner",
+            capabilities=Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"})),
+        )
+    )
+    post.catalog.save_topic("phone", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
+    filters = client.post("/post/filters", headers=proof(launch), content="null").json()
+    metadata = {"id": "question", "version": filters["version"], "manifest": {"text": "Question"}}
+    sent = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
+    assert sent.json()["status"] == "accepted"
+    entry = post.outgoing.ready("phone")[0]
+    post.outgoing.record("phone", entry.id, Result(status="arrived", message_ids=["remote-question"]))
+    message = OutsideMessage(id="answer", writer="owner", sender="Owner Name", answers="remote-question", written_at=datetime.now(UTC).timestamp())
+    with post.channel.bring("phone", message, Manifest(text="Answer")) as brought:
+        pass
+    assert brought.receipt is not None
+    assert brought.receipt.letter_id
+    letter_id = brought.receipt.letter_id
+    assert launch.session_id is not None
+    assert launch.conversation_id is not None
+    reader = Reader("keeper", launch.session_id, launch.conversation_id)
+    assert post.waiting(reader)[0].source_name == "Owner Name"
+    assert "Owner Name" in client.post("/post/summary", headers=proof(launch), content="null").json()
+    eventually(lambda: notices == [launch], "the session that asked to be woken")
+
+    assert client.post(f"{LETTERS}/{letter_id}/take", headers=proof(launch)).status_code == 200
+    metadata.update(id="reply", reply_to=letter_id)
+    replied = client.post("/post/messages", headers=proof(launch), files={"metadata": (None, json.dumps(metadata))})
+    assert replied.json()["topics"] == [{"channel": "phone", "id": None, "name": "Talk"}]
