@@ -15,6 +15,7 @@ from dispatch_fakes import reserve
 from filelock import FileLock
 from launch_fakes import (
     authorize,
+    fixture_caller,
     read_contexts,
     register_launch,
 )
@@ -140,7 +141,7 @@ def test_failed_removal_keeps_the_interrupted_write(repo: Path, monkeypatch: pyt
     assert "failed: in use" in result.output
     assert json.loads(path.read_bytes())["pending"] == pending
     authorize(repo, monkeypatch)
-    with pytest.raises(StrategyError, match="an earlier write was interrupted"), session(repo, repo.parent, operation="write"):
+    with pytest.raises(StrategyError, match="an earlier write was interrupted"), session(repo, repo.parent, operation="write", caller=fixture_caller(repo.parent)):
         pass
 
 
