@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 from dataclasses import replace
@@ -130,6 +131,8 @@ def test_session_keeps_activity_for_each_conversation(tmp_path: Path) -> None:
     session = store.create_session("river", "codex", "codex-a", tmp_path)
     first = session.conversations[0]
     second = store.create_conversation(session.id, "claude", "claude-a", tmp_path)
+    for path in (store.sessions_folder() / session.id / "conversations").iterdir():
+        os.utime(path, (1, 1))
     store.save_conversation_thread(session.id, first.id, "first-chat")
 
     updated = store.read(session.id)

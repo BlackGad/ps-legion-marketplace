@@ -558,8 +558,8 @@ import json, os, shlex, subprocess, sys
 from pathlib import Path
 launch_id = os.environ['LEGION_LAUNCH_ID']
 receipt = json.loads((Path({str(tmp_path)!r}) / '.legion/run' / f'{{launch_id}}.launch').read_text(encoding='utf-8'))
-session_id = receipt.pop('sessionId')
-assert (Path({str(tmp_path)!r}) / '.legion/sessions' / session_id / 'session.json').is_file()
+session = Path({str(tmp_path)!r}) / '.legion/sessions' / receipt.pop('sessionId')
+assert (session / 'conversations' / (receipt.pop('conversationId') + '.json')).is_file()
 assert receipt == {{'tool': 'claude', 'account': 'codex-a', 'launchId': launch_id, 'guardian': 'fixture-guardian', 'repo': receipt['repo'], 'channel': ''}}, receipt
 assert Path(receipt['repo']) == Path.cwd().resolve(), receipt
 if {explicit_home!r}:
