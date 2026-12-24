@@ -131,6 +131,7 @@ class Entry(PostData):
     command: Command | None = None
     result: Result | None = None
     failure: str | None = None
+    at: float | None = None  # When delivery ended.
 
 
 @dataclass(frozen=True)

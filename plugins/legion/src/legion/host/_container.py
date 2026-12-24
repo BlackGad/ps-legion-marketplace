@@ -1,5 +1,6 @@
 import sys
 from collections.abc import Callable, Iterator
+from functools import partial
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Optional
@@ -8,7 +9,7 @@ from ps.di import DI
 from ps.service import Service, ServiceError
 
 from legion.core import _home
-from legion.core._place import find_place
+from legion.core._place import repository_root
 from legion.core._service_contract import COMMAND_FAILED, login_fenced
 from legion.host._commands import HostCommands
 from legion.host._host import Host
@@ -29,12 +30,6 @@ def build_container(home: Path) -> DI:
     container.register(ServiceFolder).factory(ServiceFolder, home)
     container.register(Stores).factory(Stores, home)
 
-    def repository_root(path: Path) -> Path:
-        place = find_place(path, home)
-        if place.at_home or not (place.sealed or (place.main / ".git").exists()):
-            raise ValueError("Post needs a repository")
-        return place.main
-
     @contextmanager
     def open_post(entries_ready: Callable[[str], None]) -> Iterator[Post]:
         with DI() as resources:
@@ -44,7 +39,7 @@ def build_container(home: Path) -> DI:
                 home,
                 stores.sessions.session_exists,
                 guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
-                repository_root=repository_root,
+                repository_root=partial(repository_root, home=home),
                 letter_notice=PostNotices(stores.sessions, nudge).start,
                 entries_ready=entries_ready,
             )

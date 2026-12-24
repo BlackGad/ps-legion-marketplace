@@ -7,10 +7,11 @@ from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response
 
 from legion.host._post_metadata import read_post_data
-from legion.host._program_data import NewProgram, ProgramSettings
+from legion.host._program_data import NewProgram, ProgramSettings, TestMessage
 from legion.host._program_door import ProgramDoor
 from legion.services.post import (
     Channel,
+    ChannelOverview,
     Post,
     PostError,
     Topic,
@@ -33,26 +34,27 @@ class ProgramOwner:
         app.add_api_route(f"{channel}/key", self.rotate, methods=["POST"])
         app.add_api_route(f"{channel}/topics", self.save_topic, methods=["PUT", "DELETE"])
         app.add_api_route(f"{channel}/entries/{{entry}}/resend", self.resend, methods=["POST"])
+        app.add_api_route(f"{channel}/test", self.test, methods=["POST"])
 
-    async def list_channels(self) -> list[dict[str, object]]:
-        return await self.door.work(self.list_data)
+    async def list_channels(self) -> list[ChannelOverview]:
+        return await self.door.work(self.overviews)
 
-    def list_data(self) -> list[dict[str, object]]:
+    def overviews(self) -> list[ChannelOverview]:
         post = self.post()
         channels = []
         for config in post.catalog.channel_list():
             pending = post.outgoing.pending(config.id)
             history = post.outgoing.history(config.id)
             channels.append(
-                {
-                    "channel": config,
-                    "state": post.keys.state(config.id),
-                    "topics": post.catalog.topic_statuses(config.id),
-                    "waiting": [item for item in pending if item.kind == "message"],
-                    "failed": [item for item in history if item.result and item.result.status == "failed"],
-                    "unconfirmed": [item for item in history if item.result and item.result.status == "unconfirmed"],
-                    "commands": [item for item in pending if item.kind == "command"],
-                }
+                ChannelOverview(
+                    channel=config,
+                    state=post.keys.state(config.id),
+                    topics=post.catalog.topic_statuses(config.id),
+                    waiting=[item for item in pending if item.kind == "message"],
+                    failed=[item for item in history if item.result and item.result.status == "failed"],
+                    unconfirmed=[item for item in history if item.result and item.result.status == "unconfirmed"],
+                    commands=[item for item in pending if item.kind == "command"],
+                )
             )
         return channels
 
@@ -112,4 +114,9 @@ class ProgramOwner:
 
     async def resend(self, channel: str, entry: str) -> Response:
         await self.door.work(partial(self.post().outgoing.resend, channel, entry))
+        return Response(status_code=204)
+
+    async def test(self, request: Request, channel: str) -> Response:
+        data = await read_post_data(request, TestMessage)
+        await self.door.work(partial(self.post().outgoing.send_test, channel, data.topics))
         return Response(status_code=204)

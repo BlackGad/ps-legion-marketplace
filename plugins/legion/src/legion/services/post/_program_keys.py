@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
+from typing import Literal
 
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex
@@ -104,7 +105,7 @@ class ProgramKeys:
         with self.index.connection() as db:
             self.check(db, grant)
 
-    def state(self, channel: str) -> str:
+    def state(self, channel: str) -> Literal["connected", "waiting", "expired", "off"]:
         with self.index.connection() as db:
             row = db.execute(
                 """SELECT json_extract(data, '$.program.issued') AS issued,

@@ -5,6 +5,7 @@ from ps.di import DI
 
 from legion.core._home import resolve_directory
 from legion.services.post._channel_mailbox import LetterNotice
+from legion.services.post._channel_overview import ChannelOverview
 from legion.services.post._channel_post import ChannelOutbox, ChannelPost
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError
@@ -16,6 +17,7 @@ from legion.services.post._part import Part
 from legion.services.post._post import Post
 from legion.services.post._reader import Reader
 from legion.services.post._submission import Submission
+from legion.services.post._topic_catalog import TopicCatalog, TopicStatus
 from legion.services.post._topic_data import (
     Capabilities,
     Channel,
@@ -37,6 +39,7 @@ __all__ = [
     "Capabilities",
     "Channel",
     "ChannelOutbox",
+    "ChannelOverview",
     "ChannelPost",
     "Command",
     "Entry",
@@ -60,6 +63,8 @@ __all__ = [
     "SendReceipt",
     "Submission",
     "Topic",
+    "TopicCatalog",
+    "TopicStatus",
     "Upload",
     "register_post",
 ]

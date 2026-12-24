@@ -56,3 +56,11 @@ def find_place(path: Path, home: Path) -> Place:
         if owner_path_safe(seal, candidate) and seal.is_dir():
             return Place(candidate, candidate)
     return Place(folder, folder)
+
+
+def repository_root(path: Path, home: Path) -> Path:
+    # The repository a folder belongs to, as Post addresses it.
+    place = find_place(path, home)
+    if place.at_home or not (place.sealed or (place.main / ".git").exists()):
+        raise ValueError("Post needs a repository")
+    return place.main

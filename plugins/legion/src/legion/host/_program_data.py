@@ -1,4 +1,4 @@
-from pydantic import Field, FiniteFloat
+from pydantic import Field, FiniteFloat, SecretStr
 
 from legion.services.post import (
     Capabilities,
@@ -29,3 +29,17 @@ class NewProgram(PostData):
     name: str | None = None
     mode: Mode
     capabilities: Capabilities
+
+
+class ProgramAccess(PostData):
+    # What a program needs to connect. The key is returned only when it is made.
+
+    id: str
+    address: str
+    key: SecretStr
+
+
+class TestMessage(PostData):
+    __test__ = False
+
+    topics: list[str | None]  # None is the part outside the topics.
