@@ -161,6 +161,8 @@ flowchart LR
 - Two conversations of one session can run at the same time. The tag of the handoff shows when the other one saved first, and the later one reads it again and adds its part. Nothing is locked.
 - An open chat that picks a session becomes one more conversation of it. Its account is blank.
 - If a new conversation cannot start, Legion removes it and the session stays as it was.
+- `session.json` holds what belongs to the session. Each conversation is one file in the session's `conversations` folder. The date of that file is its last activity, and the newest one counts for the session.
+- A session without a conversation keeps its title and handoff. Continue then asks for the account.
 - Each conversation keeps an ID of its own inside Legion. The lists show the ID of the session, and under it the [accounts it was on](visual-identity.md#sessions).
 - Deleting a session deletes its record with all its conversations in Legion. The chats stay in their tools.
 
