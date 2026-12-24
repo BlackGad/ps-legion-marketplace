@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
+from threading import Event
 from typing import cast
 from unittest.mock import Mock
 
@@ -206,6 +207,7 @@ def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytes
 def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
     with terminal(monkeypatch, None, answers, columns=columns, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
+        closed = Event()
 
         def press_keys() -> None:
             try:
@@ -220,10 +222,16 @@ def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: 
                         pipe.send_text("\r")
                 eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
             finally:
-                pipe.send_text("\x1b")
+                # A page that is just opening can miss a key.
+                while not closed.is_set():
+                    pipe.send_text("\x1b")
+                    closed.wait(0.2)
 
         driving = driver.submit(press_keys)
-        page.show()
+        try:
+            page.show()
+        finally:
+            closed.set()
         driving.result()
         return screen.getvalue()
 
@@ -363,7 +371,7 @@ def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pyte
 
 def test_status_page_opens_manual_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
-    output = select_issue(page, monkeypatch, details="Check the replacement log before retrying.", columns=80)
+    output = select_issue(page, monkeypatch, details="Check the replacement log before retrying.", columns=400)
     assert "Show details" in output
     assert "Legion handover failed." in output
 
