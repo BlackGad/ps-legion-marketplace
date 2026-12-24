@@ -270,7 +270,8 @@ class Renderer:
             if separated and lines and lines[-1].plain:
                 lines.append(Text())
             if isinstance(piece, Section):
-                title_lines = self._wrap(_text(piece.title, _style.SECTION), console)
+                title = _cell_text(piece.title, console) if isinstance(piece.title, Cell) else _text(piece.title, _style.SECTION)
+                title_lines = self._wrap(title, console)
                 lines.extend(title_lines)
                 headings.append(title_lines[-1])
             elif isinstance(piece, ListPiece):

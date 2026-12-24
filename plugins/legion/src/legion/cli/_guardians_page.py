@@ -12,7 +12,6 @@ from legion.cli.reports._report import ReportError
 from legion.console import (
     Action,
     Cell,
-    Section,
     View,
 )
 from legion.console._action_group import ActionGroup
@@ -63,10 +62,10 @@ class GuardiansPage:
                 ]
                 actions.append(Action(row.id, name, partial(apply, row.id, partial(self._open, row, next_row)), details, enter="Open", shortcuts=shortcuts))
             groups = [
-                ActionGroup(actions, columns=GUARDIAN_COLUMNS[1:], empty="No Guardians yet.", compact_columns=[0, 1, 2], separate_rows=True),
+                ActionGroup(actions, "Guardians", columns=GUARDIAN_COLUMNS[1:], empty="No Guardians yet.", compact_columns=[0, 1, 2], separate_rows=True),
                 ActionGroup([Action("+new", Cell(" New Guardian", mark="add", role="add"), partial(apply, "+new", self._create), enter="Create")]),
             ]
-            action = Page(View([Section("Guardians")], note=Cell(message, role="danger") if message else ""), groups, color=self.color).choose(first=False, selected=selected)
+            action = Page(View([], note=Cell(message, role="danger") if message else ""), groups, color=self.color).choose(first=False, selected=selected)
             if action is None:
                 return
             message = ""

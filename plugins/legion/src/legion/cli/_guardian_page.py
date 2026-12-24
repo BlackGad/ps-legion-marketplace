@@ -71,7 +71,7 @@ class GuardianPage:
             fields: list[Action[None]] = []
             duties: list[Action[None]] = []
             if guardian is not None:
-                fields.append(Action("name", Cell("Name"), partial(apply, "name", partial(self.rename, guardian)), [Cell(name, role="guardian")], enter="Change"))
+                fields.append(Action("name", Cell("Name", role="column"), partial(apply, "name", partial(self.rename, guardian)), [Cell(name, role="guardian")], enter="Change"))
             for field, label in TEXT_FIELDS.items():
                 try:
                     source = read_guardian_text(self.home, row.id, field)
@@ -79,7 +79,7 @@ class GuardianPage:
                     problem = problem or (row.problem["problem"] if row.problem else str(error))
                 else:
                     edit = partial(self._edit_text, row.id, name, field, source)
-                    fields.append(Action(field, Cell(label), partial(apply, field, edit), [_preview(source.text)], enter="Change"))
+                    fields.append(Action(field, Cell(label, role="column"), partial(apply, field, edit), [_preview(source.text)], enter="Change"))
             if guardian is not None:
                 duties = self._duties(guardian, apply)
 
@@ -94,7 +94,7 @@ class GuardianPage:
             note = message or problem
             if not note and guardian is not None and len(guardian.duties) == 1:
                 note = "A Guardian needs at least one duty."
-            view = View([Section(name)], note=Cell(note, role="danger" if message or problem else "muted") if note else "")
+            view = View([Section(Cell(name, role="guardian"))], note=Cell(note, role="danger" if message or problem else "muted") if note else "")
             action = Page(view, groups, color=self.color).choose(first=False, selected=selected)
             if action is None:
                 return False
@@ -112,11 +112,11 @@ class GuardianPage:
         links = guardian_channel_links(self.home, identifier)
         box = DangerBox(
             "Delete this Guardian?",
-            {"Guardian": name},
+            {"Guardian": Cell(name, role="guardian")},
             "This cannot be undone.",
             "delete",
             more_label="Will also be deleted",
-            more_facts={"Links": "\n".join(links)} if links else None,
+            more_facts={"Links": Cell(links[0], role="channel", below=[Cell(link, role="channel") for link in links[1:]])} if links else None,
         )
         if not confirm_danger(box, color=self.color):
             return False
