@@ -25,7 +25,7 @@ def test_arrow_keys_keep_the_guardian_selected(monkeypatch: pytest.MonkeyPatch, 
 
 
 def test_choice_keeps_its_id_when_an_entry_is_added_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    river = Action("river", Cell("River", role="guardian", below=[Cell(" Review changes", mark="bullet")]), lambda: "river")
+    river = Action("river", Cell("River", role="guardian", below=[Cell("Review changes", mark="bullet")]), lambda: "river")
     stone = Action("stone", Cell("Stone"), lambda: "stone")
     with terminal(monkeypatch, "\r"):
         chosen = Page(View([Section("Guardians")]), [ActionGroup([river])]).choose(first=False)

@@ -3,8 +3,7 @@ from hmac import compare_digest
 from pathlib import Path
 
 from legion.core._guardian_row import guardian_rows
-from legion.core._guardian_store import guardian_folder_empty, guardian_notes
-from legion.core._home import owner_path_safe, resolve_directory, same_path
+from legion.core._home import resolve_directory, same_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -38,9 +37,6 @@ def overseer_launch(home: Path, environment: Mapping[str, str], session: str | N
         if session:
             raise ValueError(REFUSAL)
         return None
-    folder = guardian_notes(home, launch.guardian).parent
-    if owner_path_safe(folder, home) and guardian_folder_empty(folder):
-        raise ValueError(f"Guardian {launch.guardian} was deleted.")
     try:
         record = read_session(home, launch.session_id)
     except ValueError:

@@ -1,3 +1,5 @@
+import stat
+import sys
 from dataclasses import replace
 from os import utime
 from pathlib import Path
@@ -27,6 +29,10 @@ from legion.core._session_store import (
 def test_deleted_id_stays_reserved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(_session_store, "uuid4", lambda: UUID(int=0x1234))
     source = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    handoff = sessions_folder(tmp_path) / source.id / "handoff.md"
+    handoff.write_text("Work to resume.", encoding="utf-8")
+    if sys.platform == "win32":
+        handoff.chmod(stat.S_IREAD)
     delete_session(tmp_path, source.id)
     delete_session(tmp_path, source.id)
     next_session = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)

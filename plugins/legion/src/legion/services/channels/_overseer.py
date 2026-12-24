@@ -278,8 +278,8 @@ def new_guardian_id(home: Path, name: str) -> str:
     base = re.sub(r"^[^a-z]+", "", "-".join(filter(None, words))) or "guardian"
     guardian = base
     suffix = 2
-    root = _home.guardians_folder(home)
-    while os.path.lexists(root / guardian):
+    folder = _home.guardians_folder(home)
+    while os.path.lexists(folder / guardian):
         guardian = f"{base}-{suffix}"
         suffix += 1
     return guardian

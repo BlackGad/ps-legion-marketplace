@@ -33,19 +33,18 @@ class TextPage:
         self.limit = limit
         self.color = color
 
-    def edit(self, draft: str | None = None, message: str = "", *, save: Callable[[str], str | None] | None = None) -> str | None:
-        text = self.text if draft is None else draft
-        area = TextArea(text=text)
-        area.buffer.cursor_position = len(text)
+    def edit(self, *, save: Callable[[str], None] | None = None) -> str | None:
+        area = TextArea(text=self.text)
+        area.buffer.cursor_position = len(self.text)
         editor_keys = PageKeys()
         choice_keys = PageKeys()
         selected = 0
         limit_message = ""
-        save_message = message
+        save_message = ""
 
         def finish(event: KeyPressEvent) -> None:
             nonlocal selected
-            if area.text == self.text and (save is None or not save_message):
+            if area.text == self.text and not save_message:
                 event.app.exit()
                 return
             selected = 0
@@ -71,10 +70,9 @@ class TextPage:
             else:
                 if save is not None:
                     try:
-                        save_message = save(area.text) or ""
+                        save(area.text)
                     except (ValueError, OSError) as error:
                         save_message = str(error)
-                    if save_message:
                         return
                 event.app.exit(result=area.text)
 

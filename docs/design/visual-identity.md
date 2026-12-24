@@ -259,7 +259,7 @@ River · Character ────────────────────�
 - A muted dot begins each duty on both pages.
 - The list gives each duty one line. A long one ends after a whole word with `…`. After three duties it says how many more there are. An empty row separates two Guardians.
 - The page of a Guardian shows every duty in full. Its lines are about equally long, so no word stands alone.
-- Character and Notes show their first three lines and how many more there are.
+- Character and Notes show their first three lines and how many more there are. The Character preview skips headings and blank lines.
 - **Built.** A choice with several lines highlights every line.
 - Every field with several lines, such as the character, the notes or a duty, opens the same text page: a title, one line that explains the field, and the text in a quiet box.
 
@@ -278,7 +278,7 @@ What a person can do with the whole thing that a page shows stands in the sectio
 
 ### The danger box
 
-**Built** for session, Guardian and duty deletion. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
+**Built** for session, Guardian and duty deletion. The session box shows the title, short ID, Guardian and last activity. The Guardian box lists any channel IDs on separate rows. Topic names in the drawing are **not built**. The duty box shows the duty. The box wraps in a narrow terminal and reads without colour.
 
 ```text
 ╭─ Delete this Guardian? ──────────────────────────────────────╮
@@ -287,7 +287,8 @@ What a person can do with the whole thing that a page shows stands in the sectio
 │                                                              │
 │ ── Will also be deleted ──────────────────────────────────── │
 │                                                              │
-│ Links       river-bot                                        │
+│ Links       My test bot / outside topics                     │
+│             My test bot / reviews                            │
 │                                                              │
 │ This cannot be undone.                                       │
 ╰──────────────────────────────────────────────────────────────╯

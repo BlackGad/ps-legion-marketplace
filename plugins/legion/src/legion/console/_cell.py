@@ -22,4 +22,3 @@ class Cell:
     hide_when_tight: bool = False
     hide_without_bar: bool = False
     word_limit: bool = False
-    hanging_indent: int | None = None

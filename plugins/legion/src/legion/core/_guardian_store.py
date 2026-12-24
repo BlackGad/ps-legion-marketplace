@@ -32,6 +32,13 @@ class GuardianListing:
     problems: dict[str, Problem]
 
 
+@dataclass(frozen=True)
+class GuardianDetails:
+    guardian: Guardian | None
+    texts: dict[GuardianTextField, str]
+    problem: Problem | None
+
+
 def guardian_notes(home: Path, guardian: str) -> Path:
     check_guardian_id(guardian)
     return guardians_folder(home) / guardian / "notes.md"
@@ -92,8 +99,33 @@ def list_guardians(home: Path) -> GuardianListing:
             continue
         listing.guardians[identifier] = guardian
         if guardian is None:
-            listing.problems[identifier] = finding(f"{identifier}/guardian.json is missing", f"Run legion --guardian {identifier} in a terminal to set its name and duty")
+            listing.problems[identifier] = _missing_record(identifier)
     return listing
+
+
+def _missing_record(guardian: str) -> Problem:
+    return finding(f"{guardian}/guardian.json is missing", f"Run legion --guardian {guardian} in a terminal to set its name and duty")
+
+
+def read_guardian_details(home: Path, guardian: str) -> GuardianDetails:
+    try:
+        record = read_guardian(home, guardian)
+    except (OSError, ValueError) as error:
+        record = None
+        problem = finding(str(error), GUARDIAN_RECORD_FIX)
+    else:
+        problem = _missing_record(guardian) if record is None else None
+
+    texts: dict[GuardianTextField, str] = {}
+    for field in ("profile.md", "notes.md"):
+        try:
+            texts[field] = read_guardian_text(home, guardian, field).text
+        except (OSError, ValueError) as error:
+            fix = _PROFILE_FIX if field == "profile.md" else "Use a regular notes.md file with UTF-8 text"
+            text_problem = finding(" ".join(str(error).split()), fix)
+            if field == "profile.md" or problem is None:
+                problem = text_problem
+    return GuardianDetails(record, texts, problem)
 
 
 def _record_bytes(guardian: Guardian) -> bytes:
@@ -131,28 +163,33 @@ def save_guardian(home: Path, guardian: Guardian) -> None:
     atomic_write_bytes(record, _record_bytes(guardian))
 
 
-def change_guardian(home: Path, previous: Guardian, *, name: str | None = None, duties: list[str] | None = None) -> Guardian:
-    guardian = previous.id
-    updated = Guardian(
-        guardian,
-        previous.name if name is None else name,
-        previous.duties if duties is None else [" ".join(duty.replace("\t", " ").splitlines()) for duty in duties],
-    )
-
-    def current() -> bool:
-        return guardian_profile(home, guardian).is_file() and read_guardian(home, guardian) == previous
-
-    if not current():
-        raise FileChangedError("The Guardian name or duties changed meanwhile.")
-    if updated != previous:
-        _save_edit(_record(home, guardian), _record_bytes(updated), current, "The Guardian name or duties changed meanwhile.")
-    return updated
+def edit_guardian(home: Path, guardian: str, edit: Callable[[Guardian], Guardian]) -> Guardian:
+    while True:
+        previous = read_guardian(home, guardian)
+        if previous is None:
+            raise ValueError(f"{guardian}/guardian.json is missing.")
+        updated = edit(previous)
+        if updated.id != guardian:
+            raise ValueError("The Guardian ID cannot be changed.")
+        if updated == previous:
+            return updated
+        try:
+            _save_edit(
+                _record(home, guardian),
+                _record_bytes(updated),
+                lambda previous=previous: read_guardian(home, guardian) == previous,
+                "The Guardian name or duties changed meanwhile.",
+            )
+        except FileChangedError:
+            continue
+        return updated
 
 
 def _read_text(home: Path, guardian: str, field: GuardianTextField) -> str | None:
     profile = guardian_profile(home, guardian)
     if not profile.is_file():
-        raise ValueError(f"Guardian {guardian} does not exist")
+        problem = "is a directory" if profile.is_dir() else "is missing"
+        raise ValueError(f"{guardian}/profile.md {problem}.")
     path = profile.with_name(field)
     if not owner_path_safe(path, home):
         raise ValueError(f"{guardian}/{field} must be free of links.")
@@ -167,7 +204,7 @@ def _read_text(home: Path, guardian: str, field: GuardianTextField) -> str | Non
     except FileNotFoundError:
         if field == "notes.md" and profile.is_file():
             return None
-        raise ValueError(f"Guardian {guardian} does not exist") from None
+        raise ValueError(f"{guardian}/profile.md is missing.") from None
     except UnicodeError:
         raise ValueError(f"{guardian}/{field} must be UTF-8 text.") from None
 

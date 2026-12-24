@@ -1,19 +1,8 @@
-import shutil
-import stat
-from contextlib import suppress
-from functools import partial
 from pathlib import Path
 
 from legion.core import _settings_io
-from legion.core._atomic_write import retry_busy
-from legion.core._home import (
-    check_guardian_id,
-    guardians_folder,
-    is_reparse_stat,
-    owner_path_safe,
-    unlink_file,
-    unlink_readonly,
-)
+from legion.core._clear_folder import FolderEntryBusyError, clear_folder
+from legion.core._home import check_guardian_id, guardians_folder, owner_path_safe
 from legion.core._session_store import delete_session, list_sessions
 from legion.services.channels import _channel
 
@@ -37,33 +26,14 @@ def delete_guardian(home: Path, guardian: str) -> str:
 
     sessions = [session for session in list_sessions(home, lambda _: None) if session.guardian == guardian]
     for session in sessions:
-        delete_session(home, session.id, clear_readonly=True)
-    removed = _clear_guardian_folder(home, folder)
+        delete_session(home, session.id)
+    if not owner_path_safe(folder, home):
+        raise ValueError(f"{guardian} needs a regular folder without links.")
+    try:
+        # Keep the profile until the rest is gone so a repeat can find the Guardian.
+        removed = clear_folder(folder, last="profile.md")
+    except FolderEntryBusyError as error:
+        raise ValueError(str(error)) from None
     if not links and not sessions and not removed:
         return f"skip: Guardian {guardian} (already done)"
     return f"deleted: Guardian {guardian}"
-
-
-def _clear_guardian_folder(home: Path, folder: Path) -> bool:
-    if not owner_path_safe(folder, home):
-        raise ValueError(f"{folder.name} needs a regular folder without links.")
-    # Leave the record in place until the rest is gone so a repeat can find it.
-    paths = sorted(folder.iterdir(), key=lambda path: path.name == "profile.md")
-    for path in paths:
-        with suppress(FileNotFoundError):
-            retry_busy(partial(_remove, folder, path), partial(_remove_error, path))
-    return bool(paths)
-
-
-def _remove(folder: Path, path: Path) -> None:
-    info = path.lstat()
-    if stat.S_ISDIR(info.st_mode) and not is_reparse_stat(info):
-        shutil.rmtree(path, onexc=partial(unlink_readonly, folder))
-    else:
-        unlink_file(path, readonly_root=folder)
-
-
-def _remove_error(path: Path, error: OSError) -> Exception:
-    if isinstance(error, PermissionError):
-        return ValueError(f"Close {Path(error.filename).name if error.filename else path.name} and try deleting again.")
-    return error

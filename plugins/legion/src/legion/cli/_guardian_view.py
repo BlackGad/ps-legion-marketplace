@@ -18,10 +18,10 @@ GUARDIAN_COLUMNS = ["ID", "Name", "Duties", "Last activity"]
 def _duties(duties: list[str]) -> Cell:
     if not duties:
         return Cell()
-    lines = [Cell(parts=[Cell(" ", mark="bullet", role="muted"), Cell(duty)]) for duty in duties[:3]]
+    lines = [Cell(duty, mark="bullet") for duty in duties[:3]]
     if len(duties) > 3:
         lines.append(Cell(parts=[Cell("  "), Cell(f"{len(duties) - 3} more", mark="more", role="muted")]))
-    return Cell(parts=lines[0].parts, below=lines[1:], word_limit=True)
+    return Cell(duties[0], mark="bullet", below=lines[1:], word_limit=True)
 
 
 def guardian_cells(guardian: GuardianRow, now: datetime) -> list[Cell]:

@@ -67,7 +67,7 @@ class NewSessionPage:
             if issue := listing.problems.get(key):
                 parts.append(Cell(_style.SEPARATOR + issue["problem"]))
             rows.append(Action(key, Cell(parts=parts), partial(open_guardian, key)))
-        add = ActionGroup([Action(new_action, Cell(" New Guardian", mark="add", role="add"), new_guardian)])
+        add = ActionGroup([Action(new_action, Cell("New Guardian", mark="add", role="add"), new_guardian)])
         page = Page(_view("Which Guardian?", *problems), [ActionGroup(rows), add], color=self.color)
         while (action := page.choose(first=first, selected=selected)) is not None:
             if (launch := action()) is not None:

@@ -105,9 +105,9 @@ def remove(home: Path, channel_id: str, *, guardian: str | None = None) -> str:
         if binding is None or (guardian is not None and binding.guardian != guardian):
             return f"skip: channel remove {channel_id} (already done)"
         kept = [channel for channel in settings.channels if channel.id != channel_id]
-        result = f"removed: channel {channel_id}"
         sessions = [row for row in session_launches(home) if row.channel == channel_id and row.guardian == binding.guardian]
         labels = session_activity_labels(home, sessions)
+        result = f"removed: channel {channel_id}"
         if labels:
             result += f" from {', '.join(labels)}."
             # Removing a stale binding also works when its channel skill is missing or damaged.

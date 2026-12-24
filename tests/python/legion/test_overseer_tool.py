@@ -70,7 +70,6 @@ def test_open_chat_names_a_deleted_session_and_cannot_write_guardian_notes(tmp_p
     # A launch that adds its session after the deletion sweep still has no profile to write to.
     late = create_session(home, "river", "codex", "account-a", tmp_path)
     publish_launch(launch_path(home, identifier), late.tool, late.account, guardian=late.guardian, repo=tmp_path, channel="", session_id=late.id)
-    anyio.run(exercise, "Guardian river was deleted.")
     with pytest.raises(RepositoryError, match="Guardian river has no profile"):
         remember(tmp_path, home, "Keep reviewing the work.", "guardian")
     assert list(guardian_notes(home, "river").parent.iterdir()) == []

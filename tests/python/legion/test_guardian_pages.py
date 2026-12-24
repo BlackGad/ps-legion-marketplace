@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -11,19 +12,25 @@ from waiting import eventually
 
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
+from legion.cli._new_session_page import NewSessionPage
 from legion.cli.reports._guardians import GuardiansReport
 from legion.core._guardian import Guardian
 from legion.core._guardian_row import guardian_rows
-from legion.core._guardian_store import change_guardian, create_guardian, read_guardian
+from legion.core._guardian_store import create_guardian, edit_guardian, read_guardian
 from legion.core._home import settings_path
 from legion.core._launch_record import launch_path, publish_launch
 from legion.core._session_store import create_session, session_removed
+from legion.services.channels._guardian_delete import delete_guardian
 
 DOWN = "\x1b[B"
 UP = "\x1b[A"
 ESC = "\x1b"
 OPEN_LIST = DOWN + "\r"
 REPLACE = "\x01\x0b"
+
+
+def guardians_page(home: Path) -> GuardiansPage:
+    return GuardiansPage(home, GuardiansReport(home, "legion"), GuardianPage(home, color=False), NewSessionPage(home, color=False), color=False)
 
 
 def exercise_page(monkeypatch: pytest.MonkeyPatch, page: Callable[[], bool], steps: Callable[[PipeInput, Callable[[], str]], None]) -> str:
@@ -64,7 +71,7 @@ def test_enter_opens_a_guardian_and_renames_it(monkeypatch: pytest.MonkeyPatch, 
 def test_guardian_list_creates_and_renames_without_a_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     keys = "\rRiver\rReview changes\rCalm and short.\rR" + REPLACE + "River Keeper\r" + ESC
     with terminal(monkeypatch, keys, rows=25) as screen:
-        GuardiansPage(tmp_path, GuardiansReport(tmp_path, "legion"), color=False).show()
+        guardians_page(tmp_path).show()
     assert read_guardian(tmp_path, "river") == Guardian("river", "River Keeper", ["Review changes"])
     output = screen.getvalue()
     for label in ("No Guardians yet.", "New Guardian", "Guardian name", "Guardian duty", "Persona and tone", "Rename Guardian"):
@@ -73,15 +80,16 @@ def test_guardian_list_creates_and_renames_without_a_session(monkeypatch: pytest
 
 
 def test_guardian_shows_previews_and_saves_character_and_notes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    profile = create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "Calm\nShort\nPlain\nHidden character")
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "# River\n\n## Persona and tone\nCalm\nShort\nPlain\nHidden character")
     notes = profile.with_name("notes.md")
     notes.write_text("First note\nSecond note\nThird note\nHidden note", encoding="utf-8")
-    row = guardian_rows(tmp_path)[0]
     with terminal(monkeypatch, ESC, rows=25) as screen:
-        GuardianPage(tmp_path, color=False).show(row)
+        GuardianPage(tmp_path, color=False).show("river")
     output = screen.getvalue()
     assert output.index("Guardian ─") < output.index("Duties ─") < output.index("Actions ─") < output.index("Back")
     assert output.count("+1 more line") == 2
+    assert "Calm" in output
+    assert "Persona and tone" not in output
     assert "Hidden character" not in output
     assert "Hidden note" not in output
 
@@ -100,7 +108,7 @@ def test_guardian_shows_previews_and_saves_character_and_notes(monkeypatch: pyte
         eventually(lambda: screen().count("❯ Notes") > visits, "returned to the notes row", timeout=5)
         pipe.send_text(ESC)
 
-    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show(row), edit)
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
     assert profile.read_text(encoding="utf-8").endswith("\nClear")
     assert notes.read_text(encoding="utf-8").endswith("\nRemember this")
 
@@ -132,7 +140,7 @@ def test_guardian_adds_edits_and_deletes_duties(monkeypatch: pytest.MonkeyPatch,
         eventually(lambda: "❯ • Review" in screen(), "pointer returned to the remaining duty", timeout=5)
         pipe.send_text(ESC)
 
-    output = exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show(guardian_rows(tmp_path)[0]), edit)
+    output = exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
     assert "A Guardian needs at least one duty." in output
     assert "Write notes!" in output
     assert read_guardian(tmp_path, "river") == Guardian("river", "River", ["Review"])
@@ -154,7 +162,7 @@ def test_duty_with_121_characters_keeps_the_draft(monkeypatch: pytest.MonkeyPatc
         eventually(lambda: "❯ • aaaa" in screen(), "duty row appeared", timeout=5)
         pipe.send_text(ESC)
 
-    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show(guardian_rows(tmp_path)[0]), edit)
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
     assert read_guardian(tmp_path, "river") == Guardian("river", "River", ["Review", "a" * 120])
 
 
@@ -169,7 +177,7 @@ def test_changed_guardian_keeps_the_draft_and_asks_again(monkeypatch: pytest.Mon
         if field == "Character":
             profile.write_text("Newer", encoding="utf-8")
         else:
-            change_guardian(tmp_path, guardian, name="Newer name", duties=["Newer", "Other duty"])
+            edit_guardian(tmp_path, "river", lambda current: replace(current, name="Newer name", duties=["Newer", "Other duty"]))
         pipe.send_text(" draft")
         finish(pipe, screen)
         eventually(lambda: "Save will replace the newer text." in screen(), "concurrent edit notice", timeout=5)
@@ -183,7 +191,7 @@ def test_changed_guardian_keeps_the_draft_and_asks_again(monkeypatch: pytest.Mon
         eventually(lambda: screen().count(selected) > visits, "returned to the changed row", timeout=5)
         pipe.send_text(ESC)
 
-    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show(guardian_rows(tmp_path)[0]), edit)
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
     if field == "Character":
         assert profile.read_text(encoding="utf-8") == "Original draft"
     else:
@@ -198,7 +206,7 @@ def test_guardian_list_confirms_deletion_with_links_and_a_session_in_use(monkeyp
     settings = settings_path(tmp_path)
     settings.parent.mkdir()
     settings.write_text('{"schemaVersion":1,"agents":[],"channels":[{"id":"river-bot","kind":"telegram","target":"123","guardian":"river"}]}', encoding="utf-8")
-    page = GuardiansPage(tmp_path, GuardiansReport(tmp_path, "legion"), color=False)
+    page = guardians_page(tmp_path)
     with terminal(monkeypatch, "xno\r" + ESC, rows=25) as declined:
         page.show()
     assert profile.exists()
@@ -220,10 +228,101 @@ def test_damaged_guardian_can_open_and_be_deleted(monkeypatch: pytest.MonkeyPatc
     create_guardian(tmp_path, Guardian("stone", "Stone", ["Review"]), "Calm")
     keys = DOWN + "\r" + UP * 2 + "\ryes\r\r" + ESC * 2
     with terminal(monkeypatch, keys, rows=25) as screen:
-        GuardiansPage(tmp_path, GuardiansReport(tmp_path, "legion"), color=False).show()
+        guardians_page(tmp_path).show()
     output = screen.getvalue()
     assert "river/profile.md is missing" in output
+    assert output.index("river/profile.md is missing") < output.index("Use a readable Guardian folder")
     assert "Delete this Guardian?" in output
     assert "Will also be deleted" not in output
     assert "Stone ─" in output
     assert [row.id for row in guardian_rows(tmp_path)] == ["fern", "stone"]
+
+
+def test_save_adds_draft_when_the_original_duty_disappeared(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Alpha", "Bravo"]), "Calm")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        pipe.send_text(DOWN * 3 + "\r")
+        eventually(lambda: "River · Duty" in screen(), "duty editor opened", timeout=5)
+        edit_guardian(tmp_path, "river", lambda current: replace(current, duties=["Bravo", "Charlie"]))
+        pipe.send_text(" draft")
+        finish(pipe, screen)
+        eventually(lambda: "Save will add it to the current duties." in screen(), "append confirmation", timeout=5)
+        assert read_guardian(tmp_path, "river") == Guardian("river", "River", ["Bravo", "Charlie"])
+        pipe.send_text("\r")
+        eventually(lambda: "❯ • Alpha draft" in screen(), "pointer moved to the appended duty", timeout=5)
+        pipe.send_text(ESC)
+
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
+    assert read_guardian(tmp_path, "river") == Guardian("river", "River", ["Bravo", "Charlie", "Alpha draft"])
+
+
+def test_rename_and_delete_duty_keep_unrelated_changes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "Calm")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        pipe.send_text("\r")
+        eventually(lambda: "Rename Guardian" in screen(), "name prompt opened", timeout=5)
+        edit_guardian(tmp_path, "river", lambda current: replace(current, duties=["Review", "Write"]))
+        pipe.send_text(REPLACE + "Harbor\r")
+        eventually(lambda: "Harbor ─" in screen(), "new name appeared", timeout=5)
+        assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Review", "Write"])
+
+        pipe.send_text(DOWN * 3 + "x")
+        eventually(lambda: "Delete this duty?" in screen(), "duty confirmation opened", timeout=5)
+        edit_guardian(tmp_path, "river", lambda current: replace(current, name="Stone"))
+        pipe.send_text("yes\r")
+        eventually(lambda: "❯ • Write" in screen(), "pointer moved to remaining duty", timeout=5)
+        pipe.send_text(ESC)
+
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
+    assert read_guardian(tmp_path, "river") == Guardian("river", "Stone", ["Write"])
+
+
+@pytest.mark.parametrize("field", ["Character", "Duty"])
+def test_editor_opens_current_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Original"]), "Original")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        eventually(lambda: "❯ Name" in screen(), "Guardian page opened", timeout=5)
+        if field == "Character":
+            profile.write_text("Fresh", encoding="utf-8")
+        else:
+            edit_guardian(tmp_path, "river", lambda current: replace(current, duties=["Fresh"]))
+        pipe.send_text(DOWN * (1 if field == "Character" else 3) + "\r")
+        eventually(lambda: f"River · {field}" in screen(), "field editor opened", timeout=5)
+        if field == "Duty":
+            edit_guardian(tmp_path, "river", lambda current: replace(current, name="Harbor"))
+        pipe.send_text(" draft")
+        finish(pipe, screen)
+        row = "❯ Character" if field == "Character" else "❯ • Fresh draft"
+        eventually(lambda: row in screen().split("Save the changes?")[-1], "returned to the edited row", timeout=5)
+        pipe.send_text(ESC)
+
+    output = exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
+    assert "Save will replace" not in output
+    if field == "Character":
+        assert profile.read_text(encoding="utf-8") == "Fresh draft"
+    else:
+        assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Fresh draft"])
+
+
+def test_deleted_guardian_keeps_the_text_draft(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "Calm")
+
+    def edit(pipe: PipeInput, screen: Callable[[], str]) -> None:
+        pipe.send_text(DOWN + "\r")
+        eventually(lambda: "River · Character" in screen(), "character editor opened", timeout=5)
+        delete_guardian(tmp_path, "river")
+        pipe.send_text(" draft")
+        finish(pipe, screen)
+        eventually(lambda: "river/profile.md is missing." in screen(), "save error appeared", timeout=5)
+        assert "Calm draft" in screen()
+        assert "Continue editing" in screen()
+        assert list(profile.parent.iterdir()) == []
+        pipe.send_text(DOWN + "\r")
+        eventually(lambda: "Delete this Guardian" in screen().split("river/profile.md is missing.")[-1], "returned to Guardian page", timeout=5)
+        pipe.send_text(ESC)
+
+    exercise_page(monkeypatch, lambda: GuardianPage(tmp_path, color=False).show("river"), edit)
+    assert list(profile.parent.iterdir()) == []

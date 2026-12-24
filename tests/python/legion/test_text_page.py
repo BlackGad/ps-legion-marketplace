@@ -81,25 +81,6 @@ def test_short_page_keeps_the_count_and_keys_visible(monkeypatch: pytest.MonkeyP
     assert "[Esc] Finish" in output
 
 
-def test_reopened_draft_can_be_saved_with_the_refusal_visible(monkeypatch: pytest.MonkeyPatch) -> None:
-    with terminal(monkeypatch, None) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
-
-        def finish() -> None:
-            try:
-                eventually(lambda: "Text changed meanwhile." in screen.getvalue(), "refusal appeared", timeout=5)
-                pipe.send_text("\x1b")
-                eventually(lambda: "Save the changes?" in screen.getvalue(), "save question appeared", timeout=5)
-                pipe.send_text("\r")
-            except BaseException:
-                pipe.send_text("\x03\x03")
-                raise
-
-        result = driver.submit(finish)
-        assert TextPage("Notes", "Applies everywhere.", "old").edit(draft="my draft", message="Text changed meanwhile.") == "my draft"
-        result.result()
-
-
 def test_alt_enter_does_not_choose_save(monkeypatch: pytest.MonkeyPatch) -> None:
     with terminal(monkeypatch, "x\x1b\r\x03\x1b[B\r") as screen:
         assert TextPage("Notes", "Applies everywhere.", "old").edit() is None
@@ -113,6 +94,8 @@ def test_save_question_uses_page_colours_below_the_text(monkeypatch: pytest.Monk
 
         def finish() -> None:
             try:
+                eventually(lambda: "Examine the work" in screen.getvalue(), "editor appeared", timeout=5)
+                pipe.send_text(".")
                 eventually(lambda: "Examine the work." in screen.getvalue(), "draft appeared", timeout=5)
                 pipe.send_text("\x1b")
                 eventually(lambda: "Continue editing" in screen.getvalue(), "save choices appeared", timeout=5)
@@ -130,7 +113,7 @@ def test_save_question_uses_page_colours_below_the_text(monkeypatch: pytest.Monk
                 raise
 
         result = driver.submit(finish)
-        assert TextPage(title, "How River speaks.", "old", color=True).edit(draft="Examine the work.") == "Examine the work."
+        assert TextPage(title, "How River speaks.", "Examine the work", color=True).edit() == "Examine the work."
         result.result()
 
 

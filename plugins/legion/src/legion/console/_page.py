@@ -187,7 +187,7 @@ class Page[T]:
                 fragments.extend(ANSI(columns).__pt_formatted_text__())
                 fragments.append(("", "\n"))
             for action, label in zip(group.actions, labels, strict=True):
-                if group.separate_rows and action is not group.actions[0]:
+                if action is not group.actions[0] and (group.separate_rows or action.label.mark == "add"):
                     fragments.append(("", "\n"))
                 current = action.id == at
                 if current:

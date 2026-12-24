@@ -1,5 +1,6 @@
 import stat
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,8 +8,8 @@ from legion.core import _settings_io
 from legion.core._atomic_write import FileChangedError
 from legion.core._guardian import Guardian
 from legion.core._guardian_store import (
-    change_guardian,
     create_guardian,
+    edit_guardian,
     list_guardians,
     read_guardian,
     read_guardian_text,
@@ -27,17 +28,40 @@ from legion.services.channels._guardian_delete import delete_guardian, guardian_
 from legion.services.channels._overseer import new_guardian_id
 
 
-def test_change_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
+def test_edit_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
     guardian = Guardian("river", "River", ["Build the shop"])
     create_guardian(tmp_path, guardian, "Character")
-    updated = change_guardian(tmp_path, guardian, name="Harbor", duties=["Review\r\nchanges\n", "Write\tguides\n"])
+    updated = edit_guardian(tmp_path, "river", lambda current: replace(current, name="Harbor", duties=["Review changes", "Write guides"]))
     assert updated == read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Review changes", "Write guides"])
-    with pytest.raises(FileChangedError, match="changed meanwhile"):
-        change_guardian(tmp_path, guardian, name="Stone")
+    with pytest.raises(ValueError, match="ID cannot be changed"):
+        edit_guardian(tmp_path, "river", lambda current: replace(current, id="stone"))
     with pytest.raises(ValueError, match="at least one duty"):
-        change_guardian(tmp_path, updated, duties=[])
-    change_guardian(tmp_path, updated, duties=["Write guides"])
+        edit_guardian(tmp_path, "river", lambda current: replace(current, duties=[]))
+    edit_guardian(tmp_path, "river", lambda current: replace(current, duties=["Write guides"]))
     assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Write guides"])
+
+
+def test_changes_guardian_record_without_profile(tmp_path: Path) -> None:
+    guardian = Guardian("river", "River", ["Review"])
+    profile = create_guardian(tmp_path, guardian, "Character")
+    profile.unlink()
+
+    edit_guardian(tmp_path, "river", lambda current: replace(current, name="Harbor", duties=["Write"]))
+
+    assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Write"])
+    assert not profile.exists()
+
+
+def test_edit_guardian_reloads_a_changed_record(tmp_path: Path) -> None:
+    create_guardian(tmp_path, Guardian("river", "River", ["Review"]), "Character")
+
+    def rename(current: Guardian) -> Guardian:
+        if current.duties == ["Review"]:
+            edit_guardian(tmp_path, "river", lambda fresh: replace(fresh, duties=["Review", "Write"]))
+        return replace(current, name="Harbor")
+
+    assert edit_guardian(tmp_path, "river", rename) == Guardian("river", "Harbor", ["Review", "Write"])
+    assert read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Review", "Write"])
 
 
 @pytest.mark.parametrize("field", ["profile.md", "notes.md"])
