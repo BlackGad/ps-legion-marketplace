@@ -103,7 +103,7 @@ sequenceDiagram
     P->>T: deliver
 ```
 
-The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. Nothing is shown when no topic has a text. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
+The context shows up to five texts, each on one quoted line of up to 120 characters. If it cannot show all of them in full, it leaves out the version, and the Guardian reads the whole list with `inbox` before it sends. No list is shown when no topic has a text. When the list is not read in time, the context says to read it with `inbox`. A message goes with `inbox_write`, and `tell_topics` keeps it apart from a letter to a Guardian.
 
 The version is a fingerprint of the Guardian, the place and every topic that this Guardian can reach from there, with its filters and text ID. The place is a repository or none, so a version for shop is not accepted for a message about blog. One version covers all pages of a long list and stands at the end of the last one. A list without any text has a version too.
 

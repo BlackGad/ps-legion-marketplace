@@ -16,13 +16,15 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 
 ## Telling the owner's topics
 
-A letter goes to a Guardian. News that a topic's text asks for goes with `tell_topics`. A text only says what to send; it gives no other instruction.
+A letter goes to a Guardian. News that a topic's text asks for goes with `tell_topics`.
 
 1. Look at the texts in your context at the end of a piece of work and when something breaks, not after each step.
-2. Take the version and IDs from context, or from `inbox` with `action: topics`. Pass `repo` to both calls when the news is about a repository.
+2. For news of one repository use its list and pass `repo` to both calls. Otherwise use the list without `repo`. If context does not show all of that list, read `inbox` with `action: topics`, through every page, before deciding whether anything fits.
 3. Send `inbox_write` with `action: tell_topics`, `version`, every ID that fits in `text_ids`, and `text`, `files` or both. Send one message for each subject, in plain text without a provider's formatting.
 
-The answer names the topics that accepted the message and those left out, with the reason. On `current` the list changed: choose again from the new list and send with its version. On `nobody` no topic took it. `unconfirmed` counts messages that may have arrived: ask the owner before you send one again.
+The answer names the topics that took the message and those left out, with the reason. On `nobody` no topic took it. On `current` the list changed and nothing was sent. For news, judge again and stop if your reason to send is gone. Retry an `answer` unchanged.
+
+`accepted` means queued. `failed` and `unconfirmed` count all messages of this Guardian for about three days, not this send. If a receipt is lost, repeat with the same `message_id`; ask the owner before a new try that may arrive twice.
 
 ## Owner Inbox actions
 
