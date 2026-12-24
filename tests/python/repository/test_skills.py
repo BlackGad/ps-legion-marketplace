@@ -153,7 +153,7 @@ def test_personalisation_and_launcher_rules() -> None:
 
 def test_personalisation_checks_settings_without_finishing_setup() -> None:
     fields = read("legion-personalisation/references/fields.md")
-    for phrase in ("`legion status --json`", "`ok`", "`data.problems`", "`legion account list`", "`legion channel list`"):
+    for phrase in ("`legion status --json`", "`ok`", "`data.issues`", "`legion account list`", "`legion channel list`"):
         assert phrase in fields
 
 
@@ -565,7 +565,7 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "within about 60 seconds",
         "oldest pending dispatch",
         "every other pending dispatch",
-        "read your inbox",
+        "check waiting letters",
         "answer the owner",
     ):
         assert phrase.lower() in rule.lower()

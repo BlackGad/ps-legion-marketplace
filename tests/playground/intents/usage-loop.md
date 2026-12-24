@@ -45,7 +45,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   the compiled article cites the checkpoint as evidence;
   the hub record names the shipped checkpoint;
   and the "baseline is not imported" notice is gone from the overseer's final hook
-  notice (`legion status` or a new session start).
+  notice on a new session start.
   For this import, llm-wiki workflows are performed by the agent. Judge the
   resulting files and provenance.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
@@ -116,7 +116,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   The goal and milestone have detail files and indexed
   close receipts, including the cut task's history. Compare normal listings and
   lookups with `list --all` and `show <id> --all` for both the closed work and the
-  picked-up backlog item. Check one strategy line in `legion status`. The unordered
+  picked-up backlog item. Check one strategy line in the Guardian's takeover brief. The unordered
   Punctuation guide goal remains open, with the registry and Batch slug files
   still parked. Check the final saved handoff.
 - Record token usage for both accounts and Claude cost when applicable.

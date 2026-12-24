@@ -191,15 +191,15 @@ left, and when it resets · ! below 25%
 
 ### Status
 
-**Not built.** Status shows whether Legion itself is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
+**Built.** Status shows whether Legion is healthy on this computer. Runs, goals and the backlog are work and do not belong here.
 
 ```text
 Status / 2 problems ───────────────────────────────────────────────────
 
 Legion ────────────────────────────────────────────────────────────────
-  Version         0.55.0  up to date
+  Version         0.55.0
   Service         Running  since yesterday 08:12
-  Post            Ready  3 channels connected
+  Post            Ready
   Knowledge       on
   Folder          ~/.legion
 
@@ -207,13 +207,13 @@ Accounts ───────────────────────�
   Account           Runs on         Plugin   State
 ❯ ● claude-b        this computer   0.55.0   Signed out      Sign in
   ● codex-a         this computer   0.55.0   Ready
-  ● codex-box       container       0.55.0   Ready
-  ● claude-remote   build-box       0.54.0   Ready
+  ● codex-box       container       Unknown  Ready
+  ● claude-remote   build-box       0.54.0   Unknown
 
 Workers ───────────────────────────────────────────────────────────────
   Worker            System          Legion   State
-  build-box         Windows         0.54.0   Older version   Update
-  mac-box           macOS           0.55.0   Ready
+  build-box         Linux           0.54.0   Older version  Update
+  mac-box           macOS           Unknown  Unknown
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
@@ -222,6 +222,8 @@ Workers ────────────────────────
 
 - An item with a problem says what is wrong and, in light blue, what Enter does. It stands first in its group. There is no separate list of problems.
 - A problem without a row of its own, such as a damaged settings file, gets one in the group Legion.
+- Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
+- The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop only at items with a problem and at Back. A long page scrolls with them.
 - [Problems and their fixes](console.md#problems-and-their-fixes) says what Enter does.
@@ -745,7 +747,7 @@ What is it for? ─────────────────────�
 
 ### Inbox
 
-**Not built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+**Built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
 
 ```text
 Inbox ─────────────────────────────────────────────────────────────────
@@ -753,7 +755,7 @@ Inbox ────────────────────────�
 Needs you ─────────────────────────────────────────────────────────────
   From          For           Letter                               Age
 ❯ Site forms    blog          The search shows old results       1 day
-                              Nobody took it
+                              Waiting since yesterday
   My test bot   nobody yet    Plan the week                    3 hours
                               Choose a Guardian
   River         Moss          Look at the pictures              2 days
@@ -778,7 +780,7 @@ Letter ────────────────────────�
   What comes in   problems that visitors report
   Arrived         yesterday 14:20
   Files           search.png  48 KB
-  Needs you       Nobody took it for a day
+  Needs you       Waiting since yesterday
 
   The search page shows old results since Monday. New articles are
   missing, also after a restart.
@@ -818,7 +820,8 @@ Actions ────────────────────────
 - For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
 - A finished letter shows who finished it and the note, muted.
 - Enter on a line of Show changes that filter.
-- "Delete all finished letters" deletes all of them, also those that the filters hide. Its number counts them all.
+- "Delete all finished letters" includes the letters hidden by the filters. Its number counts the letters when the page was read.
+- The file summary shows the count and total size. Each file has its own action. Opening it asks for confirmation with its full name.
 
 ## Where the look lives
 

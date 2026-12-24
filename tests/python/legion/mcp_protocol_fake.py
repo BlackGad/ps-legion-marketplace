@@ -12,7 +12,24 @@ from typing import (
     Optional,
 )
 
-TOOLS = {"status", "overseer", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"}
+TOOLS = {
+    "status",
+    "overseer",
+    "context",
+    "context_write",
+    "limits",
+    "goals",
+    "backlog",
+    "goals_write",
+    "backlog_write",
+    "activity",
+    "dispatch",
+    "channel",
+    "channel_write",
+    "inbox",
+    "inbox_write",
+    "inbox_owner",
+}
 
 
 # A protocol-speaking fake host. Readiness is initialize + tools/list, never a fixed sleep.
@@ -81,7 +98,7 @@ if __name__ == "__main__":
     connection = Connection(Path(sys.argv[1]))
     try:
         connection.ready()
-        connection.send("tools/call", {"name": "status", "arguments": {"repo": sys.argv[3]}}, 3)
+        connection.send("tools/call", {"name": "goals", "arguments": {"action": "list", "repo": sys.argv[3]}}, 3)
         pid = Path(sys.argv[2])
         pid.write_text(str(connection.process.pid), encoding="utf-8")
         pid.with_suffix(".ready").touch()

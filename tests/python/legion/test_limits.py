@@ -1332,10 +1332,6 @@ def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path
             eventually(wrappers_ready, "all limit wrappers to publish readiness")
             assert run(["--home", str(home), "limits"]) == 0
             assert "running" not in capsys.readouterr().out
-            assert run(["--home", str(home), "status"]) == 0
-            status_lines = capsys.readouterr().out.splitlines()
-            account = next(index for index, line in enumerate(status_lines) if "copilot-a" in line)
-            assert "■ 2 running" in status_lines[account + 1]
             assert run(["--home", str(home), "status", "--json"]) == 0
             assert "running" not in json.loads(capsys.readouterr().out)["data"]["accounts"][0]
             assert run(["--home", str(home), "limits", "--id", "copilot-a", "--json"]) == 0

@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from legion.core._atomic_write import atomic_write_bytes
+from legion.core._home import hint_needs_home
 
 
 def write_generated(path: Path, text: str | bytes, executable: bool) -> bool:
@@ -25,3 +26,7 @@ def shell_literal(value: str) -> str:
 def owner_shell_literal(value: str) -> str:
     # Windows shows PowerShell, whose single-quoted text doubles a quote.
     return "'" + value.replace("'", "''") + "'" if sys.platform == "win32" else shell_literal(value)
+
+
+def legion_hint(home: Path, *, explicit: bool = False) -> str:
+    return f"legion --home {owner_shell_literal(str(home))}" if hint_needs_home(home, explicit=explicit) else "legion"

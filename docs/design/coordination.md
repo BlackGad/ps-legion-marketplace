@@ -1,6 +1,6 @@
 # Coordination between overseers
 
-**Status: built.** Guardians share a repository guard and activity log. Each session has its own handoff. Each Guardian has its own inbox.
+**Status: built.** Guardians share a repository guard and activity log. Each session has its own handoff. Post gives each Guardian and repository a mailbox.
 
 Several overseers (Guardians) can work in one repository at the same time, and every change needs a Guardian launch receipt. State changes only through Legion's API (CLI and MCP). Legion stamps every change with a **tag**, and a state file's current tag is its version. A write sends the tags its caller saw. If a file changed since then, Legion refuses and names the file. The overseer reads the log from that tag, learns who changed what, rereads, and then retries, moves on or asks the other overseer.
 
@@ -27,7 +27,7 @@ Account probes and waits stay outside the guard. Inside the guard, a call first 
 
 ## Head, log and file table
 
-**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. While `pending` is set, reads return no tags (see [Interrupted writes](#interrupted-writes)). Roadmap writes run only in the main checkout, so a linked checkout normally has no head and `legion status` shows no newest tag there. Status reads the head without taking the guard or writing; it reports null for an empty, interrupted or missing head and warns when the record is damaged or the Git marker is unreadable.
+**Head**, `<git-dir>/legion/head.json`, holds `last` (the last issued tag) and `pending` (the write in progress, or none). It sits beside the guard in the Git directory. It is never tracked, it survives the loss of `.legion/temp` and `dismiss`, and each clone has its own. A lost log can therefore neither reuse a tag nor forget an interrupted write. While `pending` is set, reads return no tags (see [Interrupted writes](#interrupted-writes)). Roadmap writes run only in the main checkout. The takeover brief reads the main checkout's head without taking the guard or writing. It reports null for an empty, interrupted or missing head and warns when the record is damaged or the Git marker is unreadable.
 
 **Log and file table**, `<code_root>/.legion/temp/activity.json`, are replaced together atomically:
 
@@ -143,13 +143,13 @@ The refusal uses the oldest real tag in the conflicting paths, or says `read fre
 
 A backlog add by `claude-b` in between touches no file `codex-a` sent, so it causes no refusal.
 
-## Dispatches, handoff, inbox and notes
+## Dispatches, handoff, Post and notes
 
 - **Task key:** a dispatch takes an optional `task_key`, the task's ID `<milestone-id>/<n>`. Milestone IDs are unique and survive a move to another goal, so a move does not change the key. The overseer workflow must send it for roadmap tasks; unrelated work omits it.
 - **Admission:** admission validates the caller's Guardian receipt before returning an exact repeat. Under the guard, admission checks the launch receipt or checks that the open-chat session still exists before reserving a new run. Then admission refuses a key held by another dispatch of the same repository that is active or awaiting settlement: `active dispatch for this task: <id>`. A resume keeps its key and skips its own row. The check runs in the journal under the existing admission lock. Protection covers only matching keys in one Legion home.
 - **Collect, abandon and close:** start, collect, abandon and close add informational log entries and need no tags. Any Guardian session with current context for the run's repository can collect, abandon or close it. A plain owner shell is refused. The runner can settle after the starting Guardian exits.
 - **Handoff.** The session saves its part in the Legion home through `overseer`. The base gives the session's “Now” and short summaries of its Guardian's latest other sessions. The takeover brief previews the caller's part and gives a tag when it includes the entire text. An absent part has the tag `none`. [Guardian handoff](guardians.md#remembering)
-- **Inbox:** each Guardian has its own inbox under `<home>/.legion/inbox/<guardian>/`. A send names the recipient Guardian. The sender comes from the launch note. Legion saves the message first. It uses launch notes to nudge the recipient's most recently active session whose tool supports nudges and whose thread is known. When several windows share that session, the most recently active conversation takes priority. A failed wake tries the next window or session. The sender sees one warning if all attempts fail. `inbox` uses the launch note to read the caller's own queue in batches and marks the returned messages read. The takeover brief uses `inbox_pending` to report that Guardian's unread messages.
+- **Post.** Guardians and repositories have mailboxes. The session reads, takes, answers, finishes and puts back letters with the [Post tools](post.md#the-life-of-a-letter).
 - **Notes:** `context_write` merges or skips notes and takes no tags. It checks the file just before replacing it and merges again if it changed. In a sealed repository it logs `notes: saved to <scope>` under the saving Guardian with an empty file list while holding the repository guard.
 
 ## Launch and dismiss
@@ -163,6 +163,6 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 
 The CLI and MCP look up the calling Guardian for each operation. Repair checks the folder before looking up the caller. A Legion launch uses its environment. An open chat uses its call ID. Strategy writes, repair, repository note writes, dispatch start, collect, abandon and close require current reads of the base and the relevant place. Global and Guardian note writes require the base. The refusal gives the exact context calls. The takeover brief uses the calling Guardian receipt and reads the selected place independently of context. For a linked worktree it includes dispatches from both the main checkout and the worktree. Generic launches and members cannot perform these operations.
 
-Status reports the newest tag, up to five saved sessions with the newest activity and the number of sessions beyond those five. Turn-end reminders about runs cover the launch place and this Guardian's own runs in every repository. Reminders to read cover the launch place and the places the session has read. Each session reads its own base and each place where it works. An unconnected Telegram launch finishes pairing first. Each conversation has its own tool chat ID. The launcher can record a chosen chat ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
+The takeover brief reports the newest tag. The session pages list saved sessions and their latest activity. Turn-end reminders about runs cover the launch place and this Guardian's own runs in every repository. Reminders to read cover the launch place and the places the session has read. Each session reads its own base and each place where it works. An unconnected Telegram launch finishes pairing first. Each conversation has its own tool chat ID. The launcher can record a chosen chat ID and matching hook events can update it. A repeated `startup` event keeps the recorded ID.
 
 The owner's own shell commands can run alongside awake Guardians, subject to the dismissal rule above.

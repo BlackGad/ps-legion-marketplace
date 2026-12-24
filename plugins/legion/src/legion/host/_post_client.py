@@ -1,0 +1,239 @@
+import re
+import stat
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
+from hashlib import file_digest
+from pathlib import Path
+from ssl import PROTOCOL_TLS_CLIENT, SSLContext
+from typing import IO
+from uuid import uuid4
+
+import httpx
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from legion.core._atomic_write import atomic_write
+from legion.core._launch_record import GuardianLaunch
+from legion.core._service_contract import register_hint
+from legion.host._post_submission import PostSubmission, TopicSubmission
+from legion.host._service_folder import ServiceFolder
+from legion.services.post import (
+    Envelope,
+    Filters,
+    Letter,
+    Mailbox,
+    MailView,
+    Manifest,
+    Part,
+    PostError,
+    SendReceipt,
+)
+from legion.services.post._inbox_models import (
+    InboxChanged,
+    InboxLetter,
+    InboxListing,
+    InboxRequest,
+)
+from legion.services.sessions._session import CALL_ID_PATTERN
+
+LETTERS = "/post/letters"
+PART = re.compile(r"[A-Za-z0-9_-]{1,64}")
+LETTER = re.compile(r"[0-9a-f]{32}")
+BLOCK_BYTES = 128 * 1024
+
+
+def post_http(timeout: float) -> httpx.Client:
+    # The published address is plain HTTP on loopback, so no CA bundle is needed.
+    return httpx.Client(timeout=timeout, trust_env=False, verify=SSLContext(PROTOCOL_TLS_CLIENT))
+
+
+class PostReceipt(BaseModel):
+    letter_id: str
+    notice: str | None = None
+
+
+def post_start_hint(home: Path) -> str:
+    return f"Post needs the Legion service. Run `{register_hint(home)}` to start it."
+
+
+class PostClient:
+    def __init__(self, http: httpx.Client, home: Path, launch: GuardianLaunch | None = None) -> None:
+        self.http = http
+        self.home = home
+        self.launch = launch
+
+    def checked_response(self, response: httpx.Response) -> httpx.Response:
+        if response.is_success:
+            return response
+        if response.status_code == 403:
+            raise PostError("Post needs a verified Guardian session")
+        if response.status_code in (400, 404, 409, 507):
+            # The private door sends fixed Post errors and short holder IDs.
+            detail = response.read()
+            message = response.json().get("detail") if len(detail) < 4096 else None
+            if isinstance(message, str):
+                if response.status_code == 404:
+                    raise PostError(message, code="missing")
+                if response.status_code == 409:
+                    raise PostError(message, code="conflict")
+                raise PostError(message)
+        raise PostError("Post is unavailable")
+
+    @contextmanager
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        extra_headers: dict[str, str] | None = None,
+        content: bytes | Iterator[bytes] | None = None,
+        params: dict[str, str | int] | None = None,
+        json: dict[str, str | float | None] | None = None,
+        retry: str = "",
+    ) -> Iterator[httpx.Response]:
+        if self.launch is not None and (not self.launch.call_id or not self.launch.conversation_id):
+            raise PostError("Post needs a verified Guardian session")
+        service = ServiceFolder(self.home)
+        try:
+            service.check()
+            if not service.held():
+                raise FileNotFoundError
+            state = service.read()
+        except FileNotFoundError:
+            raise PostError(post_start_hint(self.home), code="unavailable") from None
+        except (OSError, ValueError):
+            raise PostError("Post service state is unavailable") from None
+        headers = {"Authorization": state.authorization}
+        if self.launch is not None and self.launch.call_id is not None:
+            headers["Legion-Call-Id"] = self.launch.call_id
+        try:
+            with self.http.stream(method, f"http://{state.address}{path}", headers=headers | (extra_headers or {}), content=content, params=params, json=json) as response:
+                yield self.checked_response(response)
+        except httpx.ConnectError:
+            raise PostError(post_start_hint(self.home), code="unavailable") from None
+        except (OSError, httpx.HTTPError, ValidationError):
+            raise PostError(f"Post did not answer.{retry}") from None
+
+    def summary(self, repository: Path | None) -> str:
+        # Use an explicit JSON null for the base context.
+        content = b"null" if repository is None else TypeAdapter(Path).dump_json(repository)
+        with self.request("POST", "/post/summary", content=content) as response:
+            return TypeAdapter(str).validate_json(response.read())
+
+    def list_letters(self, view: MailView, after: int, limit: int) -> list[Envelope]:
+        with self.request("GET", LETTERS, params={"view": view, "after": after, "limit": limit}) as response:
+            return TypeAdapter(list[Envelope]).validate_json(response.read())
+
+    @staticmethod
+    def letter_path(letter_id: str) -> str:
+        if not LETTER.fullmatch(letter_id):
+            raise PostError("Use the letter ID from inbox")
+        return f"{LETTERS}/{letter_id}"
+
+    def read(self, letter_id: str) -> Letter:
+        with self.request("GET", self.letter_path(letter_id)) as response:
+            return Letter.model_validate_json(response.read())
+
+    def take(self, letter_id: str) -> Letter:
+        with self.request("POST", self.letter_path(letter_id) + "/take") as response:
+            return Letter.model_validate_json(response.read())
+
+    def change(self, letter_id: str, action: str, data: dict[str, str | float | None]) -> Envelope:
+        with self.request("POST", self.letter_path(letter_id) + "/" + action, json=data) as response:
+            return Envelope.model_validate_json(response.read())
+
+    def send(self, destination: Mailbox, text: str, files: list[Path], message_id: str | None, reply_to: str | None) -> PostReceipt:
+        parts = [attachment_part(path, str(index)) for index, path in enumerate(files)]
+        submission = PostSubmission(
+            destination=destination,
+            message_id=message_id or uuid4().hex,
+            manifest=Manifest(text=text, parts=parts),
+            reply_to=reply_to,
+        )
+        retry_id = f"message_id `{submission.message_id}`" if not message_id else "the same message_id"
+        retry = f" To retry, send the same letter with {retry_id}."
+        return self.submit(LETTERS, submission, files, PostReceipt, retry)
+
+    def answer_topic(self, letter_id: str, text: str, files: list[Path], message_id: str | None) -> SendReceipt:
+        with self.request("POST", "/post/filters", content=b"null") as response:
+            current = Filters.model_validate_json(response.read())
+        identifier = message_id or uuid4().hex
+        submission = TopicSubmission(
+            id=identifier,
+            version=current.version,
+            reply_to=letter_id,
+            manifest=Manifest(text=text, parts=[attachment_part(path, str(index)) for index, path in enumerate(files)]),
+        )
+        retry_id = f"message_id `{identifier}`" if message_id is None else "the same message_id"
+        retry = f" To retry, answer with {retry_id}."
+        return self.submit("/post/messages", submission, files, SendReceipt, retry)
+
+    def submit[T: BaseModel](
+        self,
+        path: str,
+        submission: PostSubmission | TopicSubmission,
+        files: list[Path],
+        receipt: type[T],
+        retry: str,
+    ) -> T:
+        boundary = uuid4().hex
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        with self.request("POST", path, extra_headers=headers, content=multipart_chunks(boundary, submission, files), retry=retry) as response:
+            return receipt.model_validate_json(response.read())
+
+    def save(self, letter_id: str, part_id: str, path: Path) -> None:
+        if not PART.fullmatch(part_id) or CALL_ID_PATTERN.fullmatch(part_id):
+            raise PostError("Use a part ID from the letter")
+        save_file(self.request("GET", self.letter_path(letter_id) + f"/files/{part_id}"), path)
+
+    @property
+    def inbox_path(self) -> str:
+        return "/post/owner/inbox" if self.launch is None else "/post/guardian/inbox"
+
+    def inbox[T: InboxChanged | InboxLetter | InboxListing](self, query: InboxRequest, result: type[T]) -> T:
+        with self.request("POST", self.inbox_path, content=query.model_dump_json().encode()) as response:
+            return result.model_validate_json(response.read())
+
+    def inbox_save(self, letter_id: str, part_id: str, path: Path) -> None:
+        query = InboxRequest(action="file", letter_id=letter_id, part_id=part_id)
+        save_file(self.request("POST", self.inbox_path, content=query.model_dump_json().encode()), path)
+
+
+def save_file(request: AbstractContextManager[httpx.Response], path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        raise PostError("Post could not save the attachment: path is a folder")
+
+    with request as response:
+
+        def write(stream: IO[bytes]) -> None:
+            for chunk in response.iter_bytes(BLOCK_BYTES):
+                stream.write(chunk)
+
+        try:
+            atomic_write(path, write, keep_mode=False)
+        except OSError:
+            raise PostError("Post could not save the attachment") from None
+
+
+def attachment_part(path: Path, part_id: str) -> Part:
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise OSError
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+            return Part(part_id=part_id, display_name=path.name, size=stream.tell(), digest=digest)
+    except OSError:
+        raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
+
+
+def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: list[Path]) -> Iterator[bytes]:
+    yield f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode("ascii")
+    yield submission.model_dump_json().encode()
+    for part, path in zip(submission.manifest.parts, paths, strict=True):
+        yield f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part.part_id}"; filename="attachment"\r\n\r\n'.encode("ascii")
+        try:
+            with path.open("rb") as stream:
+                while chunk := stream.read(BLOCK_BYTES):
+                    yield chunk
+        except OSError:
+            raise PostError(f"Post could not read file {int(part.part_id) + 1}") from None
+    yield f"\r\n--{boundary}--\r\n".encode("ascii")

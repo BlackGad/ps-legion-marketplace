@@ -12,32 +12,50 @@ from contextlib import (
     contextmanager,
     suppress,
 )
+from datetime import datetime
 from functools import partial
-from typing import Self
+from pathlib import Path
+from typing import Self, cast
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import TypeAdapter, ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from legion.core._launch_record import GuardianLaunch
 from legion.host._post_file import PostFile
 from legion.host._post_form import PostForm
-from legion.host._post_submission import PostSubmission
+from legion.host._post_notices import PostNotices, Wake
+from legion.host._post_submission import PostSubmission, TopicSubmission
+from legion.host._post_summary import mail_summary
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post import (
     Envelope,
+    Filters,
     Letter,
+    Mailbox,
+    MailView,
     Post,
     PostError,
     Reader,
+    SendReceipt,
+    Submission,
     Upload,
 )
+from legion.services.post._inbox import Inbox
+from legion.services.post._inbox_models import (
+    InboxChanged,
+    InboxLetter,
+    InboxListing,
+    InboxRequest,
+)
 from legion.services.post._manifest import METADATA_LIMIT
+from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import current_guardian_launch
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._wake import nudge
 from legion.services.stores import Stores
-
 
 _LETTERS = "/post/letters"
 
@@ -55,15 +73,16 @@ async def read_metadata(request: Request) -> bytearray:
 
 
 class PostDoor:
-    def __init__(self, stores: Stores, post: Post | None, workers: Executor) -> None:
+    def __init__(self, stores: Stores, post: Post | None, workers: Executor, wake: Wake = nudge) -> None:
         self.stores = stores
         self.post = post
         self.workers = workers
+        self.notices = PostNotices(stores.sessions, wake)
         self.caller = GuardianCaller(stores.sessions, os.environ)
 
     @classmethod
     @contextmanager
-    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]]) -> Iterator[Self]:
+    def open(cls, stores: Stores, open_post: Callable[[], AbstractContextManager[Post]], *, wake: Wake = nudge) -> Iterator[Self]:
         with ExitStack() as resources:
             try:
                 post = resources.enter_context(open_post())
@@ -71,14 +90,19 @@ class PostDoor:
                 post = None
                 logging.getLogger("legion.host").info("Post storage is unavailable")
             workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
-            yield cls(stores, post, workers)
+            yield cls(stores, post, workers, wake)
 
     @property
     def available(self) -> bool:
         return self.post is not None and self.post.available
 
     def mount(self, app: FastAPI) -> None:
+        app.add_api_route("/post/filters", self.filters, methods=["POST"])
+        app.add_api_route("/post/messages", self.submit_message, methods=["POST"])
         app.add_exception_handler(PostError, self.refused)
+        app.add_api_route("/post/summary", self.summary, methods=["POST"])
+        app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
+        app.add_api_route("/post/guardian/inbox", self.guardian_inbox, methods=["POST"], response_model=None)
         app.add_api_route(_LETTERS, self.submit, methods=["POST"])
         app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
         app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
@@ -144,9 +168,9 @@ class PostDoor:
             pass
         raise HTTPException(403, "Post needs a verified Guardian session")
 
-    def reader(self, launch: GuardianLaunch) -> Reader:
+    def reader(self, launch: GuardianLaunch, *, include_repositories: bool = True) -> Reader:
         try:
-            repositories = Reads(self.stores.sessions, launch).repositories()
+            repositories = Reads(self.stores.sessions, launch).repositories() if include_repositories else frozenset()
         except (OSError, ValueError, RecursionError):
             raise PostError("Post could not read the session's repositories", code="unavailable") from None
         return Reader(launch.guardian, launch.session_id, launch.conversation_id, repositories)
@@ -159,13 +183,48 @@ class PostDoor:
     async def submit(self, request: Request) -> dict[str, str]:
         launch = await self.work(partial(self.verify, request))
         post = self.require_post()
+        destination: Mailbox | None = None
 
         def begin(submission: PostSubmission) -> AbstractContextManager[Upload]:
+            nonlocal destination
             destination = submission.destination.known(self.stores.guardians)
-            return post.upload(self.reader(launch), destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
+            reader = self.reader(launch)
+            return post.upload(reader, destination, submission.message_id, submission.manifest, reply_to=submission.reply_to)
 
-        form = PostForm(request, begin)
-        return {"letter_id": await form.parse(self.work, partial(self.recheck, launch))}
+        form = PostForm(request, PostSubmission, begin)
+        upload = await form.parse(self.work, partial(self.recheck, launch))
+        assert upload.letter_id is not None
+        assert destination is not None
+        receipt = {"letter_id": upload.letter_id}
+        if upload.accepted and not await self.work(partial(self.notices.start, destination, launch.session_id, upload.reply_session)) and destination.guardian:
+            receipt["notice"] = "Post found no other session to wake. The letter waits."
+        return receipt
+
+    async def summary(self, request: Request) -> str:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 0.12
+        body = await read_metadata(request)
+        try:
+            value = json.loads(body)
+            repository = Path(value) if value is not None else None
+        except (ValueError, TypeError, RecursionError):
+            raise PostError("Post needs a repository path") from None
+
+        def read() -> str:
+            reader = self.reader(self.verify(request), include_repositories=False)
+            post = self.require_post()
+            return mail_summary(post, self.stores.sessions, reader, repository)
+
+        summary = await self.work(read)
+        if repository is None and loop.time() < deadline:
+            with suppress(TimeoutError, OSError, ValueError):
+                async with asyncio.timeout_at(deadline):
+                    attention = await asyncio.to_thread(self.require_post().inbox_ids, self.known_inbox_address)
+                if attention.count:
+                    words = "letter in the Inbox needs" if attention.count == 1 else "letters in the Inbox need"
+                    more = f" · {attention.count - len(attention.ids)} more" if attention.count > len(attention.ids) else ""
+                    return f"{attention.count} {words} you. IDs: {', '.join(attention.ids)}{more}\n{summary}"
+        return summary
 
     def read_as(self, request: Request) -> Reader:
         return self.reader(self.verify(request))
@@ -176,7 +235,10 @@ class PostDoor:
             after, limit = request.query_params.get("after", "0"), request.query_params.get("limit", "100")
             if not re.fullmatch(r"[0-9]{1,19}", after) or not re.fullmatch(r"[0-9]{1,3}", limit):
                 raise PostError("Post needs a valid cursor and a page size from 1 to 100")
-            return self.require_post().waiting(reader, after=int(after), limit=int(limit))
+            view = request.query_params.get("view", "all")
+            if view not in {"all", "waiting", "taken", "others"}:
+                raise PostError("Choose waiting, taken or others")
+            return self.require_post().waiting(reader, after=int(after), limit=int(limit), view=cast(MailView, view))
 
         return await self.work(read)
 
@@ -236,3 +298,105 @@ class PostDoor:
         except (ValueError, RecursionError):
             raise PostError("Post needs a JSON note or an empty body") from None
         return await self.work(lambda: self.require_post().finish(reader, letter_id, note))
+
+    def known_inbox_address(self, mailbox: Mailbox) -> bool:
+        try:
+            if mailbox.guardian is not None:
+                return self.stores.guardians.guardian_profile(mailbox.guardian).is_file()
+            return mailbox.repository is not None and (mailbox.repository / PROJECT_FILE).is_file()
+        except (OSError, ValueError):
+            return False
+
+    def inbox(self, post: Post) -> Inbox:
+        def activity(session: str) -> datetime | None:
+            try:
+                return self.stores.sessions.read(session).last_activity
+            except (OSError, ValueError):
+                return None
+
+        return Inbox(post, self.known_inbox_address, activity)
+
+    async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        if "legion-call-id" in request.headers:
+            raise HTTPException(403, "Use the Guardian's Inbox tool")
+        return await self.inbox_request(request, owner=True)
+
+    async def guardian_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        await self.work(partial(self.verify, request))
+        return await self.inbox_request(request, owner=False)
+
+    async def inbox_request(self, request: Request, *, owner: bool) -> InboxListing | InboxLetter | InboxChanged | PostFile:
+        body = await read_metadata(request)
+        try:
+            query = InboxRequest.model_validate_json(body)
+        except ValidationError:
+            raise PostError("Post needs a valid Inbox request") from None
+        post = self.require_post()
+        inbox = self.inbox(post)
+
+        def perform() -> InboxListing | InboxLetter | InboxChanged:
+            action = query.action
+            if owner and action == "count":
+                return InboxListing(letters=[], total=post.inbox_ids(self.known_inbox_address).count)
+            if action in ("list", "finished") or (owner and action == "all"):
+                return inbox.list(query, owner=owner)
+            if owner and action == "delete_finished" and query.read_at is not None:
+                return InboxChanged(changed=post.inbox_delete_finished(query.read_at))
+            if action == "open" and query.letter_id:
+                return inbox.open(query.letter_id)
+            if action in ("give", "put_back", "delete") and query.selection:
+                destination = None
+                if action == "give":
+                    destination = Mailbox(guardian=query.guardian).known(self.stores.guardians)
+                changed = post.inbox_change(query.selection, action, destination.guardian if destination else None)
+                current = inbox.current(query.selection.letter_id) if action != "delete" or not changed else None
+                if changed and current is not None:
+                    self.notices.start(current.destination, "", None)
+                reason = None
+                if not changed and destination and current and current.revision == query.selection.revision and current.destination.guardian == destination.guardian:
+                    reason = "This Guardian already has the letter."
+                return InboxChanged(changed=changed, current=None if changed else current, reason=reason)
+            raise PostError("Choose an Inbox action and supply its letter ID and revision")
+
+        if owner and query.action == "file" and query.letter_id and query.part_id:
+            letter_id, part_id = query.letter_id, query.part_id
+            with ExitStack() as resources:
+
+                def open_inbox_file() -> PostFile:
+                    attachment = post.inbox_attachment(letter_id, part_id)
+                    resources.callback(attachment.stream.close)
+                    return PostFile(attachment, request.headers.getlist("range"))
+
+                response = await self.work(open_inbox_file)
+                resources.pop_all()
+                return response
+        return await self.work(perform)
+
+    async def filters(self, request: Request) -> Filters:
+        launch = await self.work(partial(self.verify, request))
+        body = await read_metadata(request)
+        try:
+            place = TypeAdapter(Path | None).validate_json(body)
+        except (ValidationError, ValueError, RecursionError):
+            raise PostError("Post needs a repository path or null") from None
+
+        def read() -> Filters:
+            self.recheck(launch)
+            return self.require_post().topics.filters(self.reader(launch), place)
+
+        return await self.work(read)
+
+    async def submit_message(self, request: Request) -> SendReceipt:
+        launch = await self.work(partial(self.verify, request))
+        submitted: Submission[SendReceipt] | None = None
+
+        @contextmanager
+        def begin(body: TopicSubmission) -> Iterator[Upload]:
+            nonlocal submitted
+            with self.require_post().topics.send(self.reader(launch), body, body.manifest) as submitted:
+                yield submitted.upload
+
+        await PostForm(request, TopicSubmission, begin).parse(self.work, partial(self.recheck, launch))
+        assert submitted is not None
+        assert submitted.receipt is not None
+        return submitted.receipt

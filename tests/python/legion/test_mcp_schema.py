@@ -200,7 +200,7 @@ def test_status_views_and_takeover_receipt(parity_home: tuple[Path, Path], monke
     overview = json.loads(capsys.readouterr().out)
     assert run([*command, "-p", "view", "overview"]) == 0
     assert json.loads(capsys.readouterr().out) == overview
-    assert "repository" in overview["data"]
+    assert set(overview["data"]) == {"legion", "accounts", "workers", "issues"}
 
     assert run([*command, "-p", "view", "unknown"]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"

@@ -43,7 +43,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     add_limits_tool(server, home)
     add_dispatch_tool(server)
     add_channel_tools(server, home)
-    add_inbox_tools(server, home)
+    add_inbox_tools(server)
     add_roadmap_tools(server, home)
 
     check_tool_calls(server, home)

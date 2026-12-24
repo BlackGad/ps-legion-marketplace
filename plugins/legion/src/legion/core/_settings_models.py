@@ -152,6 +152,7 @@ class Worker(SettingsModel):
     id: Name = Field(description="Unique worker name. It is also the Host alias in the owner's SSH config.")
     identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID created when enrolling the SSH alias. A different ID is refused.")
     os: Optional[WorkerSystem] = Field(None, description="Operating system detected over SSH at setup.")
+    version: Optional[str] = Field(default=None, description="Legion version last verified by deploy.")
 
 
 _HOST_WORKERS = ["local", "container"]

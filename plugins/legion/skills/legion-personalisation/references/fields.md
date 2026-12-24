@@ -20,13 +20,14 @@ Route channel operations through `skills/legion-<kind>/SKILL.md`; stop if missin
 | `provider.deployments[].name` | Foundry picker and adapters use wire deployment IDs. |
 | `provider.deployments[].model` | The model-mapping adapter maps model IDs. |
 | `provider.deployments[].alias` | The alias adapter maps supported aliases. |
+| `workers[].version` | Deploy records the verified Legion version. Status uses it for the worker and its accounts. |
 | `channels[].id/kind/target/guardian` | Selects a kind and verified destination owned by a Guardian. Each Guardian can own one channel per kind. |
 
 ## Check settings
 
-Never save secrets. Check each edit against the bundled schema. For a read-only check, run `legion status --json`. Check top-level `ok`, then read `data.problems` for each problem and its fix. A successful exit means status built the report.
+Never save secrets. Check each edit against the bundled schema. For a read-only check, run `legion status --json`. Check top-level `ok`, then read `data.issues` for each problem and its fix. Also read `warnings` from `legion channel list --json` for channel problems such as a missing Guardian. A successful exit means the command built its report.
 
-For a roster alone, use `legion account list` or `legion channel list`. Put `--home <home>` before the verb to select another home. Text status can finish pending setup, so use it when that work is intended.
+For a roster alone, use `legion account list` or `legion channel list`. Put `--home <home>` before the verb to select another home.
 
 Use the stable editor URL `https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/plugins/legion/schemas/personalisation.schema.json` or omit `$schema`. Explain unknown fields and make only corrections the owner requests. Do not invent defaults or copy sample preferences. Use [create.md](create.md) for setup and [notes-template.md](notes-template.md) for headings. Follow the [remember guide](remember.md) for stated models, exclusions, purposes, careful/paid-use choices, notifications, knowledge location and durable lessons. Tone, format and voice go in the Guardian's profile. Put unfinished requested work and “Finish my legion setup” under Finish later. Add no consent or status properties. The agent repairs prose references after account/channel changes and reports unresolved wording.
 

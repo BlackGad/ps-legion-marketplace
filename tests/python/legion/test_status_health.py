@@ -1,0 +1,393 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
+from importlib.metadata import version
+from pathlib import Path
+from threading import Event
+from typing import cast
+from unittest.mock import Mock
+
+import click
+import httpx
+import pytest
+from cli_runner import terminal
+from click.testing import CliRunner
+from filelock import FileLock
+from legion.cli import main
+from legion.cli._status_commands import run_page_command
+from legion.cli._status_page import StatusPage
+from legion.cli.reports._status import StatusReport
+from legion.host import _container
+from legion.host._health import Health
+from legion.host._host_client import HostClient
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
+from legion.services.installation import _tool_install
+from legion.services.stores import Stores
+from prompt_toolkit.application import get_app_session
+from prompt_toolkit.input import PipeInput
+from ps.di import DI, Priority
+from ps.service import Service, ServiceStatus
+from pydantic import SecretStr
+from waiting import eventually
+
+
+def test_status_json_reports_only_legion_health(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert set(data) == {"legion", "accounts", "workers", "issues"}
+    assert data["accounts"] == data["workers"] == []
+    assert not tmp_path.joinpath(".legion").exists()
+
+
+def test_stopped_service_without_login_start_is_not_a_problem(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status"])
+    assert result.exit_code == 0, result.output
+    assert "Not available here" in result.output
+    assert "problem" not in result.output
+
+
+def test_codex_without_a_login_file_has_unknown_signin(tmp_path: Path) -> None:
+    write_configuration(tmp_path, worker_os="linux")
+    config = tmp_path / ".legion/agents/codex-a/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('cli_auth_credentials_store = "keyring"\n', encoding="utf-8")
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["accounts"][0]["login_file_present"] is None
+    assert not any(issue["code"] == "account.signed_out" for issue in data["issues"])
+
+
+def write_configuration(home: Path, *, worker_os: str | None = None, worker_version: str | None = None, tool: str = "codex") -> None:
+    worker = {"id": "build-box", "identity": "a" * 32}
+    if worker_os is not None:
+        worker["os"] = worker_os
+    if worker_version is not None:
+        worker["version"] = worker_version
+    settings = home / ".legion/configuration/personalisation.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "channels": [],
+                "knowledgeEnabled": False,
+                "agents": [
+                    {"id": f"{tool}-a", "tool": tool, "configDir": f"~/.legion/agents/{tool}-a"},
+                    {"id": "claude-remote", "tool": "claude", "worker": "ssh:build-box"},
+                ],
+                "workers": [worker],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    ("host_version", "worker_version", "state"),
+    [
+        ("0.55.0", None, "Unknown"),
+        ("0.55.0", "0.54.0", "Older version"),
+        ("0.10.0", "0.9.0", "Older version"),
+        ("0.55.0", "0.55.0", "Ready"),
+        ("0.55.0", "0.56.0", "Ready"),
+        ("0.55.0", "0.54.0+main", "Ready"),
+        ("0.55.0.dev1", "0.54.0", "Ready"),
+    ],
+)
+def test_status_uses_recorded_versions_and_compares_releases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_version: str, worker_version: str | None, state: str) -> None:
+    write_configuration(tmp_path, worker_os="linux", worker_version=worker_version)
+    monkeypatch.setattr("legion.services.status._legion.version", lambda _package: host_version)
+    report = StatusReport(Stores(tmp_path)).read().data
+    [worker] = report.workers
+    remote = next(account for account in report.accounts if account.id == "claude-remote")
+    assert worker.legion_version == remote.legion_version == worker_version
+    assert remote.login_file_present is None
+    if state == "Older version":
+        [issue] = report.issues
+        assert issue.code == "worker.needs_deploy"
+        assert issue.fix is not None
+        assert issue.fix.command == f"legion --home '{tmp_path}' remote deploy build-box"
+    else:
+        assert report.issues == []
+    text = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--width", "240"])
+    assert text.exit_code == 0, text.output
+    assert any("build-box" in line and "Linux" in line and line.rstrip().endswith(state) for line in text.output.splitlines())
+
+
+def running(_host: HostClient) -> Health:
+    yesterday = datetime.now().date() - timedelta(days=1)
+    return Health(pid=1, started_at=datetime.combine(yesterday, time(8, 12)).astimezone(), version="0.1.0", post_available=True)
+
+
+@pytest.mark.parametrize("answer", ["y\n", "n\n", "\x03"])
+def test_status_page_asks_before_signin_and_rereads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    write_configuration(tmp_path, worker_os="linux", tool="claude")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    commands = []
+
+    def signin(args: list[str]) -> None:
+        commands.append(args)
+        ready = tmp_path / ".legion/agents/claude-a/.credentials.json"
+        ready.parent.mkdir(parents=True)
+        ready.touch()
+
+    page = StatusPage(StatusReport(Stores(tmp_path)), signin, color=False)
+    if answer == "\x03":
+        monkeypatch.setattr(click, "confirm", Mock(side_effect=click.Abort))
+    output = select_issue(page, monkeypatch, answers=answer)
+
+    assert "Signed out" in output
+    assert "Sign in" in output
+    assert commands == ([["account", "signin", "claude-a"]] if answer == "y\n" else [])
+    if commands:
+        assert "Older setup" not in output
+        assert StatusReport(Stores(tmp_path)).read().data.issues == []
+
+
+def test_status_page_opens_the_existing_deploy_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path)
+    monkeypatch.setattr(HostClient, "health", running)
+    ready = tmp_path / ".legion/agents/codex-a/auth.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    calls = []
+
+    def deploy(args: list[str]) -> None:
+        calls.append(args)
+        write_configuration(tmp_path, worker_os="linux")
+
+    page = StatusPage(StatusReport(Stores(tmp_path)), deploy, color=False)
+    assert "Update" in select_issue(page, monkeypatch)
+    assert calls == [["remote", "deploy", "build-box"]]
+    assert StatusReport(Stores(tmp_path)).read().data.issues == []
+
+
+def test_status_page_retries_an_unknown_check_and_keeps_other_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, worker_os="linux")
+    ready = tmp_path / ".legion/agents/codex-a/auth.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    failed = False
+
+    def health(client: HostClient) -> Health:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OSError("fixture read interrupted")
+        return running(client)
+
+    monkeypatch.setattr(HostClient, "health", health)
+    report = StatusReport(Stores(tmp_path))
+    page = StatusPage(report, lambda _: pytest.fail("a retry cannot run a repair command"), color=False)
+    output = select_issue(page, monkeypatch, details="Service check failed: fixture read interrupted")
+    assert "fixture read interrupted" in output
+    assert "Check again" in output
+    assert "codex-a" in output
+    assert "build-box" in output
+    assert "Running" in output
+
+
+def test_healthy_status_enter_leaves_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_configuration(tmp_path, worker_os="linux")
+    ready = tmp_path / ".legion/agents/codex-a/auth.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    monkeypatch.setattr(HostClient, "health", running)
+    report = StatusReport(Stores(tmp_path))
+    with terminal(monkeypatch, "\r", rows=32) as screen:
+        StatusPage(report, lambda _: pytest.fail("healthy rows cannot run a command"), color=False).show()
+    assert "Back" in screen.getvalue()
+    assert "❯ ● codex-a" not in screen.getvalue()
+
+
+def select_issue(page: StatusPage, monkeypatch: pytest.MonkeyPatch, *, answers: str = "", details: str = "", columns: int = 100) -> str:
+    with terminal(monkeypatch, None, answers, columns=columns, rows=32) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+        closed = Event()
+
+        def press_keys() -> None:
+            try:
+                eventually(lambda: "Legion ─" in screen.getvalue(), "Status rendered")
+                before_action = len(screen.getvalue())
+                pipe.send_text("\r")
+                if details:
+                    try:
+                        eventually(lambda: details in screen.getvalue()[before_action:], "Details rendered", timeout=5)
+                    finally:
+                        before_action = len(screen.getvalue())
+                        pipe.send_text("\r")
+                eventually(lambda: "Legion ─" in screen.getvalue()[before_action:], "Status refreshed", timeout=5)
+            finally:
+                # A page that is just opening can miss a key.
+                while not closed.is_set():
+                    pipe.send_text("\x1b")
+                    closed.wait(0.2)
+
+        driving = driver.submit(press_keys)
+        try:
+            page.show()
+        finally:
+            closed.set()
+        driving.result()
+        return screen.getvalue()
+
+
+def test_unreadable_service_receipt_does_not_change_status_files(tmp_path: Path) -> None:
+    write_configuration(tmp_path, worker_os="linux")
+    stamp = tmp_path / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
+    receipt = tmp_path / ".legion/service/state.json"
+    receipt.parent.mkdir()
+    receipt.write_text("{}", encoding="utf-8")
+    lock = receipt.with_name("service.lock")
+    lock.write_text("fixture", encoding="utf-8")
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in (stamp, receipt, lock)}
+
+    with FileLock(lock, preserve_lock_file=True):
+        result = CliRunner().invoke(main, ["--home", str(tmp_path), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    [issue] = [issue for issue in data["issues"] if issue["item"] == "Service"]
+    assert issue == {"code": "check.failed", "item": "Service", "message": "Legion service is running but does not answer", "fix": None}
+    assert data["accounts"][0]["id"] == "codex-a"
+    assert data["workers"][0]["id"] == "build-box"
+    assert {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in before} == before
+
+
+@pytest.fixture
+def login_available(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    service = Mock(spec=Service)
+    service.status.return_value = ServiceStatus.NOT_REGISTERED
+    build_container = _container.build_container
+
+    def with_fake_login(home: Path) -> DI:
+        container = build_container(home)
+        container.register(Service, priority=Priority.HIGH).factory(lambda: service)
+        return container
+
+    monkeypatch.setattr(_container, "build_container", with_fake_login)
+    return service
+
+
+@pytest.mark.usefixtures("login_available")
+def test_stale_receipt_offers_start_without_contacting_its_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "other home"
+    folder = ServiceFolder(home)
+    assert folder.prepare()
+    folder.publish(ServiceState(port=9090, health=running(HostClient(folder)), key=SecretStr("1" * 64)))
+    folder.lock.touch()
+    monkeypatch.setattr(httpx, "Client", Mock(side_effect=AssertionError("stale port contacted")))
+    result = CliRunner().invoke(main, ["--home", str(home), "status", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    [issue] = data["issues"]
+    assert data["legion"]["service"]["state"] == "stopped"
+    assert issue["code"] == "service.stopped"
+    assert issue["fix"]["command"] == f"legion --home '{home}' service register"
+    assert folder.state.exists()
+
+
+def test_status_while_service_starts_never_offers_start(tmp_path: Path, login_available: Mock) -> None:
+    folder = ServiceFolder(tmp_path)
+    assert folder.prepare()
+    with folder.acquire():
+        report = StatusReport(Stores(tmp_path)).read().data
+    [issue] = report.issues
+    assert issue.fix is None
+    assert "starting. Try again." in issue.message
+    login_available.status.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", ["y\n", "n\n", "\x03"])
+def test_status_start_names_the_version_and_respects_the_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], login_available: Mock, answer: str) -> None:
+    calls = []
+    page = StatusPage(StatusReport(Stores(tmp_path)), calls.append, color=False)
+    question = f"Register Legion {version('legion')} to start now and at login?"
+    cancel = Mock(side_effect=click.Abort)
+    if answer == "\x03":
+        monkeypatch.setattr(click, "confirm", cancel)
+    output = select_issue(page, monkeypatch, answers=answer)
+    assert "Not running" in output
+    assert "Start" in output
+    if answer == "\x03":
+        cancel.assert_called_once_with(question)
+    else:
+        assert question in capsys.readouterr().out
+    assert calls == ([["service", "register"]] if answer == "y\n" else [])
+    login_available.register.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("result", "error", "message"),
+    [(2, None, "Command exited with status 2."), (None, click.ClickException("fixture failure"), "Error: fixture failure"), (None, click.Abort(), "Cancelled.")],
+)
+def test_status_command_reports_failure_or_cancel_and_pauses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], result: int | None, error: Exception | None, message: str
+) -> None:
+    invoke = Mock(return_value=result, side_effect=error)
+    pause = Mock()
+    monkeypatch.setattr(main, "main", invoke)
+    monkeypatch.setattr(click, "pause", pause)
+    run_page_command(tmp_path, ["service", "register"], "Status")
+    invoke.assert_called_once_with(["--home", str(tmp_path), "service", "register"], standalone_mode=False)
+    assert message in capsys.readouterr().err
+    pause.assert_called_once_with("Press any key to return to Status.")
+
+
+def test_status_reports_post_unavailable_and_the_running_service_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"post_available": False}))
+    report = StatusReport(Stores(tmp_path)).read().data
+    [issue] = report.issues
+    assert issue.code == "post.unavailable"
+    assert report.legion.service.version == "0.1.0"
+    assert report.legion.post == "Unavailable"
+
+
+@pytest.mark.parametrize("columns", [100, 80, 40])
+def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
+    page = status_with_three_problems(tmp_path, monkeypatch, color=False)
+    with terminal(monkeypatch, "\x1b", columns=columns, rows=32) as screen:
+        page.show()
+    output = screen.getvalue()
+    for word in ("3 problems", "Running (0.1.0)", "Signed out", "Sign in", "Ready", "Older version", "Update", "Show details"):
+        assert word in output
+    assert "fixture failure" not in output
+    if columns >= 80:
+        assert "since yesterday" in output
+
+
+def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = status_with_three_problems(tmp_path, monkeypatch, color=True)
+    with terminal(monkeypatch, "\x1b", columns=100, rows=32, color=True) as screen:
+        page.show()
+    output = screen.getvalue()
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Update failed", "240;100;116")]:
+        assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
+
+
+def test_status_page_opens_manual_details(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = status_with_three_problems(tmp_path, monkeypatch, color=False)
+    output = select_issue(page, monkeypatch, details="Check the replacement log before retrying.", columns=400)
+    assert "Show details" in output
+    assert "Legion handover failed." in output
+
+
+def status_with_three_problems(home: Path, monkeypatch: pytest.MonkeyPatch, *, color: bool) -> StatusPage:
+    write_configuration(home, worker_os="linux", worker_version="0.1.0", tool="claude")
+    settings = home / ".legion/configuration/personalisation.json"
+    data = json.loads(settings.read_bytes())
+    data["agents"].append({"id": "codex-b", "tool": "codex", "configDir": "~/.legion/agents/codex-b"})
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    ready = home / ".legion/agents/codex-b/auth.json"
+    ready.parent.mkdir(parents=True)
+    ready.touch()
+    log = home / ".legion/temp/uv-tool.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("legion handover failed: fixture failure\n", encoding="utf-8")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "linux")
+    monkeypatch.setattr(HostClient, "health", running)
+    return StatusPage(StatusReport(Stores(home)), lambda _: pytest.fail("no repair expected"), color=color)

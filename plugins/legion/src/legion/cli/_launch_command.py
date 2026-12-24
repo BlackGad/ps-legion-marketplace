@@ -34,7 +34,7 @@ def report_overseer(context: click.Context, request: "LaunchRequest", *, show_st
         no_color=no_color,
         interactive_page=interactive_page,
     )
-    code = start_page(request.folder, stores, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(None)
+    code = start_page(stores, owner_command, no_color=no_color, launch=launch) if interactive_page else launch(None)
     context.exit(code or 0)
 
 

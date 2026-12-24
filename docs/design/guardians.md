@@ -237,7 +237,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Owner's overrides and notes | In full |
 | This Guardian: name, character, duties, notes | In full |
 | Handoff | The short “Now” of this session. For up to five other sessions of this Guardian, in order of last activity, show the short ID, title, last activity and start of “Now” on one line of plain text. These lines describe the other sessions’ work. Read any session of this Guardian in full with `context` and its short ID as `handoff_session` |
-| Own mail | **Not built.** One line for every letter that this session [took and did not finish](post.md#finishing-it). The number of this Guardian's new letters and one line for each of the first five. Letters taken by its other sessions, with the last activity. How many letters [need the owner](post.md#letters-that-need-the-owner) and their IDs, without their contents. The counts of messages that failed and those that may have arrived |
+| Own mail | Unfinished letters of this session, new Guardian letters and letters held by other sessions, in that order. Each group shows up to five and a count for the rest. Other holders show their last activity. The owner attention line shows the number and IDs. **Not built.** Failed sends. |
 | Other Guardians | One line each with name and duties, or a note when setup is needed |
 | Knowledge hub | One index path when enabled, plus a notice when the shipped baseline needs importing |
 | What to send | **Not built.** One line per topic that asks for something: ID and text. The [version of the list](post.md#what-to-send-and-its-id) |
@@ -248,7 +248,7 @@ Rules are read from the worktree in which the Guardian works, because two worktr
 | Personal overrides and notes for this repository | In full |
 | Repository rules | In full. In the launch worktree, the context gives a pointer when the tool loads the chosen file directly or confirms support for the matching import. |
 | What to send | **Not built.** The list for this Guardian in this repository. It takes the place of the base list for work here |
-| Repository mailbox | **Not built.** The number of new letters and one line for each of the first five, with [what comes in](post.md#what-a-topic-is-for) |
+| Repository mailbox | Letters addressed to this repository, grouped like own mail. They appear on the first place read. **Not built.** What comes in. |
 | Goals and backlog | A pointer to the tools that read them |
 
 When two texts disagree, the higher one wins:

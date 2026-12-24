@@ -6,11 +6,13 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from legion.host._health import Health
 from legion.host._post_door import PostDoor
+from legion.host._post_maintenance import PostMaintenance
 from legion.host._service_state import ServiceState
 
 
 def make_app(state: ServiceState, stop: Callable[[], None], post: PostDoor) -> FastAPI:
     app = FastAPI(
+        lifespan=PostMaintenance(post).lifespan,
         openapi_url=None,
         docs_url=None,
         redoc_url=None,

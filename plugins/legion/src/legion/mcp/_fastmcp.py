@@ -2,8 +2,14 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+import jsonschema
 from mcp.server.fastmcp import FastMCP
-from mcp.types import CallToolRequest, ServerResult
+from mcp.types import (
+    CallToolRequest,
+    CallToolResult,
+    ServerResult,
+    TextContent,
+)
 
 from legion.mcp._bridge import JsonObject
 from legion.mcp._tool_context import ToolContext
@@ -64,6 +70,15 @@ def replace_tool_calls(server: FastMCP, handle: Callable[[CallToolRequest, Forwa
 
     async def forward(request: CallToolRequest, arguments: JsonObject, context: ToolContext, *, validate: bool) -> ServerResult:
         params = request.params.model_copy(update={"arguments": _CallArguments(arguments, context)})
+        if validate and request.params.name in {"inbox", "inbox_write", "inbox_owner"}:
+            tool = server._tool_manager.get_tool(request.params.name)
+            assert tool is not None
+            try:
+                jsonschema.validate(arguments, tool.parameters)
+            except jsonschema.ValidationError as error:
+                field = ".".join(map(str, error.path)) or "arguments"
+                return ServerResult(CallToolResult(isError=True, content=[TextContent(type="text", text=f"Input validation error: check {field}.")]))
+            validate = False
         send = validated_call if validate else unchecked_call
         return await send(request.model_copy(update={"params": params}))
 
