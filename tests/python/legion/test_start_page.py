@@ -7,6 +7,7 @@ from threading import Event
 from typing import cast
 
 import pytest
+from click import Abort
 from cli_runner import run, terminal
 from legion.cli._launch_refused import LaunchRefused
 from legion.cli._start_page import start_page
@@ -34,6 +35,7 @@ from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
     create_session,
     edit_session,
+    list_sessions,
     read_session,
     save_thread,
     sessions_folder,
@@ -99,7 +101,7 @@ def test_show_all_uses_shared_rows_and_width_rules(monkeypatch: pytest.MonkeyPat
     if width == 100:
         assert "Last activity" in output
     else:
-        assert f"{ids[0]}•" in output
+        assert f"{ids[0]} •" in output
     assert "Sample work 0" in output
 
     with terminal(monkeypatch, None, columns=width, rows=60) as full, ThreadPoolExecutor(max_workers=1) as driver:
@@ -180,9 +182,23 @@ def test_failed_copy_returns_to_the_source(monkeypatch: pytest.MonkeyPatch, tmp_
         assert "Could not start Claude." in screen.getvalue()
 
 
+def test_interrupted_copy_leaves_only_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    source = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    account = Agent.model_validate({"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")})
+
+    def launch(session_id: str | None) -> int | None:
+        if session_id == source.id:
+            raise LaunchRefused("Account is gone.", accounts=[account])
+        raise Abort
+
+    with terminal(monkeypatch, "\x1b[B\r\r", rows=30), pytest.raises(Abort):
+        start_page(tmp_path, tmp_path, "legion", no_color=True, launch=launch)
+    assert [session.id for session in list_sessions(tmp_path, pytest.fail)] == [source.id]
+
+
 @pytest.mark.parametrize("width", [24, 80])
 def test_danger_box_lists_each_link_on_its_own_line(width: int) -> None:
-    box = DangerBox("Delete this Guardian?", {"Guardian": "River"}, "This cannot be undone.", "delete", "Will also be deleted", {"Links": "One / outside\nTwo / reviews"})
+    box = DangerBox("Delete this Guardian?", {"Guardian": "River"}, "This cannot be undone.", "delete", "Will also be deleted", {"Links": Cell("One / outside", below=[Cell("Two / reviews")])})
     output = StringIO()
     Renderer(width=width).write(View([box]), output)
     rows = output.getvalue().splitlines()

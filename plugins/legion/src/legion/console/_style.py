@@ -12,6 +12,7 @@ MIDDLE = "├┼┤"
 BOTTOM = "└┴┘"
 DANGER_TOP = "╭╮"
 DANGER_BOTTOM = "╰╯"
+DANGER_WIDTH = 64
 POINTER = "❯ "
 SEPARATOR = " · "
 ELLIPSIS = "…"

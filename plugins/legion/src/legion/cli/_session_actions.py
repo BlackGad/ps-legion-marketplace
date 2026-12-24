@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
+from click import Abort
+
 from legion.cli._launch_refused import LaunchRefused
 from legion.cli._name_cells import account_tools
 from legion.cli._new_session_page import NewSessionPage
@@ -70,7 +72,7 @@ class SessionActions:
     def delete(self, row: SessionRow, next_id: str) -> str | None:
         box = DangerBox(
             "Delete this session?",
-            {"Title": row.title or "no work yet", "ID": row.id, "Guardian": row.guardian_name, "Last activity": activity_text(row.last_activity)},
+            {"Title": row.title or "no work yet", "ID": Cell(row.id, role="id"), "Guardian": Cell(row.guardian_name, role="guardian"), "Last activity": activity_text(row.last_activity)},
             "This cannot be undone.",
             "delete",
         )
@@ -104,7 +106,7 @@ class SessionActions:
         if show_all is not None:
             groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), show_all, enter="Open")]))
         if sessions:
-            groups.append(ActionGroup([Action("copy", Cell(COPY, role="side"), partial(apply, "copy", partial(self.choose_copy, sessions, launch)), enter="Open")]))
+            groups.append(ActionGroup([Action("copy", Cell(COPY, role="hint"), partial(apply, "copy", partial(self.choose_copy, sessions, launch)), enter="Open")]))
         return groups
 
     def launch(self, session_id: str | None, run: Callable[[str | None], int | None], *, copy_to: Agent | None = None) -> int | None:
@@ -126,7 +128,7 @@ class SessionActions:
         discard_terminal_input()
         try:
             result = run(copied.id)
-        except LaunchRefused:
+        except (LaunchRefused, Abort):
             delete_session(self.home, copied.id)
             raise
         if result is None:
