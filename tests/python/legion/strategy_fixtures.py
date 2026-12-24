@@ -7,9 +7,9 @@ from typing import Any, Optional
 import pytest
 
 from legion.core._launch_record import GuardianLaunch
-from legion.services.strategy import Target, backlog_list
+from legion.services.strategy import backlog_list
 from legion.services.strategy._write import write_request
-from legion.services.strategy._write_inputs import Group
+from legion.services.strategy._write_inputs import Group, Target
 
 GOAL = "20261101-100000-a001"
 SIDE = "20261101-100100-a002"

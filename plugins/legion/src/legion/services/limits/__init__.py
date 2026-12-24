@@ -54,7 +54,6 @@ from legion.services.workers import _setup, _ssh
 __all__ = [
     "AccountLimits",
     "LoginStatus",
-    "account_limits",
     "check_account",
     "check_login",
     "configured_accounts",
@@ -201,12 +200,6 @@ def _local_provider_snapshot(observed_at: float) -> LimitSnapshot:
 
 def _unknown(reason: CheckFailure) -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow()], reason=reason)
-
-
-def account_limits(home: Path, agent: Agent, reading: LimitSnapshot) -> AccountLimits:
-    running = _stop_event.running_members(home)[agent.tool, agent.id]
-    subscription = _pool.subscriptions(home, load_or_empty(home, references=False)).get(agent.id)
-    return _account_report(agent, reading, running, subscription)
 
 
 def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None) -> AccountLimits:

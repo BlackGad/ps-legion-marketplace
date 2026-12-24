@@ -2375,6 +2375,19 @@ def test_install_never_runs_the_host_cli_on_a_guest_folder(lifecycle: Lifecycle)
     assert (lifecycle.account("claude") / "fake-cli.log").exists()
 
 
+def test_an_invalid_account_row_creates_no_folder_and_keeps_its_id_private(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("claude")
+    folder = lifecycle.home / ".legion" / "agents" / "claude-g"
+    row = {"id": "Private-Row", "tool": "claude", "configDir": str(folder), "worker": "container"}
+    lifecycle.settings.parent.mkdir(parents=True, exist_ok=True)
+    lifecycle.settings.write_text(json.dumps({"schemaVersion": 1, "agents": [row], "channels": []}), encoding="utf-8")
+    added = lifecycle.invoke("account", "add", "claude", "--source", str(lifecycle.source), "--yes", code=1)
+    assert not folder.parent.exists()
+    reported = lifecycle.invoke("status")
+    assert "Private-Row" not in added.output + reported.output + lifecycle.invoke("status", "--json").output
+    assert "Next:" not in reported.stdout
+
+
 def test_host_launch_of_a_guest_account_is_refused(dispatch: DispatchBench) -> None:
     configure_guest(dispatch)
     with pytest.raises(LauncherError, match="runs in a local container"):

@@ -560,7 +560,7 @@ def test_cleanup_keeps_post_available_when_a_pack_is_locked(tmp_path: Path, monk
             assert database.execute("SELECT 1 FROM letters WHERE state = 'incoming'").fetchall() == []
 
 
-@pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible"])
+@pytest.mark.parametrize("fault", ["missing", "damaged", "incompatible", "incompatible without letters"])
 def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault: str) -> None:
     mailbox = address(tmp_path)
     root = storage(tmp_path)
@@ -568,6 +568,9 @@ def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault:
     with MailStore(tmp_path, clock=clock) as post:
         letter = post.send(mailbox, mailbox, "id", Manifest(text="Keep"), [])
     index = root / "index.sqlite3"
+    if fault == "incompatible without letters":
+        with closing(sqlite3.connect(index)) as connection, connection:
+            connection.execute("DELETE FROM letters")
     original_index = None
     if fault == "missing":
         index.unlink()
@@ -585,6 +588,20 @@ def test_bad_index_preserves_packs_and_refuses_operations(tmp_path: Path, fault:
     assert index.exists() == (fault != "missing")
     if original_index is not None:
         assert index.read_bytes() == original_index
+
+
+def test_the_cursor_keeps_growing_after_the_last_letter_expires(tmp_path: Path) -> None:
+    mailbox = address(tmp_path)
+    clock = Clock()
+    with MailStore(tmp_path, clock=clock) as post:
+        letter = post.send(mailbox, mailbox, "first", Manifest(text="Letter"), [])
+        cursor = post.pending(mailbox)[0].sequence
+        post.confirm_delivery(mailbox, letter, "reader")
+        post.confirm_handling(mailbox, letter, "reader")
+    clock.now += 7 * _DAY
+    with MailStore(tmp_path, clock=clock) as post:
+        post.send(mailbox, mailbox, "second", Manifest(text="Letter"), [])
+        assert [item.sequence > cursor for item in post.pending(mailbox, after=cursor)] == [True]
 
 
 def test_initializes_an_index_without_tables(tmp_path: Path) -> None:

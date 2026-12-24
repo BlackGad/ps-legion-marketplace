@@ -41,7 +41,6 @@ from legion.mcp.server import build
 from legion.services.repository import _repository
 from legion.services.strategy import (
     StrategyError,
-    Target,
     activity as read_activity,
     backlog_list,
     backlog_show,
@@ -50,7 +49,7 @@ from legion.services.strategy import (
 )
 from legion.services.strategy import _write
 from legion.services.strategy._activity import repair, session
-from legion.services.strategy._write_inputs import validate_write
+from legion.services.strategy._write_inputs import Target, validate_write
 from legion.services.strategy._write import (
     Files,
     Outcome,

@@ -55,6 +55,7 @@ from legion.core._apply import (
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._run import CommandTimeoutError, RunResult
+from legion.core._session_store import create_session
 from legion.core._service_contract import (
     CHECK_CURRENT,
     CHECK_REGISTER,
@@ -62,6 +63,7 @@ from legion.core._service_contract import (
     COMMAND_FAILED,
 )
 from legion.core._settings_models import Agent, Worker
+from legion.services.channels import _overseer
 from legion.services.dispatch import _contained, _journal, _tool_version
 from legion.services.installation import (
     _constraints,
@@ -2650,16 +2652,33 @@ def test_first_run_shows_approval_work_only_after_safe_steps_succeed(lifecycle: 
 
 @pytest.mark.parametrize("command", [("install", "--yes"), ("update", "--yes"), ("--guardian", "fixture", "--account", "claude1")])
 @pytest.mark.integration
-def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_nothing(lifecycle: Lifecycle, command: tuple[str, ...]) -> None:
+def test_a_channel_row_with_accounts_is_named_as_invalid_settings_and_changes_nothing(lifecycle: Lifecycle, launch_repo: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
+    monkeypatch.chdir(launch_repo)
+    lifecycle.enable("claude")
+    lifecycle.add("claude")
+    lifecycle.install()
+    create_session(lifecycle.home, "fixture", "claude", "claude1", launch_repo)
+    stamp = lifecycle.home / ".legion/version"
+    stamp.write_text("0.0.1\n", encoding="utf-8")
     path = lifecycle.settings
-    path.parent.mkdir(parents=True, exist_ok=True)
+    valid = path.read_bytes()
     row = {"id": "main", "kind": "telegram", "target": "1", "accounts": ["claude1"]}
-    path.write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [row]}), encoding="utf-8")
-    before = path.read_bytes()
+    path.write_text(json.dumps(json.loads(valid) | {"channels": [row]}), encoding="utf-8")
+    before = tree(lifecycle.home / ".legion")
     result = lifecycle.invoke(*command, code=1)
     assert "personalisation.json channels[0] (channel main): unexpected setting" in result.stderr
     assert "Traceback" not in result.stderr
-    assert path.read_bytes() == before
+    assert tree(lifecycle.home / ".legion") == before
+    path.write_bytes(valid)
+    launches: list[_overseer.Launch] = []
+    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: launches.append(launch) or 0)
+    lifecycle.invoke("--guardian", "fixture", "--account", "claude1")
+    assert len(launches) == 1
+    assert stamp.read_text(encoding="utf-8").strip() == lifecycle.version
+
+
+def tree(folder: Path) -> dict[Path, bytes | None]:
+    return {path: path.read_bytes() if path.is_file() else None for path in folder.rglob("*")}
 
 
 @pytest.mark.integration
