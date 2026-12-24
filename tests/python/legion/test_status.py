@@ -872,7 +872,7 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
     project = write(repo / _repository.PROJECT_FILE, '{"schemaVersion":42}')
     path = home / ".legion/configuration/personalisation.json"
     shutil.copyfile(FIXTURES / "settings/old-channel-rows.json", path)
-    (home / ".legion/guardians/incomplete").mkdir(parents=True)
+    write(home / ".legion/guardians/incomplete/notes.md", "Notes without a profile.")
     nested = repo / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
@@ -904,7 +904,8 @@ def test_status_combines_old_channel_rows_guardian_and_project_problems(parity_h
 def test_status_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], home_source: str) -> None:
     home = tmp_path / "home"
     root = home / ".legion/guardians"
-    (root / "missing-profile").mkdir(parents=True)
+    write(root / "missing-profile/notes.md", "Notes without a profile.")
+    (root / "deleted").mkdir()
     (root / "Bad-ID").mkdir()
     (root / "stray.txt").touch()
     monkeypatch.chdir(tmp_path)
@@ -924,7 +925,7 @@ def test_status_checks_guardians_in_the_selected_home(tmp_path: Path, monkeypatc
 
 def test_status_points_to_problems_when_a_guardian_is_damaged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "home"
-    (home / ".legion/guardians/keeper").mkdir(parents=True)
+    write(home / ".legion/guardians/keeper/notes.md", "Notes without a profile.")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 

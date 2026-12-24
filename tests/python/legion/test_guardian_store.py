@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ from legion.services.channels._overseer import new_guardian_id
 def test_change_guardian_keeps_its_id_and_at_least_one_duty(tmp_path: Path) -> None:
     guardian = Guardian("river", "River", ["Build the shop"])
     create_guardian(tmp_path, guardian, "Character")
-    updated = change_guardian(tmp_path, guardian, name="Harbor", duties=["Review\r\nchanges", "Write\nguides"])
+    updated = change_guardian(tmp_path, guardian, name="Harbor", duties=["Review\r\nchanges\n", "Write\tguides\n"])
     assert updated == read_guardian(tmp_path, "river") == Guardian("river", "Harbor", ["Review changes", "Write guides"])
     with pytest.raises(FileChangedError, match="changed meanwhile"):
         change_guardian(tmp_path, guardian, name="Stone")
@@ -72,12 +73,13 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     settings.write_text("bad settings", encoding="utf-8")
     with pytest.raises(_settings_io.SettingsError):
         delete_guardian(tmp_path, "river")
+    assert list_guardians(tmp_path).guardians["river"] == guardian
     with pytest.raises(ValueError, match="already exists"):
         create_guardian(tmp_path, guardian, "Replacement")
     settings.write_bytes(valid)
     assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
     assert delete_guardian(tmp_path, "river") == "skip: Guardian river (already done)"
-    assert not profile.parent.exists()
+    assert list(profile.parent.iterdir()) == []
     assert list_guardians(tmp_path).problems == {}
     assert new_guardian_id(tmp_path, "River") == "river-2"
     assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
@@ -89,3 +91,54 @@ def test_delete_guardian_can_finish_after_a_settings_failure(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="Could not save the handoff"):
         save_handoff(tmp_path, own.id, "## Now\nMore work.")
     assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
+
+
+def test_delete_guardian_leaves_an_unreadable_peer_session_alone(tmp_path: Path) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Developer"]), "Character")
+    create_guardian(tmp_path, Guardian("stone", "Stone", ["Review"]), "Character")
+    own = create_session(tmp_path, "river", "codex", "codex-a", tmp_path)
+    peer = create_session(tmp_path, "stone", "codex", "codex-a", tmp_path)
+    broken = sessions_folder(tmp_path) / peer.id / "session.json"
+    broken.write_bytes(b"bad record")
+
+    assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
+    assert list(profile.parent.iterdir()) == []
+    assert list((sessions_folder(tmp_path) / own.id).iterdir()) == []
+    assert broken.read_bytes() == b"bad record"
+
+
+def test_delete_guardian_clears_files_written_after_deletion(tmp_path: Path) -> None:
+    profile = create_guardian(tmp_path, Guardian("river", "River", ["Developer"]), "Character")
+    delete_guardian(tmp_path, "river")
+    profile.parent.mkdir(exist_ok=True)
+    profile.with_name("notes.md").write_bytes(b"late notes")
+
+    assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
+    assert list(profile.parent.iterdir()) == []
+    assert list_guardians(tmp_path).problems == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing prevents deletion")
+def test_delete_guardian_names_the_open_file_and_keeps_the_profile(tmp_path: Path) -> None:
+    guardian = Guardian("river", "River", ["Developer"])
+    profile = create_guardian(tmp_path, guardian, "Character")
+    with profile.with_name("notes.md").open("rb"):
+        with pytest.raises(ValueError, match=r"^Close notes\.md and try deleting again\.$"):
+            delete_guardian(tmp_path, "river")
+        assert "river" in list_guardians(tmp_path).guardians
+    assert delete_guardian(tmp_path, "river") == "deleted: Guardian river"
+    assert list(profile.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("field", ["profile.md", "notes.md"])
+def test_save_guardian_text_preserves_bom_and_crlf(tmp_path: Path, field: GuardianTextField) -> None:
+    path = create_guardian(tmp_path, Guardian("river", "River", ["Developer"]), "Character").with_name(field)
+    original = b"\xef\xbb\xbfone\r\ntwo\r\n"
+    path.write_bytes(original)
+    current = read_guardian_text(tmp_path, "river", field)
+    assert current.text == "one\ntwo\n"
+
+    save_guardian_text(tmp_path, "river", field, current.text, tag=current.tag)
+    assert path.read_bytes() == original
+    save_guardian_text(tmp_path, "river", field, "one\nthree\n", tag=current.tag)
+    assert path.read_bytes() == b"\xef\xbb\xbfone\r\nthree\r\n"

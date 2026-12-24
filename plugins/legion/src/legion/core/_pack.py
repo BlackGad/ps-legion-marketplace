@@ -13,6 +13,7 @@ from legion.core._guardian_store import (
     GUARDIAN_FOLDER_FIX,
     GUARDIAN_RECORD_FIX,
     GuardianListing,
+    guardian_folder_empty,
     list_guardians,
 )
 from legion.core._home import (
@@ -253,6 +254,9 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
     issue = listing.problems.get(guardian)
     identity = _guardian_identity(listing.guardians.get(guardian))
     problem = problem_line(issue) if issue else ""
+    profile_text = profile.display(profile.text)
+    if profile.issue == "missing" and not issue and guardian_folder_empty(folder):
+        profile_text = f"Guardian {guardian} was deleted."
     state = _section("State", session, f"Lesson candidates: {home / KNOWLEDGE_CANDIDATES}", reread)
     skills = _section("Skills", _skills(tool, channel))
     sections = [
@@ -260,7 +264,7 @@ def build_base_pack(home: Path, guardian: str, *, tool: str, channel: str | None
         _section("Overrides", global_notes.display_overrides()),
         _section("Safety defaults", f"{_SAFETY} {_OVERSEER_DEFAULT}"),
         _section("Owner notes", guardian_notes.display(guardian_notes.text), global_notes.source.display(global_notes.body)),
-        _section("Guardian profile", identity, problem, profile.display(profile.text)),
+        _section("Guardian profile", identity, problem, profile_text),
         "\n\n".join(part for part in (state, knowledge) if part),
         *([handoff] if handoff else []),
         skills,

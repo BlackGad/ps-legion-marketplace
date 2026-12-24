@@ -34,13 +34,38 @@ from legion.core._session_store import (
 from legion.core._text import text_tag
 from legion.hook._hook import mode_text
 from legion.mcp.server import build
+from legion.services.channels._guardian_delete import delete_guardian
+from legion.services.repository._repository import RepositoryError
 from legion.services.sessions._overseer_requests import overseer_launch
+from legion.services.status._remember import remember
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 
 
 def answer(result: CallToolResult) -> str:
     return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+
+
+def test_open_chat_names_a_deleted_guardian_and_cannot_write_its_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    seed_guardian(home, "river", "Review the work.")
+    session = create_session(home, "river", "codex", "account-a", tmp_path)
+    identifier = "a" * 32
+    publish_launch(launch_path(home, identifier), session.tool, session.account, guardian=session.guardian, repo=tmp_path, channel="", session_id=session.id)
+    monkeypatch.setenv(LAUNCH_ID, identifier)
+    delete_guardian(home, "river")
+
+    async def exercise() -> None:
+        async with create_connected_server_and_client_session(build(home)) as client:
+            assert "Guardian river was deleted." in answer(await client.call_tool("context"))
+            result = await client.call_tool("overseer")
+            assert result.isError
+            assert "Guardian river was deleted." in answer(result)
+
+    anyio.run(exercise)
+    with pytest.raises(RepositoryError, match="Guardian river has no profile"):
+        remember(tmp_path, home, "Keep reviewing the work.", "guardian")
+    assert list(guardian_notes(home, "river").parent.iterdir()) == []
 
 
 @pytest.mark.parametrize(

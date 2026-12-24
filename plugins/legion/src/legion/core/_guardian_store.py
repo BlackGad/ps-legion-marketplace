@@ -1,13 +1,10 @@
 import json
-import os
-import re
 import stat
+from codecs import BOM_UTF8
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-
-from filelock import FileLock
 
 from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
 from legion.core._guardian import Guardian
@@ -16,11 +13,10 @@ from legion.core._home import (
     check_guardian_id,
     guardian_profile,
     guardians_folder,
-    guardians_lock,
     is_reparse,
     owner_path_safe,
 )
-from legion.core._text import text_tag
+from legion.core._text import TextFormat, encode_text, text_tag
 from legion.core._validate import Problem, finding
 
 GUARDIAN_RECORD_FIX = "Restore a regular guardian.json with a name and one or more duties"
@@ -28,7 +24,6 @@ GUARDIAN_FOLDER_FIX = "Use a readable .legion/guardians folder without links"
 _PROFILE_FIX = (
     "Use a readable Guardian folder with a lowercase ID and replace links with real copies. Move a directory at profile.md aside and create profile.md with the Guardian's instructions if missing"
 )
-_DELETED = ".deleted-"
 
 
 @dataclass
@@ -77,13 +72,13 @@ def list_guardians(home: Path) -> GuardianListing:
         return listing
     for entry in entries:
         identifier = entry.name
-        if identifier.startswith(_DELETED):
-            continue
         try:
             if not is_reparse(entry) and not entry.is_dir():
                 continue
             profile = guardian_profile(home, identifier)
             if not profile.is_file():
+                if guardian_folder_empty(entry):
+                    continue
                 problem = "is a directory" if profile.is_dir() else "is missing"
                 raise ValueError(f"{identifier}/profile.md {problem}")
         except (OSError, ValueError) as error:
@@ -106,16 +101,15 @@ def _record_bytes(guardian: Guardian) -> bytes:
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def guardian_id_taken(home: Path, guardian: str) -> bool:
-    check_guardian_id(guardian)
-    root = guardians_folder(home)
-    return os.path.lexists(root / guardian) or os.path.lexists(root / (_DELETED + guardian))
+def guardian_folder_empty(folder: Path) -> bool:
+    try:
+        return next(folder.iterdir(), None) is None
+    except OSError:
+        return False
 
 
 def create_guardian(home: Path, guardian: Guardian, text: str) -> Path:
     profile = guardian_profile(home, guardian.id)
-    if guardian_id_taken(home, guardian.id):
-        raise ValueError(f"{guardian.id} already exists")
     try:
         profile.parent.mkdir(parents=True)
     except FileExistsError:
@@ -134,7 +128,7 @@ def save_guardian(home: Path, guardian: Guardian) -> None:
         raise ValueError(f"{guardian.id}/notes.md must be a regular file.")
     with suppress(FileExistsError):
         notes.touch(exist_ok=False)
-    atomic_write_bytes(record, _record_bytes(guardian), create_parent=False)
+    atomic_write_bytes(record, _record_bytes(guardian))
 
 
 def change_guardian(home: Path, previous: Guardian, *, name: str | None = None, duties: list[str] | None = None) -> Guardian:
@@ -142,7 +136,7 @@ def change_guardian(home: Path, previous: Guardian, *, name: str | None = None, 
     updated = Guardian(
         guardian,
         previous.name if name is None else name,
-        previous.duties if duties is None else [re.sub(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", " ", duty) for duty in duties],
+        previous.duties if duties is None else [" ".join(duty.replace("\t", " ").splitlines()) for duty in duties],
     )
 
     def current() -> bool:
@@ -155,16 +149,11 @@ def change_guardian(home: Path, previous: Guardian, *, name: str | None = None, 
     return updated
 
 
-def read_guardian_text(home: Path, guardian: str, field: GuardianTextField) -> GuardianText:
+def _read_text(home: Path, guardian: str, field: GuardianTextField) -> str | None:
     profile = guardian_profile(home, guardian)
     if not profile.is_file():
         raise ValueError(f"Guardian {guardian} does not exist")
-    if field == "profile.md":
-        path = profile
-    elif field == "notes.md":
-        path = guardian_notes(home, guardian)
-    else:
-        raise ValueError("Choose the Guardian's profile.md or notes.md.")
+    path = profile.with_name(field)
     if not owner_path_safe(path, home):
         raise ValueError(f"{guardian}/{field} must be free of links.")
 
@@ -174,47 +163,42 @@ def read_guardian_text(home: Path, guardian: str, field: GuardianTextField) -> G
         return path.read_bytes().decode("utf-8")
 
     try:
-        raw = retry_busy(read, lambda error: error)
+        return retry_busy(read, lambda error: error)
     except FileNotFoundError:
         if field == "notes.md" and profile.is_file():
-            return GuardianText("", None)
+            return None
         raise ValueError(f"Guardian {guardian} does not exist") from None
     except UnicodeError:
         raise ValueError(f"{guardian}/{field} must be UTF-8 text.") from None
-    return GuardianText(raw.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n"), text_tag(raw))
+
+
+def _editable_text(raw: str) -> str:
+    return raw.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_guardian_text(home: Path, guardian: str, field: GuardianTextField) -> GuardianText:
+    raw = _read_text(home, guardian, field)
+    if raw is None:
+        return GuardianText("", None)
+    return GuardianText(_editable_text(raw), text_tag(raw))
 
 
 def save_guardian_text(home: Path, guardian: str, field: GuardianTextField, text: str, *, tag: str | None) -> None:
-    current = read_guardian_text(home, guardian, field)
+    raw = _read_text(home, guardian, field)
+    current_tag = text_tag(raw) if raw is not None else None
     changed = f"{guardian}/{field} changed meanwhile."
-    if current.tag != tag:
+    if current_tag != tag:
         raise FileChangedError(changed)
-    if current.text == text:
+    if _editable_text(raw or "") == text:
         return
     path = guardian_profile(home, guardian).with_name(field)
-    _save_edit(path, text.encode("utf-8"), lambda: read_guardian_text(home, guardian, field).tag == tag, changed)
+    original = raw or ""
+    format = TextFormat("utf-8", BOM_UTF8 if original.startswith("\ufeff") else b"", "\r\n" if "\r\n" in original else "\n")
+    _save_edit(path, encode_text(text, format, normalize_newlines=True), lambda: _read_text(home, guardian, field) == raw, changed)
 
 
 def _save_edit(path: Path, data: bytes, current: Callable[[], bool], changed: str) -> None:
     try:
-        retry_busy(lambda: atomic_write_bytes(path, data, verify=current, create_parent=False), lambda error: error)
+        retry_busy(lambda: atomic_write_bytes(path, data, verify=current), lambda error: error)
     except FileChangedError:
         raise FileChangedError(changed) from None
-
-
-def retire_guardian(home: Path, guardian: str) -> Path | None:
-    check_guardian_id(guardian)
-    root = guardians_folder(home)
-    source, retired = root / guardian, root / (_DELETED + guardian)
-    with FileLock(guardians_lock(home)):
-        for path in (source, retired):
-            if not owner_path_safe(path, home) or (path.exists() and not path.is_dir()):
-                raise ValueError(f"Guardian {guardian} needs a regular folder without links.")
-        if retired.exists():
-            if source.exists():
-                raise ValueError(f"Guardian {guardian} is already reserved for deletion.")
-            return retired
-        try:
-            return source.rename(retired)
-        except FileNotFoundError:
-            return None

@@ -6,9 +6,10 @@ from functools import partial
 from pathlib import Path
 
 from legion.core import _settings_io
-from legion.core._guardian_store import retire_guardian
+from legion.core._atomic_write import retry_busy
 from legion.core._home import (
     check_guardian_id,
+    guardians_folder,
     is_reparse_stat,
     owner_path_safe,
     unlink_readonly,
@@ -24,41 +25,48 @@ def guardian_channel_links(home: Path, guardian: str) -> list[str]:
 
 
 def delete_guardian(home: Path, guardian: str) -> str:
-    retired = retire_guardian(home, guardian)
-    if retired is None:
+    check_guardian_id(guardian)
+    folder = guardians_folder(home) / guardian
+    if not owner_path_safe(folder, home) or (folder.exists() and not folder.is_dir()):
+        raise ValueError(f"Guardian {guardian} needs a regular folder without links.")
+    if not folder.is_dir():
         return f"skip: Guardian {guardian} (already done)"
     links = guardian_channel_links(home, guardian)
     for link in links:
         _channel.remove(home, link, guardian=guardian)
 
-    warnings: list[str] = []
-    sessions = [session for session in list_sessions(home, warnings.append) if session.guardian == guardian]
-    if warnings:
-        raise ValueError(f"Could not finish deleting Guardian {guardian}. {warnings[0]}")
+    sessions = [session for session in list_sessions(home, lambda _: None) if session.guardian == guardian]
     for session in sessions:
-        folder = sessions_folder(home) / session.id
-        # Keep the record identifying the Guardian until the rest has been removed.
-        _clear_folder(home, folder, record="session.json")
-    removed = _clear_folder(home, retired)
+        _clear_folder(home, sessions_folder(home) / session.id, record="session.json")
+    removed = _clear_folder(home, folder, record="profile.md")
     if not links and not sessions and not removed:
         return f"skip: Guardian {guardian} (already done)"
     return f"deleted: Guardian {guardian}"
 
 
-def _clear_folder(home: Path, folder: Path, *, record: str = "") -> bool:
+def _clear_folder(home: Path, folder: Path, *, record: str) -> bool:
     if not owner_path_safe(folder, home):
         raise ValueError(f"{folder.name} needs a regular folder without links.")
+    # Leave the record in place until the rest is gone so a repeat can find it.
     paths = sorted(folder.iterdir(), key=lambda path: path.name == record)
     for path in paths:
         with suppress(FileNotFoundError):
-            info = path.lstat()
-            if path.is_junction():
-                path.rmdir()
-            elif stat.S_ISDIR(info.st_mode) and not is_reparse_stat(info):
-                shutil.rmtree(path, onexc=partial(unlink_readonly, folder))
-            else:
-                try:
-                    path.unlink()
-                except PermissionError as error:
-                    unlink_readonly(folder, os.unlink, str(path), error)
+            retry_busy(partial(_remove, folder, path), partial(_remove_error, path))
     return bool(paths)
+
+
+def _remove(folder: Path, path: Path) -> None:
+    info = path.lstat()
+    if stat.S_ISDIR(info.st_mode) and not is_reparse_stat(info):
+        shutil.rmtree(path, onexc=partial(unlink_readonly, folder))
+    else:
+        try:
+            path.unlink()
+        except PermissionError as error:
+            unlink_readonly(folder, os.unlink, str(path), error)
+
+
+def _remove_error(path: Path, error: OSError) -> Exception:
+    if isinstance(error, PermissionError):
+        return ValueError(f"Close {Path(error.filename).name if error.filename else path.name} and try deleting again.")
+    return error

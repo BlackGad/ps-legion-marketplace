@@ -15,6 +15,7 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._context import overseer_pack
 from legion.core._guardian_store import guardian_notes
 from legion.core._home import (
+    guardian_profile,
     is_under,
     legion_home,
     link_refusal,
@@ -148,6 +149,13 @@ def _keep_read_current(home: Path, receipt: GuardianLaunch, place: Place | None,
             reads.record(place.key if place else "", current.read_tag, generation, previous_tag=previous.read_tag)
 
 
+def _check_note(text: str, scope: MemoryScope, override: bool) -> None:
+    if text.splitlines() != [text] or not text.strip() or "\0" in text:
+        raise RepositoryError("Remember requires one non-empty line of text.")
+    if override and scope not in ("repo", "global"):
+        raise RepositoryError("Overrides can only be saved to personal notes (repo or global).")
+
+
 def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, override: bool = False, warn: Callable[[str], None] | None = None) -> MemoryReceipt:
     if is_member(os.environ):
         raise RepositoryError("Legion members cannot save shared memory.")
@@ -155,16 +163,15 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
     receipt = calling_guardian(home, folder)
     place = find_place(folder, home)
     repo = place.worktree if scope == "team" else place.main
-    if text.splitlines() != [text] or not text.strip() or "\0" in text:
-        raise RepositoryError("Remember requires one non-empty line of text.")
-    if override and scope not in ("repo", "global"):
-        raise RepositoryError("Overrides can only be saved to personal notes (repo or global).")
+    _check_note(text, scope, override)
 
     destination = _destination(repo, home, receipt.guardian, scope)
     path, root, lock = destination.path, destination.root, destination.lock
     heading = OVERRIDES_HEADING if override else destination.heading
 
     def authorized() -> bool:
+        if scope == "guardian" and not guardian_profile(home, receipt.guardian).is_file():
+            raise RepositoryError(f"Guardian {receipt.guardian} has no profile.")
         return read_guardian_launch(home, receipt.launch_id) == receipt
 
     try:
@@ -187,8 +194,10 @@ def remember(folder: Path, home: Path | None, text: str, scope: MemoryScope, *, 
                 return MemoryReceipt(status="skipped", scope=scope, path=str(path))
 
             def unchanged() -> bool:
+                if not authorized():
+                    return False
                 try:
-                    return authorized() and _read_destination(path, root, may_create=destination.may_create) == original
+                    return _read_destination(path, root, may_create=destination.may_create) == original
                 except RepositoryError:
                     return False
 

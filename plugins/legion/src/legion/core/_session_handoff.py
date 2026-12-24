@@ -120,7 +120,7 @@ def save_handoff(home: Path, session_id: str, text: str, *, verify: Callable[[],
         with suppress(FileNotFoundError):
             _check_file(path, home)
         retry_busy(
-            lambda: atomic_write_bytes(path, data, keep_mode=False, verify=lambda: record.is_file() and (verify is None or verify()), create_parent=False),
+            lambda: atomic_write_bytes(path, data, keep_mode=False, verify=lambda: record.is_file() and (verify is None or verify())),
             lambda error: error,
         )
     except FileChangedError:
