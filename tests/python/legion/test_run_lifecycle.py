@@ -152,7 +152,7 @@ class Placement:
         assert self.phase() is None
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is None
         assert _journal.reserved_outputs(self.home) == set()
-        assert _journal.unsettled(self.home) == []
+        assert _journal.unsettled(self.home, account=json.loads(row["request"])["account"]) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
         close_result, limits = close_dispatch(Stores(self.home), ID, fixture_caller(self.home)).splitlines()
         assert close_result == f"closed: dispatch {ID}"

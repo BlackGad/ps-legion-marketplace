@@ -20,7 +20,6 @@ from legion.services.status._remember import remember
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
-    Target,
     _read,
     _write,
     backlog_list,
@@ -28,6 +27,7 @@ from legion.services.strategy import (
     goals_list,
     goals_show,
 )
+from legion.services.strategy._write_inputs import Target
 from legion.services.strategy import _activity as activity
 from legion.services.strategy import (
     activity as read_log,

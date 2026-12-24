@@ -493,14 +493,13 @@ def confirm_abandon_cleanup(home: Path, id: str, reason: str) -> bool:
     return confirmed.rowcount == 1
 
 
-def unsettled(home: Path, *, account: str | None = None, worker: str | None = None) -> list[str]:
+def unsettled(home: Path, *, account: str) -> list[str]:
     with _transaction(home, create=False) as connection:
         if connection is None:
             return []
         rows = connection.execute(
-            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL "
-            "AND (? IS NULL OR json_extract(request, '$.account') = ?) AND (? IS NULL OR json_extract(launch, '$.worker') = ?) ORDER BY requested_at, id",
-            (account, account, worker, worker),
+            "SELECT id FROM dispatches WHERE json_extract(launch, '$.remote') IS NOT NULL AND json_extract(request, '$.account') = ? ORDER BY requested_at, id",
+            (account,),
         ).fetchall()
     return [row["id"] for row in rows]
 

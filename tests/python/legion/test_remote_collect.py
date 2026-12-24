@@ -77,7 +77,7 @@ elif verb == 'discard':
             home = Path((run / 'discard-journal').read_text())
             row = _journal.get(home, 'task-1')
             assert json.loads(row['launch'])['remote_outcome'] == 'abandoned'
-            assert not _journal.unsettled(home)
+            assert not _journal.unsettled(home, account="claude-a")
         shutil.rmtree(run)
         print('discarded')
     else:
@@ -170,7 +170,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     row = bench.row()
     assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
     assert row["reason"] == ("collected later" if previous == "lost" else "the member may still run")
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert _journal.worktree_conflict(bench.home, "wt") is None
     assert (bench.output / "report.md").read_bytes() == b"sealed report"
     assert (bench.output / "report.md.last.md").read_bytes() == b"fallback"
@@ -197,7 +197,7 @@ def test_cleanup_retry_discards_even_after_the_first_discard_removed_the_run(ben
     bench.workers.mark("drop-request-state")
     assert bench.collect() == CollectResult(state="settled", message=f"skip: dispatch {ID} (already collected)")
     assert bench.verbs() == ["state", "result", "discard", "discard"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.parametrize(
@@ -223,6 +223,16 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, sta
         result = bench.collect()
         assert result.state == state
         assert message in result.message
+    assert bench.verbs() == ["state"]
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
+
+
+def test_late_collection_refuses_a_worker_whose_identity_changed(bench: Bench) -> None:
+    bench.claim("lost")
+    bench.seal()
+    (bench.run.parent / "identity").write_bytes(("c" * 32 + "\n").encode("ascii"))
+    with pytest.raises(_exchange.CollectError, match="worker build-box now reaches a different machine or login"):
+        bench.collect()
     assert bench.verbs() == ["state"]
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 

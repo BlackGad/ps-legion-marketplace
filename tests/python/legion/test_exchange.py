@@ -249,7 +249,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
         settle()
     assert calls == ["receive", "receive"]
     assert (dest / "report.md").read_bytes() == b"report"
-    assert _journal.unsettled(tmp_path) == [id]
+    assert _journal.unsettled(tmp_path, account="claude-a") == [id]
 
     (dest / "report.md.last.md").unlink()
     with pytest.raises(ConnectionError, match="discard reply lost"):
@@ -264,7 +264,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     assert (dest / "report.md.last.md").read_bytes() == b"fallback"
     assert (dest / "report.md.log.member-stdout").read_bytes() == b"member stdout"
     assert (dest / "report.md.log.member-stderr").read_bytes() == b"member stderr"
-    assert _journal.unsettled(tmp_path) == []
+    assert _journal.unsettled(tmp_path, account="claude-a") == []
 
 
 def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_path: Path) -> None:
@@ -353,7 +353,7 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     partial.write_bytes(b"partial")
     with pytest.raises(ConnectionError, match="interrupted before recording"):
         settle()
-    assert _journal.unsettled(home) == [id]
+    assert _journal.unsettled(home, account="claude-a") == [id]
     assert not discards
     assert settle() == f"collected: dispatch {id}"
     assert len(discards) == 1

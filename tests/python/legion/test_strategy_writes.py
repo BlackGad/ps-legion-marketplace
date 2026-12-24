@@ -21,7 +21,6 @@ from legion.services.repository import _repository
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
-    Target,
     _write,
     backlog_list,
     backlog_show,
@@ -40,7 +39,7 @@ from legion.services.strategy._write import (
     plan_change,
     take_snapshot,
 )
-from legion.services.strategy._write_inputs import validate_write
+from legion.services.strategy._write_inputs import Target, validate_write
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from mcp_protocol_fake import Connection

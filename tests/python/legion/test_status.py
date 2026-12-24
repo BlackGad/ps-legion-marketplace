@@ -856,15 +856,21 @@ def test_status_combines_channel_row_guardian_and_project_problems(parity_home: 
     repo, home = parity_home
     project = write(repo / _repository.PROJECT_FILE, '{"schemaVersion":42}')
     path = home / ".legion/configuration/personalisation.json"
+    args = ["--home", str(home), "status"]
+    assert run([*args, "--json"]) == 0
+    valid = json.loads(capsys.readouterr().out)["data"]
     shutil.copyfile(FIXTURES / "settings/channel-rows.json", path)
     write(home / ".legion/guardians/incomplete/notes.md", "Notes without a profile.")
     nested = repo / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
     originals = {file: file.read_bytes() for file in (path, project)}
-    args = ["--home", str(home), "status"]
     assert run([*args, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)["data"]
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    report = json.loads(captured.out)["data"]
+    assert report.keys() == valid.keys()
+    assert report["accounts"] == report["channels"] == []
     expected = [
         "personalisation.json channels[0].guardian (channel old): Field required",
         "personalisation.json channels[0] (channel old): unexpected setting",
@@ -879,6 +885,9 @@ def test_status_combines_channel_row_guardian_and_project_problems(parity_home: 
     assert run(args) == 0
     output = capsys.readouterr()
     assert output.err == ""
+    assert "Settings  " in output.out
+    assert "Accounts ─" not in output.out
+    assert "Channels ─" not in output.out
     problems = output.out.split("\nProblems ─", 1)[1].splitlines()[1:]
     assert [line for line in problems if line] == [
         *(line for item in report["problems"] for line in [item["problem"].rstrip(".") + ".", "Fix: " + item["fix"].rstrip(".") + "."]),
