@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unicodedata import category
 
 from legion.console import (
     Cell,
@@ -8,57 +9,93 @@ from legion.console import (
     Section,
     View,
 )
+from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post._inbox_models import InboxLetter, InboxListing, InboxRow
 from legion.services.post._mailbox import Mailbox
 from legion.services.sessions._session import activity_text
 
 
 def safe_text(text: str) -> str:
-    return "".join(char if char.isprintable() else char.encode("unicode_escape").decode("ascii") for char in text)
+    return "".join(" " if char == "\t" or category(char) == "Zs" else char if char.isprintable() or char == "\u200d" else char.encode("unicode_escape").decode("ascii") for char in text)
 
 
 def subject(row: InboxRow) -> str:
     return safe_text(row.first_line) or "(no first line)"
 
 
-def address(mailbox: Mailbox, *, full: bool = False) -> Cell:
-    if not (mailbox.guardian or mailbox.repository):
-        return Cell("nobody yet", role="low")
+def guardian_names(guardians: GuardianStore) -> dict[str, str]:
+    try:
+        return {key: record.name for key, record in guardians.list_guardians().guardians.items() if record is not None}
+    except OSError:
+        return {}
+
+
+def guardian_name(guardian: str | None, names: dict[str, str]) -> str:
+    return safe_text(names.get(guardian, guardian.replace("-", " ").title())) if guardian else ""
+
+
+def address(mailbox: Mailbox, names: dict[str, str], *, full: bool = False) -> Cell:
     parts = []
     if mailbox.guardian:
-        parts.append(Cell(safe_text(mailbox.guardian), role="guardian"))
+        parts.append(Cell(guardian_name(mailbox.guardian, names), role="guardian"))
     if mailbox.repository:
         if parts:
             parts.append(Cell(" · "))
-        parts.append(Cell(safe_text(str(mailbox.repository) if full else mailbox.repository.name)))
-    return Cell(parts=parts)
+        parts.append(Cell(safe_text(mailbox.repository.name), role="id"))
+        if full:
+            parts.append(Cell("  " + safe_text(str(mailbox.repository)), role="muted"))
+    return Cell(parts=parts) if parts else Cell("nobody yet", role="low")
 
 
-def sender(row: InboxRow) -> Cell:
-    return address(row.source) if row.source else Cell(safe_text(row.source_name or ""))
+def sender(row: InboxRow, names: dict[str, str]) -> Cell:
+    if row.source:
+        return address(row.source, names)
+    display = row.source_name or row.topic_name or ""
+    if row.topic_name and row.topic_name != display:
+        display += f" · {row.topic_name}"
+    return Cell(safe_text(display))
+
+
+def reason(row: InboxRow, names: dict[str, str]) -> str:
+    if row.destination.guardian and row.reason == f"{row.destination.guardian} is deleted":
+        return f"{guardian_name(row.destination.guardian, names)} is deleted"
+    if row.taken_guardian and row.reason.startswith(f"Taken by {row.taken_guardian},"):
+        return f"Taken by {guardian_name(row.taken_guardian, names)},{row.reason.split(',', 1)[1]}"
+    return safe_text(row.reason)
 
 
 def columns(*, finished: bool) -> list[str]:
     return ["From", "For", "Letter", "Finished" if finished else "Age"]
 
 
-def letter_cells(row: InboxRow, now: datetime) -> list[Cell]:
+def letter_cells(row: InboxRow, now: datetime, names: dict[str, str]) -> list[Cell]:
     at = datetime.fromtimestamp(row.saved_at, UTC)
-    detail = Cell(safe_text(row.reason), role="low")
+    detail = Cell(reason(row, names), role="low")
     age = activity_text(at, now).removeprefix("active ").removesuffix(" ago")
     if age == "yesterday":
         age = "1 day"
+    holder = guardian_name(row.taken_guardian, names)
     if row.done_at is not None:
         age = activity_text(datetime.fromtimestamp(row.done_at, UTC), now, clock=True)
         note = f": {safe_text(row.note)}" if row.note else ""
-        detail = Cell(f"{safe_text(row.taken_guardian or '')}{note}", role="muted")
+        detail = Cell(holder + note, role="muted")
     elif row.state == "taken" and not row.reason:
-        detail = Cell(f"Taken by {safe_text(row.taken_guardian or '')}", role="muted")
-    return [sender(row), address(row.destination), Cell(subject(row), below=[detail] if detail.text else []), Cell(age, role="muted")]
+        detail = Cell(f"Taken by {holder}", role="muted")
+    return [sender(row, names), address(row.destination, names), Cell(subject(row), below=[detail] if detail.text else [], word_limit=True), Cell(age, role="muted")]
 
 
-def inbox_view(data: InboxListing, now: datetime) -> View:
-    return View([Section("Inbox"), Section("Needs you"), ListPiece(columns(finished=False), [letter_cells(row, now) for row in data.letters], empty="No letters need you.")])
+def inbox_view(data: InboxListing, now: datetime, names: dict[str, str]) -> View:
+    notes = [more_letters(data.total - len(data.letters))]
+    if data.other_count:
+        notes.append(f"{data.other_count} more are waiting or in work")
+    rows = [letter_cells(row, now, names) for row in data.letters]
+    return View(
+        [Section("Inbox"), Section("Needs you"), ListPiece(columns(finished=False), rows, empty="No letters need you.", right_state=True), Lines([Cell(note, role="side") for note in notes if note])]
+    )
+
+
+def more_letters(count: int) -> str:
+    return f"{count} more" if count > 0 else ""
 
 
 def count_text(count: int) -> str:
@@ -78,30 +115,30 @@ def file_size(size: int) -> str:
     return f"{amount:.3g} {unit}"
 
 
-def letter_view(letter: InboxLetter, now: datetime, *, message: str = "", excerpt: bool = False) -> View:
+def letter_view(letter: InboxLetter, now: datetime, names: dict[str, str], *, message: str = "") -> View:
     row = letter.row
-    facts: dict[str, str | Cell] = {
-        "From": sender(row),
-        "For": address(row.destination, full=True),
-        "Arrived": activity_text(datetime.fromtimestamp(row.saved_at, UTC), now, clock=True),
-    }
-    if letter.manifest.parts:
-        facts["Files"] = ", ".join(f"{safe_text(part.display_name)}  {file_size(part.size)}" + (" (damaged)" if part.part_id in letter.damaged_parts else "") for part in letter.manifest.parts)
+    facts: dict[str, str | Cell] = {"From": sender(row, names), "For": address(row.destination, names, full=True)}
+    if letter.what_comes_in:
+        facts["What comes in"] = safe_text(letter.what_comes_in)
+    facts["Arrived"] = activity_text(datetime.fromtimestamp(row.saved_at, UTC), now, clock=True)
+    if parts := letter.manifest.parts:
+        facts["Files"] = f"{len(parts)} {'file' if len(parts) == 1 else 'files'}, {file_size(sum(part.size for part in parts))}"
     if row.reason:
-        facts["Needs you"] = Cell(safe_text(row.reason), role="low")
+        facts["Needs you"] = Cell(reason(row, names), role="low")
+    holder = guardian_name(row.taken_guardian, names)
     if row.taken_at is not None:
-        facts["Taken"] = f"{safe_text(row.taken_guardian or '')} · {activity_text(datetime.fromtimestamp(row.taken_at, UTC), now, clock=True)}"
+        facts["Taken"] = f"{holder} · {activity_text(datetime.fromtimestamp(row.taken_at, UTC), now, clock=True)}"
     if row.done_at is not None:
-        facts["Finished"] = f"{safe_text(row.taken_guardian or '')} · {activity_text(datetime.fromtimestamp(row.done_at, UTC), now, clock=True)}"
+        facts["Finished"] = f"{holder} · {activity_text(datetime.fromtimestamp(row.done_at, UTC), now, clock=True)}"
     if row.note:
         facts["Note"] = safe_text(row.note)
-    if letter.replies:
-        facts["Replies"] = ", ".join(subject(reply) for reply in letter.replies)
     text = letter.manifest.text.replace("\r\n", "\n")
-    if excerpt:
-        text = "\n".join(text.split("\n", 4)[:4])[:160] + "…"
-    return View([Section(f"Inbox / {subject(row)}"), Section("Letter"), Facts(facts), Lines([safe_text(line) for line in text.split("\n")])], note=message)
-
-
-def long_letter(letter: InboxLetter) -> bool:
-    return len(letter.manifest.text) > 160 or letter.manifest.text.count("\n") > 4
+    return View(
+        [
+            Section(f"Inbox / {subject(row)}"),
+            Lines([Cell(message, role="muted")] if message else []),
+            Section("Letter"),
+            Facts(facts, indent="  "),
+            Lines(["", *(safe_text(line) for line in text.split("\n"))]),
+        ],
+    )

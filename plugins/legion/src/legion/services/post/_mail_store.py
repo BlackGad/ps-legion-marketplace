@@ -1,28 +1,29 @@
-import hashlib
 import json
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from functools import cache
 from pathlib import Path
 from time import time
 from typing import Literal, Self
 
 from legion.core._home import resolve_directory
-from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
-from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
-from legion.services.post._topic_catalog import TopicCatalog
-from legion.services.post._topic_post import TopicPost
 from legion.services.post._attachment import Attachment
+from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
 from legion.services.post._envelope import Envelope, MailView
 from legion.services.post._error import PostError, storage_error
-from legion.services.post._inbox_models import InboxRow, InboxSelection
+from legion.services.post._inbox_models import ATTENTION_SECONDS, InboxAttention, InboxSelection
 from legion.services.post._letter import Letter
+from legion.services.post._mail_group import MailGroup
 from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import METADATA_LIMIT, Manifest
+from legion.services.post._outgoing import KEEP_SECONDS, Outgoing
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
 from legion.services.post._staged_pack import PackManifest, stage_pack
+from legion.services.post._topic_catalog import TopicCatalog
+from legion.services.post._topic_post import TopicPost
 from legion.services.post._upload import Upload
 
 
@@ -124,7 +125,7 @@ class MailStore:
             upload.complete()
             self._files.publish(pack.folder, pack.id)
             try:
-                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, self._clock(), cutoff)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), cutoff)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code == "conflict":
@@ -163,9 +164,27 @@ class MailStore:
                 break
         return result
 
-    def _current(self, row: sqlite3.Row) -> sqlite3.Row | None:
+    def mail_groups(self, reader: Reader, repository: Path | None) -> dict[str, MailGroup]:
+        groups = {name: MailGroup() for name in ("own", "new", "others")}
+        self._cleanup()
+        key = Mailbox(repository=repository).key if repository is not None else None
+        mailboxes = json.dumps([key] if key else reader.mailboxes)
+        session_exists = cache(self._session_exists)
+        for saved in self._index.waiting(reader, mailboxes, 0, -1, "all"):
+            if key is not None and saved["destination_key"] != key:
+                continue
+            row = self._current(saved, session_exists) if saved["state"] == "taken" else saved
+            if row is None or (row is not saved and (row["state"] == "done" or not self._visible(reader, row, release=True))):
+                continue
+            group = groups["new" if row["state"] == "new" else "own" if row["taken_session"] == reader.session else "others"]
+            group.count += 1
+            if len(group.letters) < 5:
+                group.letters.append(envelope(row))
+        return groups
+
+    def _current(self, row: sqlite3.Row, session_exists: Callable[[str], bool] | None = None) -> sqlite3.Row | None:
         try:
-            missing = row["state"] == "taken" and not self._session_exists(row["taken_session"])
+            missing = row["state"] == "taken" and not (session_exists or self._session_exists)(row["taken_session"])
         except OSError as error:
             raise storage_error(error) from None
         except ValueError:
@@ -219,7 +238,7 @@ class MailStore:
             return envelope(row)
         if row["taken_guardian"] != reader.guardian:
             raise _conflict(row)
-        saved = self._index.put_back(letter_id, reader.guardian, taken_at)
+        saved = self._index.put_back(letter_id, reader.guardian, taken_at, self._clock())
         return envelope(saved if saved is not None else self._addressed(reader, letter_id, cutoff, release=True))
 
     def finish(self, reader: Reader, letter_id: str, note: str | None = None) -> Envelope:
@@ -238,76 +257,63 @@ class MailStore:
 
     def inbox_envelopes(self, *, finished: bool = False, reply_to: str | None = None, letter_id: str | None = None) -> list[Envelope]:
         cutoff = self._cleanup()
-        rows = self._index.inbox.rows(cutoff, finished=finished, reply_to=reply_to) if letter_id is None else [self._index.inbox.row(letter_id, cutoff)]
-        return [envelope(current) for row in rows if row is not None if (current := self._inbox_current(row, cutoff)) is not None]
+        if letter_id is None:
+            rows = self._index.inbox.rows(cutoff, finished=finished, reply_to=reply_to)
+        else:
+            row = self._inbox_row(letter_id, cutoff)
+            rows = [row] if row is not None else []
+        return [envelope(current) for row in rows if (current := self._current(row)) is not None]
 
-    def _inbox_current(self, row: sqlite3.Row, cutoff: float) -> sqlite3.Row | None:
-        current = self._current(row)
-        if current is row or current is None:
-            return current
-        return self._index.inbox.row(row["letter_id"], cutoff)
-
-    def _inbox_row(self, letter_id: str) -> sqlite3.Row:
-        cutoff = self._cleanup()
-        row = self._index.inbox.row(letter_id, cutoff)
-        if row is not None and (current := self._inbox_current(row, cutoff)) is not None:
-            return current
-        raise _missing()
+    def _inbox_row(self, letter_id: str, cutoff: float) -> sqlite3.Row | None:
+        row = self._index.lookup(letter_id)
+        return row if row is not None and (row["done_at"] is None or row["done_at"] > cutoff) else None
 
     def inbox_letter(self, letter_id: str) -> Letter:
-        row = self._inbox_row(letter_id)
-        return Letter(envelope=envelope(row), manifest=self._files.manifest(row["letter_id"], row["manifest_digest"]))
+        row = self._inbox_row(letter_id, self._cleanup())
+        if row is None or (row := self._current(row)) is None:
+            raise _missing()
+        return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
 
-    def inbox_attachment(self, selection: InboxSelection, part_id: str) -> Attachment:
-        letter = self.inbox_letter(selection.letter_id)
-        if letter.envelope.revision != selection.revision:
-            raise PostError("The letter changed. Review it before opening its file.", code="conflict")
-        return self._files.attachment(selection.letter_id, letter.manifest, part_id)
+    def inbox_attachment(self, letter_id: str, part_id: str) -> Attachment:
+        return self._files.attachment(letter_id, self.inbox_letter(letter_id).manifest, part_id)
 
-    def inbox_damaged(self, letter: Letter) -> list[str]:
-        damaged = []
-        for part in letter.manifest.parts:
-            try:
-                attachment = self._files.attachment(letter.envelope.letter_id, letter.manifest, part.part_id)
-                with attachment.stream as stream:
-                    digest = hashlib.sha256()
-                    for chunk in iter(lambda: stream.read(128 * 1024), b""):
-                        digest.update(chunk)
-                    if digest.hexdigest() != part.digest:
-                        damaged.append(part.part_id)
-            except (OSError, PostError):
-                damaged.append(part.part_id)
-        return damaged
-
-    def inbox_size(self, rows: Sequence[InboxRow]) -> int:
-        total = 0
-        for row in rows:
-            try:
-                manifest = self.inbox_letter(row.letter_id).manifest
-            except PostError:
-                continue
-            total += len(manifest.text.encode()) + sum(part.size for part in manifest.parts)
-        return total
+    def inbox_ids(self, known: Callable[[Mailbox], bool]) -> InboxAttention:
+        before = self._clock() - ATTENTION_SECONDS
+        destinations: dict[str, bool] = {}
+        sessions: dict[str, bool] = {}
+        ids: list[str] = []
+        count = 0
+        for row in self._index.inbox.attention():
+            key = row["destination_key"]
+            if key not in destinations:
+                destinations[key] = bool(key) and known(Mailbox.model_validate_json(row["destination"]))
+            needs_owner = not destinations[key] or (row["taken_at"] is not None and row["taken_at"] <= before)
+            if not needs_owner and row["waiting_since"] <= before:
+                session = row["taken_session"]
+                if session and session not in sessions:
+                    sessions[session] = self._session_exists(session)
+                needs_owner = not session or not sessions[session]
+            if needs_owner:
+                count += 1
+                if len(ids) < 5:
+                    ids.append(row["letter_id"])
+        return InboxAttention(count, ids)
 
     def inbox_change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool:
         if action == "delete":
-            return self._inbox_delete([selection])
+            return self._inbox_delete(selection=selection)
         if action == "give" and guardian is None:
             raise PostError("Choose a Guardian")
         return self._index.inbox.move(selection, Mailbox(guardian=guardian) if action == "give" else None, self._clock())
 
-    def inbox_delete_finished(self, selections: Sequence[InboxSelection]) -> bool:
-        return self._inbox_delete(selections, finished=True)
+    def inbox_delete_finished(self, read_at: float) -> bool:
+        return self._inbox_delete(read_at=read_at)
 
-    def _inbox_delete(self, selections: Sequence[InboxSelection], *, finished: bool = False) -> bool:
-        cutoff = self._cleanup()
-        if not self._index.inbox.delete(selections, self._clock(), cutoff, finished=finished):
-            return False
-        for selection in selections:
-            try:
-                self._files.discard(selection.letter_id)
-                self._index.forget(selection.letter_id)
-            except OSError:
-                # The index already hides the pack. Cleanup retries if Windows holds an open file.
-                continue
-        return True
+    def _inbox_delete(self, *, selection: InboxSelection | None = None, read_at: float = 0) -> bool:
+        ids = self._index.inbox.delete(self._clock(), self._cleanup(), selection=selection, read_at=read_at)
+        for letter_id in ids:
+            # The index already hides the pack. Cleanup retries if Windows holds an open file.
+            with suppress(OSError, PostError):
+                self._files.discard(letter_id)
+                self._index.forget(letter_id)
+        return bool(ids)

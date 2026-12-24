@@ -1,11 +1,15 @@
+from hashlib import blake2s
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from legion.services.post._mailbox import Mailbox
 
-
 type MailView = Literal["all", "waiting", "taken", "others"]
+
+
+def inbox_revision(state: str, taken_at: float | None, receiver: str) -> str:
+    return blake2s(f"{state}:{taken_at}:{receiver}".encode(), digest_size=8).hexdigest()
 
 
 class Envelope(BaseModel):
@@ -13,8 +17,8 @@ class Envelope(BaseModel):
 
     letter_id: str
     sequence: int
-    revision: int = Field(default=0, exclude=True)
     waiting_since: float | None = Field(default=None, exclude=True)
+    size: int = Field(default=0, exclude=True)
     source: Mailbox | None
     source_session: str
     destination: Mailbox
@@ -25,6 +29,7 @@ class Envelope(BaseModel):
     saved_at: float
     authority: Literal["information", "owner_word"] = "information"
     source_name: str | None = None
+    topic_name: str | None = None
     source_channel: str | None = None
     source_topic: str | None = None
     what_comes_in: str | None = None
@@ -36,3 +41,7 @@ class Envelope(BaseModel):
     taken_at: float | None
     done_at: float | None
     note: str | None
+
+    @property
+    def revision(self) -> str:
+        return inbox_revision(self.state, self.taken_at, self.destination.key)

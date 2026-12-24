@@ -32,7 +32,6 @@ from legion.services.post._inbox_models import (
     InboxLetter,
     InboxListing,
     InboxRequest,
-    InboxSelection,
 )
 from legion.services.sessions._session import CALL_ID_PATTERN
 
@@ -194,8 +193,8 @@ class PostClient:
         with self.request("POST", self.inbox_path, content=query.model_dump_json().encode()) as response:
             return result.model_validate_json(response.read())
 
-    def inbox_save(self, selection: InboxSelection, part_id: str, path: Path) -> None:
-        query = InboxRequest(action="file", selection=selection, part_id=part_id)
+    def inbox_save(self, letter_id: str, part_id: str, path: Path) -> None:
+        query = InboxRequest(action="file", letter_id=letter_id, part_id=part_id)
         save_file(self.request("POST", self.inbox_path, content=query.model_dump_json().encode()), path)
 
 

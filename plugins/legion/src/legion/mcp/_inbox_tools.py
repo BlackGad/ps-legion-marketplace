@@ -18,6 +18,7 @@ from legion.services.post import (
     SendReceipt,
 )
 from legion.services.post._inbox_models import (
+    REVISION_PATTERN,
     InboxChanged,
     InboxLetter,
     InboxListing,
@@ -117,7 +118,7 @@ async def inbox_owner(
     ctx: ToolContext,
     action: Literal["list", "finished", "open", "give", "put_back", "delete"],
     letter_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None,
-    revision: Annotated[int, Field(ge=0, lt=2**63)] | None = None,
+    revision: Annotated[str, Field(pattern=REVISION_PATTERN)] | None = None,
     guardian: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")] | None = None,
     repo: str | None = None,
     days: Literal[1, 2, 3] = 3,

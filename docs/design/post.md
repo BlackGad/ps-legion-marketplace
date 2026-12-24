@@ -317,11 +317,11 @@ The [context](guardians.md#what-is-in-it) lists unfinished letters of the sessio
 | A letter needs the owner when | Reason shown |
 | --- | --- |
 | Nobody took it for a day | Waiting since yesterday |
-| It was taken a day ago and is not done | Taken by river, last active 2 days ago |
+| It was taken a day ago and is not done | Taken by River, last active 2 days ago |
 | It has no receiver | Choose a Guardian |
-| Its Guardian or folder is gone | moss is deleted |
+| Its Guardian or folder is gone | Moss is deleted |
 
-`legion` shows their number beside [Inbox](console.md#interactive-pages). The [context](guardians.md#what-is-in-it) of every Guardian says how many there are, with their IDs and nothing about their contents. The Guardian mentions it once, in the place where it talks with the owner, and again when an ID is there that it has not mentioned. If no session is open, the letters wait.
+`legion` shows their number beside [Inbox](console.md#interactive-pages). [Context](guardians.md#what-is-in-it) reads the Guardian's own mail first. If the Inbox check finishes in time, it adds the count and the five newest Inbox IDs. The Guardian mentions it once in the place where it talks with the owner, and again when a new ID appears. If no session is open, the letters wait.
 
 The owner can then ask any Guardian, in any session:
 
@@ -335,8 +335,9 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put it back, or delete a new or taken letter. Inbox offers the same. A letter alone cannot ask for this. If the letter changed, Post returns its current state and keeps the action unapplied.
-- A letter that the owner gives to another Guardian becomes information and loses its way back through the source topic. Post keeps its original sender and address for repeat checks.
+- On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one. Inbox offers the same. A letter alone cannot ask for this. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
+- Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. Post keeps the original sender and address for repeat checks.
+- Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
 ### Looking back
 
@@ -344,11 +345,11 @@ Three days after a letter is done, Post deletes it with its text, files and reco
 
 **Built.** Within these days the owner can find a finished letter by date, Guardian and repository, in [Inbox](console.md#interactive-pages) or by asking any Guardian. It shows:
 
-- the text and every file as it arrived. Post compares a file with its digest and says whether it is still the file that the sender sent
+- the text and file details. Post checks a file's digest when it sends the full file
 - who took it and when, who finished it, and the note
 - the reply, if there was one
 
-So the owner can see whether a file was already broken when it arrived or went wrong later. Looking back changes nothing. The owner can delete a finished letter before the three days are over, for example a very large one. `legion` can also delete all finished letters at once. A Guardian cannot do that. After such a deletion Post keeps only the message ID and the time until the three days are over, so that it still recognises a repeat. To have the work done again, the owner asks a Guardian to send it as a new letter.
+Looking back changes nothing. The owner can delete a finished letter before the three days are over. In `legion`, Delete all finished letters includes hidden rows and leaves letters finished since the page was read. Post keeps the receipt needed to recognize a repeat for a short time. To have the work done again, the owner asks for a new letter.
 
 ## Addresses and access
 
@@ -427,12 +428,14 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 ### Internal HTTP operations
 
-Every operation needs the host guard and one `Legion-Call-Id` header. A missing or foreign letter gives HTTP 404. A state conflict gives HTTP 409. An unavailable store gives HTTP 503 and a full store gives HTTP 507.
+Every operation uses the host key. Guardian routes also require one `Legion-Call-Id` header. The owner Inbox route expects no call ID. Programs running under the owner's login can read the host key and use the owner route. A missing or foreign letter gives HTTP 404. A state conflict gives HTTP 409. An unavailable store gives HTTP 503 and a full store gives HTTP 507.
 
 | Operation | Request and result |
 | --- | --- |
 | `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` and can report that the letter waits for a Guardian session |
 | `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
+| `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
+| `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter on the owner's word. To save a file through `inbox`, the caller must have access to its mailbox |
 | `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
 | `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |

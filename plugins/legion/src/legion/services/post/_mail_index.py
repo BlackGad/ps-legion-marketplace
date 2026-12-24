@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from legion.services.post._envelope import Envelope, MailView
+from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._inbox_index import (
     INBOX_SCHEMA,
@@ -16,8 +16,7 @@ from legion.services.post._reader import Reader
 from legion.services.post._topic_data import SavedTopic
 from legion.services.post._topic_schema import TOPIC_SCHEMA
 
-
-_VERSION = 7
+_VERSION = 8
 _SCHEMA = """CREATE TABLE letters (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     letter_id TEXT NOT NULL UNIQUE CHECK(length(letter_id) = 32 AND letter_id NOT GLOB '*[^0-9a-f]*'),
@@ -32,6 +31,7 @@ _SCHEMA = """CREATE TABLE letters (
     state TEXT NOT NULL CHECK(state IN ('new', 'taken', 'done', 'expired')),
     saved_at REAL NOT NULL,
     manifest_digest TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
     taken_guardian TEXT,
     taken_session TEXT,
     taken_conversation TEXT,
@@ -40,11 +40,15 @@ _SCHEMA = """CREATE TABLE letters (
     note TEXT,
     authority TEXT NOT NULL DEFAULT 'information',
     source_name TEXT,
+    topic_name TEXT,
     source_channel TEXT,
     source_topic TEXT,
     source_epoch TEXT,
     what_comes_in TEXT,
-    answer_missing INTEGER NOT NULL DEFAULT 0
+    answer_missing INTEGER NOT NULL DEFAULT 0,
+    original_destination TEXT,
+    original_reply TEXT,
+    waiting_since REAL
 )"""
 _STATEMENTS = (
     _SCHEMA,
@@ -54,9 +58,9 @@ _STATEMENTS = (
     *TOPIC_SCHEMA,
     *INBOX_SCHEMA,
 )
-_REPEAT = """SELECT letters.*, COALESCE(inbox_edits.original_destination, letters.destination) AS repeat_destination,
-    CASE WHEN inbox_edits.letter_id IS NULL THEN letters.reply_to ELSE inbox_edits.original_reply END AS repeat_reply
-    FROM letters LEFT JOIN inbox_edits USING (letter_id)
+_REPEAT = """SELECT letters.*, COALESCE(original_destination, destination) AS repeat_destination,
+    CASE WHEN original_destination IS NULL THEN reply_to ELSE original_reply END AS repeat_reply
+    FROM letters
     WHERE state IN ('new', 'taken', 'done') AND source = ? AND message_id = ?
     AND (done_at IS NULL OR done_at > ?)"""
 
@@ -71,6 +75,7 @@ def insert_letter(
     message_id: str,
     first_line: str,
     digest: str,
+    size: int,
     at: float,
     reply_to: str | None = None,
     reply_session: str | None = None,
@@ -81,9 +86,9 @@ def insert_letter(
 ) -> None:
     db.execute(
         """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
-                   reply_to, reply_session, first_line, state, saved_at, manifest_digest,
-                   source_name, source_channel, source_topic, source_epoch, what_comes_in, authority, answer_missing)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   reply_to, reply_session, first_line, state, saved_at, manifest_digest, size,
+                   source_name, topic_name, source_channel, source_topic, source_epoch, what_comes_in, authority, answer_missing)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             letter_id,
             source,
@@ -96,7 +101,9 @@ def insert_letter(
             first_line,
             at,
             digest,
+            size,
             source_name,
+            source_topic.topic.name if source_topic else None,
             source_topic.channel.id if source_topic else None,
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
@@ -159,6 +166,7 @@ class MailIndex:
             uri = f"{self.uri}c" if create else self.uri
             with closing(sqlite3.connect(uri, uri=True)) as db, db:
                 db.row_factory = sqlite3.Row
+                db.create_function("inbox_revision", 3, inbox_revision, deterministic=True)
                 yield db
         except sqlite3.Error as error:
             code = getattr(error, "sqlite_errorcode", 0) & 0xFF
@@ -172,7 +180,7 @@ class MailIndex:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, at: float, cutoff: float) -> str:
+    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, size: int, at: float, cutoff: float) -> str:
         with self.transaction() as db:
             if receipt := deleted_receipt(db, reader.guardian, message_id, cutoff):
                 return receipt
@@ -195,6 +203,7 @@ class MailIndex:
                 message_id=message_id,
                 first_line=first_line,
                 digest=digest,
+                size=size,
                 at=at,
                 reply_to=reply_to,
                 reply_session=reply_session,
@@ -241,10 +250,10 @@ class MailIndex:
             [guardian, session, conversation, at, letter_id],
         )
 
-    def put_back(self, letter_id: str, guardian: str, taken_at: float) -> sqlite3.Row | None:
+    def put_back(self, letter_id: str, guardian: str, taken_at: float, at: float) -> sqlite3.Row | None:
         return self.update_letter(
-            f"{RESET_LETTER} WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *",
-            [letter_id, guardian, taken_at],
+            f"{RESET_LETTER}, waiting_since = ? WHERE letter_id = ? AND state = 'taken' AND taken_guardian = ? AND taken_at = ? RETURNING *",
+            [at, letter_id, guardian, taken_at],
         )
 
     def release_missing(self, letter_id: str, session: str) -> None:

@@ -17,7 +17,6 @@ from legion.services.post._topic_catalog import Addresses, TopicCatalog
 from legion.services.post._topic_data import OutsideMessage, OutsideReceipt
 from legion.services.post._upload import Upload
 
-
 type LetterNotice = Callable[[Mailbox, str, str | None], object]
 
 
@@ -125,6 +124,7 @@ class ChannelMailbox:
             message_id=message.id,
             first_line=manifest.first_line,
             digest=pack.digest,
+            size=manifest.size,
             at=at,
             reply_to=answer["message_id"] if answer is not None else None,
             reply_session=(answer["session"] if answer is not None else item.last_session) if talk else None,

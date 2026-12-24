@@ -4,21 +4,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path
-from tempfile import mkdtemp
 from typing import Literal
 
-import click
-
+from legion.cli._inbox_files import InboxFiles
 from legion.cli._inbox_view import (
     columns,
     file_size,
+    guardian_name,
+    guardian_names,
     letter_cells,
     letter_view,
-    long_letter,
+    more_letters,
     safe_text,
     subject,
 )
+from legion.cli._status_commands import service_register_question
 from legion.console import (
     Action,
     Cell,
@@ -41,6 +41,7 @@ from legion.services.post._inbox_models import (
     InboxRow,
     InboxSelection,
 )
+from legion.services.post._part import Part
 
 type InboxMutation = Literal["give", "put_back", "delete"]
 
@@ -54,17 +55,20 @@ class InboxResult:
 
 
 class InboxPage:
-    def __init__(self, client: PostClient, guardians: GuardianStore, start: Callable[[], None], *, color: bool) -> None:
+    def __init__(self, client: PostClient, guardians: GuardianStore, files: InboxFiles, start: Callable[[], None], *, color: bool) -> None:
         self.client = client
         self.guardians = guardians
+        self.files = files
         self.start = start
         self.color = color
+        self.names: dict[str, str] = {}
 
     def show(self, query: InboxRequest | None = None) -> None:
         query = query or InboxRequest(action="list")
         selected = ""
         message = ""
         while True:
+            self.names = guardian_names(self.guardians)
             try:
                 data = self.client.inbox(InboxRequest(action=query.action), InboxListing)
             except PostError as error:
@@ -93,29 +97,26 @@ class InboxPage:
         empty = {"list": "No letters need you.", "all": "No new or taken letters.", "finished": "No finished letters match."}[query.action]
         actions = []
         for row in rows:
-            label, *values = letter_cells(row, now)
+            label, *values = letter_cells(row, now, self.names)
             delete = Action("delete", Cell("Delete", role="danger"), partial(self.delete_row, row), key="x")
             actions.append(Action(row.letter_id, label, partial(self.open_row, row.letter_id), values, enter="Open", shortcuts=[delete]))
-        groups = [ActionGroup(actions, heading, columns=columns(finished=finished), empty=empty, stack_when_narrow=True)]
+        groups = [ActionGroup(actions, heading, columns=columns(finished=finished), empty=empty, right_state=True)]
+        if not finished and (more := more_letters(data.total - len(actions))):
+            groups.append(ActionGroup([Action("more", Cell(more, role="side"), None)]))
         if finished:
             groups.insert(0, self.filters(query, data.letters))
             count = len(data.letters)
             if count:
                 side = Cell(f"{count} {'letter' if count == 1 else 'letters'}, {file_size(data.finished_bytes)}", role="side")
-                groups.append(
-                    ActionGroup(
-                        [Action("delete-finished", Cell("Delete all finished letters", role="danger"), partial(self.delete_finished, data), [side], enter="Delete")], "Actions", stack_when_narrow=True
-                    )
-                )
+                groups.append(ActionGroup([Action("delete-finished", Cell("Delete all finished letters", role="danger"), partial(self.delete_finished, data), [side], enter="Delete")], "Actions"))
         elif query.action == "list":
             side = Cell(f"{data.other_count} more are waiting or in work" if data.other_count else "", role="side")
             groups.append(
                 ActionGroup(
                     [
-                        Action("all", Cell("Show all letters", role="hint"), partial(self.open_list, "all"), [side], enter="Open"),
+                        Action("all", Cell("Show all letters", role="side"), partial(self.open_list, "all"), [side], enter="Open"),
                         Action("finished", Cell("Finished letters", role="hint"), partial(self.open_list, "finished"), [Cell("last 3 days", role="side")], enter="Open"),
                     ],
-                    stack_when_narrow=True,
                 )
             )
         return Page(View([Section(title)], note=message), groups, color=self.color)
@@ -130,11 +131,10 @@ class InboxPage:
         return ActionGroup(
             [
                 self.filter_action(query, "days", str(query.days), {"1": "today", "2": "last 2 days", "3": "last 3 days"}),
-                self.filter_action(query, "guardian", query.guardian or "", {name: name for name in guardians}),
+                self.filter_action(query, "guardian", query.guardian or "", {name: guardian_name(name, self.names) for name in guardians}),
                 self.filter_action(query, "repository", str(query.repository or ""), {path: path for path in sorted(repositories)}),
             ],
             "Show",
-            stack_when_narrow=True,
         )
 
     def filter_action(self, query: InboxRequest, name: str, current: str, values: dict[str, str]) -> Action[InboxResult]:
@@ -159,47 +159,33 @@ class InboxPage:
                 letter = self.client.inbox(InboxRequest(action="open", letter_id=letter_id), InboxLetter)
             except PostError as error:
                 return InboxResult(selected=letter_id, message=message or str(error))
-            action = self.letter_page(letter, message=message).choose(first=False, selected=selected)
+            action = self.letter_page(letter, message=message).choose(first=False, selected=selected, scroll_view=True)
             if action is None:
                 return InboxResult(selected=letter_id)
             result = action()
             if result is None:
                 return InboxResult(selected=letter_id)
             if result.changed:
-                return InboxResult(selected=letter_id)
+                return InboxResult(selected=letter_id, message=result.message, changed=True)
             selected, message = result.selected, result.message
 
     def letter_page(self, letter: InboxLetter, *, message: str = "", now: datetime | None = None) -> Page[InboxResult]:
         now = now or datetime.now(UTC)
         row = letter.row
         actions: list[Action[InboxResult]] = []
-        excerpt = long_letter(letter)
-        if excerpt:
-            actions.append(Action("text", Cell("Read full letter", role="hint"), partial(self.full_letter, letter, now), enter="Read"))
         if row.state != "done":
             actions.append(Action("give", Cell("Give it to a Guardian", role="hint"), partial(self.give, row), enter="Choose"))
         if row.state == "taken":
             actions.append(Action("put-back", Cell("Put it back", role="hint"), partial(self.change, row, "put_back"), enter="Put back"))
-        actions.append(Action("delete", Cell("Delete this letter", role="danger"), partial(self.delete_row, row), enter="Delete"))
         for part in letter.manifest.parts:
-            actions.append(
-                Action(f"file:{part.part_id}", Cell(f"File: {safe_text(part.display_name)}", role="hint"), partial(self.file, letter, part.part_id, part.display_name), enter="Open or save")
-            )
+            actions.append(Action(f"file:{part.part_id}", Cell(f"File: {safe_text(part.display_name)}", role="hint"), partial(self.file, row.letter_id, part), enter="Open or save"))
         for reply in letter.replies:
             actions.append(Action(f"reply:{reply.letter_id}", Cell(f"Reply: {subject(reply)}", role="hint"), partial(self.open_row, reply.letter_id), enter="Open"))
-        return Page(letter_view(letter, now, message=message, excerpt=excerpt), [ActionGroup(actions, "Actions")], color=self.color)
-
-    def full_letter(self, letter: InboxLetter, now: datetime) -> InboxResult:
-        view = letter_view(letter, now)
-        Page(View([Section(f"Inbox / {subject(letter.row)}")]), color=self.color).show(lambda: View(view.pieces[1:]))
-        return InboxResult(selected="text")
+        actions.append(Action("delete", Cell("Delete this letter", role="danger"), partial(self.delete_row, row), enter="Delete"))
+        return Page(letter_view(letter, now, self.names, message=message), [ActionGroup(actions, "Actions")], color=self.color)
 
     def give(self, row: InboxRow) -> InboxResult:
-        try:
-            guardians = self.guardians.list_guardians().guardians
-        except OSError:
-            return InboxResult(message="Guardians could not be read.")
-        names = {key: record.name for key, record in sorted(guardians.items()) if record is not None and key != row.destination.guardian}
+        names = {key: name for key, name in self.names.items() if key != row.destination.guardian}
         if not names:
             return InboxResult(message="There is no other Guardian to choose.")
         if guardian := self.choose("Give it to a Guardian", names):
@@ -216,65 +202,75 @@ class InboxPage:
         box = DangerBox("Delete all finished letters?", {"Letters": str(len(data.letters)), "Size": file_size(data.finished_bytes)}, "This also deletes letters hidden by the filters.", "delete")
         if not confirm_danger(box, color=self.color):
             return InboxResult(selected="delete-finished")
-        return self.apply(InboxRequest(action="delete_finished", finished=[selection(row) for row in data.letters]), "delete-finished")
+        return self.apply(InboxRequest(action="delete_finished", read_at=data.read_at), "delete-finished")
 
     def change(self, row: InboxRow, action: InboxMutation, *, guardian: str | None = None) -> InboxResult:
         return self.apply(InboxRequest(action=action, selection=selection(row), guardian=guardian), row.letter_id)
 
     def apply(self, query: InboxRequest, selected: str) -> InboxResult:
         try:
-            changed = self.client.inbox(query, InboxChanged).changed
+            change = self.client.inbox(query, InboxChanged)
         except PostError as error:
             return InboxResult(selected=selected, message=str(error))
-        return InboxResult(selected=selected, changed=changed, message="" if changed else "The Inbox changed. Review it before trying again.")
+        if change.changed:
+            message = {
+                "give": f"Given to {guardian_name(query.guardian, self.names)}",
+                "put_back": "Put back",
+                "delete": "Deleted",
+                "delete_finished": "Deleted the finished letters",
+            }[query.action]
+        elif query.action == "delete_finished":
+            message = "There are no finished letters left to delete."
+        elif change.reason:
+            message = change.reason
+        elif (current := change.current) is None:
+            message = "This letter is already deleted."
+        elif current.state == "taken":
+            message = f"{guardian_name(current.taken_guardian, self.names)} has taken this letter. Nothing was changed."
+        elif current.state == "done":
+            message = "This letter is finished. Nothing was changed."
+        elif current.destination.guardian:
+            message = f"This letter is waiting for {guardian_name(current.destination.guardian, self.names)}. Nothing was changed."
+        else:
+            message = "This letter is waiting again. Nothing was changed."
+        return InboxResult(selected=selected, changed=change.changed, message=message)
 
     def choose(self, title: str, options: dict[str, str], *, selected: str = "") -> str | None:
         actions = [Action(f"option:{key}", Cell(safe_text(label), role="hint"), partial(str, key), enter="Choose") for key, label in options.items()]
         choice = Page(View([Section(title)]), [ActionGroup(actions)], color=self.color).choose(first=False, selected=f"option:{selected}")
         return choice() if choice is not None else None
 
-    def file(self, letter: InboxLetter, part_id: str, name: str) -> InboxResult:
-        selected = f"file:{part_id}"
-        choice = self.choose(safe_text(name), {"save": "Save file", "open": "Open file"})
+    def file(self, letter_id: str, part: Part) -> InboxResult:
+        selected = f"file:{part.part_id}"
+        choice = self.choose(safe_text(" ".join(part.display_name.split())), {"save": "Save file", "open": "Open file"})
         try:
             if choice == "open":
-                # Give the local application a path built entirely by Legion.
-                suffix = Path(name).suffix
-                suffix = suffix if suffix.removeprefix(".").isascii() and suffix.removeprefix(".").isalnum() else ""
-                directory = Path(mkdtemp(prefix="legion-letter-"))
-                target = directory / f"attachment{suffix}"
+                message = self.files.open(letter_id, part)
             elif choice == "save":
-                path = Page(View([Section("Save file")]), color=self.color).read(safe_text(Path(name).name), prefill=True, prompt="Save to")
-                if not path:
-                    return InboxResult(selected=selected)
-                target = Path(path).expanduser().absolute()
-                if target.exists() or target.is_symlink():
-                    box = DangerBox("Replace this file?", {"File": safe_text(str(target))}, "This cannot be undone.", "replace")
-                    if not confirm_danger(box, color=self.color):
-                        return InboxResult(selected=selected)
+                message = self.files.save(letter_id, part)
             else:
-                return InboxResult(selected=selected)
-            self.client.inbox_save(selection(letter.row), part_id, target)
-            if choice == "open":
-                if click.launch(str(target)):
-                    return InboxResult(selected=selected, message="The file could not be opened.")
-                return InboxResult(selected=selected)
-            return InboxResult(selected=selected, message=f"Saved {safe_text(str(target))}")
+                message = ""
         except PostError as error:
-            return InboxResult(selected=selected, message=str(error))
+            message = str(error)
         except (OSError, ValueError):
-            return InboxResult(selected=selected, message="Post could not open or save the file.")
+            message = "Post could not open or save the file."
+        return InboxResult(selected=selected, message=message)
 
     def service_problem(self, error: PostError) -> bool:
         groups = []
         if error.code == "unavailable":
-            groups.append(ActionGroup([Action("start", Cell("Start the Legion service", role="hint"), self.start, enter="Start")]))
+            groups.append(ActionGroup([Action("start", Cell("Start the Legion service", role="hint"), self.confirm_start, enter="Start")]))
         view = View([Section("Inbox"), Lines([str(error)])])
         action = Page(view, groups, color=self.color).choose(first=False)
         if action is None:
             return False
         action()
         return True
+
+    def confirm_start(self) -> None:
+        view = View([Section("Inbox"), Lines([service_register_question()])])
+        if Page(view, color=self.color).read(prompt="Type yes to register:") == "yes":
+            self.start()
 
 
 def selection(row: InboxRow) -> InboxSelection:

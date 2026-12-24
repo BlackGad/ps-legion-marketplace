@@ -6,6 +6,8 @@ from time import time
 from legion.core._home import same_path
 from legion.services.post._envelope import Envelope
 from legion.services.post._inbox_models import (
+    ATTENTION_SECONDS,
+    INBOX_LIMIT,
     InboxLetter,
     InboxListing,
     InboxRequest,
@@ -29,9 +31,6 @@ class Inbox:
         self.activity = activity
         self.clock = clock
 
-    def attention(self) -> list[InboxRow]:
-        return [row for row in self.rows(self.post.inbox_envelopes()) if row.reason]
-
     def rows(self, envelopes: Iterable[Envelope]) -> Iterator[InboxRow]:
         now = datetime.fromtimestamp(self.clock(), UTC)
         destinations: dict[str, bool] = {}
@@ -48,24 +47,34 @@ class Inbox:
                     if not destinations[destination.key]:
                         address = destination.guardian or (destination.repository.name if destination.repository else "")
                         reason = f"{address} is deleted"
-                    elif letter.state == "new" and now.timestamp() - waiting_since >= 86400:
+                    elif letter.state == "new" and now.timestamp() - waiting_since >= ATTENTION_SECONDS:
                         age = activity_text(datetime.fromtimestamp(waiting_since, UTC), now).removeprefix("active ")
                         reason = f"Waiting since {age}" if age == "yesterday" else f"Waiting {age.removesuffix(' ago')}"
-                    elif letter.taken_at is not None and now.timestamp() - letter.taken_at >= 86400:
+                    elif letter.taken_at is not None and now.timestamp() - letter.taken_at >= ATTENTION_SECONDS:
                         activity = self.activity(letter.taken_session or "")
                         last = f"last {activity_text(activity, now)}" if activity else "last activity unavailable"
                         reason = f"Taken by {letter.taken_guardian}, {last}"
             yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "revision": letter.revision})
 
-    def list(self, query: InboxRequest) -> InboxListing:
-        rows = list(self.rows(self.post.inbox_envelopes(finished=query.action == "finished")))
+    def list(self, query: InboxRequest, *, owner: bool = True) -> InboxListing:
+        read_at = self.clock()
+        envelopes = self.post.inbox_envelopes(finished=query.action == "finished")
         if query.action == "finished":
-            now = datetime.fromtimestamp(self.clock(), UTC)
-            selected = [row for row in rows if finished_matches(row, query, now)]
-            return InboxListing(letters=selected, finished_bytes=self.post.inbox_size(rows))
+            envelopes = [letter for letter in envelopes if letter.done_at is not None and letter.done_at <= read_at]
+            now = datetime.fromtimestamp(read_at, UTC)
+            selected = [row for row in self.rows(envelopes) if finished_matches(row, query, now)]
+            return InboxListing(
+                letters=selected if owner else selected[:INBOX_LIMIT],
+                total=len(selected),
+                finished_bytes=sum(letter.size for letter in envelopes) if owner else 0,
+                read_at=read_at if owner else None,
+            )
+        rows = list(self.rows(envelopes))
         attention = [row for row in rows if row.reason]
-        other = [row for row in rows if not row.reason]
-        return InboxListing(letters=attention + other if query.action == "all" else attention, other_count=len(other))
+        other_count = len(rows) - len(attention)
+        selected = attention + [row for row in rows if not row.reason] if query.action == "all" else attention
+        visible = selected if owner and query.action == "list" else selected[:INBOX_LIMIT]
+        return InboxListing(letters=visible, total=len(selected), other_count=other_count)
 
     def current(self, letter_id: str) -> InboxRow | None:
         return next(self.rows(self.post.inbox_envelopes(letter_id=letter_id)), None)
@@ -77,7 +86,7 @@ class Inbox:
             row=row,
             manifest=letter.manifest,
             replies=list(self.rows(self.post.inbox_envelopes(reply_to=letter_id))),
-            damaged_parts=self.post.inbox_damaged(letter),
+            what_comes_in=letter.envelope.what_comes_in,
         )
 
 

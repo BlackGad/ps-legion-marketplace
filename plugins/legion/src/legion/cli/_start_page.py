@@ -78,23 +78,26 @@ def _refresh_previews(readers: dict[str, Callable[[], Cell]], previews: dict[str
 
 def _inbox_count(home: Path) -> Cell:
     from legion.cli._inbox_view import count_text
-    from legion.cli.reports._inbox import InboxReport
     from legion.host._post_client import PostClient, post_http
+    from legion.services.post._inbox_models import InboxListing, InboxRequest
 
     with post_http(1) as http:
-        count = len(InboxReport(PostClient(http, home)).read().data.letters)
-    return Cell(count_text(count) if count else "", role="low")
+        count = PostClient(http, home).inbox(InboxRequest(action="count"), InboxListing).total
+    return Cell(count_text(count) if count else "", role="owner")
 
 
 def _open_inbox(stores: Stores, color: bool) -> None:
+    from legion.cli._inbox_files import InboxFiles
     from legion.cli._inbox_page import InboxPage
     from legion.cli._status_commands import run_page_command
     from legion.host._post_client import PostClient, post_http
 
     with post_http(30) as http:
+        client = PostClient(http, stores.home)
         InboxPage(
-            PostClient(http, stores.home),
+            client,
             stores.guardians,
+            InboxFiles(client, stores.home / ".legion/temp/inbox-files", click.launch, color=color),
             partial(run_page_command, stores.home, ["service", "register"], "Inbox"),
             color=color,
         ).show()

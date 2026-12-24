@@ -1,5 +1,5 @@
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import AbstractContextManager, closing
 
 from legion.services.post._inbox_models import InboxSelection
@@ -7,28 +7,14 @@ from legion.services.post._mailbox import Mailbox
 
 RESET_LETTER = """UPDATE letters SET state = 'new', taken_guardian = NULL, taken_session = NULL,
     taken_conversation = NULL, taken_at = NULL"""
-_MATCH_REVISION = """letter_id = :id AND COALESCE(
-    (SELECT revision FROM inbox_edits WHERE letter_id = :id), 0) = :revision"""
-
+_MATCH_REVISION = "letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision"
 
 INBOX_SCHEMA = (
-    """CREATE TABLE inbox_edits (
-        letter_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, original_destination TEXT NOT NULL, original_reply TEXT, waiting_since REAL
-    )""",
     """CREATE TABLE inbox_deleted (
         source TEXT NOT NULL, message_id TEXT NOT NULL, letter_id TEXT NOT NULL, done_at REAL NOT NULL,
         PRIMARY KEY (source, message_id)
     )""",
     "CREATE INDEX inbox_deleted_days ON inbox_deleted(done_at)",
-    """CREATE TRIGGER inbox_revise AFTER UPDATE ON letters
-        WHEN OLD.state <> NEW.state OR OLD.destination <> NEW.destination BEGIN
-        INSERT INTO inbox_edits (letter_id, revision, original_destination, original_reply)
-        VALUES (OLD.letter_id, 1, OLD.destination, OLD.reply_to)
-        ON CONFLICT(letter_id) DO UPDATE SET revision = revision + 1;
-    END""",
-    """CREATE TRIGGER inbox_forget AFTER DELETE ON letters BEGIN
-        DELETE FROM inbox_edits WHERE letter_id = OLD.letter_id;
-    END""",
 )
 
 
@@ -48,68 +34,68 @@ class InboxIndex:
     def rows(self, cutoff: float, *, finished: bool, reply_to: str | None) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT letters.*, COALESCE(inbox_edits.revision, 0) AS revision, inbox_edits.waiting_since
-                   FROM letters LEFT JOIN inbox_edits USING (letter_id)
-                   WHERE state <> 'expired' AND (done_at IS NULL OR done_at > :cutoff)
+                """SELECT * FROM letters WHERE state <> 'expired' AND (done_at IS NULL OR done_at > :cutoff)
                    AND ((:reply IS NOT NULL AND reply_to = :reply)
                      OR (:reply IS NULL AND (state = 'done') = :finished))
                    ORDER BY CASE WHEN state = 'done' THEN -done_at ELSE sequence END""",
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
             ).fetchall()
 
-    def row(self, letter_id: str, cutoff: float) -> sqlite3.Row | None:
+    def attention(self) -> list[sqlite3.Row]:
         with self.connection() as db:
             return db.execute(
-                """SELECT letters.*, COALESCE(inbox_edits.revision, 0) AS revision, inbox_edits.waiting_since
-                   FROM letters LEFT JOIN inbox_edits USING (letter_id)
-                   WHERE letter_id = ? AND state <> 'expired' AND (done_at IS NULL OR done_at > ?)""",
-                [letter_id, cutoff],
-            ).fetchone()
+                """SELECT letter_id, destination, destination_key, state, taken_session, taken_at,
+                          COALESCE(waiting_since, saved_at) AS waiting_since
+                   FROM letters WHERE state IN ('new', 'taken') ORDER BY sequence DESC"""
+            ).fetchall()
 
     def move(self, selection: InboxSelection, destination: Mailbox | None, at: float) -> bool:
-        params = {"id": selection.letter_id, "revision": selection.revision}
+        params = {"id": selection.letter_id, "revision": selection.revision, "at": at}
         with self.connection() as db:
             if destination is None:
-                changed = db.execute(f"{RESET_LETTER} WHERE {_MATCH_REVISION} AND state = 'taken'", params).rowcount
-            else:
-                params |= {"guardian": destination.guardian or "", "key": destination.key}
-                changed = db.execute(
-                    f"""{RESET_LETTER}, destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
-                       reply_to = NULL, reply_session = NULL, source_topic = NULL, source_epoch = NULL, authority = 'information'
-                       WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
+                return bool(db.execute(f"{RESET_LETTER}, waiting_since = :at WHERE {_MATCH_REVISION} AND state = 'taken'", params).rowcount)
+            params |= {"guardian": destination.guardian or "", "key": destination.key}
+            return bool(
+                db.execute(
+                    f"""{RESET_LETTER}, waiting_since = :at, original_destination = COALESCE(original_destination, destination),
+                   original_reply = CASE WHEN original_destination IS NULL THEN reply_to ELSE original_reply END,
+                   destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
+                   reply_to = NULL, reply_session = NULL, authority = 'information'
+                   WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
                     params,
                 ).rowcount
-            if changed:
-                db.execute("UPDATE inbox_edits SET waiting_since = ? WHERE letter_id = ?", [at, selection.letter_id])
-            return bool(changed)
+            )
 
-    def delete(self, selections: Sequence[InboxSelection], at: float, cutoff: float, *, finished: bool = False) -> bool:
+    def delete(self, at: float, cutoff: float, *, selection: InboxSelection | None = None, read_at: float = 0) -> list[str]:
         with self.connection() as db:
-            for selection in selections:
-                with closing(
-                    db.execute(
-                        """UPDATE letters SET state = 'expired'
-                       WHERE letter_id = :id AND state <> 'expired' AND (done_at IS NULL OR done_at > :cutoff)
-                       AND (:finished = 0 OR state = 'done')
-                       AND COALESCE((SELECT revision FROM inbox_edits WHERE letter_id = :id), 0) = :revision
-                       RETURNING source, message_id, done_at""",
-                        {"id": selection.letter_id, "revision": selection.revision, "cutoff": cutoff, "finished": finished},
-                    )
-                ) as cursor:
-                    row = cursor.fetchone()
-                if row is None:
-                    db.rollback()
-                    return False
+            db.execute("PRAGMA secure_delete = ON")
+            with closing(
                 db.execute(
-                    """INSERT OR REPLACE INTO inbox_deleted VALUES (?, ?, ?, ?)""",
-                    [row["source"], row["message_id"], selection.letter_id, row["done_at"] or at],
+                    """UPDATE letters SET state = 'expired'
+                    WHERE ((:id IS NULL AND state = 'done' AND done_at <= :read_at)
+                        OR (letter_id = :id AND inbox_revision(state, taken_at, destination_key) = :revision))
+                    AND state <> 'expired' AND (done_at IS NULL OR done_at > :cutoff)
+                    RETURNING letter_id, source, source_channel, message_id, done_at""",
+                    {"id": selection.letter_id if selection else None, "revision": selection.revision if selection else None, "cutoff": cutoff, "read_at": read_at},
                 )
-                db.execute(
-                    """UPDATE letters SET source = '', source_session = '', source_name = NULL, what_comes_in = NULL, destination = '{}', destination_key = '',
-                       message_id = '', reply_to = NULL, reply_session = NULL, first_line = '', manifest_digest = '',
-                       taken_guardian = NULL, taken_session = NULL, taken_conversation = NULL, taken_at = NULL, done_at = 0, note = NULL
-                       WHERE letter_id = ?""",
-                    [selection.letter_id],
-                )
-                db.execute("DELETE FROM inbox_edits WHERE letter_id = ?", [selection.letter_id])
-        return True
+            ) as cursor:
+                rows = cursor.fetchall()
+            db.executemany(
+                "INSERT OR REPLACE INTO inbox_deleted VALUES (?, ?, ?, ?)",
+                ([row["source"], row["message_id"], row["letter_id"], row["done_at"] or at] for row in rows if row["source_channel"] is None),
+            )
+            db.executemany(
+                "UPDATE outside_receipts SET saved_at = ? WHERE channel = ? AND message_id = ?",
+                ([at, row["source_channel"], row["message_id"]] for row in rows if row["source_channel"] is not None),
+            )
+            ids = [row["letter_id"] for row in rows]
+            db.executemany(
+                """UPDATE letters SET source = '', source_session = '', source_name = NULL, topic_name = NULL, source_channel = NULL,
+                   source_topic = NULL, source_epoch = NULL, what_comes_in = NULL, authority = 'information', answer_missing = 0,
+                   destination = '{}', destination_key = '', original_destination = NULL, original_reply = NULL, waiting_since = NULL,
+                   message_id = '', reply_to = NULL, reply_session = NULL, first_line = '', manifest_digest = '', size = 0,
+                   taken_guardian = NULL, taken_session = NULL, taken_conversation = NULL, taken_at = NULL, done_at = 0, note = NULL
+                   WHERE letter_id = ?""",
+                ([letter_id] for letter_id in ids),
+            )
+        return ids

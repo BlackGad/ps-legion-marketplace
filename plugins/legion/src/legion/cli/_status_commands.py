@@ -52,3 +52,8 @@ def run_page_command(home: Path, args: list[str], page: str) -> None:
     except click.Abort:
         click.echo("Cancelled.", err=True)
     click.pause(f"Press any key to return to {page}.")
+
+
+def service_register_question(version: str | None = None) -> str:
+    name = f"Legion {version}" if version else "this copy of Legion"
+    return f"Register {name} to start now and at login?"

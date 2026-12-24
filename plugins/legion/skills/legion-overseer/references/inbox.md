@@ -23,6 +23,6 @@ Open chats pass their call ID as `session`. If Post is down, continue other work
 | `open` | `letter_id` |
 | `give` | `letter_id`, its `revision`, and the receiving `guardian` |
 | `put_back` | `letter_id` and its `revision` |
-| `delete` | `letter_id` and its `revision` |
+| `delete` | `letter_id` and its `revision`. This also works for a finished letter |
 
-When a change returns `changed: false`, show the owner the current state before doing anything else with that letter.
+The lists show up to 100 matches and give their total. Copy the `revision` string as shown. When a change returns `changed: false`, show the owner the reason or the current state before doing anything else with that letter.

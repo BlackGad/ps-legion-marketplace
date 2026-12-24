@@ -230,7 +230,7 @@ Run `legion status` for the health of Legion, its service, Post, knowledge, acco
 
 `legion status --json` exits 0 when it builds the report. Read `data.issues` for the code, item, message and fix. An empty list means the checks found no problems. [Status issue codes](../AI.md#status-issues)
 
-On Start, open Inbox to see letters that need you. Read their files, give letters to another Guardian, put them back or delete them. Finished letters can be filtered by date, Guardian and repository. Delete all finished letters applies to the full list.
+On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read.
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
 
