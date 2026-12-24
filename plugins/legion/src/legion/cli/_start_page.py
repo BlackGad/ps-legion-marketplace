@@ -12,7 +12,7 @@ from legion.cli._output_options import color_enabled
 from legion.cli._report_output import ReportOutput
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
-from legion.cli.reports._report import Report
+from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
 from legion.cli._session_actions import SessionActions, session_list_view
@@ -43,7 +43,10 @@ def _report_view(name: str, report: Report) -> View:
 
 
 def _status_problems(report: StatusReport) -> Cell:
-    count = len(report.read(check_uv=False).data.problems)
+    try:
+        count = len(report.read(check_uv=False).data.problems)
+    except ReportError:
+        count = 1
     return Cell(f"{count} {'problem' if count == 1 else 'problems'}" if count else "", role="low")
 
 
