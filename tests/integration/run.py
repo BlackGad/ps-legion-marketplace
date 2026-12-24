@@ -354,7 +354,7 @@ class Runner:
         self.state: dict[str, Any] = {}
         self.log: list[str] = []
         self.env = os.environ.copy()
-        for name in ("LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME"):
+        for name in ("LEGION_HOME", "LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME"):
             self.env.pop(name, None)
         self.env.update(
             {
@@ -1416,7 +1416,7 @@ asyncio.run(main())
         before = snapshot(hub)
         output = self.legion("uninstall", "--purge", answers="y\nn\n")
         contains(output, "Apply? [y/N]")
-        contains(output, "Also delete the knowledge hub in ~/.legion/knowledge? [y/N]")
+        contains(output, f"Also delete the knowledge hub in {hub}? [y/N]")
         wait_gone(self.home / ".legion/configuration")
         self.check_tool_removed()
         require(hub.is_dir(), "purge removed the wiki hub after a decline")

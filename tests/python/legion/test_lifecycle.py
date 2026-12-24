@@ -3159,18 +3159,18 @@ def test_purge_with_separate_hub_approval_removes_the_hub(lifecycle: Lifecycle) 
     pointer.parent.mkdir(parents=True)
     pointer.write_text('{"hub_path":"~/.legion/knowledge"}', encoding="utf-8")
     result = lifecycle.invoke_in_child("uninstall", "--purge", answer="y\ny\n")
+    lifecycle.await_removal(legion)
     ordered(
         result,
         f"Remove folder: {legion}",
-        "Asked separately: the knowledge hub",
+        f"Asked separately: the knowledge hub in {hub}",
         QUESTION,
         WAITING,
         f"claude plugin uninstall {PLUGIN}",
-        "Also delete the knowledge hub in ~/.legion/knowledge? [y/N] ",
+        f"Also delete the knowledge hub in {hub}? [y/N] ",
         "Results:",
         PURGE,
     )
-    lifecycle.await_removal(legion)
     assert not pointer.exists()
     outlander = lifecycle.outlander("claude")
     assert outlander.is_dir()
@@ -3240,7 +3240,7 @@ def test_uninstall_dry_run_previews_without_removal(lifecycle: Lifecycle, purge:
     lifecycle.enable("copilot")
     lifecycle.install()
     output = lifecycle.invoke("uninstall", "--dry-run", *(["--purge"] if purge else []), answer="y\ny\n").output
-    ordered(output, "Purge plan:" if purge else "Uninstall plan:", f"copilot plugin uninstall {PLUGIN}", "plugin marketplace remove")
+    ordered(output, f"Legion home: {lifecycle.home}", "Purge plan:" if purge else "Uninstall plan:", f"copilot plugin uninstall {PLUGIN}", "plugin marketplace remove")
     assert ("Remove folder:" in output) == purge
     assert WAITING not in output
     assert QUESTION not in output

@@ -439,7 +439,7 @@ is found or its install recipe can start. Before a Guardian exists,
 status shows how to add an eligible local account or open a project
 with one. It includes a conditional sign-in command if none of the
 eligible local accounts is known to be signed in. Printed first-account
-commands keep an explicit `--home`.
+commands include `--home` for an alternate home and preserve an explicit `--home`.
 
 ### Push and author check in skills
 

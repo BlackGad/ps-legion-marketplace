@@ -95,7 +95,7 @@ If the command is unavailable, use the PowerShell bootstrap to update, uninstall
 
 - **Source.** `-Source <source>` or `--source <source>` selects a GitHub marketplace or local checkout for install and update. The default is `BlackGad/ps-legion-marketplace`. To test a checkout on Linux, run `sh /work/legion/install.sh --source /work/legion`. An explicitly selected checkout applies even at the same version. Identical contents and registrations skip.
 - **Track.** `-Ref release|main` defaults to `release` (the `stable` branch). Add `-Ref main` to follow main. Select both source and ref explicitly when switching tracks.
-- **Home.** `-HomeRoot <folder>` puts `~/.legion` and installer-written files under that folder. The default is your login home.
+- **Home.** `-HomeRoot <folder>` puts `~/.legion` and installer-written files under that folder. The default is your login home. The bootstrap does not read `LEGION_HOME`.
 
 ### Version checks and catalog revisions
 
@@ -174,7 +174,7 @@ Run `legion uninstall --purge`, or use `-Purge` (PowerShell) or `--purge` (POSIX
 
 ## First run
 
-An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, `legion` points to `legion account add`, which lists the tools and their prerequisites. Install and `legion status` also show first-account guidance. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance keep an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
+An account lets Legion use one AI subscription that you sign in to yourself. On a fresh home, `legion` points to `legion account add`, which lists the tools and their prerequisites. Install and `legion status` also show first-account guidance. Legion shows an example when it finds a tool or can start its install recipe. Commands in this guidance include `--home` for an alternate home and preserve an explicit `--home`. Choose a tool and give the account your own label, starting with a lowercase letter and using only lowercase letters, digits and hyphens. For example, to add Codex, run
 
 ```text
 legion account add codex codex-personal
@@ -293,7 +293,7 @@ Without that option, every command uses `LEGION_HOME` when set or your login hom
 - Without arguments after `--`, it starts the tool interactively in the current folder. Resume the session of a Foundry-backed Copilot account this way.
 - Legion records interactive account runs using the selected tool's mode list. Use the Legion launcher when you need a Guardian session.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
-- A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does; the printed command keeps an explicit `--home`. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
+- A missing stock CLI stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does. The printed command includes `--home` for an alternate home or when `LEGION_HOME` would send the command to a different home. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text

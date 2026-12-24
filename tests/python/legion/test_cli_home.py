@@ -82,5 +82,5 @@ def test_cli_uses_selected_home(
     assert isinstance(actual, Path)
     assert same_path(resolve_directory(actual), resolve_directory(home))
     for key in call.kwargs.keys() & {"owner_command", "legion"}:
-        hint = f"legion --home {owner_shell_literal(str(home))}" if source == "explicit" else "legion"
+        hint = "legion" if source == "default" else f"legion --home {owner_shell_literal(str(home))}"
         assert call.kwargs[key] == hint

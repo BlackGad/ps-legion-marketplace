@@ -201,10 +201,10 @@ def _resolve_home(home: Path | None) -> Path | None:
 def _owner_command(context: click.Context) -> str:
     from legion.core._generated import owner_shell_literal
 
-    if context.meta["explicit_home"] is None:
-        return "legion"
     home = context.meta["session_home"]
-    return f"legion --home {owner_shell_literal(str(home))}"
+    if _home.hint_needs_home(home, explicit=context.meta["explicit_home"] is not None):
+        return f"legion --home {owner_shell_literal(str(home))}"
+    return "legion"
 
 
 def _report_overseer(
