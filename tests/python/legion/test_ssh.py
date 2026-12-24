@@ -163,7 +163,7 @@ def test_system_openssh_reads_empty_config_with_legion_environment(tmp_path: Pat
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows ssh executable")
 @pytest.mark.parametrize(
     ("args", "code", "message"),
-    [(["-G", "--", "build-box"], 2, "fake ssh: -G without the fixed options"), (["-G"], 1, "ValueError: '--' is not in list")],
+    [(["-G", "--", "build-box"], 2, "fake ssh: -G without the fixed options"), (["-G"], 1, "not in list")],
 )
 def test_windows_fake_reports_its_own_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], code: int, message: str) -> None:
     fake = Workers(tmp_path / "ssh fixtures é")

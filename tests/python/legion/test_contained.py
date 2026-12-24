@@ -551,7 +551,7 @@ def build_fake_descendant(engine: BaseEngine, tmp_path: Path, parent: str, *, ta
     dockerfile.write_text(f"FROM {parent}\nRUN touch /descendant-marker\n", encoding="utf-8")
     iidfile = tmp_path / "descendant-id"
     options = ["--tag", tag] if tag else []
-    result = engine._run(
+    result = engine.run(
         "build",
         "--pull=false",
         "--platform",
@@ -645,7 +645,7 @@ def test_version_updates_collect_only_eligible_older_images(tmp_path: Path, cont
         id = f"sha256:{number:064x}"
         protected.append(id)
         fake_image_path(containers, id).write_text(json.dumps(old_metadata | {"Id": id, "RepoTags": []}), encoding="utf-8")
-        assert engine._run("image", "tag", id, tag_prefix + id.removeprefix("sha256:")).exit_code == 0
+        assert engine.run("image", "tag", id, tag_prefix + id.removeprefix("sha256:")).exit_code == 0
         (containers.state / f"existing-{number}.container").write_text(json.dumps({"Image": id, "State": {"Running": running}}), encoding="utf-8")
     skipped = []
     for number in (3, 4, 5):

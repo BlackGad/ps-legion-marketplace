@@ -11,7 +11,7 @@ from typing import IO, Literal
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
-from legion.core._run import _native_command, launch_environment
+from legion.core._run import native_command, launch_environment
 from legion.core._settings_models import Agent
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
@@ -120,7 +120,7 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
             environment["LEGION_PRIVATE_CHECKOUT"] = "1"
             scope.enter_context(provider_file(command.provider_file))
             words = command.words(launch.args)
-            return MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
+            return MemberCommand(agent.tool, native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
 
         yield prepare
 

@@ -60,7 +60,7 @@ class RepositoryEdits(BaseModel):
 
 def repository_edits(repo: Path) -> RepositoryEdits:
     path = repo / EDITS_FILE
-    _no_links(repo, path)
+    refuse_links(repo, path)
     try:
         return RepositoryEdits.model_validate_json(read_optional(path)) if path.exists() else RepositoryEdits()
     except ValueError:
@@ -70,7 +70,7 @@ def repository_edits(repo: Path) -> RepositoryEdits:
 def exclude_path(repo: Path) -> Path:
     name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file", timeout=REV_PARSE_SECONDS).strip()
     path = Path(os.path.normpath(repo / name))
-    _no_links(path.parent.parent, path)
+    refuse_links(path.parent.parent, path)
     return path
 
 
@@ -111,7 +111,7 @@ def write_text(path: Path, text: str) -> None:
         path.write_bytes(text.encode("utf-8"))
 
 
-def _no_links(root: Path, path: Path) -> None:
+def refuse_links(root: Path, path: Path) -> None:
     # A lexical walk is needed: resolve() would hide the link that redirects a write.
     # Path's stdlib predicates cover both symlinks and Windows junctions.
     for current in (path, *path.parents):
@@ -124,10 +124,10 @@ def _no_links(root: Path, path: Path) -> None:
 
 def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) -> None:
     for destination in destinations:
-        _no_links(repo, destination)
+        refuse_links(repo, destination)
     # In a linked worktree the exclude file lives outside the code tree.
     if exclude:
-        _no_links(exclude.parent.parent, exclude)
+        refuse_links(exclude.parent.parent, exclude)
 
 
 def rules_files() -> set[tuple[str, str | None]]:
@@ -145,7 +145,7 @@ def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     for name, prefix in formats:
         if name not in present:
             continue
-        _no_links(repo, repo / name)
+        refuse_links(repo, repo / name)
         text = read_optional(repo / name)
         for target in present:
             if prefix and target != name and imports_rules(text, prefix, target):

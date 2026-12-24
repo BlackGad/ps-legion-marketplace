@@ -36,14 +36,14 @@ def docker_client_environment() -> dict[str, str]:
 
 class BaseEngine:
     def __init__(self, *, endpoint: str | None = None) -> None:
-        self.docker = _contained._required("docker")
+        self.docker = _contained.required_program("docker")
         env = docker_client_environment()
         self.endpoint = _contained.selected_local_endpoint(self.docker, env=env) if endpoint is None else endpoint
         if not self.endpoint.isprintable():
             raise SecurityError(_ENGINE_UNAVAILABLE)
         env.pop("DOCKER_CONTEXT", None)
         self.env = {**env, "DOCKER_HOST": self.endpoint}
-        result = self._run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}")
+        result = self.run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}")
         info = result.output.split() if result.exit_code == 0 else []
         if info and info[0] == "windows":
             raise SecurityError("Docker is running Windows containers; switch Docker Desktop to Linux containers.")
@@ -55,18 +55,18 @@ class BaseEngine:
         self.platform = f"linux/{arch}"
         self.id = info[2]
 
-    def _run(self, *args: str, timeout: int | None = None, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
+    def run(self, *args: str, timeout: int | None = None, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
         return _contained.run(
             _contained.docker_command(self.docker, self.endpoint, *args), _contained.CHECK_SECONDS if timeout is None else timeout, env=self.env if env is None else env, stdin=stdin, cwd=cwd
         )
 
     def require_same_engine(self) -> None:
-        result = self._run("info", "--format", "{{.ID}}")
+        result = self.run("info", "--format", "{{.ID}}")
         if result.exit_code or result.output.strip() != self.id:
             raise SecurityError(_ENGINE_UNAVAILABLE)
 
     def inspect(self, image: str) -> dict[str, object] | None:
-        result = _contained._inspect(self.docker, self.endpoint, image, self.env)
+        result = _contained.inspect_image(self.docker, self.endpoint, image, self.env)
         if result is None or result.get("Os") != "linux" or result.get("Architecture") != self.platform.split("/")[1]:
             return None
         id = result.get("Id")
@@ -96,11 +96,11 @@ class BaseEngine:
                         item.size = len(entry.data)
                         archive.addfile(item, io.BytesIO(entry.data))
             context.seek(0)
-            result = self._run(*args, "--iidfile", str(iidfile), "-", timeout=_contained.BUILD_SECONDS, env=env, stdin=context, cwd=root)
+            result = self.run(*args, "--iidfile", str(iidfile), "-", timeout=_contained.BUILD_SECONDS, env=env, stdin=context, cwd=root)
             return iidfile.read_text(encoding="ascii").strip() if result.exit_code == 0 else ""
 
     def resolve(self, reference: str) -> str:
-        result = self._run("pull", "--platform", self.platform, reference, timeout=_contained.BUILD_SECONDS)
+        result = self.run("pull", "--platform", self.platform, reference, timeout=_contained.BUILD_SECONDS)
         image = self.inspect(reference) if result.exit_code == 0 else None
         if image is not None:
             digests = image.get("RepoDigests")
@@ -117,7 +117,7 @@ class BaseEngine:
         with tempfile.TemporaryFile() as stream:
             stream.write(script)
             stream.seek(0)
-            result = self._run(*args, "--entrypoint", "/bin/sh", image, "-s", "base", stdin=stream)
+            result = self.run(*args, "--entrypoint", "/bin/sh", image, "-s", "base", stdin=stream)
         if result.exit_code == 0:
             return ()
         if result.exit_code == 127 or ("/bin/sh" in result.error and "no such file or directory" in result.error):

@@ -15,7 +15,7 @@ from legion.core import _home, _settings_io
 from legion.core._run import (
     GUEST_BIN,
     GUEST_UID,
-    _native_command,
+    native_command,
     display_command,
     run_command,
     tool_environment,
@@ -32,7 +32,7 @@ from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._profile import account_profile
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _contained, _journal, _security
-from legion.services.dispatch._admit import _git_dirs
+from legion.services.dispatch._admit import git_dirs
 from legion.services.dispatch._contained_engine import GUEST_ACCOUNT, AccountMount
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._security import SecurityError
@@ -146,7 +146,7 @@ def _profile_folder(home: Path, agent: Agent, settings: PersonalisationSettings)
         marker = root / ".git"
         if marker.is_file() or (marker / "commondir").exists():
             try:
-                protected.extend(_git_dirs(root))
+                protected.extend(git_dirs(root))
             except _journal.DispatchError:
                 raise SecurityError("Could not verify the current Git worktree; run from outside it and use a dedicated account folder") from None
     protected.extend(Path(value) for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] if (value := os.environ.get(key)))
@@ -250,7 +250,7 @@ def _run_signin(container: _contained.Container, tool: ToolDescriptor, folder: P
         *tool.signin_args,
     ]
     print(f"Opening {tool.id} sign-in in the Legion member container...", file=sys.stderr, flush=True)
-    if subprocess.run(_native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
+    if subprocess.run(native_command(command[0], command[1:]), env=_contained.docker_environment(container.endpoint), check=False).returncode:
         raise SecurityError("Container sign-in failed; check the tool's message and make sure the account folder is writable by the member")
 
 
