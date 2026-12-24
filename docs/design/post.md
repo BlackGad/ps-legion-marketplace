@@ -187,7 +187,7 @@ Both are free text by the owner, for different questions.
 
 ## Messages from outside
 
-**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text is information. Pairing for channels from skills and orders are **not built**.
+**Built** for own programs and the test channel. A paired writer’s own text or voice in a talk letter carries the owner’s word. Forwarded text and a message that names a sender are information. Pairing for channels from skills and orders are **not built**.
 
 ```mermaid
 sequenceDiagram
@@ -673,7 +673,7 @@ For private Guardian calls, Post includes the number of failed and unconfirmed m
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
-In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. The `sender` field is a display name. In a talk topic, text or voice without `forwarded: true` carries the owner's word. A program sets `forwarded: true` for messages from anyone other than the paired writer and for forwarded messages. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
+In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `sender` and `forwarded`, and a `manifest` with `text` and `parts`. **In a talk topic, a message without `sender` is the owner's word.** `sender` names anybody else who wrote it, and `forwarded: true` marks text that the owner only passed on. Both make the message information. So a program that several people write to names everyone except the owner. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 

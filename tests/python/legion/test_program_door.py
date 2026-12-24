@@ -466,11 +466,13 @@ def test_guardian_header_is_refused_on_owner_calls(door: tuple[TestClient, FastA
 @pytest.mark.parametrize(
     ("sender", "forwarded", "preview", "authority"),
     [
-        ("A" * 1000, False, "A" * 120, "owner_word"),
+        ("", False, "bridge", "owner_word"),
+        ("", True, "bridge", "information"),
+        ("A" * 1000, False, "A" * 120, "information"),
         ("Reader\x1b[2J\u202e\nsecond line", True, "Reader [2J", "information"),
     ],
 )
-def test_sender_is_cleaned_and_channel_precedes_it_in_preview(
+def test_a_named_sender_is_cleaned_and_never_the_owner(
     door: tuple[TestClient, FastAPI, MailStore],
     tmp_path: Path,
     sender: str,

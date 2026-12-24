@@ -11,8 +11,8 @@ from legion.services.post import (
 class ProgramMessage(PostData):
     id: str = Field(min_length=1, max_length=256)
     topic: str | None = None
-    sender: str | None = None  # Display label. It does not decide authority.
-    forwarded: bool = False  # Set for anyone other than the paired writer.
+    sender: str | None = None  # Anyone but the owner. The message is then information.
+    forwarded: bool = False  # Text of somebody else. The message is then information.
     written_at: FiniteFloat
     answers: str | None = None
     manifest: Manifest

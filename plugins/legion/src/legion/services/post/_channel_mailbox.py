@@ -157,8 +157,9 @@ class ChannelMailbox:
         guardian = next(iter(item.topic.guardians or ()), None) if talk else None
         destination = Mailbox(guardian=guardian, repository=repository)
         self.files.publish(pack.folder, pack.id)
-        # A sender name is a label. Forwarded marks text or voice as information.
-        owner_word = talk and not message.forwarded and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
+        # Only the owner writes without a sender name.
+        own_text = not message.forwarded and not (message.sender or "").strip()
+        owner_word = talk and own_text and (bool(manifest.text.strip()) or any(part.voice for part in manifest.parts))
         insert_letter(
             db,
             letter_id=pack.id,
