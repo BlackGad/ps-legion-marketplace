@@ -331,6 +331,10 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 | `legion mcp dispatch -p action close -p id <id>` | Close a finished dispatch and show its account limits. |
 | `legion status [--json]` | Show accounts, channels and their supported tools, knowledge, repository (including its last issued activity tag), work, and configuration problems with fixes. JSON puts the status report in `data`. |
 
+On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
+
+Choose **Continue existing session on another account…**, then pick the session and the account. Legion starts a new conversation with a copy of the title and handoff. The console also offers a copy if the saved account is unavailable. If the copy cannot start, Legion removes it and selects the source. Start shows the last active session in each line of copies and includes pinned sessions. Show all includes every session.
+
 #### Set up or dismiss a repository
 
 | Command | What it does |

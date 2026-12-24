@@ -1,49 +1,36 @@
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from threading import Thread
 
 from click import ClickException
 
+from legion.cli._launch_refused import LaunchRefused
 from legion.cli._output_options import color_enabled
-from legion.cli._name_cells import account_tools
 from legion.cli._report_output import ReportOutput
 from legion.cli.reports._guardians import GuardiansReport
 from legion.cli.reports._limits import LimitsReport
 from legion.cli.reports._report import Report, ReportError
 from legion.cli.reports._sessions import SessionsReport
 from legion.cli.reports._status import StatusReport
-from legion.cli._session_view import SESSION_COLUMNS, session_cells
+from legion.cli._session_actions import SessionActions
+from legion.cli._session_view import session_list_view
 from legion.console import (
     Action,
     Cell,
-    Lines,
     Section,
     View,
 )
 from legion.console._action_group import ActionGroup
-from legion.console._page import Page, discard_terminal_input
+from legion.console._page import Page
 from legion.core._output import error_line
-from legion.core._session_row import SessionRow
+from legion.core._session_row import recent_sessions
+from legion.core._settings_io import SettingsError
+from legion.core._settings_models import Agent
 
 RECENT = 5
-
-
-class LaunchRefused(ClickException):
-    pass
-
-
-def _session_group(sessions: list[SessionRow], launch: Callable[[str], None], *, show_empty: bool) -> ActionGroup[None]:
-    now = datetime.now(UTC)
-    tools = account_tools(session.tool for session in sessions)
-    actions = []
-    for session in sessions:
-        short_id, *details = session_cells(session, now, tools.get(session.tool))
-        actions.append(Action(session.id, short_id, partial(launch, session.id), details, enter="Continue"))
-    return ActionGroup(actions, "Sessions", SESSION_COLUMNS, empty="No sessions yet." if show_empty else "", compact_columns=[0, 2, 4])
 
 
 def _report_view(name: str, report: Report) -> View:
@@ -92,15 +79,21 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     show_all = False
     message = ""
     code = None
+    session_actions = SessionActions(home, color=color)
 
-    def run_session(identity: str | None) -> None:
-        nonlocal code, message, selected
+    def run_session(identity: str | None, copy_to: Agent | None = None) -> None:
+        nonlocal code, selected
         selected = identity or "new"
-        discard_terminal_input()
+        code = session_actions.launch(identity, launch, copy_to=copy_to)
+
+    def apply(identity: str, action: Callable[[], str | None]) -> None:
+        nonlocal selected, message
+        selected = identity
         try:
-            code = launch(identity)
-        except LaunchRefused as error:
-            message = error.format_message()
+            if (next_id := action()) is not None:
+                selected = next_id
+        except (LaunchRefused, SettingsError, OSError, ValueError) as error:
+            message = error_line(str(error)).removeprefix("Error: ")
 
     def open_all() -> None:
         nonlocal show_all, selected
@@ -115,7 +108,7 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
         page = Page(View([Section(name)]), color=color)
         pending[name] = page.show(partial(_report_view, name, report), pending=existing if existing is not None and not existing.done() else None)
 
-    def report_action(name: str, report: Report) -> Action[None]:
+    def report_action(name: str, report: Report) -> Action[str | None]:
         return Action(name, Cell(name, role="hint"), partial(open_report, name, report), enter="Open")
 
     guardians = GuardiansReport(home, command)
@@ -137,16 +130,17 @@ def start_page(repo: Path, home: Path, command: str, *, no_color: bool, launch: 
     sessions = SessionsReport(home, command)
     while code is None:
         reading = sessions.read()
-        notes: list[str | Cell] = [Cell(message, role="danger")] if message else []
-        notes.extend(reading.warnings[:1])
-        if len(reading.warnings) > 1:
-            notes.append(f"{len(reading.warnings) - 1} more: {command} session list")
-        view = View([Section("All sessions"), Lines(notes)] if show_all else [Lines(notes)], header=not show_all)
-        groups = [_session_group(reading.data if show_all else reading.data[:RECENT], run_session, show_empty=not reading.warnings)]
+        available = reading.data if show_all else recent_sessions(reading.data)
+        shown = available if show_all else available[:RECENT]
+        if selected in {row.id for row in reading.data} - {row.id for row in shown}:
+            show_all = True
+            continue
+        view = session_list_view(show_all=show_all, message=message, warnings=reading.warnings, command=command)
+        groups = [session_actions.group(shown, lambda identity: apply(identity, partial(run_session, identity)), apply=apply, show_empty=not reading.warnings)]
         if not show_all:
-            groups.insert(0, ActionGroup([Action("new", Cell(" New session", mark="add", role="add"), partial(run_session, None), enter="Open")]))
-            if len(reading.data) > RECENT:
-                groups.append(ActionGroup([Action("all", Cell("Show all", role="side"), open_all, enter="Open")]))
+            groups.insert(0, ActionGroup([Action("new", Cell(" New session", mark="add", role="add"), partial(apply, "new", partial(run_session, None)), enter="Open")]))
+        groups.extend(session_actions.navigation(available, show_all=open_all if len(reading.data) > len(shown) else None, launch=run_session, apply=apply))
+        if not show_all:
             groups.append(reports)
         action = Page(view, groups, color=color).choose(first=not show_all, selected=selected, previews=None if show_all else previews, refresh=None if show_all else refresh_previews)
         message = ""
@@ -179,7 +173,6 @@ def launch_selected(
 ) -> int | None:
     from legion.cli._launch_prompt import confirm_setup
     from legion.cli._new_session_page import launch
-    from legion.core._settings_io import SettingsError
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launchers import LauncherError
     from legion.services.channels import _overseer
@@ -222,5 +215,10 @@ def launch_selected(
             after_start=mark_started,
         )
     except (AccountError, ChannelError, LauncherError, RepositoryError, SettingsError, _overseer.OverseerError, OSError, ValueError) as error:
-        refusal = LaunchRefused if interactive_page and not started else ClickException
-        raise refusal(error_line(str(error)).removeprefix("Error: ")) from None
+        message = error_line(str(error)).removeprefix("Error: ")
+        if interactive_page and not started:
+            accounts = error.accounts if selected is not None and isinstance(error, _overseer.OverseerError) else None
+            raise LaunchRefused(message, accounts=accounts) from None
+        if selected is not None and isinstance(error, _overseer.OverseerError) and error.accounts is not None:
+            message = message.removesuffix(".") + ", so restore it before continuing."
+        raise ClickException(message) from None

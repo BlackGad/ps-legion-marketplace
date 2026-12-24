@@ -28,7 +28,7 @@ from legion.core._launch_record import (
 )
 from legion.core._place import find_place
 from legion.core._reads import Reads
-from legion.core._session_store import touch_session
+from legion.core._session_store import session_removed, touch_session
 from legion.core._settings_io import SettingsError, load_or_empty
 from legion.core._settings_models import DEFAULT_REREAD_HOURS
 from legion.core._stop_event import stop_raised
@@ -104,7 +104,7 @@ def _decide(text: str, home: Path, environment: Mapping[str, str], deadline: flo
 
 
 def _context_reason(home: Path, launch: GuardianLaunch) -> str:
-    if not launch.session_id:
+    if not launch.session_id or session_removed(home, launch.session_id):
         return ""
     hours = DEFAULT_REREAD_HOURS
     if owner_path_safe(settings_path(home), home):

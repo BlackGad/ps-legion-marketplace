@@ -1,0 +1,12 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class DangerBox:
+    title: str
+    facts: Mapping[str, str]
+    last_line: str
+    confirmation: str
+    more_label: str = ""
+    more_facts: Mapping[str, str] | None = None

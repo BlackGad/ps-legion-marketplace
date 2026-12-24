@@ -44,9 +44,9 @@ from legion.core._session import Session
 from legion.core._session_handoff import read_handoff, save_handoff
 from legion.core._session_store import (
     create_session,
+    edit_session,
     list_sessions,
     read_thread,
-    save_session,
     save_thread,
     sessions_folder,
 )
@@ -1765,6 +1765,31 @@ def test_continuation_refuses_an_unavailable_account(home: Path, repo: Path, lau
     assert not launched
 
 
+@pytest.mark.parametrize("missing_account", [False, True])
+def test_console_copies_to_another_account_and_starts_a_new_conversation(home: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, missing_account: bool) -> None:
+    settings = _settings_io.load(home)
+    settings.channels = []
+    save_settings(home, settings)
+    source = create_session(home, "fixture", "codex", "removed" if missing_account else "codex-a", repo)
+    save_thread(home, source.id, THREAD)
+    save_handoff(home, source.id, "## Now\nReview the release.\n")
+    calls = fake_account(monkeypatch, 0)
+    monkeypatch.chdir(repo)
+    keys = "\x1b[B\r\r" if missing_account else "\x1b[B\x1b[B\r\r\r"
+    with terminal_keys(monkeypatch, keys, rows=30) as screen:
+        assert run(["--home", str(home)]) == 0
+    assert "Which account should fixture use?" in screen.getvalue()
+    assert ("is unavailable" in screen.getvalue()) == missing_account
+    assert calls[0][0] == "claude-a"
+    assert calls[0][1][-1] == "start overseer"
+    assert "--resume" not in calls[0][1]
+    copied, original = list_sessions(home, pytest.fail)
+    assert original == source
+    assert copied.copy_root == source.id
+    assert read_thread(home, copied.id) != THREAD
+    assert read_handoff(home, copied.id).text == read_handoff(home, source.id).text
+
+
 @pytest.mark.parametrize("arguments", [(), ("--model", "example")])
 def test_continue_selects_the_named_session_and_channels(home: Path, repo: Path, launched: list, arguments: tuple[str, ...]) -> None:
     seed_session(home, repo, "claude-a", THREAD)
@@ -1853,7 +1878,7 @@ def test_codex_recovers_conversation_in_the_same_session(home: Path, repo: Path,
     seed_session(home, repo, "codex-a", THREAD)
     codex_transcript(home, THREAD)
     latest = seed_session(home, repo, "codex-a")
-    save_session(home, replace(latest, title="Review"))
+    edit_session(home, latest.id, lambda session: replace(session, title="Review"))
     handoff = "## Now\nCarry this work forward."
     save_handoff(home, latest.id, handoff)
     if record == "damaged":

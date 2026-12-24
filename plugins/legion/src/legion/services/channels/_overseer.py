@@ -47,6 +47,7 @@ from legion.core._session_store import (
     read_thread,
     remove_unstarted_session,
     save_thread,
+    session_removed,
     touch_session,
 )
 from legion.core._settings_models import (
@@ -121,6 +122,10 @@ def _can_oversee(tool: str) -> bool:
 
 def _leads(settings: PersonalisationSettings, agent: Agent) -> bool:
     return get_tool(agent.tool).can_lead(resolve_worker(settings, agent.worker).kind)
+
+
+def copy_accounts(settings: PersonalisationSettings, source_account: str) -> list[Agent]:
+    return [agent for agent in settings.agents if agent.id != source_account and _leads(settings, agent)]
 
 
 def _require_overseer(tool: str) -> None:
@@ -460,6 +465,8 @@ def _admit_session(repo: Path, home: Path, launch: Launch, guardian: str, agent:
 
 def _discard_unstarted_session(home: Path, launch: Launch, created_activity: datetime) -> None:
     with FileLock(_home.guardians_lock(home)):
+        if session_removed(home, launch.session_id):
+            return
         session = read_session(home, launch.session_id)
         if session.last_activity == created_activity:
             remove_unstarted_session(home, session.id)
@@ -752,7 +759,10 @@ def continue_session(
     settings = _settings_io.load_or_empty(home)
     agent = next((item for item in settings.agents if item.id == session.account and item.tool == session.tool), None)
     if agent is None or not _leads(settings, agent):
-        raise OverseerError(f"Account {session.account} for session {session_id} is unavailable, so restore it before continuing.")
+        raise OverseerError(
+            f"Account {session.account} for session {session_id} is unavailable.",
+            accounts=copy_accounts(settings, session.account),
+        )
     if not _home.guardian_profile(home, session.guardian).is_file():
         raise OverseerError(f"Guardian {session.guardian} for session {session_id} is missing, so restore the Guardian or choose New session.")
     require_identity(home, session.guardian)
