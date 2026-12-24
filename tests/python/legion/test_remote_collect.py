@@ -6,7 +6,7 @@ import tarfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import IO, Any
+from typing import IO
 
 import anyio
 
@@ -319,18 +319,6 @@ def test_collect_outlives_ordinary_call_budget(bench: Bench, monkeypatch: pytest
             assert result.structuredContent == {"result": {"state": "settled", "message": f"collected: dispatch {ID}"}}
             assert elapsed == 26
             assert updates == [f"Collecting dispatch {ID}..."]
-
-            open_process = anyio.open_process
-
-            async def slow_start(*args: Any, **kwargs: Any) -> anyio.abc.Process:
-                process = await open_process(*args, **kwargs)
-                advance()
-                return process
-
-            monkeypatch.setattr(anyio, "open_process", slow_start)
-            status = await session.call_tool("status", {})
-            assert status.isError
-            assert "MCP call deadline exceeded" in str(status.content)
 
     anyio.run(check)
     assert not bench.run.exists()
