@@ -286,17 +286,18 @@ class Renderer:
                 heading.append(" ").append(_style.RULE * available, _style.BORDER)
         return lines
 
-    def _draw_facts(self, facts: Mapping[str, str], width: int | None, console: Console) -> list[Text]:
+    def _draw_facts(self, facts: Mapping[str, str | Cell], width: int | None, console: Console) -> list[Text]:
         labels = [_text(label, _style.HEADER) for label in facts]
         label_width = max((cell_len(label.plain) for label in labels), default=0)
         lines = []
         for label, value in zip(labels, facts.values(), strict=True):
-            for index, part in enumerate(value.splitlines() or [""]):
-                lines.extend(_field_lines(label if index == 0 else Text(), _text(part), label_width, "", width, console))
+            parts = _cell_lines(value, console) if isinstance(value, Cell) else [_text(part) for part in value.splitlines() or [""]]
+            for index, part in enumerate(parts):
+                lines.extend(_field_lines(label if index == 0 else Text(), part, label_width, "", width, console))
         return lines
 
     def _draw_danger(self, box: DangerBox, console: Console) -> list[Text]:
-        width = self.width or 80
+        width = min(self.width or _style.DANGER_WIDTH, _style.DANGER_WIDTH)
         inner = max(2, width - 4)
         title = _text(box.title, "danger")
         top = Text(_style.DANGER_TOP[0], style="danger")
@@ -323,7 +324,7 @@ class Renderer:
             return body
         lines = [top]
         for line in body:
-            row = Text(_style.VERTICAL, style="danger").append(" ").append(line)
+            row = Text().append(_style.VERTICAL, "danger").append(" ").append(line)
             row.append(" " * (inner - cell_len(line.plain) + 1)).append(_style.VERTICAL, "danger")
             lines.append(row)
         lines.append(Text(_style.DANGER_BOTTOM[0] + _style.RULE * (width - 2) + _style.DANGER_BOTTOM[1], style="danger"))
